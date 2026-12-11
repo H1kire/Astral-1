@@ -17,8 +17,21 @@ const scene=new THREE.Scene();
 scene.background=new THREE.Color("#070d18");
 const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
 const renderer=new WebGPURenderer({antialias:true,alpha:false});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-renderer.setSize(host.clientWidth,host.clientHeight);
+const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
+renderer.setPixelRatio(renderPixelRatio);
+function getSafeRenderSize():{width:number;height:number} {
+  const rect=host.getBoundingClientRect();
+  // Fixed viewport bounds prevent a stale/incorrect layout height from becoming a giant GPU texture.
+  const viewportWidth=Math.max(1,window.innerWidth-rect.left);
+  const viewportHeight=Math.max(1,window.innerHeight-rect.top);
+  const maxLogicalDimension=Math.floor(8192/renderPixelRatio);
+  return {
+    width:Math.max(1,Math.min(Math.floor(rect.width||viewportWidth),Math.floor(viewportWidth),maxLogicalDimension)),
+    height:Math.max(1,Math.min(Math.floor(rect.height||viewportHeight),Math.floor(viewportHeight),maxLogicalDimension))
+  };
+}
+const initialRenderSize=getSafeRenderSize();
+renderer.setSize(initialRenderSize.width,initialRenderSize.height,false);
 renderer.domElement.id="solar-scene";
 renderer.domElement.setAttribute("aria-label","Трёхмерная сцена Солнечной системы");
 host.querySelector("#solar-scene")?.remove();
@@ -191,8 +204,14 @@ function update(now:number):void {
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
-  const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
-  camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);labels.setSize(w,h);
+  const {width:w,height:h}=getSafeRenderSize();
+  camera.aspect=w/h;camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);labels.setSize(w,h);
+});
+window.addEventListener("resize",()=>{
+  const {width:w,height:h}=getSafeRenderSize();
+  camera.aspect=w/h;camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);labels.setSize(w,h);
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{

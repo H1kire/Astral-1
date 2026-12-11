@@ -141,3 +141,25 @@ button, select { font: inherit; }
 .menu-toggles label { display:flex;align-items:center;gap:8px;cursor:pointer; }
 .menu-toggles input { accent-color:#69aef0; }
 @media(max-width:760px){#scene-area{inset:60px 0 0 54px}.label-layer{inset:0}}
+
+/* Keep the rendering viewport strictly inside the visible browser viewport. */
+#scene-area {
+  position: fixed;
+  top: 68px;
+  right: 0;
+  bottom: 0;
+  left: 68px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-height: calc(100vh - 68px);
+  max-height: calc(100dvh - 68px);
+}
+@media (max-width: 760px) {
+  #scene-area {
+    top: 60px;
+    left: 54px;
+    max-height: calc(100vh - 60px);
+    max-height: calc(100dvh - 60px);
+  }
+}
