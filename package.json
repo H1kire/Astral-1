@@ -1,12 +1,7 @@
 {
-  "name": "astral-1",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "description": "A clean 3D solar-system simulation foundation.",
-  "scripts": {
-    "test": "node --test",
-    "check": "node --check src/main.js && node --check src/physics.js && npm test"
-  },
-  "engines": { "node": ">=20" }
+  "name":"astral-1","version":"0.2.0","private":true,"type":"module",
+  "description":"Astral-1 browser-based Solar System simulation",
+  "scripts":{"dev":"vite --host 0.0.0.0","build":"tsc --noEmit && vite build","test":"vitest run","check":"tsc --noEmit && vitest run && vite build"},
+  "dependencies":{"three":"^0.180.0"},
+  "devDependencies":{"@types/three":"^0.180.0","typescript":"^5.9.3","vite":"^7.1.12","vitest":"^3.2.4"}
 }

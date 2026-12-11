@@ -5,73 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#080d18">
   <title>Astral-1 — Solar System</title>
-  <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="left-panel" aria-label="Главная панель">
-      <div class="brand-mark" aria-label="Astral-1">A</div>
-      <div class="rail-divider"></div>
-      <button class="rail-button active" id="menu-open" type="button" aria-label="Открыть меню" title="Меню">
-        <span class="menu-glyph"><i></i><i></i><i></i></span>
-      </button>
+      <div class="brand-mark" aria-label="Astral-1">A</div><div class="rail-divider"></div>
+      <button class="rail-button active" id="menu-open" type="button" aria-label="Открыть меню" title="Меню"><span class="menu-glyph"><i></i><i></i><i></i></span></button>
       <div class="rail-bottom"><span class="connection-dot"></span></div>
     </aside>
-
     <header class="top-panel">
-      <div class="top-brand">
-        <strong>ASTRAL<span>-1</span></strong>
-        <small>SOLAR SYSTEM SIMULATOR</small>
-      </div>
-      <div class="top-center">
-        <span class="live-indicator"></span>
-        <span>СИМУЛЯЦИЯ</span>
-        <span class="top-separator"></span>
-        <span id="epoch-label">J2000.0</span>
-      </div>
+      <div class="top-brand"><strong>ASTRAL<span>-1</span></strong><small>SOLAR SYSTEM SIMULATOR</small></div>
+      <div class="top-center"><span class="live-indicator"></span><span>СИМУЛЯЦИЯ</span><span class="top-separator"></span><span id="epoch-label">J2000.0</span></div>
       <div class="time-controls">
-        <div class="mission-clock">
-          <small>МОДЕЛЬНОЕ ВРЕМЯ</small>
-          <strong id="clock">2000-01-01 12:00:00 UTC</strong>
-        </div>
-        <label class="speed-control">
-          <small>СКОРОСТЬ</small>
-          <select id="time-scale" aria-label="Скорость времени">
-            <option value="0">Пауза</option>
-            <option value="86400" selected>1 день / сек</option>
-            <option value="604800">1 неделя / сек</option>
-            <option value="2592000">1 месяц / сек</option>
-            <option value="31557600">1 год / сек</option>
-          </select>
-        </label>
+        <div class="mission-clock"><small>МОДЕЛЬНОЕ ВРЕМЯ</small><strong id="clock">2000-01-01 12:00:00 UTC</strong></div>
+        <label class="speed-control"><small>СКОРОСТЬ</small><select id="time-scale" aria-label="Скорость времени">
+          <option value="0">Пауза</option><option value="86400" selected>1 день / сек</option><option value="604800">1 неделя / сек</option><option value="2592000">1 месяц / сек</option><option value="31557600">1 год / сек</option>
+        </select></label>
       </div>
     </header>
-
-    <main class="scene-area">
-      <canvas id="solar-scene" aria-label="Трёхмерная сцена Солнечной системы"></canvas>
-      <div class="scene-heading">
-        <span>STARMAP <b>/</b> SOL SYSTEM</span>
-        <h1>Солнечная система</h1>
-        <p>Трёхмерная модель орбитального движения</p>
-      </div>
-      <div class="scene-footer">
-        <span><i class="legend-sun"></i>Солнце</span>
-        <span><i class="legend-planet"></i>Планеты</span>
-        <span><i class="legend-orbit"></i>Орбиты</span>
-        <span class="control-hint">ПКМ — вращение · СКМ — панорама · Колесо — масштаб · ЛКМ — фокус · Home — сброс</span>
-      </div>
-      <div class="scene-status" id="scene-status"><span class="status-dot"></span> WEBGL2 · ИНИЦИАЛИЗАЦИЯ</div>
+    <main class="scene-area" id="scene-area">
+      <div class="scene-heading"><span>STARMAP <b>/</b> SOL SYSTEM</span><h1>Солнечная система</h1><p>Трёхмерная модель орбитального движения</p></div>
+      <div class="scene-footer"><span><i class="legend-sun"></i>Солнце</span><span><i class="legend-planet"></i>Планеты</span><span><i class="legend-orbit"></i>Орбиты</span><span class="control-hint">ПКМ — вращение · СКМ — панорама · Колесо — масштаб · ЛКМ — фокус · Home — сброс</span></div>
+      <div class="scene-status" id="scene-status"><span class="status-dot"></span> THREE.JS · ИНИЦИАЛИЗАЦИЯ</div>
     </main>
   </div>
-
   <section class="floating-window" id="menu-window" aria-label="Окно меню" hidden>
-    <header class="window-titlebar" id="menu-drag-handle">
-      <div><small>ASTRAL-1 / WORKSPACE</small><strong>Меню</strong></div>
-      <button class="window-close" id="menu-close" type="button" aria-label="Закрыть окно">×</button>
-    </header>
-    <div class="window-content" aria-label="Содержимое меню"></div>
+    <header class="window-titlebar" id="menu-drag-handle"><div><small>ASTRAL-1 / WORKSPACE</small><strong>Меню</strong></div><button class="window-close" id="menu-close" type="button" aria-label="Закрыть окно">×</button></header>
+    <div class="window-content" id="menu-content" aria-label="Навигация по небесным телам"></div>
   </section>
-
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

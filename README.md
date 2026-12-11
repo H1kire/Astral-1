@@ -1,32 +1,21 @@
 # Astral-1
+A browser-based Solar System simulation built with TypeScript, Three.js and WebGPU.
 
-A physically scaled 3D Solar System simulation foundation.
+## Current architecture
+- TypeScript strict + Vite.
+- Three.js WebGPURenderer, initialized asynchronously; Three.js selects WebGPU where available and can use its WebGL 2 backend fallback.
+- SI-based astronomy catalogue, AU scene presentation, Keplerian orbital propagation and a standalone Newtonian N-body leapfrog integrator core.
+- Navigation menu for the Sun, eight planets and selected major moons.
+- Camera teleport/focus, orbit-line visibility with distance fading, and distance-faded object labels.
+- WebGPU rendering and DOM-based CSS2D labels are separate systems.
 
-## Current milestone
-
-- Full-screen interactive 3D scene rendered with WebGL2.
-- Sun and all eight major planets represented by untextured spheres.
-- Heliocentric positions use physical AU scale (1 AU = 149,597,870,700 m); body radii use physical SI values converted to AU for rendering.
-- KSP-style camera: right mouse drag orbits, middle mouse drag pans, wheel zooms, left click focuses a planet, Home resets the view.
-- Logarithmic fragment depth supports the large camera zoom range.
-- Keplerian elliptical orbits from J2000.0 mean elements adapted from the former `H1kire/Cosmo-riders` catalogue.
-- Time acceleration controls and a draggable, initially empty Menu window.
-
-## Run locally
-
-Requires Node.js 20+ (no build dependencies):
-
+## Local development
+Node.js 22 recommended:
 ```bash
-npm test
+npm ci
+npm run dev
 npm run check
 ```
 
-Serve the repository root with any static HTTP server and open `index.html`.
-
-## Physics scope
-
-The current scene propagates each planet on its J2000.0 mean-element Kepler orbit around the Sun using Newtonian two-body mean motion and a numerical solution of Kepler's equation. This is a compact deterministic ephemeris approximation, not a full N-body integrator or a JPL Horizons replacement. Planetary positions and radii are rendered at their physical AU/SI scale; apparent sizes therefore become extremely small in a full-system overview and become visible as the camera approaches a body.
-
-## Rendering roadmap
-
-The initial renderer is a small WebGL2 implementation used to establish physical scale and camera behavior. The planned long-term renderer is Three.js `WebGPURenderer` with TSL/WGSL materials, after a dedicated migration and compatibility/performance milestone. Renderer-independent astronomy and camera logic should remain separate from GPU-specific code.
+## Physics limits
+The live visual simulation currently propagates planets and selected satellites from compact Keplerian elements. The N-body core is implemented and tested as a separate velocity-Verlet/leapfrog primitive, but is not yet wired into the live Solar System clock. The compact orbital elements are not a JPL Horizons ephemeris. Satellite coverage is a curated subset, not an exhaustive moon catalogue. Pluto/Charon are not yet included as a dwarf-planet system in the main planetary navigation.

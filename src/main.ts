@@ -1,0 +1,203 @@
+import * as THREE from "three";
+import WebGPURenderer from "three/webgpu";
+import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
+import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, orbitalPosition, type OrbitalBody, type Satellite, type Vector3 } from "./physics";
+
+const host=document.querySelector<HTMLElement>("#scene-area")!;
+const status=document.querySelector<HTMLElement>("#scene-status")!;
+const clock=document.querySelector<HTMLElement>("#clock")!;
+const speedSelect=document.querySelector<HTMLSelectElement>("#time-scale")!;
+const menuWindow=document.querySelector<HTMLElement>("#menu-window")!;
+const menuOpen=document.querySelector<HTMLButtonElement>("#menu-open")!;
+const menuClose=document.querySelector<HTMLButtonElement>("#menu-close")!;
+const dragHandle=document.querySelector<HTMLElement>("#menu-drag-handle")!;
+const menuContent=document.querySelector<HTMLElement>("#menu-content")!;
+const showOrbits=document.querySelector<HTMLInputElement>("#show-orbits")!;
+const showLabels=document.querySelector<HTMLInputElement>("#show-labels")!;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color("#070d18");
+const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
+const renderer=new WebGPURenderer({antialias:true,alpha:false});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.setSize(host.clientWidth,host.clientHeight);
+renderer.domElement.id="solar-scene";
+renderer.domElement.setAttribute("aria-label","Трёхмерная сцена Солнечной системы");
+host.querySelector("#solar-scene")?.remove();
+host.prepend(renderer.domElement);
+const labels=new CSS2DRenderer();
+labels.setSize(host.clientWidth,host.clientHeight);
+labels.domElement.className="label-layer";
+host.append(labels.domElement);
+const ambient=new THREE.HemisphereLight(0x9bb9e5,0x172033,1.25);scene.add(ambient);
+const sunLight=new THREE.PointLight(0xffe0b0,3,0,0);scene.add(sunLight);
+const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,32,24),new THREE.MeshBasicMaterial({color:0xffc77d}));
+scene.add(sunMesh);
+const sunLabel=makeLabel("Солнце","label-star");sunMesh.add(sunLabel);
+
+interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+const planetVisuals=new Map<string,VisualBody>();
+const satelliteVisuals=new Map<string,VisualSatellite>();
+const parentById=new Map<string,OrbitalBody>(PLANETS.map(p=>[p.id,p]));
+const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
+function makeLabel(name:string,kind="label-body"):CSS2DObject {
+  const el=document.createElement("div");el.className=`body-label ${kind}`;el.textContent=name;
+  return new CSS2DObject(el);
+}
+function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
+  const points:THREE.Vector3[]=[];
+  for(let i=0;i<=256;i++){
+    const clone={...body,meanAnomalyRad:i/256*Math.PI*2};
+    const p=orbitalPosition(clone,0,body.parentId==="sun"?SUN_MASS:1);
+    points.push(new THREE.Vector3(p.x/AU+parentRadius,p.y/AU,p.z/AU));
+  }
+  const geometry=new THREE.BufferGeometry().setFromPoints(points);
+  const material=new THREE.LineBasicMaterial({color:body.parentId==="sun"?0x536984:0x8293a7,transparent:true,opacity:0.28,depthWrite:false});
+  return new THREE.Line(geometry,material);
+}
+for(const body of PLANETS){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(body),32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
+  const orbit=makeOrbit(body);
+  const label=makeLabel(body.name);
+  mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label});
+}
+for(const moon of SATELLITES){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
+  const orbit=makeOrbit(moon);
+  const label=makeLabel(moon.name,"label-moon");
+  mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
+}
+
+const sunDot=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,24,16),new THREE.MeshBasicMaterial({color:0xffc77d}));
+sunDot.position.set(0,0,0);scene.add(sunDot);
+let yaw=.72,pitch=1.28,distance=38;
+const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
+let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
+let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
+let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
+let orbitsVisible=true,labelsVisible=true;
+const worldPositions=new Map<string,THREE.Vector3>();
+function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
+  if(id==="sun")return new THREE.Vector3();
+  const planet=parentById.get(id);
+  if(planet){const p=orbitalPosition(planet,time);return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
+  const moon=SATELLITES.find(x=>x.id===id);
+  if(moon){const parent=bodyWorldPosition(moon.parentId,time);const p=orbitalPosition(moon,time);return parent.add(new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU));}
+  return new THREE.Vector3();
+}
+function teleportTo(id:string):void {
+  const p=bodyWorldPosition(id,simulatedSeconds);
+  focusId=id;focusStart=target.clone();focusEnd=p.clone();focusStarted=performance.now();
+  const data=PLANETS.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
+  const radius=data?bodyRadius(data):SUN_RADIUS/AU;
+  const nextDistance=Math.max(radius*5, id==="sun"?.03:1e-10);
+  (window as Window&{__astralFocus?:number}).__astralFocus=nextDistance;
+  menuWindow.hidden=true;menuOpen.classList.remove("active");
+}
+function makeNavRow(id:string,name:string,kind:string,indent=false):HTMLButtonElement {
+  const button=document.createElement("button");button.type="button";button.className="nav-row"+(indent?" satellite-row":"");
+  button.innerHTML=`<span class="nav-kind">${kind}</span><span class="nav-name"></span><span class="nav-jump">↗</span>`;
+  button.querySelector(".nav-name")!.textContent=name;
+  button.addEventListener("click",()=>teleportTo(id));return button;
+}
+function renderMenu():void {
+  menuContent.replaceChildren();
+  const title=document.createElement("div");title.className="menu-section-title";title.textContent="НАВИГАЦИЯ ПО СИСТЕМЕ";menuContent.append(title);
+  menuContent.append(makeNavRow("sun","Солнце","★"));
+  for(const planet of PLANETS){
+    const group=document.createElement("div");group.className="nav-group";
+    const row=makeNavRow(planet.id,planet.name,"●");group.append(row);
+    const moons=SATELLITES.filter(m=>m.parentId===planet.id);
+    if(moons.length){
+      const sub=document.createElement("div");sub.className="nav-sublist";
+      for(const moon of moons)sub.append(makeNavRow(moon.id,moon.name,"◦",true));
+      group.append(sub);
+    }
+    menuContent.append(group);
+  }
+  const toggles=document.createElement("div");toggles.className="menu-toggles";
+  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label>';
+  menuContent.append(toggles);
+  const orbitToggle=toggles.querySelector<HTMLInputElement>("#show-orbits")!;
+  const labelToggle=toggles.querySelector<HTMLInputElement>("#show-labels")!;
+  orbitToggle.addEventListener("change",()=>{orbitsVisible=orbitToggle.checked;});
+  labelToggle.addEventListener("change",()=>{labelsVisible=labelToggle.checked;});
+}
+renderMenu();
+menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
+menuClose.addEventListener("click",()=>{menuWindow.hidden=true;menuOpen.classList.remove("active");});
+speedSelect.addEventListener("change",()=>timeScale=Number(speedSelect.value));
+let windowDrag:{x:number;y:number}|null=null;
+dragHandle.addEventListener("pointerdown",e=>{if((e.target as HTMLElement).closest("button"))return;const r=menuWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
+dragHandle.addEventListener("pointermove",e=>{if(!windowDrag)return;menuWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;menuWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
+dragHandle.addEventListener("pointerup",()=>windowDrag=null);dragHandle.addEventListener("pointercancel",()=>windowDrag=null);
+
+renderer.domElement.addEventListener("contextmenu",e=>e.preventDefault());
+renderer.domElement.addEventListener("pointerdown",e=>{
+  if(![0,1,2].includes(e.button))return;e.preventDefault();
+  drag={x:e.clientX,y:e.clientY,button:e.button,pointerId:e.pointerId,moved:false};
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener("pointermove",e=>{
+  if(!drag||drag.pointerId!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved ||= Math.hypot(dx,dy)>3;
+  if(drag.button===2){yaw-=dx*.006;pitch=THREE.MathUtils.clamp(pitch+dy*.006,-1.48,1.48);}
+  else if(drag.button===1){
+    const s=2*distance*Math.tan(Math.PI/6)/Math.max(1,host.clientHeight);
+    const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+    const up=new THREE.Vector3(-Math.sin(yaw)*Math.sin(pitch),Math.cos(pitch),-Math.cos(yaw)*Math.sin(pitch));
+    target.addScaledVector(right,-dx*s).addScaledVector(up,dy*s);focusId=null;
+  }
+  drag.x=e.clientX;drag.y=e.clientY;
+});
+renderer.domElement.addEventListener("pointerup",e=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
+renderer.domElement.addEventListener("pointercancel",()=>drag=null);
+renderer.domElement.addEventListener("wheel",e=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
+renderer.domElement.addEventListener("keydown",e=>{if(e.key==="Home"){target.set(0,0,0);distance=38;focusId=null;}});
+
+function pickPlanet(e:PointerEvent):void {
+  const rect=renderer.domElement.getBoundingClientRect(),mouse=new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+  raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects([...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)]);
+  if(hits.length){const id=[...planetVisuals.entries()].find(([,v])=>v.mesh===hits[0].object)?.[0]??[...satelliteVisuals.entries()].find(([,v])=>v.mesh===hits[0].object)?.[0];if(id)teleportTo(id);}
+}
+const raycaster=new THREE.Raycaster();
+function update(now:number):void {
+  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;simulatedSeconds+=dt*timeScale;
+  if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
+  if(focusId&&focusEnd===null)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
+  origin.copy(target);
+  for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(origin).multiplyScalar(-1);}
+  for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
+  sunMesh.position.set(0,0,0);sunDot.position.set(0,0,0);
+  const cp=Math.cos(pitch);
+  camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw)).add(target.clone().sub(origin));
+  camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
+  camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
+  sunLight.position.set(0,0,0);
+  for(const [id,v] of planetVisuals){
+    const d=camera.position.distanceTo(v.mesh.position);
+    const fade=labelsVisible?THREE.MathUtils.clamp((4-d)/2.8,0,1):0;
+    v.label.element.style.opacity=String(fade);
+    const orbitFade=orbitsVisible?THREE.MathUtils.clamp((80-distance)/70,0,1)*.3:0;
+    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitFade;
+  }
+  for(const [id,v] of satelliteVisuals){
+    const d=camera.position.distanceTo(v.mesh.position);
+    const fade=labelsVisible?THREE.MathUtils.clamp((.04-d)/.025,0,1):0;
+    v.label.element.style.opacity=String(fade);
+    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?THREE.MathUtils.clamp((.01-distance)/.009,0,1)*.25:0;
+  }
+  const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
+  renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
+}
+const observer=new ResizeObserver(()=>{
+  const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
+  camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);labels.setSize(w,h);
+});observer.observe(host);
+status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
+async function start():Promise<void>{
+  try{await renderer.init();status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(renderer.backend.isWebGPUBackend?'WEBGPU':'WEBGL2 FALLBACK');requestAnimationFrame(update);}
+  catch(error){status.textContent="ОШИБКА РЕНДЕРЕРА";console.error("Astral renderer initialization failed",error);}
+}
+void start();
