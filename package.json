@@ -1,0 +1,12 @@
+{
+  "name": "astral-1",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A clean 3D solar-system simulation foundation.",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/main.js && node --check src/physics.js && npm test"
+  },
+  "engines": { "node": ">=20" }
+}

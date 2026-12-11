@@ -1,0 +1,121 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  background: #070b13;
+  color: #e8eef9;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { min-width: 320px; background: #070b13; }
+button, select { font: inherit; }
+.app-shell { width: 100%; height: 100%; }
+.left-panel {
+  position: fixed; z-index: 5; inset: 0 auto 0 0; width: 68px;
+  display: flex; flex-direction: column; align-items: center; gap: 18px;
+  padding: 17px 0 14px; background: rgba(9, 15, 27, .96);
+  border-right: 1px solid rgba(133, 159, 198, .13);
+}
+.brand-mark {
+  width: 37px; height: 37px; display: grid; place-items: center;
+  border: 1px solid rgba(105, 174, 255, .48); border-radius: 12px;
+  color: #b9dcff; font-size: 19px; font-weight: 750;
+  background: linear-gradient(145deg, rgba(63, 132, 210, .24), rgba(18, 32, 55, .2));
+  box-shadow: 0 0 24px rgba(56, 142, 230, .12);
+}
+.rail-divider { width: 34px; height: 1px; background: rgba(150, 174, 210, .15); }
+.rail-button {
+  width: 42px; height: 42px; border: 1px solid transparent; border-radius: 12px;
+  display: grid; place-items: center; cursor: pointer; color: #b8c7dc;
+  background: transparent; transition: .18s ease;
+}
+.rail-button:hover, .rail-button.active {
+  color: #e5f2ff; border-color: rgba(93, 161, 238, .28);
+  background: rgba(62, 125, 198, .16);
+}
+.menu-glyph { display: grid; gap: 4px; width: 17px; }
+.menu-glyph i { height: 2px; border-radius: 2px; background: currentColor; }
+.rail-bottom { margin-top: auto; display: grid; place-items: center; width: 100%; }
+.connection-dot, .live-indicator, .status-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: #58d6a0;
+  box-shadow: 0 0 11px rgba(88, 214, 160, .65);
+}
+.top-panel {
+  position: fixed; z-index: 4; left: 68px; right: 0; top: 0; height: 68px;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  padding: 0 28px; background: rgba(9, 15, 27, .91);
+  border-bottom: 1px solid rgba(133, 159, 198, .13); backdrop-filter: blur(18px);
+}
+.top-brand { display: grid; gap: 3px; min-width: 190px; }
+.top-brand strong { letter-spacing: .17em; font-size: 13px; }
+.top-brand strong span { color: #72b9ff; }
+.top-brand small, .mission-clock small, .speed-control small {
+  color: #73849d; font-size: 9px; letter-spacing: .14em;
+}
+.top-center { display: flex; align-items: center; gap: 10px; color: #8ea1bb; font-size: 10px; letter-spacing: .12em; }
+.top-separator { width: 1px; height: 15px; margin: 0 5px; background: rgba(150, 174, 210, .2); }
+.time-controls { display: flex; align-items: center; gap: 23px; }
+.mission-clock, .speed-control { display: grid; gap: 4px; }
+.mission-clock strong { font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.speed-control select {
+  min-width: 130px; padding: 5px 24px 5px 8px; color: #dbe9fb;
+  border: 1px solid rgba(131, 161, 203, .22); border-radius: 6px;
+  background: #101a2b; font-size: 11px; outline: none;
+}
+.scene-area { position: fixed; inset: 68px 0 0 68px; overflow: hidden; background: radial-gradient(ellipse at 52% 47%, #101d31 0%, #09111f 43%, #060a12 100%); }
+#solar-scene { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#solar-scene:active { cursor: grabbing; }
+.scene-heading { position: absolute; top: 27px; left: 30px; pointer-events: none; }
+.scene-heading > span { color: #7da5d1; font-size: 9px; letter-spacing: .2em; }
+.scene-heading > span b { color: #425873; padding: 0 5px; }
+.scene-heading h1 { margin: 8px 0 4px; font-size: clamp(18px, 2vw, 25px); font-weight: 550; letter-spacing: -.025em; }
+.scene-heading p { margin: 0; color: #7d8ea6; font-size: 11px; }
+.scene-footer {
+  position: absolute; left: 30px; right: 28px; bottom: 20px; display: flex; align-items: center;
+  gap: 19px; color: #899bb3; font-size: 10px; pointer-events: none;
+}
+.scene-footer > span { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.legend-sun, .legend-planet, .legend-orbit { width: 7px; height: 7px; display: inline-block; border-radius: 50%; }
+.legend-sun { background: #ffd28a; box-shadow: 0 0 8px #ffb74d; }
+.legend-planet { background: #77b9ef; }
+.legend-orbit { width: 13px; height: 1px; border-radius: 0; background: #58718f; }
+.scene-footer .control-hint { margin-left: auto; color: #65758b; }
+.scene-status {
+  position: absolute; right: 27px; top: 25px; display: flex; align-items: center; gap: 8px;
+  color: #8193aa; font-size: 9px; letter-spacing: .1em; pointer-events: none;
+}
+.status-dot { width: 6px; height: 6px; }
+.floating-window {
+  position: fixed; z-index: 10; left: 112px; top: 108px; width: 340px; min-height: 205px;
+  border: 1px solid rgba(133, 169, 215, .28); border-radius: 11px;
+  background: rgba(12, 20, 34, .96); box-shadow: 0 22px 70px rgba(0, 0, 0, .48);
+  backdrop-filter: blur(22px); overflow: hidden;
+}
+.floating-window[hidden] { display: none; }
+.window-titlebar {
+  min-height: 58px; padding: 11px 13px 11px 16px; display: flex; align-items: center;
+  justify-content: space-between; cursor: move; border-bottom: 1px solid rgba(133, 159, 198, .14);
+  background: rgba(31, 47, 69, .42); user-select: none;
+}
+.window-titlebar div { display: grid; gap: 5px; }
+.window-titlebar small { color: #7890ae; font-size: 8px; letter-spacing: .15em; }
+.window-titlebar strong { font-size: 13px; font-weight: 550; }
+.window-close {
+  width: 28px; height: 28px; border: 0; border-radius: 7px; color: #8ea0b8;
+  background: transparent; font-size: 21px; cursor: pointer;
+}
+.window-close:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.window-content { min-height: 145px; }
+@media (max-width: 760px) {
+  .left-panel { width: 54px; }
+  .top-panel { left: 54px; height: 60px; padding: 0 12px; gap: 10px; }
+  .top-brand { min-width: 0; }
+  .top-brand small, .top-center, .mission-clock { display: none; }
+  .time-controls { margin-left: auto; }
+  .scene-area { inset: 60px 0 0 54px; }
+  .scene-heading { top: 18px; left: 17px; }
+  .scene-status { top: auto; bottom: 55px; right: 16px; }
+  .scene-footer { left: 17px; right: 14px; bottom: 15px; gap: 10px; font-size: 9px; }
+  .scene-footer .control-hint { display: none; }
+  .floating-window { left: 66px; top: 80px; width: min(340px, calc(100vw - 80px)); }
+}
