@@ -142,12 +142,13 @@ function renderMenu():void {
 }
 renderMenu();
 menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
+document.querySelector<HTMLButtonElement>("[data-close-menu]")?.addEventListener("click",()=>{menuWindow.hidden=true;menuOpen.classList.remove("active");});
 navOpen.addEventListener("click",()=>{navWindow.hidden=false;navOpen.classList.add("active");});
 navClose.addEventListener("click",()=>{navWindow.hidden=true;navOpen.classList.remove("active");});
 speedSelect.addEventListener("change",()=>timeScale=Number(speedSelect.value));
 let windowDrag:{x:number;y:number}|null=null;
-dragHandle.addEventListener("pointerdown",(e:PointerEvent)=>{if((e.target as HTMLElement).closest("button"))return;const r=menuWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
-dragHandle.addEventListener("pointermove",(e:PointerEvent)=>{if(!windowDrag)return;menuWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;menuWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
+dragHandle.addEventListener("pointerdown",(e:PointerEvent)=>{if((e.target as HTMLElement).closest("button"))return;const r=navWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
+dragHandle.addEventListener("pointermove",(e:PointerEvent)=>{if(!windowDrag)return;navWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;navWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
 dragHandle.addEventListener("pointerup",()=>windowDrag=null);dragHandle.addEventListener("pointercancel",()=>windowDrag=null);
 
 renderer.domElement.addEventListener("contextmenu",(e:MouseEvent)=>e.preventDefault());
