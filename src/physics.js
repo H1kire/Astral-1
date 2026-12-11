@@ -4,7 +4,7 @@
 export const G = 6.67430e-11;
 export const AU = 149_597_870_700;
 export const DAY = 86_400;
-export const SUN = Object.freeze({ id: "sun", name: "Солнце", massKg: 1.98847e30, radiusM: 695_700_000, rotationSeconds: 25.38 * DAY, color: [1.0, 0.68, 0.28] });
+export const SUN = Object.freeze({ id: "sun", name: "Солнце", massKg: 1.98847e30, radiusM: 695_700_000, rotationSeconds: 25.38 * DAY, axialTiltRad: 7.25 * Math.PI / 180, color: [1.0, 0.68, 0.28] });
 
 const deg = (v) => v * Math.PI / 180;
 function planet(id, name, massKg, radiusM, aAU, e, inclination, meanLongitude, perihelionLongitude, node, rotationDays, axialTilt, color, rings = false) {

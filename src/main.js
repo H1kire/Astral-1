@@ -165,7 +165,8 @@ function drawScene() {
     const position = body.id === "sun" ? [0,0,0] : orbitalPosition(body, simulatedSeconds).map(v => v / AU * 1.5);
     body.scenePosition = position;
     const rotation = rotationY(simulatedSeconds / (body.rotationSeconds || DAY) * Math.PI * 2);
-    const model = multiply4(translation(position[0], position[1], position[2]), multiply4(rotation, scaling(body.sceneRadius, body.sceneRadius, body.sceneRadius)));
+    const axialTilt = rotationX(body.axialTiltRad || 0);
+    const model = multiply4(translation(position[0], position[1], position[2]), multiply4(axialTilt, multiply4(rotation, scaling(body.sceneRadius, body.sceneRadius, body.sceneRadius))));
     const mvp = multiply4(multiply4(projection, view), model);
     gl.uniformMatrix4fv(locations.model, false, model);
     gl.uniformMatrix4fv(locations.mvp, false, mvp);
@@ -243,6 +244,7 @@ function identity4() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0
 function translation(x,y,z) { const m=identity4(); m[12]=x; m[13]=y; m[14]=z; return m; }
 function scaling(x,y,z) { const m=identity4(); m[0]=x; m[5]=y; m[10]=z; return m; }
 function rotationY(a) { const c=Math.cos(a),s=Math.sin(a); return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); }
+function rotationX(a) { const c=Math.cos(a),s=Math.sin(a); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
 function multiply4(a,b) {
   const out=new Float32Array(16);
   for(let c=0;c<4;c++) for(let r=0;r<4;r++) out[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
