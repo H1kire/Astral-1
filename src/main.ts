@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import WebGPURenderer from "three/webgpu";
+import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, orbitalPosition, type OrbitalBody, type Satellite, type Vector3 } from "./physics";
 
@@ -126,17 +126,17 @@ menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classLis
 menuClose.addEventListener("click",()=>{menuWindow.hidden=true;menuOpen.classList.remove("active");});
 speedSelect.addEventListener("change",()=>timeScale=Number(speedSelect.value));
 let windowDrag:{x:number;y:number}|null=null;
-dragHandle.addEventListener("pointerdown",e=>{if((e.target as HTMLElement).closest("button"))return;const r=menuWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
-dragHandle.addEventListener("pointermove",e=>{if(!windowDrag)return;menuWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;menuWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
+dragHandle.addEventListener("pointerdown",(e:PointerEvent)=>{if((e.target as HTMLElement).closest("button"))return;const r=menuWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
+dragHandle.addEventListener("pointermove",(e:PointerEvent)=>{if(!windowDrag)return;menuWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;menuWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
 dragHandle.addEventListener("pointerup",()=>windowDrag=null);dragHandle.addEventListener("pointercancel",()=>windowDrag=null);
 
-renderer.domElement.addEventListener("contextmenu",e=>e.preventDefault());
-renderer.domElement.addEventListener("pointerdown",e=>{
+renderer.domElement.addEventListener("contextmenu",(e:MouseEvent)=>e.preventDefault());
+renderer.domElement.addEventListener("pointerdown",(e:PointerEvent)=>{
   if(![0,1,2].includes(e.button))return;e.preventDefault();
   drag={x:e.clientX,y:e.clientY,button:e.button,pointerId:e.pointerId,moved:false};
   renderer.domElement.setPointerCapture(e.pointerId);
 });
-renderer.domElement.addEventListener("pointermove",e=>{
+renderer.domElement.addEventListener("pointermove",(e:PointerEvent)=>{
   if(!drag||drag.pointerId!==e.pointerId)return;
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved ||= Math.hypot(dx,dy)>3;
   if(drag.button===2){yaw-=dx*.006;pitch=THREE.MathUtils.clamp(pitch+dy*.006,-1.48,1.48);}
@@ -148,10 +148,10 @@ renderer.domElement.addEventListener("pointermove",e=>{
   }
   drag.x=e.clientX;drag.y=e.clientY;
 });
-renderer.domElement.addEventListener("pointerup",e=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
+renderer.domElement.addEventListener("pointerup",(e:PointerEvent)=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
 renderer.domElement.addEventListener("pointercancel",()=>drag=null);
-renderer.domElement.addEventListener("wheel",e=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
-renderer.domElement.addEventListener("keydown",e=>{if(e.key==="Home"){target.set(0,0,0);distance=38;focusId=null;}});
+renderer.domElement.addEventListener("wheel",(e:WheelEvent)=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
+renderer.domElement.addEventListener("keydown",(e:KeyboardEvent)=>{if(e.key==="Home"){target.set(0,0,0);distance=38;focusId=null;}});
 
 function pickPlanet(e:PointerEvent):void {
   const rect=renderer.domElement.getBoundingClientRect(),mouse=new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
@@ -170,7 +170,7 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
-  sunLight.position.set(0,0,0);
+  sunLight.position.copy(origin).multiplyScalar(-1);
   for(const [id,v] of planetVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
     const labelRange=Math.max(4,Math.min(18,v.data.aM/AU*.65+3));
