@@ -12,8 +12,6 @@ const menuOpen=document.querySelector<HTMLButtonElement>("#menu-open")!;
 const menuClose=document.querySelector<HTMLButtonElement>("#menu-close")!;
 const dragHandle=document.querySelector<HTMLElement>("#menu-drag-handle")!;
 const menuContent=document.querySelector<HTMLElement>("#menu-content")!;
-const showOrbits=document.querySelector<HTMLInputElement>("#show-orbits")!;
-const showLabels=document.querySelector<HTMLInputElement>("#show-labels")!;
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color("#070d18");
@@ -69,11 +67,10 @@ for(const moon of SATELLITES){
   mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
 }
 
-const sunDot=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,24,16),new THREE.MeshBasicMaterial({color:0xffc77d}));
-sunDot.position.set(0,0,0);scene.add(sunDot);
-let yaw=.72,pitch=1.28,distance=38;
+let yaw=.72,pitch=1.28,distance=70;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
+let focusDistanceStart=distance,focusDistanceEnd=distance;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
 let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
 let orbitsVisible=true,labelsVisible=true;
@@ -92,7 +89,7 @@ function teleportTo(id:string):void {
   const data=PLANETS.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
   const nextDistance=Math.max(radius*5, id==="sun"?.03:1e-10);
-  (window as Window&{__astralFocus?:number}).__astralFocus=nextDistance;
+  focusDistanceStart=distance;focusDistanceEnd=nextDistance;
   menuWindow.hidden=true;menuOpen.classList.remove("active");
 }
 function makeNavRow(id:string,name:string,kind:string,indent=false):HTMLButtonElement {
@@ -164,22 +161,22 @@ function pickPlanet(e:PointerEvent):void {
 const raycaster=new THREE.Raycaster();
 function update(now:number):void {
   const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;simulatedSeconds+=dt*timeScale;
-  if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
+  if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);distance=THREE.MathUtils.lerp(focusDistanceStart,focusDistanceEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
   if(focusId&&focusEnd===null)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   origin.copy(target);
   for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(origin).multiplyScalar(-1);}
   for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
-  sunMesh.position.set(0,0,0);sunDot.position.set(0,0,0);
+  sunMesh.position.copy(origin).multiplyScalar(-1);
   const cp=Math.cos(pitch);
-  camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw)).add(target.clone().sub(origin));
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.set(0,0,0);
   for(const [id,v] of planetVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
-    const fade=labelsVisible?THREE.MathUtils.clamp((4-d)/2.8,0,1):0;
+    const labelRange=Math.max(4,Math.min(18,v.data.aM/AU*.65+3));
+    const fade=labelsVisible?THREE.MathUtils.clamp((labelRange-d)/(labelRange*.45),0,1):0;
     v.label.element.style.opacity=String(fade);
-    const orbitFade=orbitsVisible?THREE.MathUtils.clamp((80-distance)/70,0,1)*.3:0;
+    const orbitFade=orbitsVisible?THREE.MathUtils.clamp((120-distance)/100,0,1)*.3:0;
     (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitFade;
   }
   for(const [id,v] of satelliteVisuals){
@@ -197,7 +194,7 @@ const observer=new ResizeObserver(()=>{
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{
-  try{await renderer.init();status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(renderer.backend.isWebGPUBackend?'WEBGPU':'WEBGL2 FALLBACK');requestAnimationFrame(update);}
+  try{await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
   catch(error){status.textContent="ОШИБКА РЕНДЕРЕРА";console.error("Astral renderer initialization failed",error);}
 }
 void start();
