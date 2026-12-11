@@ -32,12 +32,13 @@ function getSafeRenderSize():{width:number;height:number} {
 }
 const initialRenderSize=getSafeRenderSize();
 renderer.setSize(initialRenderSize.width,initialRenderSize.height,false);
+renderer.domElement.style.backgroundColor="#070d18";
 renderer.domElement.id="solar-scene";
 renderer.domElement.setAttribute("aria-label","Трёхмерная сцена Солнечной системы");
 host.querySelector("#solar-scene")?.remove();
 host.prepend(renderer.domElement);
 const labels=new CSS2DRenderer();
-labels.setSize(host.clientWidth,host.clientHeight);
+labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
 const ambient=new THREE.HemisphereLight(0x9bb9e5,0x172033,1.25);scene.add(ambient);
@@ -216,6 +217,18 @@ window.addEventListener("resize",()=>{
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{
   try{await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
-  catch(error){status.textContent="ОШИБКА РЕНДЕРЕРА";console.error("Astral renderer initialization failed",error);}
+  catch(error){
+    status.textContent="ОШИБКА РЕНДЕРЕРА";
+    const panel=document.createElement("div");
+    panel.className="renderer-error";
+    panel.setAttribute("role","alert");
+    const heading=document.createElement("strong");
+    heading.textContent="Не удалось запустить 3D-сцену";
+    const detail=document.createElement("span");
+    detail.textContent=error instanceof Error?error.message:String(error);
+    panel.append(heading,detail);
+    host.append(panel);
+    console.error("Astral renderer initialization failed",error);
+  }
 }
 void start();
