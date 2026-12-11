@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, orbitalPosition, type OrbitalBody, type Satellite, type Vector3 } from "./physics";
+import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, advanceNBodyState, createSolarSystemNBodyState, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
@@ -31,7 +31,7 @@ const ambient=new THREE.HemisphereLight(0x9bb9e5,0x172033,1.25);scene.add(ambien
 const sunLight=new THREE.PointLight(0xffe0b0,3,0,0);scene.add(sunLight);
 const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,32,24),new THREE.MeshBasicMaterial({color:0xffc77d}));
 scene.add(sunMesh);
-const sunLabel=makeLabel("Солнце","label-star");sunMesh.add(sunLabel);
+const sunLabel=makeLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
@@ -58,13 +58,13 @@ for(const body of PLANETS){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(body),32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
   const orbit=makeOrbit(body);
   const label=makeLabel(body.name);
-  mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label});
+  label.position.set(0,bodyRadius(body)*1.8,0);mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label});
 }
 for(const moon of SATELLITES){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
   const orbit=makeOrbit(moon);
   const label=makeLabel(moon.name,"label-moon");
-  mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
+  label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
 }
 
 let yaw=.72,pitch=1.28,distance=70;
@@ -72,7 +72,7 @@ const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
 let focusDistanceStart=distance,focusDistanceEnd=distance;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
-let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
+let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();\nlet nBodyState=createSolarSystemNBodyState();\nconst nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
 const worldPositions=new Map<string,THREE.Vector3>();
 function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
@@ -151,7 +151,7 @@ renderer.domElement.addEventListener("pointermove",(e:PointerEvent)=>{
 renderer.domElement.addEventListener("pointerup",(e:PointerEvent)=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
 renderer.domElement.addEventListener("pointercancel",()=>drag=null);
 renderer.domElement.addEventListener("wheel",(e:WheelEvent)=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
-renderer.domElement.addEventListener("keydown",(e:KeyboardEvent)=>{if(e.key==="Home"){target.set(0,0,0);distance=38;focusId=null;}});
+renderer.domElement.addEventListener("keydown",(e:KeyboardEvent)=>{if(e.key==="Home"){target.set(0,0,0);distance=70;focusId=null;}});
 
 function pickPlanet(e:PointerEvent):void {
   const rect=renderer.domElement.getBoundingClientRect(),mouse=new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
@@ -160,7 +160,7 @@ function pickPlanet(e:PointerEvent):void {
 }
 const raycaster=new THREE.Raycaster();
 function update(now:number):void {
-  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;simulatedSeconds+=dt*timeScale;
+  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed);
   if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);distance=THREE.MathUtils.lerp(focusDistanceStart,focusDistanceEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
   if(focusId&&focusEnd===null)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   origin.copy(target);

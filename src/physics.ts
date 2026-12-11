@@ -10,7 +10,7 @@ export interface OrbitalBody {
   argumentRad: number; meanAnomalyRad: number; periodSeconds?: number;
 }
 export interface Vector3 { x: number; y: number; z: number; }
-export interface NBodyState { masses: number[]; positions: Vector3[]; velocities: Vector3[]; }
+export interface NBodyState { masses: number[]; positions: Vector3[]; velocities: Vector3[]; ids?: string[]; }
 
 const rad = (d: number) => d * Math.PI / 180;
 function planet(id:string,name:string,massKg:number,radiusM:number,aAU:number,e:number,inc:number,L:number,peri:number,node:number,color:string):OrbitalBody {
@@ -63,7 +63,46 @@ export function orbitalPosition(body:OrbitalBody,elapsedSeconds=0,centralMass=SU
   const Z=(so*cw+co*sw*ci)*x+(-so*sw+co*cw*ci)*y;
   return {x:X,y:Z,z:-Y};
 }
-export function orbitalPeriodSeconds(body:OrbitalBody):number { return body.periodSeconds??2*Math.PI*Math.sqrt(body.aM**3/(G*(SUN_MASS+body.massKg))); }
+
+export function orbitalVelocity(body:OrbitalBody,elapsedSeconds=0,centralMass=SUN_MASS):Vector3 {
+  const mu=G*(centralMass+body.massKg),n=body.periodSeconds?2*Math.PI/body.periodSeconds:Math.sqrt(mu/(body.aM**3));
+  const E=solveKepler(body.meanAnomalyRad+n*elapsedSeconds,body.e);
+  const dEdt=n/(1-body.e*Math.cos(E));
+  const x=-body.aM*Math.sin(E)*dEdt,y=body.aM*Math.sqrt(1-body.e**2)*Math.cos(E)*dEdt;
+  const co=Math.cos(body.nodeRad),so=Math.sin(body.nodeRad),cw=Math.cos(body.argumentRad),sw=Math.sin(body.argumentRad),ci=Math.cos(body.inclinationRad),si=Math.sin(body.inclinationRad);
+  const X=(co*cw-so*sw*ci)*x+(-co*sw-so*cw*ci)*y;
+  const Y=sw*si*x+cw*si*y;
+  const Z=(so*cw+co*sw*ci)*x+(-so*sw+co*cw*ci)*y;
+  return {x:X,y:Z,z:-Y};
+}
+export function createSolarSystemNBodyState():NBodyState {
+  const heliocentricPositions=PLANETS.map(body=>orbitalPosition(body));
+  const heliocentricVelocities=PLANETS.map(body=>orbitalVelocity(body));
+  let sunPosition={x:0,y:0,z:0},sunVelocity={x:0,y:0,z:0};
+  for(let i=0;i<PLANETS.length;i++){
+    const ratio=PLANETS[i].massKg/SUN_MASS;
+    sunPosition=add(sunPosition,scale(heliocentricPositions[i],-ratio));
+    sunVelocity=add(sunVelocity,scale(heliocentricVelocities[i],-ratio));
+  }
+  return {
+    ids:["sun",...PLANETS.map(body=>body.id)],
+    masses:[SUN_MASS,...PLANETS.map(body=>body.massKg)],
+    positions:[sunPosition,...heliocentricPositions.map(pos=>add(pos,sunPosition))],
+    velocities:[sunVelocity,...heliocentricVelocities.map(vel=>add(vel,sunVelocity))]
+  };
+}
+export function advanceNBodyState(initial:NBodyState,elapsedSeconds:number,maxStepSeconds=DAY/4):NBodyState {
+  if(!Number.isFinite(elapsedSeconds)||!Number.isFinite(maxStepSeconds)||maxStepSeconds<=0) throw new RangeError("N-body elapsed time and maximum timestep must be finite; max timestep must be positive.");
+  let state=initial,remaining=elapsedSeconds,steps=0;
+  while(Math.abs(remaining)>1e-8){
+    if(++steps>200_000) throw new RangeError("N-body request exceeds the 200,000-step safety limit.");
+    const dt=Math.sign(remaining)*Math.min(maxStepSeconds,Math.abs(remaining));
+    state=leapfrogStep(state,dt);
+    remaining-=dt;
+  }
+  return state;
+}
+\nexport function orbitalPeriodSeconds(body:OrbitalBody):number { return body.periodSeconds??2*Math.PI*Math.sqrt(body.aM**3/(G*(SUN_MASS+body.massKg))); }
 
 const add=(a:Vector3,b:Vector3):Vector3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const scale=(a:Vector3,s:number):Vector3=>({x:a.x*s,y:a.y*s,z:a.z*s});
@@ -87,5 +126,5 @@ export function leapfrogStep(state:NBodyState,dt:number):NBodyState {
   const positions=state.positions.map((p,i)=>add(p,scale(halfV[i],dt)));
   const a1=nBodyAccelerations(state.masses,positions);
   const velocities=halfV.map((v,i)=>add(v,scale(a1[i],dt/2)));
-  return {masses:[...state.masses],positions,velocities};
+  return {masses:[...state.masses],positions,velocities,ids:state.ids?[...state.ids]:undefined};
 }
