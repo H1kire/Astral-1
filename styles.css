@@ -232,3 +232,34 @@ button, select { font: inherit; }
 }
 
 .menu-placeholder { margin: 8px 4px; color: #9fb0c6; font-size: 12px; line-height: 1.6; }
+
+
+.scene-nav-button {
+  position: absolute;
+  z-index: 6;
+  right: 24px;
+  bottom: 68px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid rgba(105,164,226,.32);
+  border-radius: 11px;
+  color: #dcecff;
+  background: rgba(13,25,42,.9);
+  box-shadow: 0 8px 26px rgba(0,0,0,.28);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  font-size: 11px;
+  transition: background .18s ease,border-color .18s ease,transform .18s ease;
+}
+.scene-nav-button > span:first-child { color: #86c3ff; font-size: 19px; line-height: 1; }
+.scene-nav-button:hover,.scene-nav-button.active {
+  border-color: rgba(112,183,255,.62);
+  background: rgba(38,75,116,.92);
+}
+.scene-nav-button:active { transform: translateY(1px); }
+@media (max-width: 760px) {
+  .scene-nav-button { right: 14px; bottom: 62px; min-height: 39px; padding: 0 11px; }
+}

@@ -192,12 +192,14 @@ function update(now:number):void {
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.copy(origin).multiplyScalar(-1);
+  const showSystemContext=focusId==="sun"||distance>=0.03;
   for(const [id,v] of planetVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
     const range=Math.max(3.5,Math.min(22,v.data.aM/AU*.8+3.5));
-    v.label.element.style.opacity=String(labelsVisible?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
+    const isFocusedBody=id===focusId;
+    v.label.element.style.opacity=String(labelsVisible&&(showSystemContext||isFocusedBody)?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
     const orbitRange=Math.max(5,Math.min(34,v.data.aM/AU*1.15+5));
-    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?(1-THREE.MathUtils.smoothstep(d,orbitRange*.55,orbitRange))*.3:0;
+    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible&&showSystemContext?(1-THREE.MathUtils.smoothstep(d,orbitRange*.55,orbitRange))*.3:0;
   }
   for(const [id,v] of satelliteVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
