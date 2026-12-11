@@ -200,7 +200,7 @@ function update(now:number):void {
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
     const bodyDistance=camera.position.distanceTo(v.mesh.position);
-    v.label.element.style.opacity=String(labelsVisible?heliocentricVisibility(bodyDistance):0);
+    v.label.element.style.opacity=String(labelsVisible?(focusId==="sun"?1:heliocentricVisibility(bodyDistance)):0);
     const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(sunPosition);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
