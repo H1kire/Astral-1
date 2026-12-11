@@ -62,7 +62,7 @@ const bodyVisuals = [
 for (const body of PLANETS) orbitBuffers.set(body.id, createOrbit(gl, body));
 
 let width = 1, height = 1;
-let yaw = -.42, pitch = .64, cameraDistance = 58;
+let yaw = -.42, pitch = .64, cameraDistance = 76;
 let target = [0, 0, 0];
 let dragging = false, lastX = 0, lastY = 0;
 let simulatedSeconds = 0, timeScale = Number(speedSelect.value);
@@ -138,7 +138,7 @@ function drawScene() {
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.useProgram(program);
   const aspect = width / height;
-  const projection = perspective(Math.PI / 4, aspect, .05, 260);
+  const projection = perspective(50 * Math.PI / 180, aspect, .05, 260);
   const cp = Math.cos(pitch);
   const eye = [
     target[0] + cameraDistance * cp * Math.sin(yaw),
