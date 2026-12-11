@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, advanceNBodyState, createSolarSystemNBodyState, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
+import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
@@ -93,6 +94,7 @@ let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance
 let nBodyState=createSolarSystemNBodyState();
 const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
+const orbitVisibilityStates=new Map<string,boolean>();
 function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   const index=nBodyIndex.get(id);
   if(index!==undefined){const p=nBodyState.positions[index];return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
@@ -192,21 +194,36 @@ function update(now:number):void {
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.copy(origin).multiplyScalar(-1);
-  const showSystemContext=focusId==="sun"||distance>=0.03;
+  // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
+  sunLabel.element.style.opacity=labelsVisible?"1":"0";
+  const viewportHeight=Math.max(1,host.clientHeight);
+  const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
-    const d=camera.position.distanceTo(v.mesh.position);
-    const range=Math.max(3.5,Math.min(22,v.data.aM/AU*.8+3.5));
-    const isFocusedBody=id===focusId;
-    v.label.element.style.opacity=String(labelsVisible&&(showSystemContext||isFocusedBody)?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
-    const orbitRange=Math.max(5,Math.min(34,v.data.aM/AU*1.15+5));
-    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible&&showSystemContext?(1-THREE.MathUtils.smoothstep(d,orbitRange*.55,orbitRange))*.3:0;
+    const bodyDistance=camera.position.distanceTo(v.mesh.position);
+    v.label.element.style.opacity=String(labelsVisible?heliocentricVisibility(bodyDistance):0);
+    const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
+    const parentDistance=camera.position.distanceTo(sunPosition);
+    const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
+    const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
+    orbitVisibilityStates.set(id,visibility.visible);
+    const opacity=orbitsVisible&&visibility.visible?heliocentricFade*visibility.opacity*.28:0;
+    const material=v.orbit.material as THREE.LineBasicMaterial;
+    material.opacity=opacity;v.orbit.visible=opacity>0.001;
   }
   for(const [id,v] of satelliteVisuals){
-    const d=camera.position.distanceTo(v.mesh.position);
-    const range=Math.max(.006,Math.min(.12,v.data.aM/AU*.7+.006));
-    v.label.element.style.opacity=String(labelsVisible?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
-    const orbitRange=Math.max(.008,Math.min(.16,v.data.aM/AU+.008));
-    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?(1-THREE.MathUtils.smoothstep(d,orbitRange*.5,orbitRange))*.25:0;
+    const bodyDistance=camera.position.distanceTo(v.mesh.position);
+    const focusedPlanet=v.data.parentId===focusId;
+    const focusedSatellite=id===focusId;
+    v.label.element.style.opacity=String(labelsVisible&&(focusedPlanet||focusedSatellite)?satelliteDetailVisibility(bodyDistance):0);
+    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
+    const parentDistance=camera.position.distanceTo(parent);
+    const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
+    const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
+    orbitVisibilityStates.set(id,visibility.visible);
+    const focusFade=focusedSatellite?satelliteDetailVisibility(bodyDistance):focusedPlanet?1:0;
+    const opacity=orbitsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity*.25:0;
+    const material=v.orbit.material as THREE.LineBasicMaterial;
+    material.opacity=opacity;v.orbit.visible=opacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
