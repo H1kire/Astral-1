@@ -21,13 +21,17 @@ in vec3 aNormal;
 uniform mat4 uMvp;
 uniform mat4 uModel;
 out vec3 vNormal;
+out float vFragDepth;
 void main() {
   gl_Position = uMvp * vec4(aPosition, 1.0);
   vNormal = mat3(uModel) * aNormal;
+  vFragDepth = 1.0 + gl_Position.w;
 }`;
 const fragmentSource = `#version 300 es
 precision highp float;
 in vec3 vNormal;
+in float vFragDepth;
+uniform float uLogDepthFC;
 uniform vec3 uColor;
 uniform vec3 uLightDirection;
 uniform float uEmissive;
@@ -37,6 +41,7 @@ void main() {
   float diffuse = max(dot(normal, normalize(uLightDirection)), 0.0);
   float light = mix(0.16 + diffuse * 0.84, 1.0, uEmissive);
   vec3 color = uColor * light;
+  gl_FragDepth = log2(vFragDepth) * uLogDepthFC;
   outColor = vec4(color, 1.0);
 }`;
 const program = createProgram(gl, vertexSource, fragmentSource);
@@ -47,24 +52,26 @@ const locations = {
   model: gl.getUniformLocation(program, "uModel"),
   color: gl.getUniformLocation(program, "uColor"),
   light: gl.getUniformLocation(program, "uLightDirection"),
-  emissive: gl.getUniformLocation(program, "uEmissive")
+  emissive: gl.getUniformLocation(program, "uEmissive"),
+  logDepth: gl.getUniformLocation(program, "uLogDepthFC")
 };
 const sphere = createSphere(gl, 28, 20);
 const orbitBuffers = new Map();
 const bodyVisuals = [
-  { ...SUN, sceneRadius: .34, scenePosition: [0,0,0], emissive: 1 },
+  { ...SUN, sceneRadius: SUN.radiusM / AU, scenePosition: [0,0,0], emissive: 1 },
   ...PLANETS.map((body) => ({
     ...body,
-    sceneRadius: Math.max(.052, .082 * Math.pow(body.radiusM / 6_371_008.4, .57)),
+    sceneRadius: body.radiusM / AU,
     scenePosition: [0,0,0], emissive: 0
   }))
 ];
 for (const body of PLANETS) orbitBuffers.set(body.id, createOrbit(gl, body));
 
 let width = 1, height = 1;
-let yaw = -.42, pitch = .64, cameraDistance = 76;
+let yaw = .72, pitch = 1.28, cameraDistance = 38;
 let target = [0, 0, 0];
-let dragging = false, lastX = 0, lastY = 0;
+let focusId = null, focusOffset = [0, 0, 0], focusTransition = null;
+let dragging = null;
 let simulatedSeconds = 0, timeScale = Number(speedSelect.value);
 let previousFrame = performance.now();
 
@@ -81,23 +88,47 @@ function resize() {
 new ResizeObserver(resize).observe(canvas);
 resize();
 
+canvas.tabIndex = 0;
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 canvas.addEventListener("pointerdown", (event) => {
-  dragging = true; lastX = event.clientX; lastY = event.clientY;
+  if (![0, 1, 2].includes(event.button)) return;
+  event.preventDefault();
+  canvas.focus({ preventScroll: true });
+  dragging = { x: event.clientX, y: event.clientY, button: event.button, pointerId: event.pointerId, moved: false };
   canvas.setPointerCapture(event.pointerId);
 });
 canvas.addEventListener("pointermove", (event) => {
-  if (!dragging) return;
-  const dx = event.clientX - lastX, dy = event.clientY - lastY;
-  lastX = event.clientX; lastY = event.clientY;
-  yaw -= dx * .006;
-  pitch = Math.max(-1.48, Math.min(1.48, pitch + dy * .006));
+  if (!dragging || dragging.pointerId !== event.pointerId) return;
+  const dx = event.clientX - dragging.x, dy = event.clientY - dragging.y;
+  dragging.moved ||= Math.hypot(dx, dy) > 3;
+  if (dragging.button === 2) {
+    yaw -= dx * .006;
+    pitch = Math.max(-1.48, Math.min(1.48, pitch + dy * .006));
+  } else if (dragging.button === 1) {
+    const scalePerPixel = 2 * cameraDistance * Math.tan(Math.PI / 6) / Math.max(1, canvas.clientHeight);
+    const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+    const up = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)];
+    const panTarget = focusId ? focusOffset : target;
+    for (let axis = 0; axis < 3; axis++) panTarget[axis] += (-right[axis] * dx + up[axis] * dy) * scalePerPixel;
+  }
+  dragging.x = event.clientX; dragging.y = event.clientY;
 });
-canvas.addEventListener("pointerup", () => { dragging = false; });
-canvas.addEventListener("pointercancel", () => { dragging = false; });
+function endCameraDrag(event) {
+  if (!dragging || dragging.pointerId !== event.pointerId) return;
+  if (!dragging.moved && dragging.button === 0) pickBody(event);
+  dragging = null;
+}
+canvas.addEventListener("pointerup", endCameraDrag);
+canvas.addEventListener("pointercancel", () => { dragging = null; });
+canvas.addEventListener("lostpointercapture", () => { dragging = null; });
 canvas.addEventListener("wheel", (event) => {
   event.preventDefault();
-  cameraDistance = Math.max(4, Math.min(180, cameraDistance * Math.exp(event.deltaY * .001)));
+  const next = cameraDistance * Math.exp(event.deltaY * .001);
+  const focused = focusId ? bodyVisuals.find((body) => body.id === focusId) : null;
+  const minimum = focused ? focused.sceneRadius * 1.025 : 1e-8;
+  if (Number.isFinite(next)) cameraDistance = Math.max(minimum, Math.min(1e4, next));
 }, { passive: false });
+canvas.addEventListener("keydown", (event) => { if (event.key === "Home") resetCamera(); });
 
 speedSelect.addEventListener("change", () => { timeScale = Number(speedSelect.value); });
 menuOpen.addEventListener("click", () => { menuWindow.hidden = false; menuOpen.classList.add("active"); });
@@ -127,6 +158,7 @@ function frame(now) {
   const delta = Math.min(.1, (now - previousFrame) / 1000);
   previousFrame = now;
   simulatedSeconds += delta * timeScale;
+  updateCameraFocus();
   resize();
   drawScene();
   updateClock();
@@ -138,7 +170,10 @@ function drawScene() {
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.useProgram(program);
   const aspect = width / height;
-  const projection = perspective(50 * Math.PI / 180, aspect, .05, 260);
+  const far = Math.max(100, cameraDistance * 4 + 40);
+  const near = Math.max(1e-12, Math.min(1e-5, cameraDistance * .0001));
+  const projection = perspective(60 * Math.PI / 180, aspect, near, far);
+  gl.uniform1f(locations.logDepth, 1 / Math.log2(far + 1));
   const cp = Math.cos(pitch);
   const eye = [
     target[0] + cameraDistance * cp * Math.sin(yaw),
@@ -162,7 +197,7 @@ function drawScene() {
   }
 
   for (const body of bodyVisuals) {
-    const position = body.id === "sun" ? [0,0,0] : orbitalPosition(body, simulatedSeconds).map(v => v / AU * 1.5);
+    const position = body.id === "sun" ? [0,0,0] : orbitalPosition(body, simulatedSeconds).map(v => v / AU);
     body.scenePosition = position;
     const rotation = rotationY(simulatedSeconds / (body.rotationSeconds || DAY) * Math.PI * 2);
     const axialTilt = rotationX(body.axialTiltRad || 0);
@@ -185,13 +220,62 @@ function drawScene() {
   }
 }
 
+function updateCameraFocus() {
+  if (focusId) {
+    const body = PLANETS.find((item) => item.id === focusId);
+    if (body) {
+      const p = orbitalPosition(body, simulatedSeconds).map((v) => v / AU);
+      target = p.map((v, i) => v + focusOffset[i]);
+    }
+  }
+  if (focusTransition) {
+    const t = Math.min(1, (performance.now() - focusTransition.started) / focusTransition.duration);
+    const eased = t * t * (3 - 2 * t);
+    cameraDistance = focusTransition.from + (focusTransition.to - focusTransition.from) * eased;
+    if (t >= 1) focusTransition = null;
+  }
+}
+function focusOnBody(id) {
+  const body = PLANETS.find((item) => item.id === id);
+  if (!body) return;
+  focusId = id; focusOffset = [0, 0, 0];
+  const nextDistance = Math.max(body.radiusM / AU * 3.5, 1e-10);
+  focusTransition = { from: cameraDistance, to: nextDistance, started: performance.now(), duration: 720 };
+}
+function resetCamera() {
+  yaw = .72; pitch = 1.28; cameraDistance = 38;
+  target = [0, 0, 0]; focusOffset = [0, 0, 0]; focusId = null; focusTransition = null;
+}
+function pickBody(event) {
+  const rect = canvas.getBoundingClientRect(), far = Math.max(100, cameraDistance * 4 + 40);
+  const near = Math.max(1e-12, Math.min(1e-5, cameraDistance * .0001));
+  const projection = perspective(60 * Math.PI / 180, width / height, near, far);
+  const cp = Math.cos(pitch);
+  const eye = [target[0] + cameraDistance * cp * Math.sin(yaw), target[1] + cameraDistance * Math.sin(pitch), target[2] + cameraDistance * cp * Math.cos(yaw)];
+  const vp = multiply4(projection, lookAt(eye, target, [0,1,0]));
+  let best = null, bestScore = Infinity;
+  for (const body of PLANETS) {
+    const p = orbitalPosition(body, simulatedSeconds).map((v) => v / AU);
+    const x = vp[0]*p[0]+vp[4]*p[1]+vp[8]*p[2]+vp[12];
+    const y = vp[1]*p[0]+vp[5]*p[1]+vp[9]*p[2]+vp[13];
+    const w = vp[3]*p[0]+vp[7]*p[1]+vp[11]*p[2]+vp[15];
+    if (w <= 0) continue;
+    const sx = (x/w*.5+.5)*rect.width, sy = (1-(y/w*.5+.5))*rect.height;
+    const distance = Math.hypot(event.clientX-rect.left-sx,event.clientY-rect.top-sy);
+    const projectedRadius = body.radiusM/AU*rect.height/(2*Math.tan(Math.PI/6)*w);
+    const score = distance/Math.max(12,projectedRadius*1.2);
+    if (distance <= 16 && score < bestScore) { best = body.id; bestScore = score; }
+  }
+  if (best) focusOnBody(best);
+}
+
 function createOrbit(context, body) {
   const vertices = [];
   for (let i = 0; i <= 256; i++) {
     const anomaly = i / 256 * Math.PI * 2;
     const clone = { ...body, meanAnomalyRad: anomaly };
     const p = orbitalPosition(clone, 0);
-    vertices.push(p[0] / AU * 1.5, p[1] / AU * 1.5, p[2] / AU * 1.5);
+    vertices.push(p[0] / AU, p[1] / AU, p[2] / AU);
   }
   const buffer = context.createBuffer();
   context.bindBuffer(context.ARRAY_BUFFER, buffer);
