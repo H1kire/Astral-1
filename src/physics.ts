@@ -102,7 +102,8 @@ export function advanceNBodyState(initial:NBodyState,elapsedSeconds:number,maxSt
   }
   return state;
 }
-\nexport function orbitalPeriodSeconds(body:OrbitalBody):number { return body.periodSeconds??2*Math.PI*Math.sqrt(body.aM**3/(G*(SUN_MASS+body.massKg))); }
+
+export function orbitalPeriodSeconds(body:OrbitalBody):number { return body.periodSeconds??2*Math.PI*Math.sqrt(body.aM**3/(G*(SUN_MASS+body.massKg))); }
 
 const add=(a:Vector3,b:Vector3):Vector3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const scale=(a:Vector3,s:number):Vector3=>({x:a.x*s,y:a.y*s,z:a.z*s});

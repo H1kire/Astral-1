@@ -72,11 +72,13 @@ const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
 let focusDistanceStart=distance,focusDistanceEnd=distance;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
-let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();\nlet nBodyState=createSolarSystemNBodyState();\nconst nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
+let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
+let nBodyState=createSolarSystemNBodyState();
+const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
-const worldPositions=new Map<string,THREE.Vector3>();
 function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
-  if(id==="sun")return new THREE.Vector3();
+  const index=nBodyIndex.get(id);
+  if(index!==undefined){const p=nBodyState.positions[index];return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
   const planet=parentById.get(id);
   if(planet){const p=orbitalPosition(planet,time);return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
   const moon=SATELLITES.find(x=>x.id===id);
