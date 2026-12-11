@@ -230,3 +230,5 @@ button, select { font: inherit; }
   .scene-footer .control-hint { display: none; }
   .floating-window { left: 66px; top: 80px; width: min(340px,calc(100vw - 80px)); }
 }
+
+.menu-placeholder { margin: 8px 4px; color: #9fb0c6; font-size: 12px; line-height: 1.6; }

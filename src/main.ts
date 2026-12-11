@@ -9,10 +9,12 @@ const status=document.querySelector<HTMLElement>("#scene-status")!;
 const clock=document.querySelector<HTMLElement>("#clock")!;
 const speedSelect=document.querySelector<HTMLSelectElement>("#time-scale")!;
 const menuWindow=document.querySelector<HTMLElement>("#menu-window")!;
+const navWindow=document.querySelector<HTMLElement>("#nav-window")!;
 const menuOpen=document.querySelector<HTMLButtonElement>("#menu-open")!;
-const menuClose=document.querySelector<HTMLButtonElement>("#menu-close")!;
-const dragHandle=document.querySelector<HTMLElement>("#menu-drag-handle")!;
-const menuContent=document.querySelector<HTMLElement>("#menu-content")!;
+const navOpen=document.querySelector<HTMLButtonElement>("#nav-open")!;
+const navClose=document.querySelector<HTMLButtonElement>("#nav-close")!;
+const dragHandle=document.querySelector<HTMLElement>("#nav-drag-handle")!;
+const menuContent=document.querySelector<HTMLElement>("#nav-content")!;
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color("#070d18");
@@ -82,7 +84,7 @@ for(const moon of SATELLITES){
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
 }
 
-let yaw=.72,pitch=1.28,distance=70;
+let yaw=.72,pitch=.22,distance=70;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
 let focusDistanceStart=distance,focusDistanceEnd=distance;
@@ -107,7 +109,7 @@ function teleportTo(id:string):void {
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
   const nextDistance=Math.max(radius*5, id==="sun"?.03:1e-10);
   focusDistanceStart=distance;focusDistanceEnd=nextDistance;
-  menuWindow.hidden=true;menuOpen.classList.remove("active");
+  navWindow.hidden=true;navOpen.classList.remove("active");
 }
 function makeNavRow(id:string,name:string,kind:string,indent=false):HTMLButtonElement {
   const button=document.createElement("button");button.type="button";button.className="nav-row"+(indent?" satellite-row":"");
@@ -140,7 +142,8 @@ function renderMenu():void {
 }
 renderMenu();
 menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
-menuClose.addEventListener("click",()=>{menuWindow.hidden=true;menuOpen.classList.remove("active");});
+navOpen.addEventListener("click",()=>{navWindow.hidden=false;navOpen.classList.add("active");});
+navClose.addEventListener("click",()=>{navWindow.hidden=true;navOpen.classList.remove("active");});
 speedSelect.addEventListener("change",()=>timeScale=Number(speedSelect.value));
 let windowDrag:{x:number;y:number}|null=null;
 dragHandle.addEventListener("pointerdown",(e:PointerEvent)=>{if((e.target as HTMLElement).closest("button"))return;const r=menuWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
@@ -190,17 +193,17 @@ function update(now:number):void {
   sunLight.position.copy(origin).multiplyScalar(-1);
   for(const [id,v] of planetVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
-    const labelRange=Math.max(4,Math.min(18,v.data.aM/AU*.65+3));
-    const fade=labelsVisible?THREE.MathUtils.clamp((labelRange-d)/(labelRange*.45),0,1):0;
-    v.label.element.style.opacity=String(fade);
-    const orbitFade=orbitsVisible?THREE.MathUtils.clamp((120-distance)/100,0,1)*.3:0;
-    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitFade;
+    const range=Math.max(3.5,Math.min(22,v.data.aM/AU*.8+3.5));
+    v.label.element.style.opacity=String(labelsVisible?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
+    const orbitRange=Math.max(5,Math.min(34,v.data.aM/AU*1.15+5));
+    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?(1-THREE.MathUtils.smoothstep(d,orbitRange*.55,orbitRange))*.3:0;
   }
   for(const [id,v] of satelliteVisuals){
     const d=camera.position.distanceTo(v.mesh.position);
-    const fade=labelsVisible?THREE.MathUtils.clamp((.04-d)/.025,0,1):0;
-    v.label.element.style.opacity=String(fade);
-    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?THREE.MathUtils.clamp((.01-distance)/.009,0,1)*.25:0;
+    const range=Math.max(.006,Math.min(.12,v.data.aM/AU*.7+.006));
+    v.label.element.style.opacity=String(labelsVisible?1-THREE.MathUtils.smoothstep(d,range*.45,range):0);
+    const orbitRange=Math.max(.008,Math.min(.16,v.data.aM/AU+.008));
+    (v.orbit.material as THREE.LineBasicMaterial).opacity=orbitsVisible?(1-THREE.MathUtils.smoothstep(d,orbitRange*.5,orbitRange))*.25:0;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
