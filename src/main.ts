@@ -1,3 +1,4 @@
+import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
