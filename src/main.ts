@@ -164,7 +164,7 @@ function update(now:number):void {
   if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);distance=THREE.MathUtils.lerp(focusDistanceStart,focusDistanceEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
   if(focusId&&focusEnd===null)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   origin.copy(target);
-  for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(origin).multiplyScalar(-1);}
+  for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
   for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
   sunMesh.position.copy(origin).multiplyScalar(-1);
   const cp=Math.cos(pitch);
