@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { AU,DAY,G,PLANETS,DWARF_PLANETS,SATELLITES,SUN_MASS,N_BODY_MAX_STEP_SECONDS,advanceNBodyState,createSolarSystemNBodyState,createFullSolarSystemNBodyState,leapfrogStep,nBodyAccelerations,orbitalPeriodSeconds,orbitalPosition,satelliteOrbitalPosition,satelliteOrbitalNormal,solveKepler,calculateSphereOfInfluence,createSphereOfInfluenceCatalog,findDominantSphereOfInfluence,advanceNBodyAndSpacecraft,spacecraftSafeStepSeconds,PLANETARY_ROTATIONS,planetaryRotationAngle } from "../src/physics";
+import { AU,DAY,G,PLANETS,DWARF_PLANETS,SATELLITES,SUN_MASS,N_BODY_MAX_STEP_SECONDS,advanceNBodyState,createSolarSystemNBodyState,createFullSolarSystemNBodyState,leapfrogStep,nBodyAccelerations,orbitalPeriodSeconds,orbitalPosition,osculatingOrbitPoints,satelliteOrbitalPosition,satelliteOrbitalNormal,solveKepler,calculateSphereOfInfluence,createSphereOfInfluenceCatalog,findDominantSphereOfInfluence,advanceNBodyAndSpacecraft,spacecraftSafeStepSeconds,PLANETARY_ROTATIONS,planetaryRotationAngle } from "../src/physics";
 describe("astronomy catalogue",()=>{
  it("contains eight planets and the copied giant-planet moon catalogue",()=>{expect(PLANETS).toHaveLength(8);expect(SATELLITES.length).toBe(42);for(const parent of ["jupiter","saturn","uranus","neptune"])expect(SATELLITES.filter(m=>m.parentId===parent).length).toBeGreaterThan(4);});
  it("solves Kepler equation",()=>{for(const e of [0,.0167,.2056,.75])for(const M of [0,.2,1.4,3.1,5.9]){const E=solveKepler(M,e),m=((M%(2*Math.PI))+2*Math.PI)%(2*Math.PI);expect(Math.abs(E-e*Math.sin(E)-m)).toBeLessThan(1e-11);}});
@@ -47,4 +47,18 @@ describe("sphere of influence and spacecraft navigation",()=>{
  it("selects the innermost SOI containing a position",()=>{const bodies=createFullSolarSystemNBodyState();const earthIndex=bodies.ids!.indexOf("earth");const earth=bodies.positions[earthIndex];const selected=findDominantSphereOfInfluence({x:earth.x+100_000_000,y:earth.y,z:earth.z},bodies);expect(selected?.bodyId).toBe("earth");expect(findDominantSphereOfInfluence({x:1e20,y:1e20,z:1e20},bodies)).toBeNull();});
  it("reduces the spacecraft timestep near a planet for stable local orbits",()=>{const bodies=createFullSolarSystemNBodyState();const i=bodies.ids!.indexOf("earth");const earth=bodies.positions[i];expect(spacecraftSafeStepSeconds({x:earth.x+7_000_000,y:earth.y,z:earth.z},bodies)).toBeLessThan(60);expect(spacecraftSafeStepSeconds({x:0,y:0,z:0},bodies)).toBeGreaterThan(0);});
  it("integrates a spacecraft as a massless test particle with continuous velocity",()=>{const bodies=createFullSolarSystemNBodyState();const i=bodies.ids!.indexOf("earth");const earth=bodies.positions[i],v=bodies.velocities[i];const craft={position:{x:earth.x+7_000_000,y:earth.y,z:earth.z},velocity:{x:v.x,y:v.y+7_500,z:v.z}};const result=advanceNBodyAndSpacecraft(bodies,craft,60,N_BODY_MAX_STEP_SECONDS);expect(result.spacecraft.position.x).not.toBe(craft.position.x);expect(result.bodies.ids).toEqual(bodies.ids);expect([...Object.values(result.spacecraft.position),...Object.values(result.spacecraft.velocity)].every(Number.isFinite)).toBe(true);});
+});
+describe("instantaneous osculating orbit geometry",()=>{
+ it("draws an ellipse through the body's current position",()=>{
+  const mu=G*1e20,r={x:1000,y:0,z:0},v={x:0,y:Math.sqrt(mu/1000),z:0};
+  const points=osculatingOrbitPoints(r,v,1e20,0,256);
+  expect(points).toHaveLength(257);
+  const nearest=Math.min(...points.map(p=>Math.hypot(p.x-r.x,p.y-r.y,p.z-r.z)));
+  expect(nearest).toBeLessThan(1e-8);
+  expect(points.every(p=>[p.x,p.y,p.z].every(Number.isFinite))).toBe(true);
+ });
+ it("rejects unbound and degenerate states",()=>{
+  expect(()=>osculatingOrbitPoints({x:1000,y:0,z:0},{x:0,y:1e9,z:0},1e20)).toThrow();
+  expect(()=>osculatingOrbitPoints({x:0,y:0,z:0},{x:0,y:1,z:0},1e20)).toThrow();
+ });
 });
