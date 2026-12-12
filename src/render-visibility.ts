@@ -25,3 +25,9 @@ export function projectedOrbitVisibility(projectedRadius:number,wasVisible:boole
   const t=Math.max(0,Math.min(1,(projectedRadius-0.035)/0.36));
   return {visible,opacity:t*t*(3-2*t)};
 }
+
+/** A focused moon's own orbit appears once the camera is at least ~66,000 km away. */
+export function satelliteOrbitFocusVisibility(distanceAU:number):number {
+  if(!Number.isFinite(distanceAU))return 0;
+  return distanceAU>=0.000442?1:0;
+}
