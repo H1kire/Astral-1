@@ -1,6 +1,7 @@
 export const G = 6.6743e-11;
 export const AU = 149_597_870_700;
 export const DAY = 86_400;
+const rad = (d: number) => d * Math.PI / 180;
 export const SUN_MASS = 1.98847e30;
 export const SUN_RADIUS = 695_700_000;
 
@@ -41,7 +42,7 @@ export function planetaryRotationAngle(bodyId:string,elapsedSeconds:number):numb
 
 export interface NBodyState { masses: number[]; positions: Vector3[]; velocities: Vector3[]; ids?: string[]; }
 
-const rad = (d: number) => d * Math.PI / 180;
+
 function planet(id:string,name:string,massKg:number,radiusM:number,aAU:number,e:number,inc:number,L:number,peri:number,node:number,color:string):OrbitalBody {
   return {id,name,parentId:"sun",massKg,radiusM,aM:aAU*AU,e,inclinationRad:rad(inc),nodeRad:rad(node),argumentRad:rad(peri-node),meanAnomalyRad:rad(L-peri),color};
 }
