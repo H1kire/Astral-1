@@ -1,11 +1,36 @@
 import { describe,it,expect } from "vitest";
-import { AU,DAY,G,PLANETS,DWARF_PLANETS,SATELLITES,SUN_MASS,N_BODY_MAX_STEP_SECONDS,advanceNBodyState,createSolarSystemNBodyState,createFullSolarSystemNBodyState,leapfrogStep,nBodyAccelerations,orbitalPeriodSeconds,orbitalPosition,solveKepler,calculateSphereOfInfluence,createSphereOfInfluenceCatalog,findDominantSphereOfInfluence,advanceNBodyAndSpacecraft,spacecraftSafeStepSeconds } from "../src/physics";
+import { AU,DAY,G,PLANETS,DWARF_PLANETS,SATELLITES,SUN_MASS,N_BODY_MAX_STEP_SECONDS,advanceNBodyState,createSolarSystemNBodyState,createFullSolarSystemNBodyState,leapfrogStep,nBodyAccelerations,orbitalPeriodSeconds,orbitalPosition,solveKepler,calculateSphereOfInfluence,createSphereOfInfluenceCatalog,findDominantSphereOfInfluence,advanceNBodyAndSpacecraft,spacecraftSafeStepSeconds,PLANETARY_ROTATIONS,planetaryRotationAngle } from "../src/physics";
 describe("astronomy catalogue",()=>{
  it("contains eight planets and selected major satellites",()=>{expect(PLANETS).toHaveLength(8);expect(SATELLITES.length).toBeGreaterThanOrEqual(10);});
  it("solves Kepler equation",()=>{for(const e of [0,.0167,.2056,.75])for(const M of [0,.2,1.4,3.1,5.9]){const E=solveKepler(M,e),m=((M%(2*Math.PI))+2*Math.PI)%(2*Math.PI);expect(Math.abs(E-e*Math.sin(E)-m)).toBeLessThan(1e-11);}});
  it("keeps Earth near one AU, its orbit in the horizontal XZ plane, and year near 365.256 days",()=>{const earth=PLANETS.find(x=>x.id==="earth")!;const p=orbitalPosition(earth);expect(Math.hypot(p.x,p.y,p.z)/AU).toBeGreaterThan(.98);expect(Math.abs(p.y)/AU).toBeLessThan(1e-5);expect(orbitalPeriodSeconds(earth)/DAY).toBeCloseTo(365.256,0);});
  it("provides finite positions for planets and satellites",()=>{for(const b of [...PLANETS,...SATELLITES]){const p=orbitalPosition(b,DAY,b.parentId==="sun"?SUN_MASS:5.9722e24);expect([p.x,p.y,p.z].every(Number.isFinite)).toBe(true);}});
 });
+
+describe("planetary axial rotation",()=>{
+ it("provides sidereal rotation data for all planets and Pluto",()=>{
+  expect(PLANETARY_ROTATIONS).toHaveLength(9);
+  expect(PLANETARY_ROTATIONS.map(rotation=>rotation.bodyId)).toEqual(["mercury","venus","earth","mars","jupiter","saturn","uranus","neptune","pluto"]);
+  expect(PLANETARY_ROTATIONS.every(rotation=>rotation.periodSeconds!==0&&Number.isFinite(rotation.axialTiltRad))).toBe(true);
+ });
+ it("preserves prograde and retrograde spin directions",()=>{
+  const earth=PLANETARY_ROTATIONS.find(rotation=>rotation.bodyId==="earth")!;
+  const venus=PLANETARY_ROTATIONS.find(rotation=>rotation.bodyId==="venus")!;
+  const uranus=PLANETARY_ROTATIONS.find(rotation=>rotation.bodyId==="uranus")!;
+  const pluto=PLANETARY_ROTATIONS.find(rotation=>rotation.bodyId==="pluto")!;
+  expect(earth.periodSeconds).toBeGreaterThan(0);
+  expect(venus.periodSeconds).toBeLessThan(0);
+  expect(uranus.periodSeconds).toBeLessThan(0);
+  expect(pluto.periodSeconds).toBeLessThan(0);
+  expect(planetaryRotationAngle("earth",earth.periodSeconds/4)).toBeCloseTo(Math.PI/2,10);
+  expect(planetaryRotationAngle("venus",Math.abs(venus.periodSeconds)/4)).toBeCloseTo(3*Math.PI/2,10);
+ });
+ it("rejects unknown bodies and non-finite simulation time",()=>{
+  expect(()=>planetaryRotationAngle("unknown",1)).toThrow();
+  expect(()=>planetaryRotationAngle("earth",Number.NaN)).toThrow();
+ });
+});
+
 describe("N-body leapfrog core",()=>{
  it("computes mutual Newtonian accelerations",()=>{const a=nBodyAccelerations([1e10,1e10],[{x:0,y:0,z:0},{x:10,y:0,z:0}]);expect(a[0].x).toBeGreaterThan(0);expect(a[1].x).toBeLessThan(0);expect(a[0].x).toBeCloseTo(-a[1].x,12);});
  it("advances a finite two-body state",()=>{const state={masses:[1e20,1e10],positions:[{x:0,y:0,z:0},{x:1000,y:0,z:0}],velocities:[{x:0,y:0,z:0},{x:0,y:80,z:0}]};const next=leapfrogStep(state,1);expect(next.positions[1].y).toBeGreaterThan(0);expect(next.positions.flatMap(p=>[p.x,p.y,p.z]).every(Number.isFinite)).toBe(true);});
