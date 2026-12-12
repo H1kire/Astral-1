@@ -1,0 +1,279 @@
+import "../styles.css";
+import * as THREE from "three";
+import { WebGPURenderer } from "three/webgpu";
+import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
+import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
+
+const host=document.querySelector<HTMLElement>("#scene-area")!;
+const status=document.querySelector<HTMLElement>("#scene-status")!;
+const clock=document.querySelector<HTMLElement>("#clock")!;
+const speedSelect=document.querySelector<HTMLSelectElement>("#time-scale")!;
+const menuWindow=document.querySelector<HTMLElement>("#menu-window")!;
+const navWindow=document.querySelector<HTMLElement>("#nav-window")!;
+const menuOpen=document.querySelector<HTMLButtonElement>("#menu-open")!;
+const navOpen=document.querySelector<HTMLButtonElement>("#nav-open")!;
+const navClose=document.querySelector<HTMLButtonElement>("#nav-close")!;
+const dragHandle=document.querySelector<HTMLElement>("#nav-drag-handle")!;
+const menuContent=document.querySelector<HTMLElement>("#nav-content")!;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color("#070d18");
+const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
+const renderer=new WebGPURenderer({antialias:true,alpha:false});
+const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
+renderer.setPixelRatio(renderPixelRatio);
+function getSafeRenderSize():{width:number;height:number} {
+  const rect=host.getBoundingClientRect();
+  // Fixed viewport bounds prevent a stale/incorrect layout height from becoming a giant GPU texture.
+  const viewportWidth=Math.max(1,window.innerWidth-rect.left);
+  const viewportHeight=Math.max(1,window.innerHeight-rect.top);
+  const maxLogicalDimension=Math.floor(8192/renderPixelRatio);
+  return {
+    width:Math.max(1,Math.min(Math.floor(rect.width||viewportWidth),Math.floor(viewportWidth),maxLogicalDimension)),
+    height:Math.max(1,Math.min(Math.floor(rect.height||viewportHeight),Math.floor(viewportHeight),maxLogicalDimension))
+  };
+}
+const initialRenderSize=getSafeRenderSize();
+renderer.setSize(initialRenderSize.width,initialRenderSize.height,false);
+renderer.domElement.style.backgroundColor="#070d18";
+renderer.domElement.id="solar-scene";
+renderer.domElement.setAttribute("aria-label","Трёхмерная сцена Солнечной системы");
+host.querySelector("#solar-scene")?.remove();
+host.prepend(renderer.domElement);
+const labels=new CSS2DRenderer();
+labels.setSize(initialRenderSize.width,initialRenderSize.height);
+labels.domElement.className="label-layer";
+host.append(labels.domElement);
+const ambient=new THREE.HemisphereLight(0x9bb9e5,0x172033,1.25);scene.add(ambient);
+const sunLight=new THREE.PointLight(0xffe0b0,3,0,0);scene.add(sunLight);
+const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,32,24),new THREE.MeshBasicMaterial({color:0xffc77d}));
+scene.add(sunMesh);
+const sunLabel=makeLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
+
+interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+const planetVisuals=new Map<string,VisualBody>();
+const satelliteVisuals=new Map<string,VisualSatellite>();
+const allPlanets=[...PLANETS,...DWARF_PLANETS];
+const parentById=new Map<string,OrbitalBody>(allPlanets.map(p=>[p.id,p]));
+const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
+function makeLabel(name:string,kind="label-body"):CSS2DObject {
+  const el=document.createElement("div");el.className=`body-label ${kind}`;el.textContent=name;
+  return new CSS2DObject(el);
+}
+function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
+  const points:THREE.Vector3[]=[];
+  for(let i=0;i<=256;i++){
+    const clone={...body,meanAnomalyRad:i/256*Math.PI*2};
+    const p=orbitalPosition(clone,0,body.parentId==="sun"?SUN_MASS:1);
+    points.push(new THREE.Vector3(p.x/AU+parentRadius,p.y/AU,p.z/AU));
+  }
+  const geometry=new THREE.BufferGeometry().setFromPoints(points);
+  const material=new THREE.LineBasicMaterial({color:body.parentId==="sun"?0x536984:0x8293a7,transparent:true,opacity:0.28,depthWrite:false});
+  return new THREE.Line(geometry,material);
+}
+for(const body of allPlanets){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(body),32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
+  const orbit=makeOrbit(body);
+  const label=makeLabel(body.name);
+  label.position.set(0,bodyRadius(body)*1.8,0);mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label});
+}
+for(const moon of SATELLITES){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
+  const orbit=makeOrbit(moon);
+  const label=makeLabel(moon.name,"label-moon");
+  label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
+}
+
+// Match Cosmo-riders' familiar system-map camera framing.
+const defaultYaw=.72,defaultPitch=1.28,defaultDistance=38;
+let yaw=defaultYaw,pitch=defaultPitch,distance=defaultDistance;
+const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
+let focusId:string|null=null;
+let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
+let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
+let nBodyState=createFullSolarSystemNBodyState();
+const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
+let orbitsVisible=true,labelsVisible=true,soiVisible=true;
+const soiCatalog=createSphereOfInfluenceCatalog();
+const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
+const soiSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x62b8ff,wireframe:true,transparent:true,opacity:.34,depthWrite:false}));
+const hillSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x9b8cff,wireframe:true,transparent:true,opacity:.16,depthWrite:false}));
+soiSphere.renderOrder=4;hillSphere.renderOrder=3;scene.add(hillSphere,soiSphere);
+const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
+const orbitVisibilityStates=new Map<string,boolean>();
+function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
+  const index=nBodyIndex.get(id);
+  if(index!==undefined){const p=nBodyState.positions[index];return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
+  const planet=parentById.get(id);
+  if(planet){const p=orbitalPosition(planet,time);return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
+  const moon=SATELLITES.find(x=>x.id===id);
+  if(moon){const parent=bodyWorldPosition(moon.parentId,time);const p=orbitalPosition(moon,time);return parent.add(new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU));}
+  return new THREE.Vector3();
+}
+function teleportTo(id:string):void {
+  const data=allPlanets.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
+  const radius=data?bodyRadius(data):SUN_RADIUS/AU;
+  // Match Cosmo-riders: focus the selected body immediately, without a camera transition.
+  focusId=id;
+  target.copy(bodyWorldPosition(id,simulatedSeconds));
+  distance=Math.max(radius*18,1e-9);
+  navWindow.hidden=true;navOpen.classList.remove("active");
+}
+function makeNavRow(id:string,name:string,kind:string,indent=false):HTMLButtonElement {
+  const button=document.createElement("button");button.type="button";button.className="nav-row"+(indent?" satellite-row":"");
+  button.innerHTML=`<span class="nav-kind">${kind}</span><span class="nav-name"></span><span class="nav-jump">↗</span>`;
+  button.querySelector(".nav-name")!.textContent=name;
+  button.addEventListener("click",()=>teleportTo(id));return button;
+}
+function renderMenu():void {
+  menuContent.replaceChildren();
+  const title=document.createElement("div");title.className="menu-section-title";title.textContent="НАВИГАЦИЯ ПО СИСТЕМЕ";menuContent.append(title);
+  menuContent.append(makeNavRow("sun","Солнце","★"));
+  for(const planet of allPlanets){
+    const group=document.createElement("div");group.className="nav-group";
+    const row=makeNavRow(planet.id,planet.name,"●");group.append(row);
+    const moons=SATELLITES.filter(m=>m.parentId===planet.id);
+    if(moons.length){
+      const sub=document.createElement("div");sub.className="nav-sublist";
+      for(const moon of moons)sub.append(makeNavRow(moon.id,moon.name,"◦",true));
+      group.append(sub);
+    }
+    menuContent.append(group);
+  }
+  const toggles=document.createElement("div");toggles.className="menu-toggles";
+  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label>';
+  menuContent.append(toggles);
+  const orbitToggle=toggles.querySelector<HTMLInputElement>("#show-orbits")!;
+  const labelToggle=toggles.querySelector<HTMLInputElement>("#show-labels")!;
+  orbitToggle.addEventListener("change",()=>{orbitsVisible=orbitToggle.checked;});
+  labelToggle.addEventListener("change",()=>{labelsVisible=labelToggle.checked;});
+}
+renderMenu();
+menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
+document.querySelector<HTMLButtonElement>("[data-close-menu]")?.addEventListener("click",()=>{menuWindow.hidden=true;menuOpen.classList.remove("active");});
+navOpen.addEventListener("click",()=>{navWindow.hidden=false;navOpen.classList.add("active");});
+navClose.addEventListener("click",()=>{navWindow.hidden=true;navOpen.classList.remove("active");});
+speedSelect.addEventListener("change",()=>timeScale=Number(speedSelect.value));
+let windowDrag:{x:number;y:number}|null=null;
+dragHandle.addEventListener("pointerdown",(e:PointerEvent)=>{if((e.target as HTMLElement).closest("button"))return;const r=navWindow.getBoundingClientRect();windowDrag={x:e.clientX-r.left,y:e.clientY-r.top};dragHandle.setPointerCapture(e.pointerId);});
+dragHandle.addEventListener("pointermove",(e:PointerEvent)=>{if(!windowDrag)return;navWindow.style.left=`${Math.max(68,Math.min(innerWidth-150,e.clientX-windowDrag.x))}px`;navWindow.style.top=`${Math.max(68,Math.min(innerHeight-80,e.clientY-windowDrag.y))}px`;});
+dragHandle.addEventListener("pointerup",()=>windowDrag=null);dragHandle.addEventListener("pointercancel",()=>windowDrag=null);
+
+renderer.domElement.addEventListener("contextmenu",(e:MouseEvent)=>e.preventDefault());
+renderer.domElement.addEventListener("pointerdown",(e:PointerEvent)=>{
+  if(![0,1,2].includes(e.button))return;e.preventDefault();
+  drag={x:e.clientX,y:e.clientY,button:e.button,pointerId:e.pointerId,moved:false};
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener("pointermove",(e:PointerEvent)=>{
+  if(!drag||drag.pointerId!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.moved ||= Math.hypot(dx,dy)>3;
+  if(drag.button===2){yaw-=dx*.006;pitch=THREE.MathUtils.clamp(pitch+dy*.006,-1.48,1.48);}
+  else if(drag.button===1){
+    const s=2*distance*Math.tan(Math.PI/6)/Math.max(1,host.clientHeight);
+    const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+    const up=new THREE.Vector3(-Math.sin(yaw)*Math.sin(pitch),Math.cos(pitch),-Math.cos(yaw)*Math.sin(pitch));
+    target.addScaledVector(right,-dx*s).addScaledVector(up,dy*s);focusId=null;
+  }
+  drag.x=e.clientX;drag.y=e.clientY;
+});
+renderer.domElement.addEventListener("pointerup",(e:PointerEvent)=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
+renderer.domElement.addEventListener("pointercancel",()=>drag=null);
+renderer.domElement.addEventListener("wheel",(e:WheelEvent)=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
+renderer.domElement.addEventListener("keydown",(e:KeyboardEvent)=>{if(e.key==="Home"){target.set(0,0,0);yaw=defaultYaw;pitch=defaultPitch;distance=defaultDistance;focusId=null;}});
+
+function pickPlanet(e:PointerEvent):void {
+  const rect=renderer.domElement.getBoundingClientRect(),mouse=new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+  raycaster.setFromCamera(mouse,camera);const hits=raycaster.intersectObjects([...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)]);
+  if(hits.length){const id=[...planetVisuals.entries()].find(([,v])=>v.mesh===hits[0].object)?.[0]??[...satelliteVisuals.entries()].find(([,v])=>v.mesh===hits[0].object)?.[0];if(id)teleportTo(id);}
+}
+const raycaster=new THREE.Raycaster();
+function update(now:number):void {
+  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed,N_BODY_MAX_STEP_SECONDS);
+  if(focusId)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
+    origin.copy(target);
+    const focusedSOI=focusId?soiById.get(focusId):undefined;
+    const showFocusedSOI=soiVisible&&!!focusedSOI;
+    soiSphere.visible=showFocusedSOI;hillSphere.visible=showFocusedSOI;
+    if(focusedSOI&&showFocusedSOI){
+      const center=bodyWorldPosition(focusedSOI.bodyId,simulatedSeconds).sub(origin);
+      soiSphere.position.copy(center);hillSphere.position.copy(center);
+      soiSphere.scale.setScalar(focusedSOI.soiRadiusM/AU);hillSphere.scale.setScalar(focusedSOI.hillRadiusM/AU);
+      const soiAU=focusedSOI.soiRadiusM/AU,hillAU=focusedSOI.hillRadiusM/AU;
+      soiPanel.innerHTML="<strong>СФЕРА ТЯГОТЕНИЯ · "+focusedSOI.bodyId.toUpperCase()+"</strong><span>SOI (Лаплас): "+soiAU.toFixed(6)+" AU · "+(focusedSOI.soiRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><span>Сфера Хилла: "+hillAU.toFixed(6)+" AU · "+(focusedSOI.hillRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><small>Навигационная граница · N-body-гравитация остаётся непрерывной</small>";
+      soiPanel.hidden=false;
+    }else{soiPanel.hidden=true;}
+  for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
+  for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
+  sunMesh.position.copy(origin).multiplyScalar(-1);
+  const cp=Math.cos(pitch);
+  camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
+  camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
+  sunLight.position.copy(origin).multiplyScalar(-1);
+  // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
+  sunLabel.element.style.opacity=labelsVisible?"1":"0";
+  const viewportHeight=Math.max(1,host.clientHeight);
+  const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
+  for(const [id,v] of planetVisuals){
+    const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
+    const parentDistance=camera.position.distanceTo(sunPosition);
+    const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
+    const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
+    orbitVisibilityStates.set(id,visibility.visible);
+    // Planet names use the exact same distance fade and screen-space visibility as their orbit.
+    const labelOpacity=labelsVisible&&visibility.visible?heliocentricFade*visibility.opacity:0;
+    v.label.element.style.opacity=String(labelOpacity);
+    const opacity=orbitsVisible&&visibility.visible?heliocentricFade*visibility.opacity*.28:0;
+    const material=v.orbit.material as THREE.LineBasicMaterial;
+    material.opacity=opacity;v.orbit.visible=opacity>0.001;
+  }
+  for(const [id,v] of satelliteVisuals){
+    const focusedPlanet=v.data.parentId===focusId;
+    const focusedSatellite=id===focusId;
+    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
+    const parentDistance=camera.position.distanceTo(parent);
+    const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
+    const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
+    orbitVisibilityStates.set(id,visibility.visible);
+    const satelliteDistance=camera.position.distanceTo(v.mesh.position);
+    const focusFade=focusedSatellite?satelliteDetailVisibility(satelliteDistance):focusedPlanet?1:0;
+    // Satellite names share the same focus, projected-size threshold and fade as satellite orbits.
+    const labelOpacity=labelsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity:0;
+    v.label.element.style.opacity=String(labelOpacity);
+    const opacity=orbitsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity*.25:0;
+    const material=v.orbit.material as THREE.LineBasicMaterial;
+    material.opacity=opacity;v.orbit.visible=opacity>0.001;
+  }
+  const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
+  renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
+}
+const observer=new ResizeObserver(()=>{
+  const {width:w,height:h}=getSafeRenderSize();
+  camera.aspect=w/h;camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);labels.setSize(w,h);
+});
+window.addEventListener("resize",()=>{
+  const {width:w,height:h}=getSafeRenderSize();
+  camera.aspect=w/h;camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);labels.setSize(w,h);
+});observer.observe(host);
+status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
+async function start():Promise<void>{
+  try{await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
+  catch(error){
+    status.textContent="ОШИБКА РЕНДЕРЕРА";
+    const panel=document.createElement("div");
+    panel.className="renderer-error";
+    panel.setAttribute("role","alert");
+    const heading=document.createElement("strong");
+    heading.textContent="Не удалось запустить 3D-сцену";
+    const detail=document.createElement("span");
+    detail.textContent=error instanceof Error?error.message:String(error);
+    panel.append(heading,detail);
+    host.append(panel);
+    console.error("Astral renderer initialization failed",error);
+  }
+}
+void start();

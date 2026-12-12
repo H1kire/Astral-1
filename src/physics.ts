@@ -182,17 +182,16 @@ export interface SphereOfInfluence { bodyId:string; parentId:string; soiRadiusM:
 export interface SpacecraftState { position:Vector3; velocity:Vector3; }
 export interface NBodySpacecraftState { bodies:NBodyState; spacecraft:SpacecraftState; }
 export function calculateSphereOfInfluence(body:OrbitalBody,parentMassKg:number):SphereOfInfluence {
- if(!Number.isFinite(parentMassKg)||parentMassKg<=0||!Number.isFinite(body.massKg)||body.massKg<=0||!Number.isFinite(body.aM)||body.aM<=0||!Number.isFinite(body.e)||body.e<0||body.e>=1) throw new RangeError('SOI requires positive finite masses, a positive semi-major axis, and 0 <= e < 1.');
+ if(!Number.isFinite(parentMassKg)||parentMassKg<=0||!Number.isFinite(body.massKg)||body.massKg<=0||!Number.isFinite(body.aM)||body.aM<=0||!Number.isFinite(body.e)||body.e<0||body.e>=1)throw new RangeError('SOI requires positive finite masses, a positive semi-major axis, and 0 <= e < 1.');
  const ratio=body.massKg/parentMassKg;
  return {bodyId:body.id,parentId:body.parentId,bodyMassKg:body.massKg,parentMassKg,semiMajorAxisM:body.aM,eccentricity:body.e,soiRadiusM:body.aM*Math.pow(ratio,.4),hillRadiusM:body.aM*(1-body.e)*Math.cbrt(ratio/3)};
 }
 export function createSphereOfInfluenceCatalog():SphereOfInfluence[] {
- const planets=[...PLANETS,...DWARF_PLANETS]; const masses=new Map<string,number>([['sun',SUN_MASS],...planets.map(body=>[body.id,body.massKg] as [string,number])]);
+ const planets=[...PLANETS,...DWARF_PLANETS];const masses=new Map<string,number>([['sun',SUN_MASS],...planets.map(body=>[body.id,body.massKg] as [string,number])]);
  return [...planets,...SATELLITES].map(body=>{const parentMass=masses.get(body.parentId);if(parentMass===undefined)throw new Error('Missing SOI parent mass for '+body.id+'.');return calculateSphereOfInfluence(body,parentMass);});
 }
 export function findDominantSphereOfInfluence(position:Vector3,bodies:NBodyState,catalog:readonly SphereOfInfluence[]=createSphereOfInfluenceCatalog()):SphereOfInfluence|null {
- if(![position.x,position.y,position.z].every(Number.isFinite))throw new RangeError('SOI query position must be finite.');
- if(!bodies.ids||bodies.ids.length!==bodies.positions.length)throw new RangeError('SOI lookup requires body IDs and positions.');
+ if(![position.x,position.y,position.z].every(Number.isFinite))throw new RangeError('SOI query position must be finite.');if(!bodies.ids||bodies.ids.length!==bodies.positions.length)throw new RangeError('SOI lookup requires body IDs and positions.');
  const indices=new Map(bodies.ids.map((id,index)=>[id,index] as const));let selected:SphereOfInfluence|null=null;
  for(const sphere of catalog){const index=indices.get(sphere.bodyId);if(index===undefined)continue;const center=bodies.positions[index];const dx=position.x-center.x,dy=position.y-center.y,dz=position.z-center.z;if(dx*dx+dy*dy+dz*dz<=sphere.soiRadiusM*sphere.soiRadiusM&&(!selected||sphere.soiRadiusM<selected.soiRadiusM))selected=sphere;}
  return selected;

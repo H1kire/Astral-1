@@ -1,0 +1,26 @@
+# Astral-1
+A browser-based Solar System simulation built with TypeScript, Three.js and WebGPU.
+
+## Current architecture
+- TypeScript strict + Vite.
+- Three.js WebGPURenderer, initialized asynchronously; WebGPU is preferred where supported, with the renderer's WebGL2 backend fallback.
+- SI-based astronomy catalogue and AU presentation coordinates.
+- Live Sun + eight-planet Newtonian N-body propagation using barycentric initial conditions and a fixed-maximum-step leapfrog integrator.
+- Selected major moons use parent-relative Keplerian orbits (curated catalogue, not full satellite N-body dynamics).
+- Navigation menu for the Sun, eight planets and selected major moons.
+- Smooth camera teleport/focus, cosmetic orbit-line visibility with distance fading, and distance-faded object labels.
+- Renderer-independent physics core with Vitest coverage.
+
+## Local development
+Node.js 22 recommended:
+```bash
+npm install
+npm run dev
+npm run check
+```
+
+## Physics scope and accuracy
+The live planetary clock now integrates the Sun and eight major planets together with Newtonian mutual gravity using a barycentric initial state derived from J2000-style compact orbital elements. The integrator uses a leapfrog (kick-drift-kick / velocity-Verlet) scheme with a maximum timestep of six hours. This is a real interacting N-body model, but it is not a precision ephemeris: the initial elements are compact approximations, no relativistic corrections or planetary figure effects are included, and no comparison against JPL Horizons has yet been performed. Selected moons are propagated on parent-relative Keplerian orbits and are not yet part of the mutual N-body integration.
+
+## Rendering scope
+The current milestone intentionally keeps plain untextured spheres. Planet surface textures, terrain, atmospheres, clouds, rings, bloom and post-processing are excluded for now. Orbit paths are cosmetic overlays and are not the authoritative N-body trajectory.
