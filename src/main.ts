@@ -305,25 +305,26 @@ function update(now:number):void {
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=opacity;v.orbit.visible=opacity>0.001;
   }
+  const focusedMoon=focusId?satelliteVisuals.get(focusId):undefined;
+  const focusedMoonDistance=focusedMoon?camera.position.distanceTo(focusedMoon.mesh.position):0;
+  // The whole moon system appears together only after the camera clears the focused-moon distance threshold.
+  const focusedSystemFade=focusedMoon?satelliteOrbitFocusVisibility(focusedMoonDistance):0;
   for(const [id,v] of satelliteVisuals){
     const focusedPlanet=v.data.parentId===focusId;
     const focusedSatellite=id===focusId;
-    const focusedMoon=focusId?satelliteVisuals.get(focusId):undefined;
     const sameSatelliteSystem=!!focusedMoon&&v.data.parentId===focusedMoon.data.parentId;
-    const satelliteDistance=camera.position.distanceTo(v.mesh.position);
-    const focusFade=focusedSatellite?satelliteOrbitFocusVisibility(satelliteDistance):focusedPlanet||sameSatelliteSystem?1:0;
     const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(parent);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
     const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
     orbitVisibilityStates.set(id,visibility.visible);
-    // The focused moon's name appears with its own orbit threshold, not the much farther general detail threshold.
-    const labelOpacity=labelsVisible&&focusedSatellite?focusFade:labelsVisible&&focusedPlanet&&visibility.visible?visibility.opacity:0;
+    // On moon focus, every satellite label in the same planetary system shares one visibility threshold.
+    const moonSystemOpacity=sameSatelliteSystem?focusedSystemFade:0;
+    const labelOpacity=labelsVisible&&sameSatelliteSystem?moonSystemOpacity:labelsVisible&&focusedPlanet&&visibility.visible?visibility.opacity:0;
     v.label.element.style.opacity=String(labelOpacity);
-    // Planet focus shows every moon orbit; moon focus shows the entire satellite system.
-    // The focused moon's own orbit still obeys the requested ~60,000 km camera-distance threshold.
+    // Planet focus keeps all its moon orbits visible; moon focus reveals the entire parent system together.
     const orbitValid=v.orbit.userData.orbitValid!==false;
-    const orbitOpacity=orbitValid?(focusedSatellite?focusFade*0.25:focusedPlanet||sameSatelliteSystem?0.25:0):0;
+    const orbitOpacity=orbitValid?(focusedPlanet?0.25:sameSatelliteSystem?moonSystemOpacity*0.25:0):0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=orbitsVisible?orbitOpacity:0;
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
