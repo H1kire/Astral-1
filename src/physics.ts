@@ -64,23 +64,74 @@ export const DWARF_PLANETS: readonly OrbitalBody[] = Object.freeze([
 /** One-hour cap resolves the shortest included major-moon orbit (Enceladus). */
 export const N_BODY_MAX_STEP_SECONDS = DAY / 24;
 
-export interface Satellite extends OrbitalBody { parentId:string; periodSeconds:number; }
-function moon(id:string,name:string,parentId:string,massKg:number,radiusM:number,aKm:number,e:number,periodDays:number,color:string,inc=0,phase=0):Satellite {
-  return {id,name,parentId,massKg,radiusM,aM:aKm*1000,e,inclinationRad:rad(inc),nodeRad:0,argumentRad:0,meanAnomalyRad:rad(phase),periodSeconds:periodDays*DAY,color};
+export interface Satellite extends OrbitalBody {
+  parentId:string; periodSeconds:number; rotationPeriodSeconds:number|null; rotationDirection:1|-1;
+  tidalLock:boolean; axialTiltRad:number|null; poleRightAscensionRad:number|null; poleDeclinationRad:number|null;
+  orbitalReferenceFrame:"ecliptic"|"parent-equator"|"laplace";
+  orbitalPlanePoleRightAscensionRad:number|null; orbitalPlanePoleDeclinationRad:number|null;
+  primeMeridianRad:number;
+}
+function legacyMoon(id:string,name:string,parentId:string,massKg:number,radiusM:number,aKm:number,e:number,periodDays:number,color:string,inc=0,phase=0):Satellite {
+  return {id,name,parentId,massKg,radiusM,aM:aKm*1000,e,inclinationRad:rad(inc),nodeRad:0,argumentRad:0,meanAnomalyRad:rad(phase),periodSeconds:periodDays*DAY,color,
+    rotationPeriodSeconds:periodDays*DAY,rotationDirection:1,tidalLock:true,axialTiltRad:null,poleRightAscensionRad:null,poleDeclinationRad:null,
+    orbitalReferenceFrame:parentId==="earth"?"ecliptic":"parent-equator",orbitalPlanePoleRightAscensionRad:null,orbitalPlanePoleDeclinationRad:null,primeMeridianRad:0};
+}
+const parentMassKg:Record<string,number>={sun:SUN_MASS,mercury:3.3011e23,venus:4.8675e24,earth:5.9722e24,mars:6.4171e23,jupiter:1.8982e27,saturn:5.6834e26,uranus:8.681e25,neptune:1.02413e26,pluto:1.303e22};
+function jplSatellite(
+  id:string,name:string,parentId:string,gmKm3S2:number,radiusKm:number,aKm:number,e=0,inclinationDeg=0,argumentDeg=0,meanAnomalyDeg=0,nodeDeg=0,tidalLock=true,
+  poleRaDeg:number|null=null,poleDecDeg:number|null=null,orbitalFrame:"ecliptic"|"parent-equator"|"laplace"=parentId==="earth"?"ecliptic":"parent-equator",
+  planePoleRaDeg:number|null=null,planePoleDecDeg:number|null=null,rotationPeriodHours:number|null=null,rotationDirection:1|-1=1,primeMeridianDeg=0,axialTiltDeg:number|null=null
+):Satellite {
+  const massKg=gmKm3S2*1e9/G,radiusM=radiusKm*1000,aM=aKm*1000;
+  const periodSeconds=2*Math.PI*Math.sqrt(aM**3/(G*(parentMassKg[parentId]+massKg)));
+  return {id,name,parentId,massKg,radiusM,aM,e,inclinationRad:rad(inclinationDeg),nodeRad:rad(nodeDeg),argumentRad:rad(argumentDeg),meanAnomalyRad:rad(meanAnomalyDeg),periodSeconds,color:"#aeb4bd",
+    rotationPeriodSeconds:rotationPeriodHours===null?(tidalLock?periodSeconds:null):rotationPeriodHours*3600,rotationDirection,tidalLock,
+    axialTiltRad:axialTiltDeg===null?null:rad(axialTiltDeg),poleRightAscensionRad:poleRaDeg===null?null:rad(poleRaDeg),poleDeclinationRad:poleDecDeg===null?null:rad(poleDecDeg),
+    orbitalReferenceFrame:orbitalFrame,orbitalPlanePoleRightAscensionRad:planePoleRaDeg===null?null:rad(planePoleRaDeg),orbitalPlanePoleDeclinationRad:planePoleDecDeg===null?null:rad(planePoleDecDeg),primeMeridianRad:rad(primeMeridianDeg)};
 }
 export const SATELLITES: readonly Satellite[] = Object.freeze([
-  moon("moon","Луна","earth",7.342e22,1737400,384400,.0549,27.3217,"#aeb4bd",5.145,20),
-  moon("phobos","Фобос","mars",1.0659e16,11266,9376,.0151,.31891,"#99918a",1.08,35),
-  moon("deimos","Деймос","mars",1.4762e15,6200,23463,.0002,1.26244,"#b4aaa0",1.79,160),
-  moon("io","Ио","jupiter",8.9319e22,1821600,421700,.0041,1.7691,"#d7c36d",.04,40),
-  moon("europa","Европа","jupiter",4.7998e22,1560800,671100,.009,3.5512,"#b9c4c9",.47,130),
-  moon("ganymede","Ганимед","jupiter",1.4819e23,2634100,1070400,.0013,7.1546,"#b9a995",.21,210),
-  moon("callisto","Каллисто","jupiter",1.0759e23,2410300,1882700,.0074,16.689,"#776c62",.28,290),
-  moon("enceladus","Энцелад","saturn",1.0802e20,252100,238000,.0047,1.3702,"#d9e1e8",.02,15),
-  moon("rhea","Рея","saturn",2.3065e21,763800,527000,.001,4.5182,"#b5b6b8",.35,120),
-  moon("titan","Титан","saturn",1.3452e23,2574730,1221870,.0288,15.945,"#d6a65c",.33,225),
-  moon("triton","Тритон","neptune",2.14e22,1353400,354759,.000016,5.8769,"#b6c5d0",156.9,270),
-  moon("charon","Харон","pluto",1.586e21,606000,19596,.0002,6.3872,"#aaa49c",0,60)
+  legacyMoon("moon","Луна","earth",7.342e22,1737400,384400,.0549,27.3217,"#aeb4bd",5.145,20),
+  legacyMoon("phobos","Фобос","mars",1.0659e16,11266,9376,.0151,.31891,"#99918a",1.08,35),
+  legacyMoon("deimos","Деймос","mars",1.4762e15,6200,23463,.0002,1.26244,"#b4aaa0",1.79,160),
+  jplSatellite("io","Ио","jupiter",5959.91547,1821.49,421800,.004,0,49.1,330.9,0),
+  jplSatellite("europa","Европа","jupiter",3202.71210,1560.80,671100,.009,.5,45,345.4,184),
+  jplSatellite("ganymede","Ганимед","jupiter",9887.83275,2631.20,1070400,.001,.2,198.3,324.8,58.5,true,null,null,"laplace",268.2,64.6),
+  jplSatellite("callisto","Каллисто","jupiter",7179.28340,2410.30,1882700,.007,.3,43.8,87.4,309.1,true,null,null,"laplace",268.7,64.8),
+  jplSatellite("amalthea","Амальтея","jupiter",.16456,83.5,181400,.003,.4,180.1,310.6,282.9),
+  jplSatellite("thebe","Фива","jupiter",.03015,49.3,221900,.018,1.1,26.6,182.1,340.4),
+  jplSatellite("adrastea","Адрастея","jupiter",.00014,8.2,129000,0,0,0,214.5,0),
+  jplSatellite("metis","Метида","jupiter",.00250,21.5,128000,0,0,0,166,0),
+  jplSatellite("himalia","Гималия","jupiter",.15155,85,11439000,.160,28.4,321.1,78.3,64.2,false,null,null,"ecliptic",null,null,7.7819),
+  jplSatellite("mimas","Мимас","saturn",2.50349,198.2,186000,.020,1.6,160.4,275.3,66.2),
+  jplSatellite("enceladus","Энцелад","saturn",7.21037,252.1,238400,.005,0,119.5,57,0),
+  jplSatellite("tethys","Тефия","saturn",41.21353,531.1,295000,.001,1.1,335.3,0,273),
+  jplSatellite("dione","Диона","saturn",73.11607,561.4,377700,.002,0,116,212,0),
+  jplSatellite("rhea","Рея","saturn",153.94175,763.5,527200,.001,.3,44.3,31.5,133.7),
+  jplSatellite("titan","Титан","saturn",8978.13710,2574.76,1221900,.029,.3,78.3,11.7,78.6,true,null,null,"laplace",36.4,84.0),
+  jplSatellite("hyperion","Гиперион","saturn",.37049,135,1481500,.105,.6,214,122.9,87.1,false,null,null,"laplace",40.2,83.6),
+  jplSatellite("iapetus","Япет","saturn",120.51511,734.3,3561700,.028,7.6,254.5,74.8,86.5,true,null,null,"laplace",288.7,78.9),
+  jplSatellite("phoebe","Феба","saturn",.55479,106.5,12929400,.164,175.2,240.3,308,192.7,false,null,null,"laplace",276,67.5,9.0),
+  jplSatellite("janus","Янус","saturn",.12662,89.2,151500,.007,.2,11.1,111.7,159.9),
+  jplSatellite("epimetheus","Эпиметей","saturn",.03514,58.2,151400,.020,.3,96.3,197.2,189.8),
+  jplSatellite("helene","Елена","saturn",.00048,18,377600,.007,.2,194.3,295.5,260.8),
+  jplSatellite("atlas","Атлас","saturn",.00037,15.1,137700,.001,0,82.3,289.1,0),
+  jplSatellite("prometheus","Прометей","saturn",.01071,43.1,139400,.002,0,341.9,135.4,0),
+  jplSatellite("pandora","Пандора","saturn",.00926,40.6,141700,.004,0,217.9,123.9,0),
+  jplSatellite("pan","Пан","saturn",.00028,14,133600,0,0,0,146.6,0),
+  jplSatellite("miranda","Миранда","uranus",4.3,235.8,129846,.001,4.4,154.8,73,100.9),
+  jplSatellite("ariel","Ариэль","uranus",83.5,578.9,190929,.001,0,9.6,193.5,0),
+  jplSatellite("umbriel","Умбриэль","uranus",85.1,584.7,265986,.004,.1,183.4,253,174.8),
+  jplSatellite("titania","Титания","uranus",226.9,788.9,436298,.002,.1,184,68.1,29.5),
+  jplSatellite("oberon","Оберон","uranus",205.3,761.4,583511,.002,.1,132.2,143.6,76.8),
+  jplSatellite("naiad","Наяда","neptune",.00853,29,48300,.001,4.7,144.5,6.1,38.7),
+  jplSatellite("thalassa","Таласса","neptune",.02359,40,50100,.001,.2,223.6,3,124.7),
+  jplSatellite("despina","Деспина","neptune",.11673,74,52600,.001,0,182.1,354.1,0),
+  jplSatellite("galatea","Галатея","neptune",.18990,79,62000,.001,0,113.9,12,0),
+  jplSatellite("larissa","Ларисса","neptune",.25484,96,73600,.001,.2,222,215.1,317.4),
+  jplSatellite("proteus","Протей","neptune",2.58342,208,117700,.001,.6,357.2,297.4,355.5),
+  jplSatellite("triton","Тритон","neptune",1428.49546,1352.60,354800,0,157.3,0,63,177.7),
+  jplSatellite("nereid","Нереида","neptune",.206,170,5513900,.751,5.1,296.8,216.6984,319.5,false,null,null,"ecliptic",null,null,11.594),
+  legacyMoon("charon","Харон","pluto",1.586e21,606000,19596,.0002,6.3872,"#aaa49c",0,60)
 ]);
 
 export function solveKepler(meanAnomaly:number,eccentricity:number,tolerance=1e-13):number {
@@ -89,6 +140,30 @@ export function solveKepler(meanAnomaly:number,eccentricity:number,tolerance=1e-
   let E=eccentricity<.8?M:Math.PI;
   for(let i=0;i<64;i++){const delta=(E-eccentricity*Math.sin(E)-M)/(1-eccentricity*Math.cos(E));E-=delta;if(Math.abs(delta)<=tolerance)return E;}
   throw new Error("Kepler equation did not converge.");
+}
+const PARENT_POLES:Record<string,{ra:number;dec:number}> = {
+  earth:{ra:rad(0),dec:rad(90)},mars:{ra:rad(317.68143),dec:rad(52.88650)},
+  jupiter:{ra:rad(268.056595),dec:rad(64.495303)},saturn:{ra:rad(40.589),dec:rad(83.537)},
+  uranus:{ra:rad(257.311),dec:rad(-15.175)},neptune:{ra:rad(299.36),dec:rad(43.46)}
+};
+function satelliteFrameTransform(state:Vector3,body:Satellite):Vector3 {
+  if(body.orbitalReferenceFrame==="ecliptic")return state;
+  const pole=body.orbitalReferenceFrame==="laplace"
+    ? (body.orbitalPlanePoleRightAscensionRad===null||body.orbitalPlanePoleDeclinationRad===null?null:{ra:body.orbitalPlanePoleRightAscensionRad,dec:body.orbitalPlanePoleDeclinationRad})
+    : PARENT_POLES[body.parentId];
+  if(!pole)return state;
+  const epsilon=rad(23.4392911),ra=pole.ra,dec=pole.dec;
+  const n=[Math.cos(dec)*Math.cos(ra),Math.cos(epsilon)*Math.cos(dec)*Math.sin(ra)+Math.sin(epsilon)*Math.sin(dec),-Math.sin(epsilon)*Math.cos(dec)*Math.sin(ra)+Math.cos(epsilon)*Math.sin(dec)];
+  const normalize=(v:number[])=>{const m=Math.hypot(...v)||1;return v.map(x=>x/m);};
+  const x=normalize([1-n[0]*n[0],-n[1]*n[0],-n[2]*n[0]]);
+  const y=normalize([n[1]*x[2]-n[2]*x[1],n[2]*x[0]-n[0]*x[2],n[0]*x[1]-n[1]*x[0]]);
+  return {x:x[0]*state.x+y[0]*state.y+n[0]*state.z,y:x[1]*state.x+y[1]*state.y+n[1]*state.z,z:x[2]*state.x+y[2]*state.y+n[2]*state.z};
+}
+export function satelliteOrbitalPosition(body:Satellite,elapsedSeconds=0,parentMass=parentMassKg[body.parentId]):Vector3 {
+  return satelliteFrameTransform(orbitalPosition(body,elapsedSeconds,parentMass),body);
+}
+export function satelliteOrbitalVelocity(body:Satellite,elapsedSeconds=0,parentMass=parentMassKg[body.parentId]):Vector3 {
+  return satelliteFrameTransform(orbitalVelocity(body,elapsedSeconds,parentMass),body);
 }
 export function orbitalPosition(body:OrbitalBody,elapsedSeconds=0,centralMass=SUN_MASS):Vector3 {
   const mu=G*(centralMass+body.massKg), n=body.periodSeconds?2*Math.PI/body.periodSeconds:Math.sqrt(mu/(body.aM**3));
@@ -155,8 +230,8 @@ export function createFullSolarSystemNBodyState():NBodyState {
     const parentPosition=positionById.get(satellite.parentId);
     const parentVelocity=velocityById.get(satellite.parentId);
     if(!parent||!parentPosition||!parentVelocity)throw new Error(`Missing N-body parent "${satellite.parentId}" for satellite "${satellite.id}".`);
-    const relativePosition=orbitalPosition(satellite,0,parent.massKg);
-    const relativeVelocity=orbitalVelocity(satellite,0,parent.massKg);
+    const relativePosition=satelliteOrbitalPosition(satellite,0,parent.massKg);
+    const relativeVelocity=satelliteOrbitalVelocity(satellite,0,parent.massKg);
     positionById.set(satellite.id,add(parentPosition,relativePosition));
     velocityById.set(satellite.id,add(parentVelocity,relativeVelocity));
   }
