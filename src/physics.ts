@@ -10,6 +10,35 @@ export interface OrbitalBody {
   argumentRad: number; meanAnomalyRad: number; periodSeconds?: number;
 }
 export interface Vector3 { x: number; y: number; z: number; }
+
+/**
+ * Sidereal axial rotation data.
+ * Periods are signed (negative = retrograde) and sourced from JPL Solar System Dynamics.
+ * Tilt is the acute angle of the spin-axis line to the orbital normal; retrograde
+ * direction is carried by the signed period, avoiding a duplicated 180-degree flip.
+ */
+export interface PlanetaryRotation { bodyId:string; periodSeconds:number; axialTiltRad:number; }
+export const PLANETARY_ROTATIONS:readonly PlanetaryRotation[]=Object.freeze([
+  {bodyId:"mercury",periodSeconds:58.6462*DAY,axialTiltRad:rad(.034)},
+  {bodyId:"venus",periodSeconds:-243.018*DAY,axialTiltRad:rad(2.64)},
+  {bodyId:"earth",periodSeconds:.99726968*DAY,axialTiltRad:rad(23.439)},
+  {bodyId:"mars",periodSeconds:1.02595676*DAY,axialTiltRad:rad(25.19)},
+  {bodyId:"jupiter",periodSeconds:.41354*DAY,axialTiltRad:rad(3.13)},
+  {bodyId:"saturn",periodSeconds:.44401*DAY,axialTiltRad:rad(26.73)},
+  {bodyId:"uranus",periodSeconds:-.71833*DAY,axialTiltRad:rad(82.23)},
+  {bodyId:"neptune",periodSeconds:.67125*DAY,axialTiltRad:rad(28.32)},
+  {bodyId:"pluto",periodSeconds:-6.3872*DAY,axialTiltRad:rad(60.39)}
+]);
+const planetaryRotationById=new Map(PLANETARY_ROTATIONS.map(rotation=>[rotation.bodyId,rotation] as const));
+/** Returns the signed sidereal spin phase in [0, 2π), independent of orbital motion. */
+export function planetaryRotationAngle(bodyId:string,elapsedSeconds:number):number {
+  if(!Number.isFinite(elapsedSeconds))throw new RangeError("Planetary rotation time must be finite.");
+  const rotation=planetaryRotationById.get(bodyId);
+  if(!rotation)throw new RangeError(`No sidereal rotation data for "${bodyId}".`);
+  const angle=2*Math.PI*elapsedSeconds/rotation.periodSeconds;
+  return ((angle%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+}
+
 export interface NBodyState { masses: number[]; positions: Vector3[]; velocities: Vector3[]; ids?: string[]; }
 
 const rad = (d: number) => d * Math.PI / 180;
