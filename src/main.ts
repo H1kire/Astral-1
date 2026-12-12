@@ -64,20 +64,37 @@ function makeLabel(name:string,kind="label-body"):CSS2DObject {
 }
 
 function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
-  const profiles:Record<string,{inner:number;outer:number;color:number;opacity:number;segments:number}> = {
-    jupiter:{inner:1.23,outer:1.82,color:0xb7a58d,opacity:.18,segments:2},
-    saturn:{inner:1.24,outer:2.27,color:0xcbbd9d,opacity:.78,segments:5},
-    uranus:{inner:1.55,outer:2.02,color:0x87969b,opacity:.34,segments:3},
-    neptune:{inner:1.45,outer:2.02,color:0x596b83,opacity:.25,segments:3}
+  // Radii are approximate multiples of each planet's equatorial radius.
+  // Each band is a separate annulus so the major gaps and faint outer rings remain visible.
+  const profiles:Record<string,{inner:number;outer:number;color:number;opacity:number}[]> = {
+    jupiter:[
+      {inner:1.23,outer:1.72,color:0x9f927f,opacity:.055},
+      {inner:1.72,outer:1.82,color:0xc0ad91,opacity:.20},
+      {inner:1.82,outer:3.10,color:0x9f927f,opacity:.035}
+    ],
+    saturn:[
+      {inner:1.24,outer:1.52,color:0x9d8e75,opacity:.34},
+      {inner:1.52,outer:1.95,color:0xd2c3a3,opacity:.86},
+      {inner:2.02,outer:2.27,color:0xcbbd9d,opacity:.72},
+      {inner:2.29,outer:2.34,color:0xb6a88f,opacity:.35}
+    ],
+    uranus:[
+      {inner:1.55,outer:2.02,color:0x87969b,opacity:.30},
+      {inner:2.02,outer:3.85,color:0x87969b,opacity:.035}
+    ],
+    neptune:[
+      {inner:1.70,outer:2.56,color:0x596b83,opacity:.22}
+    ]
   };
-  const profile=profiles[bodyId];if(!profile)return;
-  for(let i=0;i<profile.segments;i++){
-    const t=i/Math.max(1,profile.segments-1);
-    const inner=radius*(profile.inner+t*.025),outer=radius*(profile.outer-t*.035);
+  const bands=profiles[bodyId];if(!bands)return;
+  for(let i=0;i<bands.length;i++){
+    const band=bands[i];
     const ring=new THREE.Mesh(
-      new THREE.RingGeometry(inner,outer,128),
-      new THREE.MeshStandardMaterial({color:profile.color,roughness:.9,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:profile.opacity*(1-t*.16),depthWrite:false})
+      new THREE.RingGeometry(radius*band.inner,radius*band.outer,192),
+      new THREE.MeshStandardMaterial({color:band.color,roughness:.92,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false})
     );
+    // RingGeometry lies in XY; rotate it into the planet's equatorial XZ plane.
+    // It is a child of the tilted planet, so the complete ring plane follows the true spin axis.
     ring.rotation.x=-Math.PI/2;
     ring.renderOrder=2+i;
     planetMesh.add(ring);
@@ -97,11 +114,19 @@ function refreshOrbit(line:THREE.Line,bodyId:string,parentId:string):void {
   const bodyVelocity=nBodyState.velocities[bodyIndex],parentVelocity=nBodyState.velocities[parentIndex];
   const relativePosition={x:bodyPosition.x-parentPosition.x,y:bodyPosition.y-parentPosition.y,z:bodyPosition.z-parentPosition.z};
   const relativeVelocity={x:bodyVelocity.x-parentVelocity.x,y:bodyVelocity.y-parentVelocity.y,z:bodyVelocity.z-parentVelocity.z};
-  const points=osculatingOrbitPoints(relativePosition,relativeVelocity,nBodyState.masses[parentIndex],nBodyState.masses[bodyIndex],256);
+  let points:ReturnType<typeof osculatingOrbitPoints>;
+  try {
+    points=osculatingOrbitPoints(relativePosition,relativeVelocity,nBodyState.masses[parentIndex],nBodyState.masses[bodyIndex],256);
+  } catch {
+    line.userData.orbitValid=false;
+    line.visible=false;
+    return;
+  }
   const attribute=line.geometry.getAttribute("position") as THREE.BufferAttribute;
   for(let i=0;i<points.length;i++)attribute.setXYZ(i,points[i].x/AU,points[i].y/AU,points[i].z/AU);
   attribute.needsUpdate=true;
   line.geometry.computeBoundingSphere();
+  line.userData.orbitValid=true;
 }
 for(const body of allPlanets){
   const radius=bodyRadius(body);
@@ -292,7 +317,7 @@ function update(now:number):void {
     v.label.element.style.opacity=String(labelOpacity);
     // When a planet is focused, all its moons' orbits stay visible at every zoom.
     // When a moon is focused, only its own orbit appears after the requested distance threshold.
-    const orbitOpacity=focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0;
+    const orbitValid=v.orbit.userData.orbitValid!==false;\n    const orbitOpacity=orbitValid?(focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0):0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=orbitsVisible?orbitOpacity:0;
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
