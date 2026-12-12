@@ -95,12 +95,9 @@ let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=n
 let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
 let nBodyState=createFullSolarSystemNBodyState();
 const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
-let orbitsVisible=true,labelsVisible=true,soiVisible=true;
+let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
-const soiSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x62b8ff,wireframe:true,transparent:true,opacity:.34,depthWrite:false}));
-const hillSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x9b8cff,wireframe:true,transparent:true,opacity:.16,depthWrite:false}));
-soiSphere.renderOrder=4;hillSphere.renderOrder=3;scene.add(hillSphere,soiSphere);
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
 let lastSOIPanelId:string|null=null;
 const orbitVisibilityStates=new Map<string,boolean>();
@@ -144,14 +141,12 @@ function renderMenu():void {
     menuContent.append(group);
   }
   const toggles=document.createElement("div");toggles.className="menu-toggles";
-  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label><label><input id="show-soi" type="checkbox" checked> Сферы тяготения (SOI)</label>';
+  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label>';
   menuContent.append(toggles);
   const orbitToggle=toggles.querySelector<HTMLInputElement>("#show-orbits")!;
   const labelToggle=toggles.querySelector<HTMLInputElement>("#show-labels")!;
-  const soiToggle=toggles.querySelector<HTMLInputElement>("#show-soi")!;
   orbitToggle.addEventListener("change",()=>{orbitsVisible=orbitToggle.checked;});
   labelToggle.addEventListener("change",()=>{labelsVisible=labelToggle.checked;});
-  soiToggle.addEventListener("change",()=>{soiVisible=soiToggle.checked;});
 }
 renderMenu();
 menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
@@ -198,12 +193,7 @@ function update(now:number):void {
   if(focusId)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
     origin.copy(target);
     const focusedSOI=focusId?soiById.get(focusId):undefined;
-    const showFocusedSOI=soiVisible&&!!focusedSOI;
-    soiSphere.visible=showFocusedSOI;hillSphere.visible=showFocusedSOI;
-    if(focusedSOI&&showFocusedSOI){
-      const center=bodyWorldPosition(focusedSOI.bodyId,simulatedSeconds).sub(origin);
-      soiSphere.position.copy(center);hillSphere.position.copy(center);
-      soiSphere.scale.setScalar(focusedSOI.soiRadiusM/AU);hillSphere.scale.setScalar(focusedSOI.hillRadiusM/AU);
+    if(focusedSOI){
       const soiAU=focusedSOI.soiRadiusM/AU,hillAU=focusedSOI.hillRadiusM/AU;
       if(lastSOIPanelId!==focusedSOI.bodyId){soiPanel.innerHTML="<strong>СФЕРА ТЯГОТЕНИЯ · "+focusedSOI.bodyId.toUpperCase()+"</strong><span>SOI (Лаплас): "+soiAU.toFixed(6)+" AU · "+(focusedSOI.soiRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><span>Сфера Хилла: "+hillAU.toFixed(6)+" AU · "+(focusedSOI.hillRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><small>Навигационная граница · N-body-гравитация остаётся непрерывной</small>";lastSOIPanelId=focusedSOI.bodyId;}
       soiPanel.hidden=false;
