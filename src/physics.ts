@@ -196,9 +196,12 @@ export function osculatingOrbitPoints(position:Vector3,velocity:Vector3,centralM
     : {x:position.x/r,y:position.y/r,z:position.z/r};
   const qHat={x:hHat.y*pHat.z-hHat.z*pHat.y,y:hHat.z*pHat.x-hHat.x*pHat.z,z:hHat.x*pHat.y-hHat.y*pHat.x};
   const minorFactor=Math.sqrt(Math.max(0,1-eccentricity*eccentricity));
+  const cosE=eccentricity>1e-10?(1-r/semiMajorAxis)/eccentricity:1;
+  const sinE=eccentricity>1e-10?(position.x*qHat.x+position.y*qHat.y+position.z*qHat.z)/(semiMajorAxis*minorFactor):0;
+  const currentE=Math.atan2(sinE,cosE);
   const points:Vector3[]=[];
   for(let i=0;i<=samples;i++){
-    const E=i/samples*2*Math.PI,c=Math.cos(E),s=Math.sin(E);
+    const E=currentE+i/samples*2*Math.PI,c=Math.cos(E),s=Math.sin(E);
     const x=semiMajorAxis*(c-eccentricity),y=semiMajorAxis*minorFactor*s;
     points.push({x:pHat.x*x+qHat.x*y,y:pHat.y*x+qHat.y*y,z:pHat.z*x+qHat.z*y});
   }
