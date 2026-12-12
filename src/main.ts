@@ -85,7 +85,8 @@ for(const moon of SATELLITES){
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
 }
 
-const defaultYaw=.72,defaultPitch=1.15;
+// View the heliocentric orbital plane edge-on so the system reads left-to-right.
+const defaultYaw=0,defaultPitch=0;
 let yaw=defaultYaw,pitch=defaultPitch,distance=70;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
