@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, advanceNBodyState, createSolarSystemNBodyState, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
@@ -55,7 +55,8 @@ interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; labe
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
 const planetVisuals=new Map<string,VisualBody>();
 const satelliteVisuals=new Map<string,VisualSatellite>();
-const parentById=new Map<string,OrbitalBody>(PLANETS.map(p=>[p.id,p]));
+const allPlanets=[...PLANETS,...DWARF_PLANETS];
+const parentById=new Map<string,OrbitalBody>(allPlanets.map(p=>[p.id,p]));
 const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
 function makeLabel(name:string,kind="label-body"):CSS2DObject {
   const el=document.createElement("div");el.className=`body-label ${kind}`;el.textContent=name;
@@ -72,7 +73,7 @@ function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
   const material=new THREE.LineBasicMaterial({color:body.parentId==="sun"?0x536984:0x8293a7,transparent:true,opacity:0.28,depthWrite:false});
   return new THREE.Line(geometry,material);
 }
-for(const body of PLANETS){
+for(const body of allPlanets){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(body),32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
   const orbit=makeOrbit(body);
   const label=makeLabel(body.name);
@@ -92,7 +93,7 @@ const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
 let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
-let nBodyState=createSolarSystemNBodyState();
+let nBodyState=createFullSolarSystemNBodyState();
 const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
 const orbitVisibilityStates=new Map<string,boolean>();
@@ -124,7 +125,7 @@ function renderMenu():void {
   menuContent.replaceChildren();
   const title=document.createElement("div");title.className="menu-section-title";title.textContent="НАВИГАЦИЯ ПО СИСТЕМЕ";menuContent.append(title);
   menuContent.append(makeNavRow("sun","Солнце","★"));
-  for(const planet of PLANETS){
+  for(const planet of allPlanets){
     const group=document.createElement("div");group.className="nav-group";
     const row=makeNavRow(planet.id,planet.name,"●");group.append(row);
     const moons=SATELLITES.filter(m=>m.parentId===planet.id);
@@ -184,7 +185,7 @@ function pickPlanet(e:PointerEvent):void {
 }
 const raycaster=new THREE.Raycaster();
 function update(now:number):void {
-  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed);
+  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed,N_BODY_MAX_STEP_SECONDS);
   if(focusId)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   origin.copy(target);
   for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
