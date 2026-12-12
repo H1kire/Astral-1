@@ -2,8 +2,8 @@ import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
-import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
+import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility, satelliteOrbitFocusVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
@@ -84,16 +84,24 @@ function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void 
   }
 }
 
-function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
-  const points:THREE.Vector3[]=[];
-  for(let i=0;i<=256;i++){
-    const clone={...body,meanAnomalyRad:i/256*Math.PI*2};
-    const p=body.parentId==="sun"?orbitalPosition(clone,0,SUN_MASS):satelliteOrbitalPosition({...body,meanAnomalyRad:clone.meanAnomalyRad} as Satellite,0);
-    points.push(new THREE.Vector3(p.x/AU+parentRadius,p.y/AU,p.z/AU));
-  }
-  const geometry=new THREE.BufferGeometry().setFromPoints(points);
+function makeOrbit(body:OrbitalBody):THREE.Line {
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(new Float32Array(257*3),3));
   const material=new THREE.LineBasicMaterial({color:body.parentId==="sun"?0x536984:0x8293a7,transparent:true,opacity:0.28,depthWrite:false});
   return new THREE.Line(geometry,material);
+}
+function refreshOrbit(line:THREE.Line,bodyId:string,parentId:string):void {
+  const bodyIndex=nBodyIndex.get(bodyId),parentIndex=nBodyIndex.get(parentId);
+  if(bodyIndex===undefined||parentIndex===undefined)return;
+  const bodyPosition=nBodyState.positions[bodyIndex],parentPosition=nBodyState.positions[parentIndex];
+  const bodyVelocity=nBodyState.velocities[bodyIndex],parentVelocity=nBodyState.velocities[parentIndex];
+  const relativePosition={x:bodyPosition.x-parentPosition.x,y:bodyPosition.y-parentPosition.y,z:bodyPosition.z-parentPosition.z};
+  const relativeVelocity={x:bodyVelocity.x-parentVelocity.x,y:bodyVelocity.y-parentVelocity.y,z:bodyVelocity.z-parentVelocity.z};
+  const points=osculatingOrbitPoints(relativePosition,relativeVelocity,nBodyState.masses[parentIndex],nBodyState.masses[bodyIndex],256);
+  const attribute=line.geometry.getAttribute("position") as THREE.BufferAttribute;
+  for(let i=0;i<points.length;i++)attribute.setXYZ(i,points[i].x/AU,points[i].y/AU,points[i].z/AU);
+  attribute.needsUpdate=true;
+  line.geometry.computeBoundingSphere();
 }
 for(const body of allPlanets){
   const radius=bodyRadius(body);
@@ -123,7 +131,7 @@ let yaw=defaultYaw,pitch=defaultPitch,distance=defaultDistance;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
-let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
+speedSelect.value="1";\nlet simulatedSeconds=0,timeScale=1,lastFrame=performance.now();
 let nBodyState=createFullSolarSystemNBodyState();
 const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
@@ -235,11 +243,11 @@ function update(now:number):void {
     v.mesh.position.copy(p);
     spinQuaternion.setFromAxisAngle(localSpinAxis,planetaryRotationAngle(id,simulatedSeconds));
     v.mesh.quaternion.copy(v.rotationAxis).multiply(spinQuaternion);
-    v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));
+    v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));\n    refreshOrbit(v.orbit,id,"sun");
   }
   for(const [id,v] of satelliteVisuals){
     const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);
-    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);
+    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);\n    refreshOrbit(v.orbit,id,v.data.parentId);
     const spinPeriod=v.data.rotationPeriodSeconds;
     if(spinPeriod!==null){
       const phase=(v.data.meanAnomalyRad+v.data.argumentRad+v.data.nodeRad)+v.data.rotationDirection*2*Math.PI*simulatedSeconds/spinPeriod;
@@ -272,19 +280,22 @@ function update(now:number):void {
   for(const [id,v] of satelliteVisuals){
     const focusedPlanet=v.data.parentId===focusId;
     const focusedSatellite=id===focusId;
+    const satelliteDistance=camera.position.distanceTo(v.mesh.position);
+    const focusFade=focusedSatellite?satelliteOrbitFocusVisibility(satelliteDistance):focusedPlanet?1:0;
     const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(parent);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
     const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
     orbitVisibilityStates.set(id,visibility.visible);
-    const satelliteDistance=camera.position.distanceTo(v.mesh.position);
-    const focusFade=focusedSatellite?satelliteDetailVisibility(satelliteDistance):focusedPlanet?1:0;
-    // Satellite names share the same focus, projected-size threshold and fade as satellite orbits.
-    const labelOpacity=labelsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity:0;
+    const labelOpacity=labelsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible
+      ?(focusedPlanet?1:satelliteDetailVisibility(satelliteDistance))*visibility.opacity:0;
     v.label.element.style.opacity=String(labelOpacity);
-    const opacity=orbitsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity*.25:0;
+    // When a planet is focused, all its moons' orbits stay visible at every zoom.
+    // When a moon is focused, only its own orbit appears after the requested distance threshold.
+    const orbitOpacity=focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
-    material.opacity=opacity;v.orbit.visible=opacity>0.001;
+    material.opacity=orbitsVisible?orbitOpacity:0;
+    v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
