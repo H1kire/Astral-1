@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, type OrbitalBody, type Satellite } from "./physics";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
@@ -51,7 +51,7 @@ const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,32,24),new T
 scene.add(sunMesh);
 const sunLabel=makeLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
 
-interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
 const planetVisuals=new Map<string,VisualBody>();
 const satelliteVisuals=new Map<string,VisualSatellite>();
@@ -62,6 +62,19 @@ function makeLabel(name:string,kind="label-body"):CSS2DObject {
   const el=document.createElement("div");el.className=`body-label ${kind}`;el.textContent=name;
   return new CSS2DObject(el);
 }
+
+function addRotationGuides(mesh:THREE.Mesh,radius:number):void {
+  const meridianPoints:THREE.Vector3[]=[],equatorPoints:THREE.Vector3[]=[];
+  for(let i=0;i<=96;i++){
+    const angle=i/96*Math.PI*2,r=radius*1.004;
+    meridianPoints.push(new THREE.Vector3(0,Math.cos(angle)*r,Math.sin(angle)*r));
+    equatorPoints.push(new THREE.Vector3(Math.cos(angle)*r,0,Math.sin(angle)*r));
+  }
+  const meridian=new THREE.Line(new THREE.BufferGeometry().setFromPoints(meridianPoints),new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.34,depthWrite:false}));
+  const equator=new THREE.Line(new THREE.BufferGeometry().setFromPoints(equatorPoints),new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.2,depthWrite:false}));
+  mesh.add(meridian,equator);
+}
+
 function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
   const points:THREE.Vector3[]=[];
   for(let i=0;i<=256;i++){
@@ -74,10 +87,15 @@ function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
   return new THREE.Line(geometry,material);
 }
 for(const body of allPlanets){
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(body),32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
+  const radius=bodyRadius(body);
+  const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
+  if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
+  addRotationGuides(mesh,radius);
+  const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
   const label=makeLabel(body.name);
-  label.position.set(0,bodyRadius(body)*1.8,0);mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label});
+  label.position.set(0,radius*1.8,0);mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
 }
 for(const moon of SATELLITES){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
@@ -198,7 +216,14 @@ function update(now:number):void {
       if(lastSOIPanelId!==focusedSOI.bodyId){soiPanel.innerHTML="<strong>СФЕРА ТЯГОТЕНИЯ · "+focusedSOI.bodyId.toUpperCase()+"</strong><span>SOI (Лаплас): "+soiAU.toFixed(6)+" AU · "+(focusedSOI.soiRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><span>Сфера Хилла: "+hillAU.toFixed(6)+" AU · "+(focusedSOI.hillRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><small>Навигационная граница · N-body-гравитация остаётся непрерывной</small>";lastSOIPanelId=focusedSOI.bodyId;}
       soiPanel.hidden=false;
     }else{soiPanel.hidden=true;lastSOIPanelId=null;}
-  for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
+  const spinQuaternion=new THREE.Quaternion(),localSpinAxis=new THREE.Vector3(0,1,0);
+  for(const [id,v] of planetVisuals){
+    const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);
+    v.mesh.position.copy(p);
+    spinQuaternion.setFromAxisAngle(localSpinAxis,planetaryRotationAngle(id,simulatedSeconds));
+    v.mesh.quaternion.copy(v.rotationAxis).multiply(spinQuaternion);
+    v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));
+  }
   for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
   sunMesh.position.copy(origin).multiplyScalar(-1);
   const cp=Math.cos(pitch);
