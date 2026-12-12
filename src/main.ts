@@ -90,7 +90,7 @@ const defaultYaw=.72,defaultPitch=1.28,defaultDistance=38;
 let yaw=defaultYaw,pitch=defaultPitch,distance=defaultDistance;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null,focusStart:THREE.Vector3|null=null,focusEnd:THREE.Vector3|null=null,focusStarted=0,focusDuration=850;
-let focusDistanceStart=distance,focusDistanceEnd=distance;
+let focusDistanceStart=distance,focusDistancePeak=distance,focusDistanceEnd=distance;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
 let simulatedSeconds=0,timeScale=Number(speedSelect.value),lastFrame=performance.now();
 let nBodyState=createSolarSystemNBodyState();
@@ -108,11 +108,16 @@ function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
 }
 function teleportTo(id:string):void {
   const p=bodyWorldPosition(id,simulatedSeconds);
-  focusId=id;focusStart=target.clone();focusEnd=p.clone();focusStarted=performance.now();
+  const travelDistance=target.distanceTo(p);
+  focusId=id;focusStart=target.clone();focusEnd=p;focusStarted=performance.now();
+  // Pull back far enough to see the route between distant targets, then approach the destination.
+  focusDuration=travelDistance>1e-5?1500:950;
   const data=PLANETS.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
-  const nextDistance=Math.max(radius*5, id==="sun"?.03:1e-10);
-  focusDistanceStart=distance;focusDistanceEnd=nextDistance;
+  const nextDistance=Math.max(radius*8,id==="sun"?.03:1e-10);
+  focusDistanceStart=distance;
+  focusDistanceEnd=nextDistance;
+  focusDistancePeak=Math.max(distance,nextDistance,travelDistance*1.6);
   navWindow.hidden=true;navOpen.classList.remove("active");
 }
 function makeNavRow(id:string,name:string,kind:string,indent=false):HTMLButtonElement {
@@ -186,7 +191,18 @@ function pickPlanet(e:PointerEvent):void {
 const raycaster=new THREE.Raycaster();
 function update(now:number):void {
   const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed);
-  if(focusEnd&&focusStart){const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1),e=t*t*(3-2*t);target.lerpVectors(focusStart,focusEnd,e);distance=THREE.MathUtils.lerp(focusDistanceStart,focusDistanceEnd,e);if(t>=1){focusEnd=null;focusStart=null;}}
+  if(focusEnd&&focusStart){
+    const t=THREE.MathUtils.clamp((now-focusStarted)/focusDuration,0,1);
+    const e=t*t*(3-2*t);
+    target.lerpVectors(focusStart,focusEnd,e);
+    // Two-phase zoom: widen during the transfer, then smoothly settle at the destination.
+    const zoomT=t<.5?t*2:(t-.5)*2;
+    const zoomEase=zoomT*zoomT*(3-2*zoomT);
+    distance=t<.5
+      ?THREE.MathUtils.lerp(focusDistanceStart,focusDistancePeak,zoomEase)
+      :THREE.MathUtils.lerp(focusDistancePeak,focusDistanceEnd,zoomEase);
+    if(t>=1){focusEnd=null;focusStart=null;}
+  }
   if(focusId&&focusEnd===null)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   origin.copy(target);
   for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
