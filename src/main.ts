@@ -101,7 +101,7 @@ const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 const soiSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x62b8ff,wireframe:true,transparent:true,opacity:.34,depthWrite:false}));
 const hillSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x9b8cff,wireframe:true,transparent:true,opacity:.16,depthWrite:false}));
 soiSphere.renderOrder=4;hillSphere.renderOrder=3;scene.add(hillSphere,soiSphere);
-const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
+const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);\nlet lastSOIPanelId:string|null=null;
 const orbitVisibilityStates=new Map<string,boolean>();
 function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   const index=nBodyIndex.get(id);
@@ -143,12 +143,14 @@ function renderMenu():void {
     menuContent.append(group);
   }
   const toggles=document.createElement("div");toggles.className="menu-toggles";
-  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label>';
+  toggles.innerHTML='<label><input id="show-orbits" type="checkbox" checked> Линии орбит</label><label><input id="show-labels" type="checkbox" checked> Названия объектов</label><label><input id="show-soi" type="checkbox" checked> Сферы тяготения (SOI)</label>';
   menuContent.append(toggles);
   const orbitToggle=toggles.querySelector<HTMLInputElement>("#show-orbits")!;
   const labelToggle=toggles.querySelector<HTMLInputElement>("#show-labels")!;
+  const soiToggle=toggles.querySelector<HTMLInputElement>("#show-soi")!;
   orbitToggle.addEventListener("change",()=>{orbitsVisible=orbitToggle.checked;});
   labelToggle.addEventListener("change",()=>{labelsVisible=labelToggle.checked;});
+  soiToggle.addEventListener("change",()=>{soiVisible=soiToggle.checked;});
 }
 renderMenu();
 menuOpen.addEventListener("click",()=>{menuWindow.hidden=false;menuOpen.classList.add("active");});
@@ -202,9 +204,9 @@ function update(now:number):void {
       soiSphere.position.copy(center);hillSphere.position.copy(center);
       soiSphere.scale.setScalar(focusedSOI.soiRadiusM/AU);hillSphere.scale.setScalar(focusedSOI.hillRadiusM/AU);
       const soiAU=focusedSOI.soiRadiusM/AU,hillAU=focusedSOI.hillRadiusM/AU;
-      soiPanel.innerHTML="<strong>СФЕРА ТЯГОТЕНИЯ · "+focusedSOI.bodyId.toUpperCase()+"</strong><span>SOI (Лаплас): "+soiAU.toFixed(6)+" AU · "+(focusedSOI.soiRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><span>Сфера Хилла: "+hillAU.toFixed(6)+" AU · "+(focusedSOI.hillRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><small>Навигационная граница · N-body-гравитация остаётся непрерывной</small>";
+      if(lastSOIPanelId!==focusedSOI.bodyId){soiPanel.innerHTML="<strong>СФЕРА ТЯГОТЕНИЯ · "+focusedSOI.bodyId.toUpperCase()+"</strong><span>SOI (Лаплас): "+soiAU.toFixed(6)+" AU · "+(focusedSOI.soiRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><span>Сфера Хилла: "+hillAU.toFixed(6)+" AU · "+(focusedSOI.hillRadiusM/1000).toLocaleString("ru-RU",{maximumFractionDigits:0})+" км</span><small>Навигационная граница · N-body-гравитация остаётся непрерывной</small>";lastSOIPanelId=focusedSOI.bodyId;}
       soiPanel.hidden=false;
-    }else{soiPanel.hidden=true;}
+    }else{soiPanel.hidden=true;lastSOIPanelId=null;}
   for(const [id,v] of planetVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));}
   for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
   sunMesh.position.copy(origin).multiplyScalar(-1);
