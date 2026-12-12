@@ -61,7 +61,7 @@ export function orbitalPosition(body:OrbitalBody,elapsedSeconds=0,centralMass=SU
   const X=(co*cw-so*sw*ci)*x+(-co*sw-so*cw*ci)*y;
   const Y=sw*si*x+cw*si*y;
   const Z=(so*cw+co*sw*ci)*x+(-so*sw+co*cw*ci)*y;
-  return {x:X,y:Z,z:-Y};
+  return {x:X,y:Y,z:Z};
 }
 
 export function orbitalVelocity(body:OrbitalBody,elapsedSeconds=0,centralMass=SUN_MASS):Vector3 {
@@ -73,7 +73,7 @@ export function orbitalVelocity(body:OrbitalBody,elapsedSeconds=0,centralMass=SU
   const X=(co*cw-so*sw*ci)*x+(-co*sw-so*cw*ci)*y;
   const Y=sw*si*x+cw*si*y;
   const Z=(so*cw+co*sw*ci)*x+(-so*sw+co*cw*ci)*y;
-  return {x:X,y:Z,z:-Y};
+  return {x:X,y:Y,z:Z};
 }
 export function createSolarSystemNBodyState():NBodyState {
   const heliocentricPositions=PLANETS.map(body=>orbitalPosition(body));
