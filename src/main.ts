@@ -199,28 +199,31 @@ function update(now:number):void {
   const viewportHeight=Math.max(1,host.clientHeight);
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
-    const bodyDistance=camera.position.distanceTo(v.mesh.position);
-    v.label.element.style.opacity=String(labelsVisible?(focusId==="sun"?1:heliocentricVisibility(bodyDistance)):0);
     const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(sunPosition);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
     const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
     orbitVisibilityStates.set(id,visibility.visible);
+    // Planet names use the exact same distance fade and screen-space visibility as their orbit.
+    const labelOpacity=labelsVisible&&visibility.visible?heliocentricFade*visibility.opacity:0;
+    v.label.element.style.opacity=String(labelOpacity);
     const opacity=orbitsVisible&&visibility.visible?heliocentricFade*visibility.opacity*.28:0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=opacity;v.orbit.visible=opacity>0.001;
   }
   for(const [id,v] of satelliteVisuals){
-    const bodyDistance=camera.position.distanceTo(v.mesh.position);
     const focusedPlanet=v.data.parentId===focusId;
     const focusedSatellite=id===focusId;
-    v.label.element.style.opacity=String(labelsVisible&&(focusedPlanet||focusedSatellite)?satelliteDetailVisibility(bodyDistance):0);
     const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(parent);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
     const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
     orbitVisibilityStates.set(id,visibility.visible);
-    const focusFade=focusedSatellite?satelliteDetailVisibility(bodyDistance):focusedPlanet?1:0;
+    const satelliteDistance=camera.position.distanceTo(v.mesh.position);
+    const focusFade=focusedSatellite?satelliteDetailVisibility(satelliteDistance):focusedPlanet?1:0;
+    // Satellite names share the same focus, projected-size threshold and fade as satellite orbits.
+    const labelOpacity=labelsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity:0;
+    v.label.element.style.opacity=String(labelOpacity);
     const opacity=orbitsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible?focusFade*visibility.opacity*.25:0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=opacity;v.orbit.visible=opacity>0.001;
