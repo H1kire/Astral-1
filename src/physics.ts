@@ -90,7 +90,7 @@ function jplSatellite(
     axialTiltRad:axialTiltDeg===null?null:rad(axialTiltDeg),poleRightAscensionRad:poleRaDeg===null?null:rad(poleRaDeg),poleDeclinationRad:poleDecDeg===null?null:rad(poleDecDeg),
     orbitalReferenceFrame:orbitalFrame,orbitalPlanePoleRightAscensionRad:planePoleRaDeg===null?null:rad(planePoleRaDeg),orbitalPlanePoleDeclinationRad:planePoleDecDeg===null?null:rad(planePoleDecDeg),primeMeridianRad:rad(primeMeridianDeg)};
 }
-export const SATELLITES: readonly Satellite[] = Object.freeze([
+// Gas-giant satellite mean elements are aligned to JPL SSD's 2000-01-01.5 TDB epoch and reference frames.\nexport const SATELLITES: readonly Satellite[] = Object.freeze([
   legacyMoon("moon","Луна","earth",7.342e22,1737400,384400,.0549,27.3217,"#aeb4bd",5.145,20),
   legacyMoon("phobos","Фобос","mars",1.0659e16,11266,9376,.0151,.31891,"#99918a",1.08,35),
   legacyMoon("deimos","Деймос","mars",1.4762e15,6200,23463,.0002,1.26244,"#b4aaa0",1.79,160),
