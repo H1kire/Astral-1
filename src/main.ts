@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
@@ -52,7 +52,7 @@ scene.add(sunMesh);
 const sunLabel=makeLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
-interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; }
+interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 const planetVisuals=new Map<string,VisualBody>();
 const satelliteVisuals=new Map<string,VisualSatellite>();
 const allPlanets=[...PLANETS,...DWARF_PLANETS];
@@ -63,23 +63,32 @@ function makeLabel(name:string,kind="label-body"):CSS2DObject {
   return new CSS2DObject(el);
 }
 
-function addRotationGuides(mesh:THREE.Mesh,radius:number):void {
-  const meridianPoints:THREE.Vector3[]=[],equatorPoints:THREE.Vector3[]=[];
-  for(let i=0;i<=96;i++){
-    const angle=i/96*Math.PI*2,r=radius*1.004;
-    meridianPoints.push(new THREE.Vector3(0,Math.cos(angle)*r,Math.sin(angle)*r));
-    equatorPoints.push(new THREE.Vector3(Math.cos(angle)*r,0,Math.sin(angle)*r));
+function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
+  const profiles:Record<string,{inner:number;outer:number;color:number;opacity:number;segments:number}> = {
+    jupiter:{inner:1.23,outer:1.82,color:0xb7a58d,opacity:.18,segments:2},
+    saturn:{inner:1.24,outer:2.27,color:0xcbbd9d,opacity:.78,segments:5},
+    uranus:{inner:1.55,outer:2.02,color:0x87969b,opacity:.34,segments:3},
+    neptune:{inner:1.45,outer:2.02,color:0x596b83,opacity:.25,segments:3}
+  };
+  const profile=profiles[bodyId];if(!profile)return;
+  for(let i=0;i<profile.segments;i++){
+    const t=i/Math.max(1,profile.segments-1);
+    const inner=radius*(profile.inner+t*.025),outer=radius*(profile.outer-t*.035);
+    const ring=new THREE.Mesh(
+      new THREE.RingGeometry(inner,outer,128),
+      new THREE.MeshStandardMaterial({color:profile.color,roughness:.9,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:profile.opacity*(1-t*.16),depthWrite:false})
+    );
+    ring.rotation.x=-Math.PI/2;
+    ring.renderOrder=2+i;
+    planetMesh.add(ring);
   }
-  const meridian=new THREE.Line(new THREE.BufferGeometry().setFromPoints(meridianPoints),new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.34,depthWrite:false}));
-  const equator=new THREE.Line(new THREE.BufferGeometry().setFromPoints(equatorPoints),new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.2,depthWrite:false}));
-  mesh.add(meridian,equator);
 }
 
 function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
   const points:THREE.Vector3[]=[];
   for(let i=0;i<=256;i++){
     const clone={...body,meanAnomalyRad:i/256*Math.PI*2};
-    const p=orbitalPosition(clone,0,body.parentId==="sun"?SUN_MASS:1);
+    const p=body.parentId==="sun"?orbitalPosition(clone,0,SUN_MASS):satelliteOrbitalPosition(body as Satellite,0);
     points.push(new THREE.Vector3(p.x/AU+parentRadius,p.y/AU,p.z/AU));
   }
   const geometry=new THREE.BufferGeometry().setFromPoints(points);
@@ -91,17 +100,20 @@ for(const body of allPlanets){
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
-  addRotationGuides(mesh,radius);
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
   const label=makeLabel(body.name);
-  label.position.set(0,radius*1.8,0);mesh.add(label);scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
+  label.position.set(0,radius*1.8,0);mesh.add(label);
+  addPlanetRings(body.id,radius,mesh);
+  scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
 }
 for(const moon of SATELLITES){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
   const orbit=makeOrbit(moon);
   const label=makeLabel(moon.name,"label-moon");
-  label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label});
+  label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);
+  const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),moon.axialTiltRad??0);
+  scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label,rotationAxis});
 }
 
 // Match Cosmo-riders' familiar system-map camera framing.
@@ -125,7 +137,7 @@ function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   const planet=parentById.get(id);
   if(planet){const p=orbitalPosition(planet,time);return new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU);}
   const moon=SATELLITES.find(x=>x.id===id);
-  if(moon){const parent=bodyWorldPosition(moon.parentId,time);const p=orbitalPosition(moon,time);return parent.add(new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU));}
+  if(moon){const parent=bodyWorldPosition(moon.parentId,time);const p=satelliteOrbitalPosition(moon,time);return parent.add(new THREE.Vector3(p.x/AU,p.y/AU,p.z/AU));}
   return new THREE.Vector3();
 }
 function teleportTo(id:string):void {
@@ -224,7 +236,16 @@ function update(now:number):void {
     v.mesh.quaternion.copy(v.rotationAxis).multiply(spinQuaternion);
     v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));
   }
-  for(const [id,v] of satelliteVisuals){const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);}
+  for(const [id,v] of satelliteVisuals){
+    const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);
+    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);
+    const spinPeriod=v.data.rotationPeriodSeconds;
+    if(spinPeriod!==null){
+      const phase=(v.data.meanAnomalyRad+v.data.argumentRad+v.data.nodeRad)+v.data.rotationDirection*2*Math.PI*simulatedSeconds/spinPeriod;
+      spinQuaternion.setFromAxisAngle(localSpinAxis,phase);
+      v.mesh.quaternion.copy(v.rotationAxis).multiply(spinQuaternion);
+    }else v.mesh.quaternion.copy(v.rotationAxis);
+  }
   sunMesh.position.copy(origin).multiplyScalar(-1);
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
