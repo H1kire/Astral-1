@@ -62,7 +62,7 @@ export const DWARF_PLANETS: readonly OrbitalBody[] = Object.freeze([
   planet("pluto","Плутон",1.303e22,1_188_300,39.482,.2488,17.14,238.929,224.068,110.299,"#b9a99b")
 ]);
 /** One-hour cap resolves the shortest included major-moon orbit (Enceladus). */
-export const N_BODY_MAX_STEP_SECONDS = DAY / 24;
+export const N_BODY_MAX_STEP_SECONDS = 900;
 
 export interface Satellite extends OrbitalBody {
   parentId:string; periodSeconds:number; rotationPeriodSeconds:number|null; rotationDirection:1|-1;
@@ -74,7 +74,7 @@ export interface Satellite extends OrbitalBody {
 function legacyMoon(id:string,name:string,parentId:string,massKg:number,radiusM:number,aKm:number,e:number,periodDays:number,color:string,inc=0,phase=0):Satellite {
   return {id,name,parentId,massKg,radiusM,aM:aKm*1000,e,inclinationRad:rad(inc),nodeRad:0,argumentRad:0,meanAnomalyRad:rad(phase),periodSeconds:periodDays*DAY,color,
     rotationPeriodSeconds:periodDays*DAY,rotationDirection:1,tidalLock:true,axialTiltRad:null,poleRightAscensionRad:null,poleDeclinationRad:null,
-    orbitalReferenceFrame:parentId==="earth"?"ecliptic":"parent-equator",orbitalPlanePoleRightAscensionRad:null,orbitalPlanePoleDeclinationRad:null,primeMeridianRad:0};
+    orbitalReferenceFrame:"ecliptic",orbitalPlanePoleRightAscensionRad:null,orbitalPlanePoleDeclinationRad:null,primeMeridianRad:0};
 }
 const parentMassKg:Record<string,number>={sun:SUN_MASS,mercury:3.3011e23,venus:4.8675e24,earth:5.9722e24,mars:6.4171e23,jupiter:1.8982e27,saturn:5.6834e26,uranus:8.681e25,neptune:1.02413e26,pluto:1.303e22};
 function jplSatellite(
