@@ -20,7 +20,8 @@ describe("Cosmo-riders orbit and label visibility",()=>{
   it("uses hysteresis and a smooth sub-pixel fade",()=>{
     expect(projectedOrbitVisibility(0.01,undefined).visible).toBe(false);
     expect(projectedOrbitVisibility(0.09,false).visible).toBe(true);
-    expect(projectedOrbitVisibility(0.01,true).visible).toBe(true);
+    expect(projectedOrbitVisibility(0.03,true).visible).toBe(true);
+    expect(projectedOrbitVisibility(0.01,true).visible).toBe(false);
     expect(projectedOrbitVisibility(0.01,true).opacity).toBe(0);
     expect(projectedOrbitVisibility(0.3,true).opacity).toBeGreaterThan(0);
   });
