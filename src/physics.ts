@@ -176,3 +176,35 @@ export function leapfrogStep(state:NBodyState,dt:number):NBodyState {
   const velocities=halfV.map((v,i)=>add(v,scale(a1[i],dt/2)));
   return {masses:[...state.masses],positions,velocities,ids:state.ids?[...state.ids]:undefined};
 }
+
+/** Laplace sphere of influence for navigation and Hill sphere for long-term stability. */
+export interface SphereOfInfluence { bodyId:string; parentId:string; soiRadiusM:number; hillRadiusM:number; semiMajorAxisM:number; eccentricity:number; bodyMassKg:number; parentMassKg:number; }
+export interface SpacecraftState { position:Vector3; velocity:Vector3; }
+export interface NBodySpacecraftState { bodies:NBodyState; spacecraft:SpacecraftState; }
+export function calculateSphereOfInfluence(body:OrbitalBody,parentMassKg:number):SphereOfInfluence {
+ if(!Number.isFinite(parentMassKg)||parentMassKg<=0||!Number.isFinite(body.massKg)||body.massKg<=0||!Number.isFinite(body.aM)||body.aM<=0||!Number.isFinite(body.e)||body.e<0||body.e>=1) throw new RangeError('SOI requires positive finite masses, a positive semi-major axis, and 0 <= e < 1.');
+ const ratio=body.massKg/parentMassKg;
+ return {bodyId:body.id,parentId:body.parentId,bodyMassKg:body.massKg,parentMassKg,semiMajorAxisM:body.aM,eccentricity:body.e,soiRadiusM:body.aM*Math.pow(ratio,.4),hillRadiusM:body.aM*(1-body.e)*Math.cbrt(ratio/3)};
+}
+export function createSphereOfInfluenceCatalog():SphereOfInfluence[] {
+ const planets=[...PLANETS,...DWARF_PLANETS]; const masses=new Map<string,number>([['sun',SUN_MASS],...planets.map(body=>[body.id,body.massKg] as [string,number])]);
+ return [...planets,...SATELLITES].map(body=>{const parentMass=masses.get(body.parentId);if(parentMass===undefined)throw new Error('Missing SOI parent mass for '+body.id+'.');return calculateSphereOfInfluence(body,parentMass);});
+}
+export function findDominantSphereOfInfluence(position:Vector3,bodies:NBodyState,catalog:readonly SphereOfInfluence[]=createSphereOfInfluenceCatalog()):SphereOfInfluence|null {
+ if(![position.x,position.y,position.z].every(Number.isFinite))throw new RangeError('SOI query position must be finite.');
+ if(!bodies.ids||bodies.ids.length!==bodies.positions.length)throw new RangeError('SOI lookup requires body IDs and positions.');
+ const indices=new Map(bodies.ids.map((id,index)=>[id,index] as const));let selected:SphereOfInfluence|null=null;
+ for(const sphere of catalog){const index=indices.get(sphere.bodyId);if(index===undefined)continue;const center=bodies.positions[index];const dx=position.x-center.x,dy=position.y-center.y,dz=position.z-center.z;if(dx*dx+dy*dy+dz*dz<=sphere.soiRadiusM*sphere.soiRadiusM&&(!selected||sphere.soiRadiusM<selected.soiRadiusM))selected=sphere;}
+ return selected;
+}
+function testParticleAcceleration(position:Vector3,bodies:NBodyState):Vector3 {
+ let acceleration={x:0,y:0,z:0};for(let i=0;i<bodies.masses.length;i++){const dx=bodies.positions[i].x-position.x,dy=bodies.positions[i].y-position.y,dz=bodies.positions[i].z-position.z;const r2=dx*dx+dy*dy+dz*dz;if(r2===0)throw new RangeError('Spacecraft cannot occupy the exact position of a massive body.');const factor=G*bodies.masses[i]/(r2*Math.sqrt(r2));acceleration=add(acceleration,scale({x:dx,y:dy,z:dz},factor));}return acceleration;
+}
+/** Integrates a massless spacecraft alongside the full N-body system; SOI crossings never change velocity or gravity. */
+export function advanceNBodyAndSpacecraft(initialBodies:NBodyState,initialSpacecraft:SpacecraftState,elapsedSeconds:number,maxStepSeconds=N_BODY_MAX_STEP_SECONDS):NBodySpacecraftState {
+ if(![initialSpacecraft.position.x,initialSpacecraft.position.y,initialSpacecraft.position.z,initialSpacecraft.velocity.x,initialSpacecraft.velocity.y,initialSpacecraft.velocity.z].every(Number.isFinite))throw new RangeError('Spacecraft position and velocity must be finite.');
+ if(!Number.isFinite(elapsedSeconds)||!Number.isFinite(maxStepSeconds)||maxStepSeconds<=0)throw new RangeError('Spacecraft elapsed time and maximum timestep must be finite; max timestep must be positive.');
+ let bodies=initialBodies,spacecraft:SpacecraftState={position:{...initialSpacecraft.position},velocity:{...initialSpacecraft.velocity}},remaining=elapsedSeconds,steps=0;
+ while(Math.abs(remaining)>1e-8){if(++steps>200000)throw new RangeError('Spacecraft integration exceeds the 200,000-step safety limit.');const dt=Math.sign(remaining)*Math.min(maxStepSeconds,Math.abs(remaining));const a0=nBodyAccelerations(bodies.masses,bodies.positions),craftA0=testParticleAcceleration(spacecraft.position,bodies);const halfV=bodies.velocities.map((v,i)=>add(v,scale(a0[i],dt/2))),halfCraftV=add(spacecraft.velocity,scale(craftA0,dt/2));const nextPositions=bodies.positions.map((pos,i)=>add(pos,scale(halfV[i],dt))),nextCraftPosition=add(spacecraft.position,scale(halfCraftV,dt));const nextBodies:NBodyState={...bodies,positions:nextPositions,velocities:halfV};const a1=nBodyAccelerations(nextBodies.masses,nextBodies.positions),craftA1=testParticleAcceleration(nextCraftPosition,nextBodies);bodies={...nextBodies,velocities:halfV.map((v,i)=>add(v,scale(a1[i],dt/2)))};spacecraft={position:nextCraftPosition,velocity:add(halfCraftV,scale(craftA1,dt/2))};remaining-=dt;}
+ return {bodies,spacecraft};
+}
