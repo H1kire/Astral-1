@@ -4,7 +4,7 @@ describe("astronomy catalogue",()=>{
  it("contains eight planets and the copied giant-planet moon catalogue",()=>{expect(PLANETS).toHaveLength(8);expect(SATELLITES.length).toBe(42);for(const parent of ["jupiter","saturn","uranus","neptune"])expect(SATELLITES.filter(m=>m.parentId===parent).length).toBeGreaterThan(4);});
  it("solves Kepler equation",()=>{for(const e of [0,.0167,.2056,.75])for(const M of [0,.2,1.4,3.1,5.9]){const E=solveKepler(M,e),m=((M%(2*Math.PI))+2*Math.PI)%(2*Math.PI);expect(Math.abs(E-e*Math.sin(E)-m)).toBeLessThan(1e-11);}});
  it("keeps Earth near one AU, its orbit in the horizontal XZ plane, and year near 365.256 days",()=>{const earth=PLANETS.find(x=>x.id==="earth")!;const p=orbitalPosition(earth);expect(Math.hypot(p.x,p.y,p.z)/AU).toBeGreaterThan(.98);expect(Math.abs(p.y)/AU).toBeLessThan(1e-5);expect(orbitalPeriodSeconds(earth)/DAY).toBeCloseTo(365.256,0);});
- it("provides finite positions and normalized orbital poles for frame-corrected satellites",()=>{for(const b of PLANETS){const p=orbitalPosition(b,DAY,SUN_MASS);expect([p.x,p.y,p.z].every(Number.isFinite)).toBe(true);}for(const b of SATELLITES){const p=satelliteOrbitalPosition(b,DAY),n=satelliteOrbitalNormal(b);expect([p.x,p.y,p.z,...Object.values(n)].every(Number.isFinite)).toBe(true);expect(Math.hypot(n.x,n.y,n.z)).toBeCloseTo(1,10);}});
+ it("uses JPL Laplace-plane reference frames for regular Jupiter and Saturn moons",()=>{\n  for(const id of ["io","europa","amalthea","thebe","adrastea","metis","mimas","enceladus","tethys","dione","rhea","janus","epimetheus","helene","atlas","prometheus","pandora","pan"])expect(SATELLITES.find(m=>m.id===id)?.orbitalReferenceFrame).toBe("laplace");\n });\n it("provides finite positions and normalized orbital poles for frame-corrected satellites",()=>{for(const b of PLANETS){const p=orbitalPosition(b,DAY,SUN_MASS);expect([p.x,p.y,p.z].every(Number.isFinite)).toBe(true);}for(const b of SATELLITES){const p=satelliteOrbitalPosition(b,DAY),n=satelliteOrbitalNormal(b);expect([p.x,p.y,p.z,...Object.values(n)].every(Number.isFinite)).toBe(true);expect(Math.hypot(n.x,n.y,n.z)).toBeCloseTo(1,10);}});
 });
 
 describe("planetary axial rotation",()=>{
@@ -60,5 +60,16 @@ describe("instantaneous osculating orbit geometry",()=>{
  it("rejects unbound and degenerate states",()=>{
   expect(()=>osculatingOrbitPoints({x:1000,y:0,z:0},{x:0,y:1e9,z:0},1e20)).toThrow();
   expect(()=>osculatingOrbitPoints({x:0,y:0,z:0},{x:0,y:1,z:0},1e20)).toThrow();
+ });
+});
+
+describe("eccentric osculating orbit phase",()=>{
+ it("starts the sampled ellipse at the current position rather than periapsis",()=>{
+  const centralMass=1e20,mu=G*centralMass,a=1000,e=.2,E=.7;
+  const n=Math.sqrt(mu/a**3),denominator=1-e*Math.cos(E);
+  const position={x:a*(Math.cos(E)-e),y:a*Math.sqrt(1-e*e)*Math.sin(E),z:0};
+  const velocity={x:-a*Math.sin(E)*n/denominator,y:a*Math.sqrt(1-e*e)*Math.cos(E)*n/denominator,z:0};
+  const points=osculatingOrbitPoints(position,velocity,centralMass,0,256);
+  expect(Math.hypot(points[0].x-position.x,points[0].y-position.y,points[0].z-position.z)).toBeLessThan(1e-8);
  });
 });
