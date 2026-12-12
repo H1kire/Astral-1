@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
+import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "./render-visibility";
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
@@ -112,7 +112,8 @@ for(const moon of SATELLITES){
   const orbit=makeOrbit(moon);
   const label=makeLabel(moon.name,"label-moon");
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);
-  const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),moon.axialTiltRad??0);
+  const orbitNormal=moon.tidalLock?satelliteOrbitalNormal(moon):{x:0,y:1,z:0};
+  const rotationAxis=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(orbitNormal.x,orbitNormal.y,orbitNormal.z).normalize());
   scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label,rotationAxis});
 }
 
