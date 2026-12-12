@@ -308,20 +308,22 @@ function update(now:number):void {
   for(const [id,v] of satelliteVisuals){
     const focusedPlanet=v.data.parentId===focusId;
     const focusedSatellite=id===focusId;
+    const focusedMoon=focusId?satelliteVisuals.get(focusId):undefined;
+    const sameSatelliteSystem=!!focusedMoon&&v.data.parentId===focusedMoon.data.parentId;
     const satelliteDistance=camera.position.distanceTo(v.mesh.position);
-    const focusFade=focusedSatellite?satelliteOrbitFocusVisibility(satelliteDistance):focusedPlanet?1:0;
+    const focusFade=focusedSatellite?satelliteOrbitFocusVisibility(satelliteDistance):focusedPlanet||sameSatelliteSystem?1:0;
     const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);
     const parentDistance=camera.position.distanceTo(parent);
     const projected=projectedOrbitRadius(v.data.aM/AU,viewportHeight,parentDistance);
     const visibility=projectedOrbitVisibility(projected,orbitVisibilityStates.get(id));
     orbitVisibilityStates.set(id,visibility.visible);
-    const labelOpacity=labelsVisible&&(focusedPlanet||focusedSatellite)&&visibility.visible
-      ?(focusedPlanet?1:satelliteDetailVisibility(satelliteDistance))*visibility.opacity:0;
+    // The focused moon's name appears with its own orbit threshold, not the much farther general detail threshold.
+    const labelOpacity=labelsVisible&&focusedSatellite?focusFade:labelsVisible&&focusedPlanet&&visibility.visible?visibility.opacity:0;
     v.label.element.style.opacity=String(labelOpacity);
-    // When a planet is focused, all its moons' orbits stay visible at every zoom.
-    // When a moon is focused, only its own orbit appears after the requested distance threshold.
+    // Planet focus shows every moon orbit; moon focus shows the entire satellite system.
+    // The focused moon's own orbit still obeys the requested ~60,000 km camera-distance threshold.
     const orbitValid=v.orbit.userData.orbitValid!==false;
-    const orbitOpacity=orbitValid?(focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0):0;
+    const orbitOpacity=orbitValid?(focusedSatellite?focusFade*0.25:focusedPlanet||sameSatelliteSystem?0.25:0):0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=orbitsVisible?orbitOpacity:0;
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
