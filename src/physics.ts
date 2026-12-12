@@ -79,7 +79,7 @@ function legacyMoon(id:string,name:string,parentId:string,massKg:number,radiusM:
 const parentMassKg:Record<string,number>={sun:SUN_MASS,mercury:3.3011e23,venus:4.8675e24,earth:5.9722e24,mars:6.4171e23,jupiter:1.8982e27,saturn:5.6834e26,uranus:8.681e25,neptune:1.02413e26,pluto:1.303e22};
 function jplSatellite(
   id:string,name:string,parentId:string,gmKm3S2:number,radiusKm:number,aKm:number,e=0,inclinationDeg=0,argumentDeg=0,meanAnomalyDeg=0,nodeDeg=0,tidalLock=true,
-  poleRaDeg:number|null=null,poleDecDeg:number|null=null,orbitalFrame:"ecliptic"|"parent-equator"|"laplace"=parentId==="earth"?"ecliptic":"parent-equator",
+  poleRaDeg:number|null=null,poleDecDeg:number|null=null,orbitalFrame:"ecliptic"|"parent-equator"|"laplace"=parentId==="earth"?"ecliptic":parentId==="jupiter"||parentId==="saturn"?"laplace":"parent-equator",
   planePoleRaDeg:number|null=null,planePoleDecDeg:number|null=null,rotationPeriodHours:number|null=null,rotationDirection:1|-1=1,primeMeridianDeg=0,axialTiltDeg:number|null=null
 ):Satellite {
   const massKg=gmKm3S2*1e9/G,radiusM=radiusKm*1000,aM=aKm*1000;
@@ -150,7 +150,7 @@ const PARENT_POLES:Record<string,{ra:number;dec:number}> = {
 function satelliteFrameTransform(state:Vector3,body:Satellite):Vector3 {
   if(body.orbitalReferenceFrame==="ecliptic")return state;
   const pole=body.orbitalReferenceFrame==="laplace"
-    ? (body.orbitalPlanePoleRightAscensionRad===null||body.orbitalPlanePoleDeclinationRad===null?null:{ra:body.orbitalPlanePoleRightAscensionRad,dec:body.orbitalPlanePoleDeclinationRad})
+    ? (body.orbitalPlanePoleRightAscensionRad===null||body.orbitalPlanePoleDeclinationRad===null?PARENT_POLES[body.parentId]??null:{ra:body.orbitalPlanePoleRightAscensionRad,dec:body.orbitalPlanePoleDeclinationRad})
     : PARENT_POLES[body.parentId];
   if(!pole)return state;
   const epsilon=rad(23.4392911),ra=pole.ra,dec=pole.dec;
