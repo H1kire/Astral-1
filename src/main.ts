@@ -88,7 +88,7 @@ function makeOrbit(body:OrbitalBody,parentRadius=0):THREE.Line {
   const points:THREE.Vector3[]=[];
   for(let i=0;i<=256;i++){
     const clone={...body,meanAnomalyRad:i/256*Math.PI*2};
-    const p=body.parentId==="sun"?orbitalPosition(clone,0,SUN_MASS):satelliteOrbitalPosition(body as Satellite,0);
+    const p=body.parentId==="sun"?orbitalPosition(clone,0,SUN_MASS):satelliteOrbitalPosition({...body,meanAnomalyRad:clone.meanAnomalyRad} as Satellite,0);
     points.push(new THREE.Vector3(p.x/AU+parentRadius,p.y/AU,p.z/AU));
   }
   const geometry=new THREE.BufferGeometry().setFromPoints(points);
