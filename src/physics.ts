@@ -84,7 +84,8 @@ function jplSatellite(
 ):Satellite {
   const massKg=gmKm3S2*1e9/G,radiusM=radiusKm*1000,aM=aKm*1000;
   const periodSeconds=2*Math.PI*Math.sqrt(aM**3/(G*(parentMassKg[parentId]+massKg)));
-  return {id,name,parentId,massKg,radiusM,aM,e,inclinationRad:rad(inclinationDeg),nodeRad:rad(nodeDeg),argumentRad:rad(argumentDeg),meanAnomalyRad:rad(meanAnomalyDeg),periodSeconds,color:"#aeb4bd",
+  const satelliteColors:Record<string,string>={io:"#d7c36d",europa:"#b9c4c9",ganymede:"#b9a995",callisto:"#776c62",amalthea:"#a77d61",thebe:"#8c786d",adrastea:"#b2a99a",metis:"#9d8a7d",himalia:"#8b8177",mimas:"#b8c0c8",enceladus:"#d9e1e8",tethys:"#bfc3c6",dione:"#b8b8b5",rhea:"#b5b6b8",titan:"#d6a65c",hyperion:"#a18b78",iapetus:"#9a938a",phoebe:"#82796f",janus:"#aaa49c",epimetheus:"#9c958d",helene:"#c4b8a6",atlas:"#b6a38f",prometheus:"#a18f7e",pandora:"#a89d91",pan:"#9b8978",miranda:"#a6a2a0",ariel:"#c0b7aa",umbriel:"#77736e",titania:"#a79c90",oberon:"#8d877f",naiad:"#8e9ca5",thalassa:"#87959d",despina:"#a0a8ad",galatea:"#9aa4aa",larissa:"#9c9993",proteus:"#8b8884",triton:"#b6c5d0",nereid:"#b5a69b"};
+  return {id,name,parentId,massKg,radiusM,aM,e,inclinationRad:rad(inclinationDeg),nodeRad:rad(nodeDeg),argumentRad:rad(argumentDeg),meanAnomalyRad:rad(meanAnomalyDeg),periodSeconds,color:satelliteColors[id]??"#aeb4bd",
     rotationPeriodSeconds:rotationPeriodHours===null?(tidalLock?periodSeconds:null):rotationPeriodHours*3600,rotationDirection,tidalLock,
     axialTiltRad:axialTiltDeg===null?null:rad(axialTiltDeg),poleRightAscensionRad:poleRaDeg===null?null:rad(poleRaDeg),poleDeclinationRad:poleDecDeg===null?null:rad(poleDecDeg),
     orbitalReferenceFrame:orbitalFrame,orbitalPlanePoleRightAscensionRad:planePoleRaDeg===null?null:rad(planePoleRaDeg),orbitalPlanePoleDeclinationRad:planePoleDecDeg===null?null:rad(planePoleDecDeg),primeMeridianRad:rad(primeMeridianDeg)};
@@ -157,7 +158,14 @@ function satelliteFrameTransform(state:Vector3,body:Satellite):Vector3 {
   const normalize=(v:number[])=>{const m=Math.hypot(...v)||1;return v.map(x=>x/m);};
   const x=normalize([1-n[0]*n[0],-n[1]*n[0],-n[2]*n[0]]);
   const y=normalize([n[1]*x[2]-n[2]*x[1],n[2]*x[0]-n[0]*x[2],n[0]*x[1]-n[1]*x[0]]);
-  return {x:x[0]*state.x+y[0]*state.y+n[0]*state.z,y:x[1]*state.x+y[1]*state.y+n[1]*state.z,z:x[2]*state.x+y[2]*state.y+n[2]*state.z};
+  // Astral-1 stores orbital planes in XZ (Y is north); the source catalogue's
+  // reference-frame transform uses XY (Z is north). Swap Y/Z around the transform.
+  const local={x:state.x,y:state.z,z:state.y};
+  const transformed={x:x[0]*local.x+y[0]*local.y+n[0]*local.z,y:x[1]*local.x+y[1]*local.y+n[1]*local.z,z:x[2]*local.x+y[2]*local.y+n[2]*local.z};
+  return {x:transformed.x,y:transformed.z,z:transformed.y};
+}
+export function satelliteOrbitalNormal(body:Satellite):Vector3 {
+  return satelliteFrameTransform({x:0,y:1,z:0},body);
 }
 export function satelliteOrbitalPosition(body:Satellite,elapsedSeconds=0,parentMass=parentMassKg[body.parentId]):Vector3 {
   return satelliteFrameTransform(orbitalPosition(body,elapsedSeconds,parentMass),body);
