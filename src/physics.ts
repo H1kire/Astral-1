@@ -27,6 +27,13 @@ export const PLANETS: readonly OrbitalBody[] = Object.freeze([
   planet("neptune","Нептун",1.02413e26,24622000,30.06992276,.00859048,1.77004347,304.88003,44.96476227,131.78422574,"#477acb")
 ]);
 
+
+export const DWARF_PLANETS: readonly OrbitalBody[] = Object.freeze([
+  planet("pluto","Плутон",1.303e22,1_188_300,39.482,.2488,17.14,238.929,224.068,110.299,"#b9a99b")
+]);
+/** One-hour cap resolves the shortest included major-moon orbit (Enceladus). */
+export const N_BODY_MAX_STEP_SECONDS = DAY / 24;
+
 export interface Satellite extends OrbitalBody { parentId:string; periodSeconds:number; }
 function moon(id:string,name:string,parentId:string,massKg:number,radiusM:number,aKm:number,e:number,periodDays:number,color:string,inc=0,phase=0):Satellite {
   return {id,name,parentId,massKg,radiusM,aM:aKm*1000,e,inclinationRad:rad(inc),nodeRad:0,argumentRad:0,meanAnomalyRad:rad(phase),periodSeconds:periodDays*DAY,color};
@@ -103,12 +110,52 @@ export function advanceNBodyState(initial:NBodyState,elapsedSeconds:number,maxSt
   return state;
 }
 
+
+export function createFullSolarSystemNBodyState():NBodyState {
+  const massiveBodies=[...PLANETS,...DWARF_PLANETS];
+  const bodyById=new Map<string,OrbitalBody>(massiveBodies.map(body=>[body.id,body]));
+  const positionById=new Map<string,Vector3>([["sun",{x:0,y:0,z:0}]]);
+  const velocityById=new Map<string,Vector3>([["sun",{x:0,y:0,z:0}]]);
+  for(const body of massiveBodies){
+    positionById.set(body.id,orbitalPosition(body,0,SUN_MASS));
+    velocityById.set(body.id,orbitalVelocity(body,0,SUN_MASS));
+  }
+  for(const satellite of SATELLITES){
+    const parent=bodyById.get(satellite.parentId);
+    const parentPosition=positionById.get(satellite.parentId);
+    const parentVelocity=velocityById.get(satellite.parentId);
+    if(!parent||!parentPosition||!parentVelocity)throw new Error(`Missing N-body parent "${satellite.parentId}" for satellite "${satellite.id}".`);
+    const relativePosition=orbitalPosition(satellite,0,parent.massKg);
+    const relativeVelocity=orbitalVelocity(satellite,0,parent.massKg);
+    positionById.set(satellite.id,add(parentPosition,relativePosition));
+    velocityById.set(satellite.id,add(parentVelocity,relativeVelocity));
+  }
+  const ids=["sun",...massiveBodies.map(body=>body.id),...SATELLITES.map(body=>body.id)];
+  const masses=[SUN_MASS,...massiveBodies.map(body=>body.massKg),...SATELLITES.map(body=>body.massKg)];
+  const positions=ids.map(id=>positionById.get(id)!);
+  const velocities=ids.map(id=>velocityById.get(id)!);
+  let totalMass=0,center={x:0,y:0,z:0},momentum={x:0,y:0,z:0};
+  for(let i=0;i<masses.length;i++){
+    totalMass+=masses[i];
+    center=add(center,scale(positions[i],masses[i]));
+    momentum=add(momentum,scale(velocities[i],masses[i]));
+  }
+  center=scale(center,1/totalMass);
+  const barycentricVelocity=scale(momentum,1/totalMass);
+  return {
+    ids,masses,
+    positions:positions.map(position=>({x:position.x-center.x,y:position.y-center.y,z:position.z-center.z})),
+    velocities:velocities.map(velocity=>({x:velocity.x-barycentricVelocity.x,y:velocity.y-barycentricVelocity.y,z:velocity.z-barycentricVelocity.z}))
+  };
+}
+
 export function orbitalPeriodSeconds(body:OrbitalBody):number { return body.periodSeconds??2*Math.PI*Math.sqrt(body.aM**3/(G*(SUN_MASS+body.massKg))); }
 
 const add=(a:Vector3,b:Vector3):Vector3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const scale=(a:Vector3,s:number):Vector3=>({x:a.x*s,y:a.y*s,z:a.z*s});
 export function nBodyAccelerations(masses:number[],positions:Vector3[]):Vector3[] {
   if(masses.length!==positions.length) throw new RangeError("Mass and position arrays must have equal lengths.");
+  if(masses.some(mass=>!Number.isFinite(mass)||mass<=0)||positions.some(position=>![position.x,position.y,position.z].every(Number.isFinite)))throw new RangeError("N-body masses must be positive and all positions finite.");
   const out=positions.map(()=>({x:0,y:0,z:0}));
   for(let i=0;i<masses.length;i++) for(let j=i+1;j<masses.length;j++){
     const dx=positions[j].x-positions[i].x,dy=positions[j].y-positions[i].y,dz=positions[j].z-positions[i].z;
