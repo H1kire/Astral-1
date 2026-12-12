@@ -1,5 +1,5 @@
 import { describe,expect,it } from "vitest";
-import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility } from "../src/render-visibility";
+import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility, satelliteOrbitFocusVisibility } from "../src/render-visibility";
 
 describe("Cosmo-riders orbit and label visibility",()=>{
   it("fades heliocentric context smoothly between 0.15 and 0.2 AU",()=>{
@@ -24,5 +24,13 @@ describe("Cosmo-riders orbit and label visibility",()=>{
     expect(projectedOrbitVisibility(0.01,true).visible).toBe(false);
     expect(projectedOrbitVisibility(0.01,true).opacity).toBe(0);
     expect(projectedOrbitVisibility(0.3,true).opacity).toBeGreaterThan(0);
+  });
+});
+
+describe("focused satellite orbit visibility",()=>{
+  it("keeps the focused moon's orbit hidden below the requested distance and shows it at the threshold",()=>{
+    expect(satelliteOrbitFocusVisibility(0.0004419)).toBe(0);
+    expect(satelliteOrbitFocusVisibility(0.000442)).toBe(1);
+    expect(satelliteOrbitFocusVisibility(0.0005)).toBe(1);
   });
 });
