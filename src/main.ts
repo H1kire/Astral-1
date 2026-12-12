@@ -156,7 +156,8 @@ let yaw=defaultYaw,pitch=defaultPitch,distance=defaultDistance;
 const target=new THREE.Vector3(0,0,0),origin=new THREE.Vector3(0,0,0);
 let focusId:string|null=null;
 let drag:{x:number;y:number;button:number;pointerId:number;moved:boolean}|null=null;
-speedSelect.value="1";\nlet simulatedSeconds=0,timeScale=1,lastFrame=performance.now();
+speedSelect.value="1";
+let simulatedSeconds=0,timeScale=1,lastFrame=performance.now();
 let nBodyState=createFullSolarSystemNBodyState();
 const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
@@ -268,11 +269,13 @@ function update(now:number):void {
     v.mesh.position.copy(p);
     spinQuaternion.setFromAxisAngle(localSpinAxis,planetaryRotationAngle(id,simulatedSeconds));
     v.mesh.quaternion.copy(v.rotationAxis).multiply(spinQuaternion);
-    v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));\n    refreshOrbit(v.orbit,id,"sun");
+    v.orbit.position.copy(bodyWorldPosition("sun",simulatedSeconds).sub(origin));
+    refreshOrbit(v.orbit,id,"sun");
   }
   for(const [id,v] of satelliteVisuals){
     const p=bodyWorldPosition(id,simulatedSeconds).sub(origin);v.mesh.position.copy(p);
-    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);\n    refreshOrbit(v.orbit,id,v.data.parentId);
+    const parent=bodyWorldPosition(v.data.parentId,simulatedSeconds).sub(origin);v.orbit.position.copy(parent);
+    refreshOrbit(v.orbit,id,v.data.parentId);
     const spinPeriod=v.data.rotationPeriodSeconds;
     if(spinPeriod!==null){
       const phase=(v.data.meanAnomalyRad+v.data.argumentRad+v.data.nodeRad)+v.data.rotationDirection*2*Math.PI*simulatedSeconds/spinPeriod;
@@ -317,7 +320,8 @@ function update(now:number):void {
     v.label.element.style.opacity=String(labelOpacity);
     // When a planet is focused, all its moons' orbits stay visible at every zoom.
     // When a moon is focused, only its own orbit appears after the requested distance threshold.
-    const orbitValid=v.orbit.userData.orbitValid!==false;\n    const orbitOpacity=orbitValid?(focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0):0;
+    const orbitValid=v.orbit.userData.orbitValid!==false;
+    const orbitOpacity=orbitValid?(focusedPlanet?0.25:focusedSatellite?focusFade*0.25:0):0;
     const material=v.orbit.material as THREE.LineBasicMaterial;
     material.opacity=orbitsVisible?orbitOpacity:0;
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
