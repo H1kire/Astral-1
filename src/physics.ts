@@ -173,6 +173,38 @@ export function satelliteOrbitalPosition(body:Satellite,elapsedSeconds=0,parentM
 export function satelliteOrbitalVelocity(body:Satellite,elapsedSeconds=0,parentMass=parentMassKg[body.parentId]):Vector3 {
   return satelliteFrameTransform(orbitalVelocity(body,elapsedSeconds,parentMass),body);
 }
+
+/** Builds the instantaneous osculating ellipse from a body's current relative state. */
+export function osculatingOrbitPoints(position:Vector3,velocity:Vector3,centralMassKg:number,bodyMassKg=0,samples=256):Vector3[] {
+  const values=[position.x,position.y,position.z,velocity.x,velocity.y,velocity.z,centralMassKg,bodyMassKg];
+  if(!values.every(Number.isFinite)||centralMassKg<=0||bodyMassKg<0||!Number.isInteger(samples)||samples<16)throw new RangeError("Osculating orbit requires finite state, positive central mass, and at least 16 samples.");
+  const r=Math.hypot(position.x,position.y,position.z),v2=velocity.x**2+velocity.y**2+velocity.z**2;
+  if(r<=0)throw new RangeError("Osculating orbit position cannot be zero.");
+  const mu=G*(centralMassKg+bodyMassKg);
+  const h={x:position.y*velocity.z-position.z*velocity.y,y:position.z*velocity.x-position.x*velocity.z,z:position.x*velocity.y-position.y*velocity.x};
+  const hLength=Math.hypot(h.x,h.y,h.z);
+  if(hLength<=0)throw new RangeError("Osculating orbit requires non-zero angular momentum.");
+  const vxh={x:velocity.y*h.z-velocity.z*h.y,y:velocity.z*h.x-velocity.x*h.z,z:velocity.x*h.y-velocity.y*h.x};
+  const eVector={x:vxh.x/mu-position.x/r,y:vxh.y/mu-position.y/r,z:vxh.z/mu-position.z/r};
+  const eccentricity=Math.hypot(eVector.x,eVector.y,eVector.z);
+  const inverseA=2/r-v2/mu;
+  if(inverseA<=0||eccentricity>=1)throw new RangeError("Only bound elliptic osculating orbits can be drawn.");
+  const semiMajorAxis=1/inverseA;
+  const hHat={x:h.x/hLength,y:h.y/hLength,z:h.z/hLength};
+  const pHat=eccentricity>1e-10
+    ? {x:eVector.x/eccentricity,y:eVector.y/eccentricity,z:eVector.z/eccentricity}
+    : {x:position.x/r,y:position.y/r,z:position.z/r};
+  const qHat={x:hHat.y*pHat.z-hHat.z*pHat.y,y:hHat.z*pHat.x-hHat.x*pHat.z,z:hHat.x*pHat.y-hHat.y*pHat.x};
+  const minorFactor=Math.sqrt(Math.max(0,1-eccentricity*eccentricity));
+  const points:Vector3[]=[];
+  for(let i=0;i<=samples;i++){
+    const E=i/samples*2*Math.PI,c=Math.cos(E),s=Math.sin(E);
+    const x=semiMajorAxis*(c-eccentricity),y=semiMajorAxis*minorFactor*s;
+    points.push({x:pHat.x*x+qHat.x*y,y:pHat.y*x+qHat.y*y,z:pHat.z*x+qHat.z*y});
+  }
+  return points;
+}
+
 export function orbitalPosition(body:OrbitalBody,elapsedSeconds=0,centralMass=SUN_MASS):Vector3 {
   const mu=G*(centralMass+body.massKg), n=body.periodSeconds?2*Math.PI/body.periodSeconds:Math.sqrt(mu/(body.aM**3));
   const E=solveKepler(body.meanAnomalyRad+n*elapsedSeconds,body.e);
