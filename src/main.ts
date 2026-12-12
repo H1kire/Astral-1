@@ -101,7 +101,8 @@ const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 const soiSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x62b8ff,wireframe:true,transparent:true,opacity:.34,depthWrite:false}));
 const hillSphere=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),new THREE.MeshBasicMaterial({color:0x9b8cff,wireframe:true,transparent:true,opacity:.16,depthWrite:false}));
 soiSphere.renderOrder=4;hillSphere.renderOrder=3;scene.add(hillSphere,soiSphere);
-const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);\nlet lastSOIPanelId:string|null=null;
+const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
+let lastSOIPanelId:string|null=null;
 const orbitVisibilityStates=new Map<string,boolean>();
 function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   const index=nBodyIndex.get(id);
