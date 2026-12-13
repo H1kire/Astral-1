@@ -57,6 +57,41 @@ describe("PSFE stage 2 disk evolution", () => {
     expect(Math.abs(evolution.summary.dustMassConservationErrorKg) / evolution.summary.initialDustMassKg).toBeLessThan(1e-12);
   });
 
+  it("removes gas captured by embryos from the live annulus without overdraw", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk);
+    const snapshot = evolution.snapshot();
+    const radiusM = 5 * ASTRONOMICAL_UNIT;
+    const edges = disk.summary.radialGrid;
+    const cellIndex = edges.findIndex((edge, index) =>
+      index < edges.length - 1 && radiusM >= edge && radiusM < edges[index + 1]);
+    const availableMassKg = snapshot.gasSurfaceDensityKgM2[cellIndex] *
+      Math.PI * (edges[cellIndex + 1] ** 2 - edges[cellIndex] ** 2);
+    const result = evolution.accreteGasAtRadii([
+      { id: "embryo-a", radiusM, requestedMassKg: availableMassKg },
+      { id: "embryo-b", radiusM, requestedMassKg: 3 * availableMassKg }
+    ]);
+    expect(result.totalRequestedMassKg).toBeCloseTo(4 * availableMassKg, 8);
+    expect(result.totalAccretedMassKg).toBeCloseTo(availableMassKg, 8);
+    expect(result.allocations[1].accretedMassKg)
+      .toBeCloseTo(3 * result.allocations[0].accretedMassKg, 8);
+    expect(evolution.snapshot().gasSurfaceDensityKgM2[cellIndex]).toBe(0);
+    expect(evolution.summary.planetAccretedGasKg).toBeCloseTo(availableMassKg, 8);
+    expect(Math.abs(evolution.summary.gasMassConservationErrorKg) /
+      evolution.summary.initialGasMassKg).toBeLessThan(1e-12);
+  });
+
+  it("rejects duplicate or out-of-disk gas accretion requests", () => {
+    const evolution = new ProtoplanetaryDiskEvolution(makeDisk());
+    expect(() => evolution.accreteGasAtRadii([
+      { id: "same", radiusM: ASTRONOMICAL_UNIT, requestedMassKg: 1 },
+      { id: "same", radiusM: 2 * ASTRONOMICAL_UNIT, requestedMassKg: 1 }
+    ])).toThrow(RangeError);
+    expect(() => evolution.accreteGasAtRadii([
+      { id: "outside", radiusM: 100 * ASTRONOMICAL_UNIT, requestedMassKg: 1 }
+    ])).toThrow(RangeError);
+  });
+
   it("models pressure bumps as dust traps during radial transport", () => {
     const disk = makeDisk();
     const baseline = new ProtoplanetaryDiskEvolution(disk);
