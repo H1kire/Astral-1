@@ -33,6 +33,7 @@ export interface DiskEvolutionSnapshot {
   dustSurfaceDensityKgM2: readonly number[];
   temperatureK: readonly number[];
   toomreQ: readonly number[];
+  pressureGradient: readonly number[];
   gravitationallyUnstableCellCount: number;
 }
 export interface DiskEvolutionSummary {
@@ -206,6 +207,7 @@ export class ProtoplanetaryDiskEvolution {
       dustSurfaceDensityKgM2: frozen(this.#dust),
       temperatureK: frozen(fields.temperatureK),
       toomreQ: frozen(fields.toomreQ),
+      pressureGradient: frozen(fields.pressureGradient),
       gravitationallyUnstableCellCount: fields.toomreQ.filter(value => value < 1).length
     });
   }
