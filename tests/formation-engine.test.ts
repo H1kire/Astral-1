@@ -8,7 +8,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
   it("forms a non-empty planetary system from the Solar System disk preset", () => {
     const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
     const snapshots = result.archive.payload.stageSnapshots as unknown as {
-      dustGrowth: { particleStokesNumber: readonly number[]; pressureGradient: readonly number[] };
+      dustGrowth: { particleStokesNumber: readonly number[]; pressureGradient: readonly number[]; dustSurfaceDensityKgM2: readonly number[]; gasSurfaceDensityKgM2: readonly number[] };
       planetesimalFormation: { planetesimalSurfaceDensityKgM2: readonly number[] };
     };
     console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
