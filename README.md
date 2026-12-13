@@ -41,6 +41,8 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 7B — Atmospheric acquisition and evolution](docs/PSFE-STAGE-7B.md)
 - [Stage 7C — Planetary thermal evolution](docs/PSFE-STAGE-7C.md)
 - [Stage 8A — Satellite formation from circumplanetary disks](docs/PSFE-STAGE-8A.md)
+- [Stage 8B — Impact-generated satellites](docs/PSFE-STAGE-8B-IMPACTS.md)
+- [Stage 8B — Dissipative gravitational capture](docs/PSFE-STAGE-8B-CAPTURE.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
