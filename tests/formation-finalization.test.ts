@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { ASTRONOMICAL_UNIT } from "../src/formation/disk-model";
+import { resolveGravitationalEncounters } from "../src/formation/encounter-dynamics";
+import {
+  finalizePlanetarySystem,
+  PSFE_DEFAULT_ENDPOINT_AGE_SECONDS
+} from "../src/formation/system-finalization";
+
+const STAR_MASS = 1.98847e30;
+const makeDynamics = () => resolveGravitationalEncounters(STAR_MASS, [
+  {
+    id: "terra",
+    massKg: 5.9722e24,
+    semiMajorAxisM: ASTRONOMICAL_UNIT,
+    eccentricity: 0.0167,
+    inclinationRad: 0.01,
+    meanAnomalyRad: 0.4,
+    physicalRadiusM: 6.371e6
+  },
+  {
+    id: "mars",
+    massKg: 6.4171e23,
+    semiMajorAxisM: 1.52 * ASTRONOMICAL_UNIT,
+    eccentricity: 0.09,
+    inclinationRad: 0.03,
+    meanAnomalyRad: 2.4,
+    physicalRadiusM: 3.39e6
+  }
+], 1e6, { maximumTimeStepSeconds: 1e5 });
+
+const star = (massKg = STAR_MASS) => ({
+  id: "star" as const,
+  name: "G-type star",
+  massKg,
+  radiusM: 6.957e8,
+  luminosityW: 3.828e26,
+  ageSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+  evolutionState: "main-sequence" as const
+});
+
+describe("PSFE stage 9A final system assembly", () => {
+  it("assembles a barycentric star and bound planets at the 13 Gyr endpoint", () => {
+    const dynamics = makeDynamics();
+    const result = finalizePlanetarySystem({
+      id: "formed-system",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(),
+      dynamics
+    });
+    expect(result.planets).toHaveLength(2);
+    expect(result.starState.positionM).toEqual(dynamics.starState.positionM);
+    expect(result.planets[0].orbital.semiMajorAxisM).toBeLessThan(
+      result.planets[1].orbital.semiMajorAxisM
+    );
+    expect(result.planets[0].orbital.orbitalPeriodSeconds).toBeGreaterThan(0);
+    expect(result.planets.every(body => body.bulkDensityKgM3 > 0)).toBe(true);
+  });
+
+  it("closes the mass ledger across star, bound planets, unbound and ejected bodies", () => {
+    const dynamics = makeDynamics();
+    const result = finalizePlanetarySystem({
+      id: "mass-ledger",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(),
+      dynamics
+    });
+    expect(Math.abs(result.massLedger.relativeMassError)).toBeLessThan(1e-8);
+    expect(result.massLedger.accountedFinalMassKg).toBeCloseTo(
+      dynamics.initialTotalMassKg, 8
+    );
+  });
+
+  it("keeps small-body reservoirs as statistical metadata, not N-body particles", () => {
+    const result = finalizePlanetarySystem({
+      id: "reservoir-system",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(),
+      dynamics: makeDynamics(),
+      smallBodyReservoirs: []
+    });
+    expect(result.smallBodyReservoirs).toEqual([]);
+    expect(result.planets).toHaveLength(2);
+  });
+
+  it("rejects a stellar mass that disagrees with the encounter solution", () => {
+    const dynamics = makeDynamics();
+    expect(() => finalizePlanetarySystem({
+      id: "bad-star",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(STAR_MASS * 1.1),
+      dynamics
+    })).toThrow(RangeError);
+  });
+
+  it("rejects invalid endpoint and duplicate body metadata IDs", () => {
+    const dynamics = makeDynamics();
+    expect(() => finalizePlanetarySystem({
+      id: "bad-age",
+      endpointAgeSeconds: 0,
+      stellar: star(),
+      dynamics
+    })).toThrow(RangeError);
+    expect(() => finalizePlanetarySystem({
+      id: "duplicate-metadata",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(),
+      dynamics,
+      bodyPhysics: [{ id: "terra" }, { id: "terra" }]
+    })).toThrow(RangeError);
+  });
+});
