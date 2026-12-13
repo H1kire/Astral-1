@@ -1,0 +1,363 @@
+/**
+ * PSFE — Stage 6A: gas-driven orbital migration and first-order resonance capture.
+ * Deterministic, renderer-independent and SI-based.
+ *
+ * This is a secular orbital-element model, not a close-encounter N-body solver.
+ */
+import { DISK_G, ProtoplanetaryDisk } from "./disk-model";
+import type { EmbryoBody } from "./embryo-collisions";
+
+export type MigrationRegime = "type-I" | "type-II";
+
+export interface MigrationOptions {
+  maximumTimeStepSeconds?: number;
+  maximumSubsteps?: number;
+  gasDepletionTimescaleSeconds?: number;
+  initialGasFraction?: number;
+  gapOpeningThreshold?: number;
+  resonanceCaptureWindow?: number;
+  enableResonanceCapture?: boolean;
+}
+
+export interface MigratingBody extends EmbryoBody {
+  migrationRegime: MigrationRegime;
+  migrationTimescaleSeconds: number;
+  migrationRateMPerSecond: number;
+  gapOpeningParameter: number;
+}
+
+export interface ResonanceCapture {
+  innerBodyId: string;
+  outerBodyId: string;
+  periodRatio: number;
+  resonance: string;
+  capturedAtSeconds: number;
+}
+
+export interface OrbitalEncounterCandidate {
+  innerBodyId: string;
+  outerBodyId: string;
+  mutualHillSeparation: number;
+  radialOrbitsOverlap: boolean;
+}
+
+export interface MigrationFrame {
+  elapsedTimeSeconds: number;
+  semiMajorAxesM: readonly number[];
+  gasFraction: number;
+}
+
+export interface MigrationSnapshot {
+  elapsedTimeSeconds: number;
+  bodies: readonly MigratingBody[];
+  history: readonly MigrationFrame[];
+  resonanceCaptures: readonly ResonanceCapture[];
+  encounterCandidates: readonly OrbitalEncounterCandidate[];
+  initialOrbitalAngularMomentumKgM2PerSecond: number;
+  finalOrbitalAngularMomentumKgM2PerSecond: number;
+  resonanceProjectionAngularMomentumErrorKgM2PerSecond: number;
+  substepCount: number;
+  gasFractionRemaining: number;
+}
+
+const DEFAULTS = {
+  maximumTimeStepSeconds: 1e10,
+  maximumSubsteps: 20_000,
+  initialGasFraction: 1,
+  gapOpeningThreshold: 1,
+  resonanceCaptureWindow: 0.02,
+  enableResonanceCapture: true
+} as const;
+const FIRST_ORDER_RESONANCES = [
+  { ratio: 2, label: "2:1" },
+  { ratio: 1.5, label: "3:2" },
+  { ratio: 4 / 3, label: "4:3" },
+  { ratio: 1.25, label: "5:4" }
+] as const;
+
+function positive(value: number, name: string): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be finite and positive.`);
+  }
+}
+function nonNegative(value: number, name: string): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be finite and non-negative.`);
+  }
+}
+function freezeNumbers(values: readonly number[]): readonly number[] {
+  return Object.freeze([...values]);
+}
+function totalAngularMomentum(bodies: readonly EmbryoBody[], stellarMassKg: number): number {
+  return bodies.reduce((sum, body) =>
+    sum + body.massKg * Math.sqrt(DISK_G * stellarMassKg * body.semiMajorAxisM) *
+      Math.sqrt(1 - body.eccentricity ** 2) * Math.cos(body.inclinationRad), 0);
+}
+function periodRatio(innerA: number, outerA: number): number {
+  return Math.pow(outerA / innerA, 1.5);
+}
+function resonanceLabel(ratio: number): string {
+  return FIRST_ORDER_RESONANCES.find(item => Math.abs(item.ratio - ratio) < 1e-8)?.label ?? "unknown";
+}
+
+/** Computes the dimensionless gap-opening parameter using the Crida criterion. */
+export function calculateGapOpeningParameter(
+  bodyMassKg: number,
+  stellarMassKg: number,
+  semiMajorAxisM: number,
+  disk: ProtoplanetaryDisk
+): number {
+  positive(bodyMassKg, "bodyMassKg");
+  positive(stellarMassKg, "stellarMassKg");
+  positive(semiMajorAxisM, "semiMajorAxisM");
+  const state = disk.stateAt(semiMajorAxisM);
+  const hillRadius = semiMajorAxisM * Math.cbrt(bodyMassKg / (3 * stellarMassKg));
+  const aspectRatio = state.gasScaleHeightM / semiMajorAxisM;
+  const viscosityAlpha = disk.input.alphaViscosity;
+  const massRatio = bodyMassKg / stellarMassKg;
+  return 0.75 * state.gasScaleHeightM / hillRadius +
+    50 * viscosityAlpha * aspectRatio * aspectRatio / massRatio;
+}
+
+function migrationProperties(
+  body: EmbryoBody,
+  disk: ProtoplanetaryDisk,
+  stellarMassKg: number,
+  gasFraction: number,
+  gapThreshold: number
+): Omit<MigratingBody, keyof EmbryoBody> {
+  const radius = body.semiMajorAxisM;
+  const state = disk.stateAt(radius);
+  const sigma = state.gasSurfaceDensityKgM2 * gasFraction;
+  const omega = state.angularFrequencyPerSecond;
+  const aspectRatio = state.gasScaleHeightM / radius;
+  const gapParameter = calculateGapOpeningParameter(body.massKg, stellarMassKg, radius, disk);
+  const gapOpened = gapParameter < gapThreshold;
+  const viscosity = disk.input.alphaViscosity *
+    state.soundSpeedMPerSecond * state.gasScaleHeightM;
+  if (gapOpened) {
+    const viscousTime = radius * radius / viscosity;
+    const localDiskMass = 4 * Math.PI * sigma * radius * radius;
+    const planetInertiaFactor = Math.max(1, body.massKg / Math.max(localDiskMass, 1));
+    const timescale = viscousTime * planetInertiaFactor;
+    return {
+      migrationRegime: "type-II",
+      migrationTimescaleSeconds: timescale,
+      migrationRateMPerSecond: -radius / timescale,
+      gapOpeningParameter: gapParameter
+    };
+  }
+
+  const epsilon = 1e-3;
+  const innerSigma = disk.surfaceDensityAt(radius * (1 - epsilon)).gasKgM2;
+  const outerSigma = disk.surfaceDensityAt(radius * (1 + epsilon)).gasKgM2;
+  const densitySlope = -Math.log(outerSigma / innerSigma) /
+    Math.log((radius * (1 + epsilon)) / (radius * (1 - epsilon)));
+  const torqueCoefficient = Math.max(0.5, 2.7 + 1.1 * densitySlope);
+  const timescale = (stellarMassKg / body.massKg) *
+    (stellarMassKg / Math.max(sigma * radius * radius, 1)) *
+    aspectRatio * aspectRatio / (torqueCoefficient * omega);
+  return {
+    migrationRegime: "type-I",
+    migrationTimescaleSeconds: timescale,
+    migrationRateMPerSecond: -radius / timescale,
+    gapOpeningParameter: gapParameter
+  };
+}
+
+function projectResonantPair(
+  inner: EmbryoBody,
+  outer: EmbryoBody,
+  periodRatioTarget: number,
+  stellarMassKg: number
+): { innerA: number; outerA: number; angularMomentumError: number } {
+  const before = totalAngularMomentum([inner, outer], stellarMassKg);
+  const ratioA = Math.pow(periodRatioTarget, 2 / 3);
+  const angularFactor = Math.sqrt(DISK_G * stellarMassKg);
+  const denominator = angularFactor * (
+    inner.massKg * Math.sqrt(1 - inner.eccentricity ** 2) * Math.cos(inner.inclinationRad) +
+    outer.massKg * Math.sqrt(ratioA) * Math.sqrt(1 - outer.eccentricity ** 2) * Math.cos(outer.inclinationRad)
+  );
+  if (denominator <= 0 || !Number.isFinite(denominator)) {
+    throw new RangeError("Resonance projection has non-positive angular momentum.");
+  }
+  const innerA = (before / denominator) ** 2;
+  const outerA = innerA * ratioA;
+  const projected = totalAngularMomentum([
+    { ...inner, semiMajorAxisM: innerA },
+    { ...outer, semiMajorAxisM: outerA }
+  ], stellarMassKg);
+  return { innerA, outerA, angularMomentumError: projected - before };
+}
+
+function findEncounterCandidates(
+  bodies: readonly EmbryoBody[],
+  stellarMassKg: number
+): OrbitalEncounterCandidate[] {
+  const ordered = [...bodies].sort((a, b) => a.semiMajorAxisM - b.semiMajorAxisM);
+  const candidates: OrbitalEncounterCandidate[] = [];
+  for (let i = 0; i < ordered.length - 1; i += 1) {
+    const inner = ordered[i], outer = ordered[i + 1];
+    const mutualHill = 0.5 * (inner.semiMajorAxisM + outer.semiMajorAxisM) *
+      Math.cbrt((inner.massKg + outer.massKg) / (3 * stellarMassKg));
+    const separation = (outer.semiMajorAxisM - inner.semiMajorAxisM) / mutualHill;
+    const innerApocentre = inner.semiMajorAxisM * (1 + inner.eccentricity);
+    const outerPericentre = outer.semiMajorAxisM * (1 - outer.eccentricity);
+    if (separation < 5 || innerApocentre >= outerPericentre) {
+      candidates.push(Object.freeze({
+        innerBodyId: inner.id,
+        outerBodyId: outer.id,
+        mutualHillSeparation: separation,
+        radialOrbitsOverlap: innerApocentre >= outerPericentre
+      }));
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Evolves embryo semimajor axes under Type-I/Type-II gas torques.
+ * First-order mean-motion resonance capture is a secular angular-momentum
+ * projection, not a phase-resolved resonant-angle integration.
+ */
+export function evolveOrbitalMigration(
+  disk: ProtoplanetaryDisk,
+  source: readonly EmbryoBody[],
+  durationSeconds: number,
+  options: MigrationOptions = {}
+): MigrationSnapshot {
+  positive(durationSeconds, "durationSeconds");
+  if (source.length === 0) throw new RangeError("At least one body is required.");
+  const merged = { ...DEFAULTS, ...options };
+  positive(merged.maximumTimeStepSeconds, "maximumTimeStepSeconds");
+  positive(merged.maximumSubsteps, "maximumSubsteps");
+  positive(merged.gapOpeningThreshold, "gapOpeningThreshold");
+  if (!Number.isInteger(merged.maximumSubsteps)) throw new RangeError("maximumSubsteps must be an integer.");
+  if (merged.initialGasFraction > 1 || !Number.isFinite(merged.initialGasFraction) ||
+      merged.initialGasFraction <= 0) throw new RangeError("initialGasFraction must be in (0, 1].");
+  if (!Number.isFinite(merged.resonanceCaptureWindow) ||
+      merged.resonanceCaptureWindow <= 0 || merged.resonanceCaptureWindow > 0.2) {
+    throw new RangeError("resonanceCaptureWindow must be in (0, 0.2].");
+  }
+  if (options.gasDepletionTimescaleSeconds !== undefined) {
+    positive(options.gasDepletionTimescaleSeconds, "gasDepletionTimescaleSeconds");
+  }
+
+  const ids = new Set<string>();
+  const bodies: EmbryoBody[] = source.map((body, index) => {
+    if (!body.id.trim() || ids.has(body.id)) throw new RangeError("Body IDs must be non-empty and unique.");
+    ids.add(body.id);
+    positive(body.massKg, `bodies[${index}].massKg`);
+    positive(body.semiMajorAxisM, `bodies[${index}].semiMajorAxisM`);
+    if (!Number.isFinite(body.eccentricity) || body.eccentricity < 0 || body.eccentricity >= 1) {
+      throw new RangeError(`bodies[${index}].eccentricity must be in [0, 1).`);
+    }
+    if (!Number.isFinite(body.inclinationRad) || body.inclinationRad < 0 || body.inclinationRad >= Math.PI / 2) {
+      throw new RangeError(`bodies[${index}].inclinationRad must be in [0, π/2).`);
+    }
+    if (body.semiMajorAxisM < disk.input.innerRadiusM || body.semiMajorAxisM > disk.input.outerRadiusM) {
+      throw new RangeError(`bodies[${index}] must start inside the modeled disk.`);
+    }
+    return { ...body };
+  });
+
+  const stellarMassKg = disk.input.stellarMassKg;
+  const initialAngularMomentum = totalAngularMomentum(bodies, stellarMassKg);
+  const history: MigrationFrame[] = [];
+  const captures: ResonanceCapture[] = [];
+  const capturedPairs = new Set<string>();
+  let elapsed = 0;
+  let steps = 0;
+  let projectionError = 0;
+  const stepCount = Math.ceil(durationSeconds / merged.maximumTimeStepSeconds);
+  if (stepCount > merged.maximumSubsteps) {
+    throw new RangeError("Migration duration exceeds maximumSubsteps; increase maximumTimeStepSeconds or maximumSubsteps.");
+  }
+  const dt = durationSeconds / stepCount;
+
+  history.push(Object.freeze({
+    elapsedTimeSeconds: 0,
+    semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
+    gasFraction: merged.initialGasFraction
+  }));
+
+  while (elapsed < durationSeconds) {
+    if (++steps > merged.maximumSubsteps) throw new RangeError("Migration exceeded maximumSubsteps.");
+    const gasFraction = options.gasDepletionTimescaleSeconds === undefined
+      ? merged.initialGasFraction
+      : merged.initialGasFraction * Math.exp(-elapsed / options.gasDepletionTimescaleSeconds);
+    const before = bodies.map(body => ({ ...body }));
+    const properties = before.map(body =>
+      migrationProperties(body, disk, stellarMassKg, gasFraction, merged.gapOpeningThreshold));
+    for (let index = 0; index < bodies.length; index += 1) {
+      const tau = properties[index].migrationTimescaleSeconds;
+      bodies[index].semiMajorAxisM *= Math.exp(-dt / tau);
+    }
+
+    if (merged.enableResonanceCapture) {
+      const orderedIndices = bodies.map((_, index) => index)
+        .sort((a, b) => bodies[a].semiMajorAxisM - bodies[b].semiMajorAxisM);
+      for (let pair = 0; pair < orderedIndices.length - 1; pair += 1) {
+        const innerIndex = orderedIndices[pair], outerIndex = orderedIndices[pair + 1];
+        const inner = bodies[innerIndex], outer = bodies[outerIndex];
+        const pairKey = `${inner.id}|${outer.id}`;
+        if (capturedPairs.has(pairKey)) continue;
+        const oldInner = before.find(body => body.id === inner.id)!;
+        const oldOuter = before.find(body => body.id === outer.id)!;
+        const previousRatio = periodRatio(oldInner.semiMajorAxisM, oldOuter.semiMajorAxisM);
+        const currentRatio = periodRatio(inner.semiMajorAxisM, outer.semiMajorAxisM);
+        const innerRate = properties[innerIndex].migrationRateMPerSecond / inner.semiMajorAxisM;
+        const outerRate = properties[outerIndex].migrationRateMPerSecond / outer.semiMajorAxisM;
+        const convergent = outerRate < innerRate;
+        if (!convergent || currentRatio > previousRatio) continue;
+        const target = FIRST_ORDER_RESONANCES.find(item =>
+          previousRatio > item.ratio &&
+          currentRatio <= item.ratio * (1 + merged.resonanceCaptureWindow) &&
+          currentRatio >= item.ratio * (1 - merged.resonanceCaptureWindow));
+        if (!target) continue;
+        const projection = projectResonantPair(inner, outer, target.ratio, stellarMassKg);
+        inner.semiMajorAxisM = projection.innerA;
+        outer.semiMajorAxisM = projection.outerA;
+        projectionError += projection.angularMomentumError;
+        capturedPairs.add(pairKey);
+        captures.push(Object.freeze({
+          innerBodyId: inner.id,
+          outerBodyId: outer.id,
+          periodRatio: target.ratio,
+          resonance: target.label,
+          capturedAtSeconds: elapsed + dt
+        }));
+      }
+    }
+
+    elapsed = Math.min(durationSeconds, elapsed + dt);
+    history.push(Object.freeze({
+      elapsedTimeSeconds: elapsed,
+      semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
+      gasFraction: options.gasDepletionTimescaleSeconds === undefined
+        ? merged.initialGasFraction
+        : merged.initialGasFraction * Math.exp(-elapsed / options.gasDepletionTimescaleSeconds)
+    }));
+  }
+
+  const finalGasFraction = options.gasDepletionTimescaleSeconds === undefined
+    ? merged.initialGasFraction
+    : merged.initialGasFraction * Math.exp(-durationSeconds / options.gasDepletionTimescaleSeconds);
+  const finalBodies: MigratingBody[] = bodies.map(body => {
+    const properties = migrationProperties(body, disk, stellarMassKg, finalGasFraction, merged.gapOpeningThreshold);
+    return Object.freeze({ ...body, ...properties });
+  });
+  const finalAngularMomentum = totalAngularMomentum(bodies, stellarMassKg);
+  return Object.freeze({
+    elapsedTimeSeconds: durationSeconds,
+    bodies: Object.freeze(finalBodies),
+    history: Object.freeze(history),
+    resonanceCaptures: Object.freeze(captures),
+    encounterCandidates: Object.freeze(findEncounterCandidates(bodies, stellarMassKg)),
+    initialOrbitalAngularMomentumKgM2PerSecond: initialAngularMomentum,
+    finalOrbitalAngularMomentumKgM2PerSecond: finalAngularMomentum,
+    resonanceProjectionAngularMomentumErrorKgM2PerSecond: projectionError,
+    substepCount: steps,
+    gasFractionRemaining: finalGasFraction
+  });
+}
