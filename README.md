@@ -24,3 +24,10 @@ The live planetary clock now integrates the Sun and eight major planets together
 
 ## Rendering scope
 The current milestone intentionally keeps plain untextured spheres. Planet surface textures, terrain, atmospheres, clouds, rings, bloom and post-processing are excluded for now. Orbit paths are cosmetic overlays and are not the authoritative N-body trajectory.
+
+## Copyright and usage
+Copyright © 2026 H1kire. All rights reserved.
+
+Astral-1 is an independently developed project. Unless explicit written permission is granted by the copyright holder, no permission is granted to copy, redistribute, publish, sublicense, or commercially exploit this repository's source code or original project assets. Third-party libraries and assets remain the property of their respective authors and are governed by their own licenses.
+
+This repository does not currently include an open-source license. Public visibility on GitHub does not by itself grant permission to reuse or redistribute the project's original code or assets. For permissions or licensing enquiries, contact the repository owner.
