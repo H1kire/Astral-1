@@ -242,7 +242,7 @@ export function evolveSatelliteTides(
     const nextSpin = (spinL - deltaL) / momentOfInertiaKgM2;
     const nextDifference = requestedOrbitalL > 0
       ? nextSpin - meanMotion(input.parentMassKg, requestedAxis)
-      : -Math.sign(spinDifference) * Number.POSITIVE_INFINITY;
+      : Number.NEGATIVE_INFINITY;
     if (Math.sign(nextDifference) !== Math.sign(spinDifference)) {
       deltaL = solveSynchronizingTorqueStep(
         deltaL, orbitalL, spinL, input.satelliteMassKg,
