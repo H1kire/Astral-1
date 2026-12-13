@@ -17,7 +17,7 @@ const earth = (overrides: Partial<EncounterBodyInput> = {}): EncounterBodyInput 
 describe("PSFE stage 6B direct encounter dynamics", () => {
   it("integrates a bound planet-star orbit with finite updated orbital elements", () => {
     const result = resolveGravitationalEncounters(1.98847e30, [earth()], 1e7, {
-      maximumTimeStepSeconds: 1e6
+      maximumTimeStepSeconds: 1e5
     });
     expect(result.remainingBodies).toHaveLength(1);
     expect(result.remainingBodies[0].status).toBe("bound");
