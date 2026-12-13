@@ -51,6 +51,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 9C — Formation archive and reproducibility](docs/PSFE-STAGE-9C.md)
 - [Stage 9D — Stellar evolution to the endpoint](docs/PSFE-STAGE-9D.md)
 - [Stage 10A — Solar System calibration benchmark](docs/PSFE-STAGE-10A.md)
+- [Stage 10B — Global formation orchestrator and Solar System trial](docs/PSFE-STAGE-10B.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
