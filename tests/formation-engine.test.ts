@@ -9,7 +9,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
     const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
     console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
       planetCount: result.system.planets.length,
-      planetIds: result.system.planets.map(planet => planet.id),
+      planets: result.system.planets.map(planet => ({ id: planet.id, massKg: planet.massKg, radiusM: planet.physicalRadiusM, semiMajorAxisM: planet.orbital.semiMajorAxisM, eccentricity: planet.orbital.eccentricity, inclinationRad: planet.orbital.inclinationRad })),
       benchmarkScore: result.benchmark.score,
       benchmarkPassed: result.benchmark.passed,
       missing: result.benchmark.missingPlanetIds,
