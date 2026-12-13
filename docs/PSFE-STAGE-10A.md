@@ -28,7 +28,7 @@ A score of 90–100 is an engineering acceptance score, not a claim that the mod
 
 ## Reference provenance and limitations
 
-The initial values mirror the stable eight-planet baseline already present in `src/physics.ts`. This makes the first benchmark useful for regression and integration checks, but it is not yet an independent ephemeris validation. Before claiming scientific reproduction, pin a JPL Horizons solution (epoch, centre, reference plane and time scale) and replace/augment this fixture with independently sourced values.
+Planetary masses and mean radii are taken from the [JPL Solar System Dynamics physical-parameter table](https://ssd.jpl.nasa.gov/planets/phys_par.html). Orbital elements initially mirror Astral-1's existing J2000 baseline in `src/physics.ts`; this is useful for regression and integration checks but is not yet an independent ephemeris validation. Before claiming scientific reproduction, import and pin a JPL Horizons solution (epoch, centre, reference plane and time scale). Horizons documents the reference-frame and osculating-element conventions in its [manual](https://ssd.jpl.nasa.gov/horizons/manual.html).
 
 This evaluator compares final system snapshots. It does not yet run the entire formation chain from a stellar/disk/scenario preset. The repository currently has stage-level solvers and finalization/transfer adapters, but no single global PSFE orchestrator that threads a seed through every stage. Building and validating that orchestrator is a required remaining Stage 10 task.
 
