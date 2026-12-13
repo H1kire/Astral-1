@@ -1,0 +1,385 @@
+/**
+ * PSFE — Stage 2: time evolution of a protoplanetary disk.
+ * Conservative finite-volume radial transport; SI units throughout.
+ */
+import { BOLTZMANN, DISK_G, PROTON_MASS, STEFAN_BOLTZMANN, ProtoplanetaryDisk } from "./disk-model";
+
+export interface PressureBump {
+  radiusM: number;
+  widthM: number;
+  /** Dimensionless amplitude added to ln(P). */
+  amplitude: number;
+}
+export interface DiskEvolutionOptions {
+  photoevaporationRateKgPerSecond?: number;
+  photoevaporationRadiusM?: number;
+  photoevaporationLogWidth?: number;
+  pressureBumps?: readonly PressureBump[];
+  maximumTimeStepSeconds?: number;
+  stabilityFactor?: number;
+  maximumSubsteps?: number;
+}
+export interface DiskEvolutionSnapshot {
+  elapsedTimeSeconds: number;
+  gasMassKg: number;
+  dustMassKg: number;
+  accretedGasKg: number;
+  accretedDustKg: number;
+  photoevaporatedGasKg: number;
+  photoevaporatedDustKg: number;
+  stellarAccretionRateKgPerSecond: number;
+  waterSnowLineRadiusM: number | null;
+  gasSurfaceDensityKgM2: readonly number[];
+  dustSurfaceDensityKgM2: readonly number[];
+  temperatureK: readonly number[];
+}
+export interface DiskEvolutionSummary {
+  elapsedTimeSeconds: number;
+  initialGasMassKg: number;
+  initialDustMassKg: number;
+  gasMassKg: number;
+  dustMassKg: number;
+  accretedGasKg: number;
+  accretedDustKg: number;
+  photoevaporatedGasKg: number;
+  photoevaporatedDustKg: number;
+  gasMassConservationErrorKg: number;
+  dustMassConservationErrorKg: number;
+  stellarAccretionRateKgPerSecond: number;
+  waterSnowLineRadiusM: number | null;
+  radialCellCount: number;
+}
+interface Cell {
+  innerM: number;
+  outerM: number;
+  centreM: number;
+  areaM2: number;
+  widthM: number;
+}
+interface Fields {
+  temperatureK: number[];
+  soundSpeed: number[];
+  viscosity: number[];
+  pressureGradient: number[];
+  gasFlux: number[];
+  gasVelocity: number[];
+  dustVelocity: number[];
+  dustDiffusivity: number[];
+}
+const DEFAULTS = {
+  photoevaporationRateKgPerSecond: 0,
+  photoevaporationLogWidth: 0.35,
+  maximumTimeStepSeconds: 1e12,
+  stabilityFactor: 0.2,
+  maximumSubsteps: 200_000
+} as const;
+function positive(value: number, name: string): void {
+  if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be finite and positive.`);
+}
+function nonNegative(value: number, name: string): void {
+  if (!Number.isFinite(value) || value < 0) throw new RangeError(`${name} must be finite and non-negative.`);
+}
+function total(values: readonly number[]): number {
+  return values.reduce((sum, value) => sum + value, 0);
+}
+function frozen(values: readonly number[]): readonly number[] {
+  return Object.freeze([...values]);
+}
+
+export class ProtoplanetaryDiskEvolution {
+  readonly disk: ProtoplanetaryDisk;
+  readonly options: Readonly<{
+    photoevaporationRateKgPerSecond: number;
+    photoevaporationRadiusM: number;
+    photoevaporationLogWidth: number;
+    maximumTimeStepSeconds: number;
+    stabilityFactor: number;
+    maximumSubsteps: number;
+    pressureBumps: readonly PressureBump[];
+  }>;
+  readonly #cells: readonly Cell[];
+  readonly #edges: readonly number[];
+  readonly #initialGasMassKg: number;
+  readonly #initialDustMassKg: number;
+  #gas: number[];
+  #dust: number[];
+  #elapsed = 0;
+  #accretedGas = 0;
+  #accretedDust = 0;
+  #windGas = 0;
+  #windDust = 0;
+  #accretionRate: number;
+
+  constructor(disk: ProtoplanetaryDisk, options: DiskEvolutionOptions = {}) {
+    this.disk = disk;
+    const merged = { ...DEFAULTS, ...options };
+    positive(merged.maximumTimeStepSeconds, "maximumTimeStepSeconds");
+    positive(merged.stabilityFactor, "stabilityFactor");
+    positive(merged.maximumSubsteps, "maximumSubsteps");
+    nonNegative(merged.photoevaporationRateKgPerSecond, "photoevaporationRateKgPerSecond");
+    positive(merged.photoevaporationLogWidth, "photoevaporationLogWidth");
+    if (merged.stabilityFactor > 0.4) throw new RangeError("stabilityFactor must not exceed 0.4.");
+    const windRadius = merged.photoevaporationRadiusM ?? disk.input.characteristicRadiusM;
+    if (merged.photoevaporationRateKgPerSecond > 0) {
+      positive(windRadius, "photoevaporationRadiusM");
+      if (windRadius < disk.input.innerRadiusM || windRadius > disk.input.outerRadiusM) {
+        throw new RangeError("photoevaporationRadiusM must lie inside the disk.");
+      }
+    }
+    const bumps = (options.pressureBumps ?? []).map((bump, index) => {
+      positive(bump.radiusM, `pressureBumps[${index}].radiusM`);
+      positive(bump.widthM, `pressureBumps[${index}].widthM`);
+      if (!Number.isFinite(bump.amplitude) || bump.amplitude < 0 || bump.amplitude > 5) {
+        throw new RangeError(`pressureBumps[${index}].amplitude must be between 0 and 5.`);
+      }
+      if (bump.radiusM < disk.input.innerRadiusM || bump.radiusM > disk.input.outerRadiusM) {
+        throw new RangeError(`pressureBumps[${index}] must lie inside the disk.`);
+      }
+      return Object.freeze({ ...bump });
+    });
+    this.options = Object.freeze({
+      photoevaporationRateKgPerSecond: merged.photoevaporationRateKgPerSecond,
+      photoevaporationRadiusM: windRadius,
+      photoevaporationLogWidth: merged.photoevaporationLogWidth,
+      maximumTimeStepSeconds: merged.maximumTimeStepSeconds,
+      stabilityFactor: merged.stabilityFactor,
+      maximumSubsteps: merged.maximumSubsteps,
+      pressureBumps: Object.freeze(bumps)
+    });
+    this.#edges = disk.summary.radialGrid;
+    this.#cells = Object.freeze(this.#edges.slice(0, -1).map((innerM, index) => {
+      const outerM = this.#edges[index + 1];
+      return Object.freeze({
+        innerM, outerM, centreM: Math.sqrt(innerM * outerM),
+        areaM2: Math.PI * (outerM * outerM - innerM * innerM),
+        widthM: outerM - innerM
+      });
+    }));
+    this.#gas = this.#cells.map(cell => disk.surfaceDensityAt(cell.centreM).gasKgM2);
+    this.#dust = this.#cells.map(cell => disk.surfaceDensityAt(cell.centreM).dustKgM2);
+    this.#initialGasMassKg = this.massOf(this.#gas);
+    this.#initialDustMassKg = this.massOf(this.#dust);
+    this.#accretionRate = disk.input.accretionRateKgPerSecond;
+  }
+
+  get summary(): DiskEvolutionSummary {
+    const gasMassKg = this.massOf(this.#gas);
+    const dustMassKg = this.massOf(this.#dust);
+    const fields = this.deriveFields();
+    return Object.freeze({
+      elapsedTimeSeconds: this.#elapsed,
+      initialGasMassKg: this.#initialGasMassKg,
+      initialDustMassKg: this.#initialDustMassKg,
+      gasMassKg, dustMassKg,
+      accretedGasKg: this.#accretedGas,
+      accretedDustKg: this.#accretedDust,
+      photoevaporatedGasKg: this.#windGas,
+      photoevaporatedDustKg: this.#windDust,
+      gasMassConservationErrorKg: this.#initialGasMassKg - gasMassKg - this.#accretedGas - this.#windGas,
+      dustMassConservationErrorKg: this.#initialDustMassKg - dustMassKg - this.#accretedDust - this.#windDust,
+      stellarAccretionRateKgPerSecond: this.#accretionRate,
+      waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
+      radialCellCount: this.#cells.length
+    });
+  }
+
+  snapshot(): DiskEvolutionSnapshot {
+    const fields = this.deriveFields();
+    return Object.freeze({
+      elapsedTimeSeconds: this.#elapsed,
+      gasMassKg: this.massOf(this.#gas),
+      dustMassKg: this.massOf(this.#dust),
+      accretedGasKg: this.#accretedGas,
+      accretedDustKg: this.#accretedDust,
+      photoevaporatedGasKg: this.#windGas,
+      photoevaporatedDustKg: this.#windDust,
+      stellarAccretionRateKgPerSecond: this.#accretionRate,
+      waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
+      gasSurfaceDensityKgM2: frozen(this.#gas),
+      dustSurfaceDensityKgM2: frozen(this.#dust),
+      temperatureK: frozen(fields.temperatureK)
+    });
+  }
+
+  advance(durationSeconds: number): DiskEvolutionSnapshot {
+    positive(durationSeconds, "durationSeconds");
+    let remaining = durationSeconds;
+    let steps = 0;
+    while (remaining > Math.max(1e-9, durationSeconds * 1e-14)) {
+      if (steps >= this.options.maximumSubsteps) {
+        throw new RangeError("Disk evolution exceeded maximumSubsteps; split the requested interval.");
+      }
+      const fields = this.deriveFields();
+      const dt = Math.min(remaining, this.options.maximumTimeStepSeconds, this.stableTimeStep(fields));
+      if (!Number.isFinite(dt) || dt <= 0) throw new RangeError("Disk evolution produced an invalid timestep.");
+      this.advanceOneStep(dt, fields);
+      remaining -= dt;
+      this.#elapsed += dt;
+      steps += 1;
+    }
+    return this.snapshot();
+  }
+
+  private massOf(surfaceDensity: readonly number[]): number {
+    return surfaceDensity.reduce((mass, sigma, index) => mass + sigma * this.#cells[index].areaM2, 0);
+  }
+
+  private deriveFields(): Fields {
+    const n = this.#cells.length;
+    const temperatureK = new Array<number>(n);
+    const soundSpeed = new Array<number>(n);
+    const viscosity = new Array<number>(n);
+    const pressure = new Array<number>(n);
+    const pressureGradient = new Array<number>(n);
+    const gasFlux = new Array<number>(n + 1).fill(0);
+    const gasVelocity = new Array<number>(n);
+    const dustVelocity = new Array<number>(n);
+    const dustDiffusivity = new Array<number>(n);
+    const input = this.disk.input;
+    const mu = input.meanMolecularWeight * PROTON_MASS;
+
+    for (let i = 0; i < n; i += 1) {
+      const radius = this.#cells[i].centreM;
+      const initialState = this.disk.stateAt(radius);
+      const irradiationT4 = Math.pow(initialState.irradiationTemperatureK, 4);
+      const boundary = Math.max(0, 1 - Math.sqrt(input.stellarRadiusM / radius));
+      const viscousT4 = this.#accretionRate > 0
+        ? 3 * DISK_G * input.stellarMassKg * this.#accretionRate * boundary /
+          (8 * Math.PI * STEFAN_BOLTZMANN * Math.pow(radius, 3))
+        : 0;
+      temperatureK[i] = Math.pow(irradiationT4 + viscousT4, 0.25);
+      soundSpeed[i] = Math.sqrt(BOLTZMANN * temperatureK[i] / mu);
+      const omega = Math.sqrt(DISK_G * input.stellarMassKg / Math.pow(radius, 3));
+      const scaleHeight = soundSpeed[i] / omega;
+      viscosity[i] = input.alphaViscosity * soundSpeed[i] * scaleHeight;
+      pressure[i] = this.#gas[i] * soundSpeed[i] * omega / Math.sqrt(2 * Math.PI);
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      const left = Math.max(0, i - 1), right = Math.min(n - 1, i + 1);
+      pressureGradient[i] = left === right ? 0 :
+        (Math.log(Math.max(pressure[right], 1e-300)) - Math.log(Math.max(pressure[left], 1e-300))) /
+        (Math.log(this.#cells[right].centreM) - Math.log(this.#cells[left].centreM));
+      for (const bump of this.options.pressureBumps) {
+        const delta = this.#cells[i].centreM - bump.radiusM;
+        pressureGradient[i] += -bump.amplitude * delta / (bump.widthM * bump.widthM) *
+          this.#cells[i].centreM * Math.exp(-0.5 * Math.pow(delta / bump.widthM, 2));
+      }
+    }
+
+    const torque = viscosity.map((nu, i) => nu * this.#gas[i] * Math.sqrt(this.#cells[i].centreM));
+    const first = this.#cells[0];
+    gasFlux[0] = 6 * Math.PI * Math.sqrt(first.innerM) * torque[0] /
+      Math.max(first.centreM - input.stellarRadiusM, first.widthM * 0.25);
+    for (let edge = 1; edge < n; edge += 1) {
+      const left = this.#cells[edge - 1], right = this.#cells[edge];
+      gasFlux[edge] = 6 * Math.PI * Math.sqrt(this.#edges[edge]) *
+        (torque[edge] - torque[edge - 1]) / (right.centreM - left.centreM);
+    }
+    gasFlux[n] = 0;
+
+    for (let i = 0; i < n; i += 1) {
+      const radius = this.#cells[i].centreM;
+      const meanFlux = 0.5 * (gasFlux[i] + gasFlux[i + 1]);
+      gasVelocity[i] = this.#gas[i] > 0 ? -meanFlux / (2 * Math.PI * radius * this.#gas[i]) : 0;
+      const st = input.dustStokesNumber;
+      const vK = Math.sqrt(DISK_G * input.stellarMassKg / radius);
+      const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
+      dustVelocity[i] = gasVelocity[i] / (1 + st * st) - 2 * eta * vK * st / (1 + st * st);
+      dustDiffusivity[i] = viscosity[i] / (1 + st * st);
+    }
+    return { temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux, gasVelocity, dustVelocity, dustDiffusivity };
+  }
+
+  private stableTimeStep(fields: Fields): number {
+    let limit = this.options.maximumTimeStepSeconds;
+    for (let i = 0; i < this.#cells.length; i += 1) {
+      const cell = this.#cells[i];
+      const diffusion = Math.max(fields.viscosity[i], fields.dustDiffusivity[i]);
+      if (diffusion > 0) limit = Math.min(limit, this.options.stabilityFactor * cell.widthM ** 2 / diffusion);
+      const speed = Math.max(Math.abs(fields.gasVelocity[i]), Math.abs(fields.dustVelocity[i]));
+      if (speed > 0) limit = Math.min(limit, 0.35 * cell.widthM / speed);
+    }
+    const rate = this.options.photoevaporationRateKgPerSecond;
+    if (rate > 0) {
+      const weights = this.windWeights(), weightSum = total(weights);
+      for (let i = 0; i < this.#cells.length; i += 1) {
+        const localRate = rate * weights[i] / weightSum;
+        const mass = this.#gas[i] * this.#cells[i].areaM2;
+        if (localRate > 0 && mass > 0) limit = Math.min(limit, 0.1 * mass / localRate);
+      }
+    }
+    return limit;
+  }
+
+  private windWeights(): number[] {
+    const radius = this.options.photoevaporationRadiusM;
+    const width = this.options.photoevaporationLogWidth;
+    return this.#cells.map(cell =>
+      Math.exp(-0.5 * Math.pow(Math.log(cell.centreM / radius) / width, 2)) * cell.areaM2
+    );
+  }
+
+  private advanceOneStep(dt: number, fields: Fields): void {
+    const n = this.#cells.length;
+    const dustFlux = new Array<number>(n + 1).fill(0);
+    for (let edge = 1; edge < n; edge += 1) {
+      const left = edge - 1, right = edge, radius = this.#edges[edge];
+      const velocity = 0.5 * (fields.dustVelocity[left] + fields.dustVelocity[right]);
+      const upstreamDust = velocity < 0 ? this.#dust[right] : this.#dust[left];
+      const advectiveInward = -2 * Math.PI * radius * velocity * upstreamDust;
+      const ratioLeft = this.#gas[left] > 0 ? this.#dust[left] / this.#gas[left] : 0;
+      const ratioRight = this.#gas[right] > 0 ? this.#dust[right] / this.#gas[right] : 0;
+      const gradient = (ratioRight - ratioLeft) /
+        (this.#cells[right].centreM - this.#cells[left].centreM);
+      const diffusivity = 0.5 * (fields.dustDiffusivity[left] + fields.dustDiffusivity[right]);
+      const gasSigma = 0.5 * (this.#gas[left] + this.#gas[right]);
+      dustFlux[edge] = advectiveInward + 2 * Math.PI * radius * diffusivity * gasSigma * gradient;
+    }
+    dustFlux[0] = Math.max(0, fields.gasFlux[0]) *
+      (this.#gas[0] > 0 ? this.#dust[0] / this.#gas[0] : 0);
+    dustFlux[n] = 0;
+
+    const weights = this.windWeights(), weightSum = total(weights);
+    const nextGas = new Array<number>(n), nextDust = new Array<number>(n);
+    let accretedGas = 0, accretedDust = 0, windGas = 0, windDust = 0;
+    for (let i = 0; i < n; i += 1) {
+      const cell = this.#cells[i];
+      const gasMass = this.#gas[i] * cell.areaM2;
+      const dustMass = this.#dust[i] * cell.areaM2;
+      const gasTransport = (fields.gasFlux[i + 1] - fields.gasFlux[i]) * dt;
+      const dustTransport = (dustFlux[i + 1] - dustFlux[i]) * dt;
+      const requestedWind = weightSum > 0
+        ? this.options.photoevaporationRateKgPerSecond * weights[i] / weightSum * dt : 0;
+      const availableGas = Math.max(0, gasMass + gasTransport);
+      const windLossGas = Math.min(availableGas, requestedWind);
+      const dustGasRatio = gasMass > 0 ? dustMass / gasMass : 0;
+      const windLossDust = Math.min(Math.max(0, dustMass + dustTransport), windLossGas * dustGasRatio);
+      nextGas[i] = Math.max(0, gasMass + gasTransport - windLossGas) / cell.areaM2;
+      nextDust[i] = Math.max(0, dustMass + dustTransport - windLossDust) / cell.areaM2;
+      windGas += windLossGas;
+      windDust += windLossDust;
+    }
+    accretedGas = Math.max(0, fields.gasFlux[0] * dt);
+    accretedDust = Math.max(0, dustFlux[0] * dt);
+    this.#gas = nextGas;
+    this.#dust = nextDust;
+    this.#accretedGas += accretedGas;
+    this.#accretedDust += accretedDust;
+    this.#windGas += windGas;
+    this.#windDust += windDust;
+    this.#accretionRate = accretedGas / dt;
+  }
+
+  private findSnowLine(temperature: readonly number[]): number | null {
+    const target = this.disk.input.waterCondensationTemperatureK;
+    for (let i = 0; i < temperature.length - 1; i += 1) {
+      if (temperature[i] >= target && temperature[i + 1] < target) {
+        const inner = this.#cells[i].centreM, outer = this.#cells[i + 1].centreM;
+        const fraction = (target - temperature[i]) / (temperature[i + 1] - temperature[i]);
+        return inner * Math.pow(outer / inner, fraction);
+      }
+    }
+    return null;
+  }
+}
