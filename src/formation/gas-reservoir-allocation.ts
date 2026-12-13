@@ -31,8 +31,6 @@ export interface GasReservoirAllocationSnapshot {
   allocations: readonly GasReservoirBodyAllocation[];
 }
 
-const G = 6.6743e-11;
-
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(`${name} must be finite and positive.`);
