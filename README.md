@@ -45,6 +45,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 8B — Dissipative gravitational capture](docs/PSFE-STAGE-8B-CAPTURE.md)
 - [Stage 8C — Tidal satellite evolution](docs/PSFE-STAGE-8C.md)
 - [Stage 8D — Ring spreading and moon accretion](docs/PSFE-STAGE-8D.md)
+- [Stage 8E — Small-body reservoirs](docs/PSFE-STAGE-8E.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
