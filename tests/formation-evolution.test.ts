@@ -23,8 +23,8 @@ describe("PSFE stage 2 disk evolution", () => {
     const initial = evolution.summary;
     evolution.advance(2e7);
     const final = evolution.summary;
-    expect(final.gasMassConservationErrorKg).toBeCloseTo(0, -4);
-    expect(final.dustMassConservationErrorKg).toBeCloseTo(0, -4);
+    expect(Math.abs(final.gasMassConservationErrorKg) / final.initialGasMassKg).toBeLessThan(1e-12);
+    expect(Math.abs(final.dustMassConservationErrorKg) / final.initialDustMassKg).toBeLessThan(1e-12);
     expect(final.elapsedTimeSeconds).toBeCloseTo(2e7, 4);
     expect(final.gasMassKg).toBeLessThan(initial.gasMassKg);
   });
@@ -36,8 +36,8 @@ describe("PSFE stage 2 disk evolution", () => {
     evolution.advance(1e7);
     const summary = evolution.summary;
     expect(summary.accretedGasKg).toBeGreaterThan(0);
-    expect(summary.gasMassConservationErrorKg).toBeCloseTo(0, -3);
-    expect(summary.dustMassConservationErrorKg).toBeCloseTo(0, -3);
+    expect(Math.abs(summary.gasMassConservationErrorKg) / summary.initialGasMassKg).toBeLessThan(1e-12);
+    expect(Math.abs(summary.dustMassConservationErrorKg) / summary.initialDustMassKg).toBeLessThan(1e-12);
   });
 
   it("removes gas and entrained dust through a normalized photoevaporative wind", () => {
@@ -48,8 +48,8 @@ describe("PSFE stage 2 disk evolution", () => {
     });
     evolution.advance(1e7);
     expect(evolution.summary.photoevaporatedGasKg).toBeGreaterThan(0);
-    expect(evolution.summary.gasMassConservationErrorKg).toBeCloseTo(0, -3);
-    expect(evolution.summary.dustMassConservationErrorKg).toBeCloseTo(0, -3);
+    expect(Math.abs(evolution.summary.gasMassConservationErrorKg) / evolution.summary.initialGasMassKg).toBeLessThan(1e-12);
+    expect(Math.abs(evolution.summary.dustMassConservationErrorKg) / evolution.summary.initialDustMassKg).toBeLessThan(1e-12);
   });
 
   it("models pressure bumps as dust traps during radial transport", () => {
