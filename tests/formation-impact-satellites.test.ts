@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASTRONOMICAL_UNIT, DISK_G } from "../src/formation/disk-model";
+import { ASTRONOMICAL_UNIT } from "../src/formation/disk-model";
 import { formSatelliteFromImpactDebris } from "../src/formation/impact-satellite-formation";
 
 const parent = {
@@ -28,7 +28,7 @@ describe("PSFE stage 8B impact-generated satellites", () => {
 
   it("keeps bound debris inside the Roche limit in a ring reservoir", () => {
     const result = formSatelliteFromImpactDebris({
-      ...parent, specificAngularMomentumM2PerSecond: 5e10
+      ...parent, specificAngularMomentumM2PerSecond: 8e10
     });
     expect(result.satellite).toBeNull();
     expect(result.ringMassKg).toBeGreaterThan(0);
