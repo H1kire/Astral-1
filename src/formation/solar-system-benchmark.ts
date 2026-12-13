@@ -62,6 +62,8 @@ export type SolarSystemBenchmarkParameter =
 
 export interface SolarSystemBenchmarkMetric {
   bodyId: string;
+  /** Actual generated body ID when orbital-order matching is used. */
+  actualBodyId?: string;
   parameter: SolarSystemBenchmarkParameter;
   referenceValue: number;
   actualValue: number | null;
@@ -103,7 +105,8 @@ function metric(
   referenceValue: number,
   actualValue: number | null,
   unit: string,
-  absoluteTolerance = false
+  absoluteTolerance = false,
+  actualBodyId?: string
 ): SolarSystemBenchmarkMetric {
   const absoluteError = actualValue === null ? null : Math.abs(actualValue - referenceValue);
   const tolerance = absoluteTolerance
@@ -116,7 +119,7 @@ function metric(
     ? Math.max(0, 100 * (1 - normalizedError))
     : 0;
   return Object.freeze({
-    bodyId, parameter, referenceValue, actualValue, absoluteError,
+    bodyId, ...(actualBodyId ? { actualBodyId } : {}), parameter, referenceValue, actualValue, absoluteError,
     normalizedError, score, passed: normalizedError <= 1, unit
   });
 }
@@ -128,12 +131,31 @@ function metric(
 export function evaluateSolarSystemBenchmark(
   system: FinalizedPlanetarySystem
 ): SolarSystemBenchmarkReport {
-  const actualById = new Map(system.planets.map(planet => [planet.id, planet]));
   const referenceIds = new Set(SOLAR_SYSTEM_REFERENCE_PLANETS.map(planet => planet.id));
-  const missingPlanetIds = SOLAR_SYSTEM_REFERENCE_PLANETS
-    .filter(planet => !actualById.has(planet.id)).map(planet => planet.id);
-  const unexpectedPlanetIds = system.planets
-    .filter(planet => !referenceIds.has(planet.id)).map(planet => planet.id);
+  // Generated PSFE bodies have procedural IDs. In that case compare by radial
+  // order, while preserving strict ID matching for explicitly named reference
+  // systems (including benchmark unit tests and imported catalogues).
+  const useOrbitalOrder = system.planets.some(planet => !referenceIds.has(planet.id));
+  const orderedActual = [...system.planets].sort((a, b) =>
+    a.orbital.semiMajorAxisM - b.orbital.semiMajorAxisM || a.id.localeCompare(b.id)
+  );
+  const actualByReferenceId = new Map<string, typeof system.planets[number]>();
+  if (useOrbitalOrder) {
+    SOLAR_SYSTEM_REFERENCE_PLANETS.forEach((reference, index) => {
+      const actual = orderedActual[index];
+      if (actual) actualByReferenceId.set(reference.id, actual);
+    });
+  } else {
+    for (const planet of system.planets) {
+      if (referenceIds.has(planet.id)) actualByReferenceId.set(planet.id, planet);
+    }
+  }
+  const missingPlanetIds = useOrbitalOrder
+    ? SOLAR_SYSTEM_REFERENCE_PLANETS.slice(orderedActual.length).map(planet => planet.id)
+    : SOLAR_SYSTEM_REFERENCE_PLANETS.filter(planet => !actualByReferenceId.has(planet.id)).map(planet => planet.id);
+  const unexpectedPlanetIds = useOrbitalOrder
+    ? orderedActual.slice(SOLAR_SYSTEM_REFERENCE_PLANETS.length).map(planet => planet.id)
+    : system.planets.filter(planet => !referenceIds.has(planet.id)).map(planet => planet.id);
   const metrics: SolarSystemBenchmarkMetric[] = [
     metric("star", "stellar-mass", SOLAR_MASS_KG, system.stellar.massKg, "kg"),
     metric("star", "stellar-radius", SOLAR_RADIUS_M, system.stellar.radiusM, "m"),
@@ -143,16 +165,16 @@ export function evaluateSolarSystemBenchmark(
   ];
 
   for (const reference of SOLAR_SYSTEM_REFERENCE_PLANETS) {
-    const actual = actualById.get(reference.id);
+    const actual = actualByReferenceId.get(reference.id);
     metrics.push(
-      metric(reference.id, "planet-mass", reference.massKg, actual?.massKg ?? null, "kg"),
-      metric(reference.id, "planet-radius", reference.radiusM, actual?.physicalRadiusM ?? null, "m"),
+      metric(reference.id, "planet-mass", reference.massKg, actual?.massKg ?? null, "kg", false, actual?.id),
+      metric(reference.id, "planet-radius", reference.radiusM, actual?.physicalRadiusM ?? null, "m", false, actual?.id),
       metric(reference.id, "semi-major-axis", reference.semiMajorAxisM,
-        actual?.orbital.semiMajorAxisM ?? null, "m"),
+        actual?.orbital.semiMajorAxisM ?? null, "m", false, actual?.id),
       metric(reference.id, "eccentricity", reference.eccentricity,
-        actual?.orbital.eccentricity ?? null, "dimensionless", true),
+        actual?.orbital.eccentricity ?? null, "dimensionless", true, actual?.id),
       metric(reference.id, "inclination", reference.inclinationRad,
-        actual?.orbital.inclinationRad ?? null, "rad", true)
+        actual?.orbital.inclinationRad ?? null, "rad", true, actual?.id)
     );
   }
 
