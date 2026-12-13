@@ -262,7 +262,7 @@ export class ProtoplanetaryDiskEvolution {
   ): DiskGasAccretionResult {
     const ids = new Set<string>();
     const grouped = new Map<number, { request: DiskGasAccretionRequest; index: number }[]>();
-    const allocations: DiskGasAccretionAllocation[] = requests.map(request => {
+    const allocations: DiskGasAccretionAllocation[] = requests.map((request, requestIndex) => {
       if (!request.id.trim() || ids.has(request.id)) {
         throw new RangeError("Gas accretion request IDs must be non-empty and unique.");
       }
@@ -281,7 +281,7 @@ export class ProtoplanetaryDiskEvolution {
         }
       }
       const group = grouped.get(cellIndex) ?? [];
-      group.push({ request, index: allocations.length });
+      group.push({ request, index: requestIndex });
       grouped.set(cellIndex, group);
       return {
         id: request.id,
