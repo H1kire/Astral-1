@@ -14,6 +14,7 @@ import { evolveStarToEndpoint } from "./stellar-evolution";
 import { finalizePlanetarySystem, type FinalizedPlanetarySystem } from "./system-finalization";
 import { createFormationArchive, type FormationArchive } from "./formation-archive";
 import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
+import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -72,6 +73,7 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   migration: Readonly<Record<string, unknown>>;
   encounters: Readonly<Record<string, unknown>>;
   stellarEvolution: Readonly<Record<string, unknown>>;
+  planetaryPostProcessing: Readonly<Record<string, unknown>>;
 }
 export interface FormationEngineResult {
   config: FormationEngineConfig;
@@ -233,26 +235,51 @@ export function runPlanetaryFormation(
     seeding.seeds,
     scenario.embryoAccretionDurationSeconds
   );
-  const migration = evolveOrbitalMigration(disk, accretion.embryos, scenario.diskLifetimeSeconds, {
+  const planetaryPostProcessing = postProcessFormedEmbryos({
+    disk,
+    gasSnapshot: diskState,
+    embryos: accretion.embryos,
+    stellarMassKg: star.massKg,
+    stellarLuminosityW: star.luminosityW,
+    stellarAgeAtStartSeconds: scenario.solidGrowthDurationSeconds,
+    endpointAgeSeconds: scenario.endpointAgeSeconds,
+    remainingDiskLifetimeSeconds: remainingDiskLifetime
+  });
+  const postProcessedById = new Map(planetaryPostProcessing.bodies.map(body => [body.id, body]));
+  const migrationSource = accretion.embryos.map(body => {
+    const physical = postProcessedById.get(body.id);
+    if (!physical) throw new RangeError(`Missing planetary post-processing result for ${body.id}.`);
+    return {
+      id: body.id,
+      massKg: physical.finalMassKg,
+      semiMajorAxisM: body.semiMajorAxisM,
+      eccentricity: body.eccentricity,
+      inclinationRad: body.inclinationRad
+    };
+  });
+  const migration = evolveOrbitalMigration(disk, migrationSource, scenario.diskLifetimeSeconds, {
     // Зменшений залишковий газовий момент після раннього розсіювання диска.
     initialGasFraction: 0.02,
     gasDepletionTimescaleSeconds: 5e5 * YEAR_SECONDS,
     maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
   });
-  const bulkDensityKgM3 = 3000;
   const encounters = resolveGravitationalEncounters(
     star.massKg,
-    migration.bodies.map(body => ({
-      id: body.id,
-      massKg: body.massKg,
-      semiMajorAxisM: body.semiMajorAxisM,
-      eccentricity: body.eccentricity,
-      inclinationRad: body.inclinationRad,
-      physicalRadiusM: Math.cbrt(3 * body.massKg / (4 * Math.PI * bulkDensityKgM3)),
-      meanAnomalyRad: phaseFor(config.seed, body.id),
-      ascendingNodeRad: phaseFor(config.seed, body.id + "-node"),
-      argumentOfPeriapsisRad: phaseFor(config.seed, body.id + "-periapsis")
-    })),
+    migration.bodies.map(body => {
+      const physical = postProcessedById.get(body.id);
+      if (!physical) throw new RangeError(`Missing planetary physical state for ${body.id}.`);
+      return {
+        id: body.id,
+        massKg: body.massKg,
+        semiMajorAxisM: body.semiMajorAxisM,
+        eccentricity: body.eccentricity,
+        inclinationRad: body.inclinationRad,
+        physicalRadiusM: physical.physicalRadiusM,
+        meanAnomalyRad: phaseFor(config.seed, body.id),
+        ascendingNodeRad: phaseFor(config.seed, body.id + "-node"),
+        argumentOfPeriapsisRad: phaseFor(config.seed, body.id + "-periapsis")
+      };
+    }),
     scenario.encounterIntegrationSeconds,
     { maximumSubsteps: options.maximumEncounterSubsteps ?? 20_000 }
   );
@@ -276,6 +303,13 @@ export function runPlanetaryFormation(
       evolutionState: stellarEvolution.finalState
     },
     dynamics: encounters,
+    bodyPhysics: planetaryPostProcessing.bodies.map(body => ({
+      id: body.id,
+      classification: body.classification,
+      interior: body.interior,
+      atmosphere: body.atmosphere,
+      thermal: body.thermal
+    })),
     stellarEvolution
   });
   const benchmark = evaluateSolarSystemBenchmark(finalSystem);
@@ -290,7 +324,8 @@ export function runPlanetaryFormation(
     embryoAccretion: Object.freeze({ ...accretion }),
     migration: Object.freeze({ ...migration }),
     encounters: Object.freeze({ ...encounters }),
-    stellarEvolution: Object.freeze({ ...stellarEvolution })
+    stellarEvolution: Object.freeze({ ...stellarEvolution }),
+    planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing })
   });
   const archive = createFormationArchive({
     seed: config.seed,
@@ -301,7 +336,7 @@ export function runPlanetaryFormation(
   });
   const diagnostics = Object.freeze([
     ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
-    "Stages 7–8 physical post-processing (interiors, atmospheres, satellites, rings and small-body reservoirs) is not yet wired into this first global orchestration pass.",
+    "Stage 8 satellite systems, rings and statistical small-body reservoirs are not yet connected to this global orchestration pass.",
     "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
     "The seed controls reproducible orbital phases and is archived; stage-level disk solvers remain deterministic and do not yet sample a stochastic ensemble."
   ]);
