@@ -125,6 +125,80 @@ function metric(
 }
 
 /**
+ * Matching cost is expressed in tolerance units. Semimajor axis carries the
+ * largest weight because it defines radial identity; mass and radius help
+ * distinguish bodies occupying nearby orbits.
+ */
+function orbitalMatchCost(
+  reference: SolarSystemReferencePlanet,
+  actual: FinalizedPlanetarySystem["planets"][number]
+): number {
+  const relative = (value: number, target: number, tolerance: number) =>
+    Math.log(Math.max(value, Number.MIN_VALUE) / target) / tolerance;
+  const absolute = (value: number, target: number, tolerance: number) =>
+    (value - target) / tolerance;
+  const axis = relative(actual.orbital.semiMajorAxisM, reference.semiMajorAxisM, TOLERANCES["semi-major-axis"]);
+  const mass = relative(actual.massKg, reference.massKg, TOLERANCES["planet-mass"]);
+  const radius = relative(actual.physicalRadiusM, reference.radiusM, TOLERANCES["planet-radius"]);
+  const eccentricity = absolute(actual.orbital.eccentricity, reference.eccentricity, TOLERANCES.eccentricity);
+  const inclination = absolute(actual.orbital.inclinationRad, reference.inclinationRad, TOLERANCES.inclination);
+  return 5 * axis * axis + 2 * mass * mass + radius * radius +
+    0.25 * eccentricity * eccentricity + 0.25 * inclination * inclination;
+}
+
+/**
+ * Ordered dynamic programming selects the best eight-body subsequence when a
+ * run produces extras. It never silently shifts every reference match just
+ * because an additional embryo formed inside the innermost orbit.
+ */
+function matchProceduralBodies(
+  orderedActual: FinalizedPlanetarySystem["planets"]
+): Map<string, FinalizedPlanetarySystem["planets"][number]> {
+  const references = SOLAR_SYSTEM_REFERENCE_PLANETS;
+  const actualByReferenceId = new Map<string, FinalizedPlanetarySystem["planets"][number]>();
+  if (orderedActual.length <= references.length) {
+    references.forEach((reference, index) => {
+      const actual = orderedActual[index];
+      if (actual) actualByReferenceId.set(reference.id, actual);
+    });
+    return actualByReferenceId;
+  }
+
+  const rows = references.length + 1;
+  const columns = orderedActual.length + 1;
+  const costs = Array.from({ length: rows }, () => Array<number>(columns).fill(Number.POSITIVE_INFINITY));
+  const take = Array.from({ length: rows }, () => Array<boolean>(columns).fill(false));
+  for (let j = 0; j < columns; j += 1) costs[0][j] = 0;
+
+  for (let i = 1; i < rows; i += 1) {
+    for (let j = 1; j < columns; j += 1) {
+      const skipCost = costs[i][j - 1];
+      const matchCost = costs[i - 1][j - 1] +
+        orbitalMatchCost(references[i - 1], orderedActual[j - 1]);
+      if (matchCost <= skipCost) {
+        costs[i][j] = matchCost;
+        take[i][j] = true;
+      } else {
+        costs[i][j] = skipCost;
+      }
+    }
+  }
+
+  let i = references.length;
+  let j = orderedActual.length;
+  while (i > 0 && j > 0) {
+    if (take[i][j]) {
+      actualByReferenceId.set(references[i - 1].id, orderedActual[j - 1]);
+      i -= 1;
+      j -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  return actualByReferenceId;
+}
+
+/**
  * Evaluates a finalized PSFE system against the current eight-planet reference.
  * A pass requires >=90 points overall and every individual tolerance to pass.
  */
@@ -139,22 +213,19 @@ export function evaluateSolarSystemBenchmark(
   const orderedActual = [...system.planets].sort((a, b) =>
     a.orbital.semiMajorAxisM - b.orbital.semiMajorAxisM || a.id.localeCompare(b.id)
   );
-  const actualByReferenceId = new Map<string, typeof system.planets[number]>();
-  if (useOrbitalOrder) {
-    SOLAR_SYSTEM_REFERENCE_PLANETS.forEach((reference, index) => {
-      const actual = orderedActual[index];
-      if (actual) actualByReferenceId.set(reference.id, actual);
-    });
-  } else {
+  const actualByReferenceId = useOrbitalOrder
+    ? matchProceduralBodies(orderedActual)
+    : new Map<string, typeof system.planets[number]>();
+  if (!useOrbitalOrder) {
     for (const planet of system.planets) {
       if (referenceIds.has(planet.id)) actualByReferenceId.set(planet.id, planet);
     }
   }
-  const missingPlanetIds = useOrbitalOrder
-    ? SOLAR_SYSTEM_REFERENCE_PLANETS.slice(orderedActual.length).map(planet => planet.id)
-    : SOLAR_SYSTEM_REFERENCE_PLANETS.filter(planet => !actualByReferenceId.has(planet.id)).map(planet => planet.id);
+  const matchedActualIds = new Set([...actualByReferenceId.values()].map(planet => planet.id));
+  const missingPlanetIds = SOLAR_SYSTEM_REFERENCE_PLANETS
+    .filter(planet => !actualByReferenceId.has(planet.id)).map(planet => planet.id);
   const unexpectedPlanetIds = useOrbitalOrder
-    ? orderedActual.slice(SOLAR_SYSTEM_REFERENCE_PLANETS.length).map(planet => planet.id)
+    ? orderedActual.filter(planet => !matchedActualIds.has(planet.id)).map(planet => planet.id)
     : system.planets.filter(planet => !referenceIds.has(planet.id)).map(planet => planet.id);
   const metrics: SolarSystemBenchmarkMetric[] = [
     metric("star", "stellar-mass", SOLAR_MASS_KG, system.stellar.massKg, "kg"),
