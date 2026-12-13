@@ -261,6 +261,11 @@ export function runPlanetaryFormation(
     // Зменшений залишковий газовий момент після раннього розсіювання диска.
     initialGasFraction: 0.02,
     gasDepletionTimescaleSeconds: 5e5 * YEAR_SECONDS,
+    migrationTraps: config.disk.pressureBumps.map(bump => ({
+      radiusM: bump.radiusM,
+      widthM: bump.widthM,
+      strength: Math.min(8, Math.max(0.5, bump.amplitude * 0.75))
+    })),
     maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
   });
   const encounters = resolveGravitationalEncounters(
