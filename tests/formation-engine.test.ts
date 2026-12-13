@@ -27,6 +27,8 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       gapDiskDust: snapshots.dustGrowth.dustSurfaceDensityKgM2.slice(35, 65),
       gapDiskGas: snapshots.dustGrowth.gasSurfaceDensityKgM2.slice(35, 65),
       gapDiskStokes: snapshots.dustGrowth.particleStokesNumber.slice(35, 65),
+      gapDiskPressureGradient: snapshots.dustGrowth.pressureGradient.slice(35, 65),
+      snowLineM: result.archive.payload.stageSnapshots.diskEvolution.waterSnowLineRadiusM,
       innerDiskPressureGradient: snapshots.dustGrowth.pressureGradient.slice(0, 50),
       innerDiskPlanetesimals: snapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2.slice(0, 50),
       seededMassKg: result.archive.payload.stageSnapshots.embryoSeeding.seededMassKg,
