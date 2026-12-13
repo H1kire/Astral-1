@@ -38,6 +38,7 @@ export interface FormationDiskPreset {
   metallicityDex: number;
   alphaViscosity: number;
   gasToDustRatio: number;
+  dustStokesNumber?: number;
   photoevaporationRateKgPerSecond: number;
   pressureBumps: readonly { radiusM: number; widthM: number; amplitude: number }[];
 }
@@ -104,6 +105,7 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     metallicityDex: 0,
     alphaViscosity: 1e-4,
     gasToDustRatio: 100,
+    dustStokesNumber: 0.003,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
       Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
@@ -153,6 +155,7 @@ function validateConfig(config: FormationEngineConfig): void {
     ["stellar radius", config.star.radiusM],
     ["stellar luminosity", config.star.luminosityW],
     ["disk mass", config.disk.diskMassKg],
+    ...(config.disk.dustStokesNumber === undefined ? [] : [["dust Stokes number", config.disk.dustStokesNumber] as const]),
     ["disk lifetime", config.scenario.diskLifetimeSeconds],
     ["solid growth duration", config.scenario.solidGrowthDurationSeconds],
     ["embryo accretion duration", config.scenario.embryoAccretionDurationSeconds],
@@ -195,7 +198,8 @@ export function runPlanetaryFormation(
     characteristicRadiusM: config.disk.characteristicRadiusM,
     metallicityDex: config.disk.metallicityDex,
     alphaViscosity: config.disk.alphaViscosity,
-    gasToDustRatio: config.disk.gasToDustRatio
+    gasToDustRatio: config.disk.gasToDustRatio,
+    ...(config.disk.dustStokesNumber === undefined ? {} : { dustStokesNumber: config.disk.dustStokesNumber })
   });
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
