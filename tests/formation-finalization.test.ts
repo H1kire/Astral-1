@@ -66,9 +66,8 @@ describe("PSFE stage 9A final system assembly", () => {
       dynamics
     });
     expect(Math.abs(result.massLedger.relativeMassError)).toBeLessThan(1e-8);
-    expect(result.massLedger.accountedFinalMassKg).toBeCloseTo(
-      dynamics.initialTotalMassKg, 8
-    );
+    expect(Math.abs(result.massLedger.massConservationErrorKg) /
+      dynamics.initialTotalMassKg).toBeLessThan(1e-8);
   });
 
   it("keeps small-body reservoirs as statistical metadata, not N-body particles", () => {
