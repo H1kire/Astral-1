@@ -5,6 +5,7 @@ import {
   finalizePlanetarySystem,
   PSFE_DEFAULT_ENDPOINT_AGE_SECONDS
 } from "../src/formation/system-finalization";
+import { evolveStarToEndpoint } from "../src/formation/stellar-evolution";
 
 const STAR_MASS = 1.98847e30;
 const makeDynamics = () => resolveGravitationalEncounters(STAR_MASS, [
@@ -90,6 +91,64 @@ describe("PSFE stage 9A final system assembly", () => {
       stellar: star(STAR_MASS * 1.1),
       dynamics
     })).toThrow(RangeError);
+  });
+
+  it("expands planetary orbits adiabatically when a Sun-like star becomes a white dwarf", () => {
+    const dynamics = resolveGravitationalEncounters(STAR_MASS, [{
+      id: "terra", massKg: 5.9722e24, semiMajorAxisM: ASTRONOMICAL_UNIT,
+      eccentricity: 0.0167, inclinationRad: 0.01, meanAnomalyRad: 0.4,
+      physicalRadiusM: 6.371e6
+    }], 1e6, { maximumTimeStepSeconds: 1e5 });
+    const evolution = evolveStarToEndpoint({
+      id: "star", initialMassKg: STAR_MASS, initialAgeSeconds: 0,
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS
+    });
+    const result = finalizePlanetarySystem({
+      id: "white-dwarf-system",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: {
+        id: "star", name: "White dwarf", massKg: evolution.finalMassKg,
+        radiusM: evolution.finalRadiusM, luminosityW: evolution.finalLuminosityW,
+        ageSeconds: evolution.finalAgeSeconds, evolutionState: evolution.finalState
+      },
+      dynamics,
+      stellarEvolution: evolution
+    });
+    expect(result.stellar.evolutionState).toBe("white-dwarf");
+    expect(result.planets[0].orbital.semiMajorAxisM / ASTRONOMICAL_UNIT)
+      .toBeGreaterThan(1.9);
+    expect(result.massLedger.stellarMassLostKg).toBeGreaterThan(0);
+    expect(Math.abs(result.massLedger.relativeMassError)).toBeLessThan(1e-8);
+    expect(result.diagnostics.some(item => item.code === "stellar-mass-loss")).toBe(true);
+  });
+
+  it("can unbind planets after impulsive core-collapse mass loss", () => {
+    const massiveStarMass = 15 * STAR_MASS;
+    const dynamics = resolveGravitationalEncounters(massiveStarMass, [{
+      id: "former-planet", massKg: 5.9722e24,
+      semiMajorAxisM: ASTRONOMICAL_UNIT, eccentricity: 0,
+      inclinationRad: 0, meanAnomalyRad: 0.4, physicalRadiusM: 6.371e6
+    }], 1e5, { maximumTimeStepSeconds: 1e5 });
+    const evolution = evolveStarToEndpoint({
+      id: "star", initialMassKg: massiveStarMass, initialAgeSeconds: 0,
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS
+    });
+    const result = finalizePlanetarySystem({
+      id: "neutron-star-system",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: {
+        id: "star", name: "Neutron star", massKg: evolution.finalMassKg,
+        radiusM: evolution.finalRadiusM, luminosityW: evolution.finalLuminosityW,
+        ageSeconds: evolution.finalAgeSeconds, evolutionState: evolution.finalState
+      },
+      dynamics,
+      stellarEvolution: evolution
+    });
+    expect(result.stellar.evolutionState).toBe("neutron-star");
+    expect(result.planets).toHaveLength(0);
+    expect(result.remainingUnboundBodies).toHaveLength(1);
+    expect(result.massLedger.stellarMassLostKg).toBeGreaterThan(0);
+    expect(Math.abs(result.massLedger.relativeMassError)).toBeLessThan(1e-8);
   });
 
   it("rejects invalid endpoint and duplicate body metadata IDs", () => {
