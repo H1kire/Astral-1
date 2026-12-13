@@ -32,6 +32,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 
 - [Stage 1 — Disk physical foundation](docs/PSFE-STAGE-1.md)
 - [Stage 2 — Disk evolution](docs/PSFE-STAGE-2.md)
+- [Stage 3 — Solid body formation](docs/PSFE-STAGE-3.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
