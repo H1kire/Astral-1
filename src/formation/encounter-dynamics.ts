@@ -18,6 +18,7 @@ export interface EncounterDynamicsOptions {
   maximumSubsteps?: number;
   timestepSafetyFactor?: number;
   bulkDensityKgM3?: number;
+  stellarRadiusM?: number;
   ejectionRadiusM?: number;
   encounterHillFactor?: number;
 }
@@ -79,6 +80,7 @@ const DEFAULTS = {
   maximumSubsteps: 20_000,
   timestepSafetyFactor: 0.04,
   bulkDensityKgM3: 3000,
+  stellarRadiusM: 695_700_000,
   ejectionRadiusM: 100 * 149_597_870_700,
   encounterHillFactor: 3
 } as const;
@@ -219,6 +221,7 @@ export function resolveGravitationalEncounters(
   positive(settings.maximumSubsteps, "maximumSubsteps");
   positive(settings.timestepSafetyFactor, "timestepSafetyFactor");
   positive(settings.bulkDensityKgM3, "bulkDensityKgM3");
+  positive(settings.stellarRadiusM, "stellarRadiusM");
   positive(settings.ejectionRadiusM, "ejectionRadiusM");
   positive(settings.encounterHillFactor, "encounterHillFactor");
   if (!Number.isInteger(settings.maximumSubsteps)) throw new RangeError("maximumSubsteps must be an integer.");
@@ -228,7 +231,7 @@ export function resolveGravitationalEncounters(
   const star: MassiveBody = {
     id: "star",
     massKg: stellarMassKg,
-    radiusM: 0,
+    radiusM: settings.stellarRadiusM,
     position: { x: 0, y: 0, z: 0 },
     velocity: { x: 0, y: 0, z: 0 }
   };
@@ -279,6 +282,7 @@ export function resolveGravitationalEncounters(
 
   const active: MassiveBody[] = [star, ...bodies];
   const ejected: MassiveBody[] = [];
+  const ejectedIds = new Set<string>();
   const events: EncounterEvent[] = [];
   const reportedPairs = new Set<string>();
   const initialAngularMomentum = angularMomentum(active);
@@ -367,16 +371,18 @@ export function resolveGravitationalEncounters(
       const relativeVelocity = subtract(body.velocity, starNow.velocity);
       const radialVelocity = dot(relativeVelocity, subtract(body.position, starNow.position)) /
         Math.max(separation, 1);
-      if (orbit.status === "unbound" && separation >= settings.ejectionRadiusM && radialVelocity > 0) {
+      if (orbit.status === "unbound" && separation >= settings.ejectionRadiusM &&
+          radialVelocity > 0 && !ejectedIds.has(body.id)) {
+        // Keep the escaped body in the gravitational integration. It is removed
+        // from the bound-planet output, but still contributes to momentum accounting.
         ejected.push(body);
+        ejectedIds.add(body.id);
         events.push(Object.freeze({
           type: "ejection", elapsedTimeSeconds: elapsed,
           bodyIds: Object.freeze([body.id]), separationM: separation,
           relativeSpeedMPerSecond: magnitude(relativeVelocity)
         }));
-        active.splice(i, 1);
         ejectionCount += 1;
-        i -= 1;
       }
     }
 
@@ -387,31 +393,33 @@ export function resolveGravitationalEncounters(
 
     const central = active[0];
     for (let i = 1; i < active.length; i += 1) {
-      const first = active[i - 1], second = active[i];
-      if (first.id === "star") continue;
-      const distance = magnitude(subtract(second.position, first.position));
-      const mutualHill = 0.5 * (magnitude(subtract(first.position, central.position)) +
-        magnitude(subtract(second.position, central.position))) *
-        Math.cbrt((first.massKg + second.massKg) / (3 * central.massKg));
-      const key = [first.id, second.id].sort().join("|");
-      if (distance < settings.encounterHillFactor * mutualHill && !reportedPairs.has(key)) {
-        reportedPairs.add(key);
-        closeEncounterCount += 1;
-        events.push(Object.freeze({
-          type: "close-encounter", elapsedTimeSeconds: elapsed,
-          bodyIds: Object.freeze([first.id, second.id]),
-          separationM: distance,
-          relativeSpeedMPerSecond: magnitude(subtract(first.velocity, second.velocity))
-        }));
+      for (let j = i + 1; j < active.length; j += 1) {
+        const first = active[i], second = active[j];
+        const distance = magnitude(subtract(second.position, first.position));
+        const firstStarDistance = magnitude(subtract(first.position, central.position));
+        const secondStarDistance = magnitude(subtract(second.position, central.position));
+        const mutualHill = 0.5 * (firstStarDistance + secondStarDistance) *
+          Math.cbrt((first.massKg + second.massKg) / (3 * central.massKg));
+        const key = [first.id, second.id].sort().join("|");
+        if (distance < settings.encounterHillFactor * mutualHill && !reportedPairs.has(key)) {
+          reportedPairs.add(key);
+          closeEncounterCount += 1;
+          events.push(Object.freeze({
+            type: "close-encounter", elapsedTimeSeconds: elapsed,
+            bodyIds: Object.freeze([first.id, second.id]),
+            separationM: distance,
+            relativeSpeedMPerSecond: magnitude(subtract(first.velocity, second.velocity))
+          }));
+        }
       }
     }
   }
 
-  const finalAngularBodies = [...active, ...ejected];
-  const finalAngularMomentum = angularMomentum(finalAngularBodies);
+  const finalAngularMomentum = angularMomentum(active);
   const angularMomentumError = magnitude(subtract(finalAngularMomentum, initialAngularMomentum));
   const starFinal = active[0];
-  const remainingBodies = active.slice(1).map(body => resultBody(body, starFinal));
+  const remainingBodies = active.slice(1).filter(body => !ejectedIds.has(body.id))
+    .map(body => resultBody(body, starFinal));
   const ejectedBodies = ejected.map(body => resultBody(body, starFinal));
   return Object.freeze({
     elapsedTimeSeconds: durationSeconds,
