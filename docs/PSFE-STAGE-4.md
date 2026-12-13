@@ -2,7 +2,13 @@
 
 Stage 4 consumes the Stage 3 planetesimal surface-density reservoir and a deterministic set of embryo seeds. Embryos grow by accreting material from their local feeding zones. Neighbouring embryos compete for the same finite annulus inventory; material removed by one body is unavailable to every other body.
 
-## Stage 4A — embryo accretion
+## Stage 4A — embryo seed formation
+
+`seedEmbryosFromPlanetesimals` finds radial concentration peaks in the Stage 3 planetesimal reservoir. It ranks candidate peaks deterministically, applies a minimum peak-contrast and mutual-Hill spacing rule, and extracts a bounded seed mass from each selected annulus. The extracted mass is removed from the planetesimal surface-density array before accretion begins, so seed creation cannot duplicate material. A maximum seed count bounds CPU and memory use.
+
+This is a simplified concentration-peak seeding prescription, not a resolved gravitational collapse calculation. The seed mass, local-peak contrast, spacing and count cap are explicit configurable parameters.
+
+## Stage 4B — embryo accretion
 
 `accreteEmbryos` provides:
 - Hill-radius-based feeding zones that expand as embryos gain mass;
@@ -16,7 +22,7 @@ Stage 4 consumes the Stage 3 planetesimal surface-density reservoir and a determ
 
 The orbital guiding centres remain fixed in this stage. Migration and full orbital evolution are later stages.
 
-## Stage 4B — unresolved close encounters
+## Stage 4C — unresolved close encounters
 
 `resolveCloseEncounterMergers` merges adjacent embryos when their guiding-centre separation falls below two mutual Hill radii. The merger conserves mass and approximates near-circular orbital angular momentum with a mass-weighted semimajor axis.
 
