@@ -33,8 +33,10 @@ describe("PSFE protoplanetary disk foundation", () => {
       state.gasMidplaneDensityKgM3, state.dustMidplaneDensityKgM3, state.midplanePressurePa,
       state.soundSpeedMPerSecond, state.keplerianVelocityMPerSecond, state.gasOrbitalVelocityMPerSecond,
       state.gasScaleHeightM, state.dustScaleHeightM, state.angularFrequencyPerSecond,
-      state.pressureGradient, state.toomreQ];
+      state.toomreQ];
     expect(values.every(value => Number.isFinite(value) && value > 0)).toBe(true);
+    expect(Number.isFinite(state.pressureGradient)).toBe(true);
+    expect(state.pressureGradient).toBeLessThan(0);
     expect(state.gasScaleHeightM).toBeGreaterThan(state.dustScaleHeightM);
     expect(state.gasOrbitalVelocityMPerSecond).toBeLessThan(state.keplerianVelocityMPerSecond);
   });
