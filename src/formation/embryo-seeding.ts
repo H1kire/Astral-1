@@ -13,6 +13,8 @@ export interface EmbryoSeedingOptions {
   minimumPeakContrast?: number;
   minimumSpacingMutualHillRadii?: number;
   maximumEmbryos?: number;
+  /** Use every streaming-unstable cell instead of only radial local maxima. */
+  candidateMode?: "local-maxima" | "all-unstable-cells";
 }
 export interface EmbryoSeedingResult {
   seeds: readonly EmbryoSeed[];
@@ -26,7 +28,7 @@ function positive(value: number, name: string): void {
 function area(inner: number, outer: number): number { return Math.PI * (outer * outer - inner * inner); }
 
 /**
- * Selects radial local maxima in the planetesimal reservoir, ranks them by
+ * Selects radial local maxima or all streaming-unstable cells, ranks them by
  * concentration, and extracts a bounded seed mass from each selected cell.
  * The process is deterministic and consumes the reservoir mass it seeds.
  */
@@ -41,6 +43,10 @@ export function seedEmbryosFromPlanetesimals(
   const peakContrast = options.minimumPeakContrast ?? 1.05;
   const spacing = options.minimumSpacingMutualHillRadii ?? 8;
   const maximumEmbryos = options.maximumEmbryos ?? 64;
+  const candidateMode = options.candidateMode ?? "local-maxima";
+  if (candidateMode !== "local-maxima" && candidateMode !== "all-unstable-cells") {
+    throw new RangeError("candidateMode must be local-maxima or all-unstable-cells.");
+  }
   positive(targetMass, "targetSeedMassKg");
   positive(minimumMass, "minimumSeedMassKg");
   positive(peakContrast, "minimumPeakContrast");
@@ -65,7 +71,8 @@ export function seedEmbryosFromPlanetesimals(
     if (value <= 0) continue;
     const previous = i === 0 ? 0 : sigma[i - 1];
     const next = i === sigma.length - 1 ? 0 : sigma[i + 1];
-    if (value < previous * peakContrast || value < next * peakContrast) continue;
+    if (candidateMode === "local-maxima" &&
+        (value < previous * peakContrast || value < next * peakContrast)) continue;
     const cellMassKg = value * area(edges[i], edges[i + 1]);
     const seedMassKg = Math.min(targetMass, cellMassKg * maximumFraction);
     if (seedMassKg < minimumMass) continue;
