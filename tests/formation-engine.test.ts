@@ -6,7 +6,7 @@ import {
 
 describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
   it("records a controlled disk-mass calibration sweep without injecting planets", () => {
-    const variants = [0.02, 0.03];
+    const variants = [0.01, 0.015];
     for (const diskMassSolar of variants) {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
