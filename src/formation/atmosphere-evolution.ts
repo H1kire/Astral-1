@@ -81,7 +81,7 @@ export interface AtmosphereEvolutionSnapshot {
   surfacePressurePa: number;
   atmosphericScaleHeightM: number;
   meanMolecularMassKg: number;
-  jeansParameter: Readonly<Record<keyof AtmosphericMassInventory, number>>;
+  jeansParameter: Readonly<Record<keyof AtmosphericSpeciesFractions, number>>;
   history: readonly AtmosphericHistoryFrame[];
   integrationStepCount: number;
   caveats: readonly string[];
