@@ -39,6 +39,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 6B — Direct gravitational encounters](docs/PSFE-STAGE-6B.md)
 - [Stage 7A — Differentiated planetary interiors](docs/PSFE-STAGE-7A.md)
 - [Stage 7B — Atmospheric acquisition and evolution](docs/PSFE-STAGE-7B.md)
+- [Stage 7C — Planetary thermal evolution](docs/PSFE-STAGE-7C.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
