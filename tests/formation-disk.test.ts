@@ -65,7 +65,7 @@ describe("PSFE protoplanetary disk foundation", () => {
   });
   it("rejects invalid stellar, disk and radial parameters", () => {
     expect(() => solarDisk({ stellarMassKg: 0 })).toThrow(RangeError);
-    expect(() => solarDisk({ innerRadiusM: 10 * ASTRONOMICAL_UNIT })).toThrow(RangeError);
+    expect(() => solarDisk({ innerRadiusM: 110 * ASTRONOMICAL_UNIT })).toThrow(RangeError);
     expect(() => solarDisk({ surfaceDensityExponent: 2 })).toThrow(RangeError);
     expect(() => solarDisk({ metallicityDex: 2 })).toThrow(RangeError);
     expect(() => solarDisk().stateAt(0)).toThrow(RangeError);
