@@ -42,6 +42,16 @@ describe("PSFE stage 7B atmosphere evolution", () => {
     expect(result.speciesMassKg.carbonDioxideKg).toBeGreaterThan(0);
   });
 
+  it("transfers outgassed volatiles from the solid reservoir without creating mass", () => {
+    const result = evolvePlanetaryAtmosphere(earthLike);
+    expect(result.solidMassKg).toBeLessThan(earthLike.solidMassKg);
+    const initialMass = earthLike.solidMassKg + earthLike.initialAtmosphereMassKg;
+    const finalAndLostMass = result.solidMassKg + result.atmosphericMassKg +
+      result.massEscapedKg + result.massStrippedByImpactKg;
+    const suppliedMass = initialMass + result.gasCapturedKg;
+    expect(Math.abs(suppliedMass - finalAndLostMass) / suppliedMass).toBeLessThan(1e-12);
+  });
+
   it("applies impact stripping as a bounded atmospheric mass sink", () => {
     const baseline = evolvePlanetaryAtmosphere({ ...earthLike, impactEnergyJ: 0 });
     const impacted = evolvePlanetaryAtmosphere({
