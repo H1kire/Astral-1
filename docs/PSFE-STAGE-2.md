@@ -11,6 +11,8 @@ Stage 2 evolves the Stage 1 disk on a one-dimensional radial finite-volume mesh.
 - Dust radial drift from gas advection and pressure support, plus turbulent diffusion of the dust-to-gas ratio.
 - Optional fixed Gaussian pressure bumps in ln(P), which can reverse local drift and act as dust traps.
 - Water snow-line recalculation from the evolving temperature profile.
+- Time-dependent Toomre-Q diagnostics for detecting regions that may become gravitationally unstable.
+- Annulus-averaged initialization so the finite-volume mesh preserves the integrated Stage 1 gas and dust inventories.
 - Adaptive substeps constrained by diffusion, advection and local wind-depletion limits.
 - Explicit gas and dust mass ledgers for accretion, photoevaporation and remaining disk material.
 
