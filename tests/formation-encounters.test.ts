@@ -54,6 +54,15 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
     expect(result.remainingBodies).toHaveLength(0);
   });
 
+  it("detects and integrates close mutual-Hill encounters instead of applying arbitrary kicks", () => {
+    const result = resolveGravitationalEncounters(1.98847e30, [
+      earth({ id: "near-a", massKg: 1e26, eccentricity: 0, meanAnomalyRad: 0, physicalRadiusM: 1e6 }),
+      earth({ id: "near-b", massKg: 1e26, eccentricity: 0, meanAnomalyRad: 0.02, physicalRadiusM: 1e6 })
+    ], 1e6, { maximumTimeStepSeconds: 1e5 });
+    expect(result.closeEncounterCount).toBeGreaterThan(0);
+    expect(result.events.some(event => event.type === "close-encounter")).toBe(true);
+  });
+
   it("is deterministic and conserves total angular momentum across the encounter ledger", () => {
     const bodies = [
       earth({ id: "inner", semiMajorAxisM: 1 * ASTRONOMICAL_UNIT, meanAnomalyRad: 0.4 }),
