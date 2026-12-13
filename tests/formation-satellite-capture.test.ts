@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASTRONOMICAL_UNIT, DISK_G } from "../src/formation/disk-model";
+import { ASTRONOMICAL_UNIT } from "../src/formation/disk-model";
 import { captureSatelliteWithDissipation } from "../src/formation/satellite-capture";
 
 const base = {
@@ -12,7 +12,7 @@ const base = {
   incomingMassKg: 1e22,
   incomingPericenterM: 5e8,
   hyperbolicExcessSpeedMPerSecond: 100,
-  dissipatedEnergyJ: 1e25
+  dissipatedEnergyJ: 1e29
 } as const;
 
 describe("PSFE stage 8B dissipative satellite capture", () => {
@@ -39,7 +39,7 @@ describe("PSFE stage 8B dissipative satellite capture", () => {
       ...base,
       incomingPericenterM: 1e8,
       hyperbolicExcessSpeedMPerSecond: 100,
-      dissipatedEnergyJ: 1e25
+      dissipatedEnergyJ: 1e29
     });
     expect(result.captured).toBe(false);
     expect(result.failureReason).toBe("inside-roche-limit");
@@ -48,9 +48,9 @@ describe("PSFE stage 8B dissipative satellite capture", () => {
   it("rejects an orbit that extends beyond the stable Hill region", () => {
     const result = captureSatelliteWithDissipation({
       ...base,
-      incomingPericenterM: 1e10,
+      incomingPericenterM: 1e9,
       hyperbolicExcessSpeedMPerSecond: 100,
-      dissipatedEnergyJ: 1e25
+      dissipatedEnergyJ: 4e28
     });
     expect(result.captured).toBe(false);
     expect(result.failureReason).toBe("outside-stable-region");
