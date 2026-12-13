@@ -16,6 +16,10 @@ describe("PSFE stage 2 disk evolution", () => {
     expect(snapshot.gasSurfaceDensityKgM2).toHaveLength(128);
     expect(snapshot.dustSurfaceDensityKgM2).toHaveLength(128);
     expect(snapshot.gasMassKg).toBeGreaterThan(snapshot.dustMassKg);
+    expect(Math.abs(snapshot.gasMassKg - disk.gasMassKg) / disk.gasMassKg).toBeLessThan(1e-6);
+    expect(Math.abs(snapshot.dustMassKg - disk.dustMassKg) / disk.dustMassKg).toBeLessThan(1e-6);
+    expect(snapshot.toomreQ).toHaveLength(128);
+    expect(snapshot.toomreQ.every(value => Number.isFinite(value) || value === Number.POSITIVE_INFINITY)).toBe(true);
   });
 
   it("conserves gas and dust mass with no wind or boundary loss", () => {
