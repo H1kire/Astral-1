@@ -1,0 +1,232 @@
+/**
+ * PSFE — Stage 10C-2: time-resolved disk/planet gas coupling.
+ * Deterministic operator-split coupling; SI units throughout.
+ */
+import {
+  BOLTZMANN,
+  DISK_G,
+  PROTON_MASS,
+  ProtoplanetaryDisk
+} from "./disk-model";
+import {
+  ProtoplanetaryDiskEvolution,
+  type DiskEvolutionSnapshot
+} from "./disk-evolution";
+
+export interface CoupledGasAccretionBody {
+  id: string;
+  semiMajorAxisM: number;
+  coreMassKg: number;
+  initialEnvelopeMassKg?: number;
+  kelvinHelmholtzTimescaleSeconds: number;
+  maximumEnvelopeToCoreMassRatio?: number;
+}
+export interface DiskPlanetGasCouplingOptions {
+  durationSeconds: number;
+  couplingStepSeconds: number;
+  maximumCouplingSteps?: number;
+}
+export interface CoupledGasAccretionBodyResult {
+  id: string;
+  coreMassKg: number;
+  initialEnvelopeMassKg: number;
+  finalEnvelopeMassKg: number;
+  capturedGasMassKg: number;
+  maximumEnvelopeMassKg: number;
+  finalGapSupplyReductionFactor: number;
+}
+export interface DiskPlanetGasCouplingResult {
+  elapsedTimeSeconds: number;
+  stepCount: number;
+  initialDiskGasMassKg: number;
+  finalDiskGasMassKg: number;
+  capturedGasMassKg: number;
+  gasMassConservationErrorKg: number;
+  bodies: readonly CoupledGasAccretionBodyResult[];
+  finalDiskSnapshot: DiskEvolutionSnapshot;
+  caveats: readonly string[];
+}
+
+const DEFAULT_MAXIMUM_STEPS = 20_000;
+
+function positive(value: number, name: string): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be finite and positive.`);
+  }
+}
+function nonNegative(value: number, name: string): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be finite and non-negative.`);
+  }
+}
+function locateCell(edges: readonly number[], radiusM: number): number {
+  if (radiusM < edges[0] || radiusM > edges[edges.length - 1]) {
+    throw new RangeError("Planetary orbit must lie inside the modeled disk.");
+  }
+  for (let index = 0; index < edges.length - 1; index += 1) {
+    if (radiusM >= edges[index] && radiusM < edges[index + 1]) return index;
+  }
+  return edges.length - 2;
+}
+
+function localSupplyRate(
+  disk: ProtoplanetaryDisk,
+  snapshot: DiskEvolutionSnapshot,
+  body: CoupledGasAccretionBody,
+  currentEnvelopeMassKg: number
+): { rateKgPerSecond: number; gapReduction: number } {
+  const cell = locateCell(disk.summary.radialGrid, body.semiMajorAxisM);
+  const temperatureK = snapshot.temperatureK[cell];
+  const gasSurfaceDensityKgM2 = snapshot.gasSurfaceDensityKgM2[cell];
+  if (gasSurfaceDensityKgM2 <= 0) return { rateKgPerSecond: 0, gapReduction: 0 };
+
+  const meanMolecularMassKg = disk.input.meanMolecularWeight * PROTON_MASS;
+  const soundSpeedMPerSecond = Math.sqrt(BOLTZMANN * temperatureK / meanMolecularMassKg);
+  const omegaPerSecond = Math.sqrt(
+    DISK_G * disk.input.stellarMassKg / body.semiMajorAxisM ** 3
+  );
+  const scaleHeightM = soundSpeedMPerSecond / omegaPerSecond;
+  const aspectRatio = scaleHeightM / body.semiMajorAxisM;
+  const viscosityM2PerSecond = disk.input.alphaViscosity *
+    soundSpeedMPerSecond * scaleHeightM;
+  const viscousSupplyKgPerSecond =
+    3 * Math.PI * viscosityM2PerSecond * gasSurfaceDensityKgM2;
+
+  const planetMassKg = body.coreMassKg + currentEnvelopeMassKg;
+  const massRatio = planetMassKg / disk.input.stellarMassKg;
+  const gapParameter = massRatio ** 2 /
+    (disk.input.alphaViscosity * Math.max(aspectRatio, 1e-6) ** 5);
+  const gapReduction = 1 / (1 + 0.04 * gapParameter);
+  return {
+    rateKgPerSecond: viscousSupplyKgPerSecond * gapReduction,
+    gapReduction
+  };
+}
+
+/**
+ * Advances the gas disk and planetary envelopes in alternating intervals.
+ * Gas transport is advanced first; then all planets request gas from the
+ * current live profile, with same-annulus requests sharing finite gas fairly.
+ */
+export function evolveDiskPlanetGasCoupling(
+  disk: ProtoplanetaryDisk,
+  diskEvolution: ProtoplanetaryDiskEvolution,
+  bodies: readonly CoupledGasAccretionBody[],
+  options: DiskPlanetGasCouplingOptions
+): DiskPlanetGasCouplingResult {
+  positive(options.durationSeconds, "durationSeconds");
+  positive(options.couplingStepSeconds, "couplingStepSeconds");
+  const maximumSteps = options.maximumCouplingSteps ?? DEFAULT_MAXIMUM_STEPS;
+  positive(maximumSteps, "maximumCouplingSteps");
+  if (!Number.isInteger(maximumSteps)) {
+    throw new RangeError("maximumCouplingSteps must be an integer.");
+  }
+  if (diskEvolution.disk !== disk) {
+    throw new RangeError("Disk evolution instance must belong to the supplied disk.");
+  }
+
+  const ids = new Set<string>();
+  const states = bodies.map(body => {
+    if (!body.id.trim() || ids.has(body.id)) {
+      throw new RangeError("Coupled body IDs must be non-empty and unique.");
+    }
+    ids.add(body.id);
+    positive(body.semiMajorAxisM, `${body.id}.semiMajorAxisM`);
+    positive(body.coreMassKg, `${body.id}.coreMassKg`);
+    positive(body.kelvinHelmholtzTimescaleSeconds,
+      `${body.id}.kelvinHelmholtzTimescaleSeconds`);
+    const initialEnvelopeMassKg = body.initialEnvelopeMassKg ?? 0;
+    nonNegative(initialEnvelopeMassKg, `${body.id}.initialEnvelopeMassKg`);
+    const maximumRatio = body.maximumEnvelopeToCoreMassRatio ?? 20;
+    positive(maximumRatio, `${body.id}.maximumEnvelopeToCoreMassRatio`);
+    if (initialEnvelopeMassKg > body.coreMassKg * maximumRatio) {
+      throw new RangeError(`${body.id} initial envelope exceeds its configured ceiling.`);
+    }
+    locateCell(disk.summary.radialGrid, body.semiMajorAxisM);
+    return {
+      body,
+      initialEnvelopeMassKg,
+      envelopeMassKg: initialEnvelopeMassKg,
+      capturedGasMassKg: 0,
+      maximumEnvelopeMassKg: body.coreMassKg * maximumRatio,
+      gapReduction: 1
+    };
+  });
+
+  const initialDiskGasMassKg = diskEvolution.summary.gasMassKg;
+  let elapsedTimeSeconds = 0;
+  let stepCount = 0;
+  while (elapsedTimeSeconds < options.durationSeconds -
+    Math.max(1e-9, options.durationSeconds * 1e-14)) {
+    if (stepCount >= maximumSteps) {
+      throw new RangeError("Disk/planet coupling exceeded maximumCouplingSteps.");
+    }
+    const dt = Math.min(
+      options.couplingStepSeconds,
+      options.durationSeconds - elapsedTimeSeconds
+    );
+    diskEvolution.advance(dt);
+    const snapshot = diskEvolution.snapshot();
+    const requests = states.map(state => {
+      const supply = localSupplyRate(
+        disk, snapshot, state.body, state.envelopeMassKg
+      );
+      state.gapReduction = supply.gapReduction;
+      const envelopeRoomKg = Math.max(0,
+        state.maximumEnvelopeMassKg - state.envelopeMassKg);
+      const khDemandKg = envelopeRoomKg *
+        (1 - Math.exp(-dt / state.body.kelvinHelmholtzTimescaleSeconds));
+      const viscousDemandKg = supply.rateKgPerSecond * dt;
+      return {
+        id: state.body.id,
+        radiusM: state.body.semiMajorAxisM,
+        requestedMassKg: Math.min(khDemandKg, viscousDemandKg)
+      };
+    });
+    const allocation = diskEvolution.accreteGasAtRadii(requests);
+    const allocationById = new Map(allocation.allocations.map(item =>
+      [item.id, item.accretedMassKg]
+    ));
+    for (const state of states) {
+      const accepted = allocationById.get(state.body.id) ?? 0;
+      state.envelopeMassKg += accepted;
+      state.capturedGasMassKg += accepted;
+    }
+    elapsedTimeSeconds += dt;
+    stepCount += 1;
+  }
+
+  const finalDiskSnapshot = diskEvolution.snapshot();
+  const capturedGasMassKg = states.reduce((sum, state) =>
+    sum + state.capturedGasMassKg, 0);
+  const gasMassConservationErrorKg =
+    initialDiskGasMassKg - finalDiskSnapshot.gasMassKg -
+    (finalDiskSnapshot.accretedGasKg + finalDiskSnapshot.photoevaporatedGasKg -
+      diskEvolution.summary.accretedGasKg - diskEvolution.summary.photoevaporatedGasKg) -
+    capturedGasMassKg;
+  return Object.freeze({
+    elapsedTimeSeconds,
+    stepCount,
+    initialDiskGasMassKg,
+    finalDiskGasMassKg: finalDiskSnapshot.gasMassKg,
+    capturedGasMassKg,
+    gasMassConservationErrorKg:
+      diskEvolution.summary.gasMassConservationErrorKg,
+    bodies: Object.freeze(states.map(state => Object.freeze({
+      id: state.body.id,
+      coreMassKg: state.body.coreMassKg,
+      initialEnvelopeMassKg: state.initialEnvelopeMassKg,
+      finalEnvelopeMassKg: state.envelopeMassKg,
+      capturedGasMassKg: state.capturedGasMassKg,
+      maximumEnvelopeMassKg: state.maximumEnvelopeMassKg,
+      finalGapSupplyReductionFactor: state.gapReduction
+    }))),
+    finalDiskSnapshot,
+    caveats: Object.freeze([
+      "Disk transport and planetary gas capture are operator-split: the disk advances over each coupling interval before planetary sinks are applied.",
+      "Gas capture uses a Kelvin–Helmholtz relaxation demand and a local 3πνΣ supply estimate with a Kanagawa-style gap reduction; it is not radiation-hydrodynamic envelope evolution.",
+      "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
+      "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."
+    ])
+  });
+}
