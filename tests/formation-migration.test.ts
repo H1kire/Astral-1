@@ -68,7 +68,7 @@ describe("PSFE stage 6A orbital migration", () => {
       resonanceCaptureWindow: 0.04
     });
     expect(result.resonanceCaptures.length).toBeGreaterThan(0);
-    const pair = result.bodies.sort((a, b) => a.semiMajorAxisM - b.semiMajorAxisM);
+    const pair = [...result.bodies].sort((a, b) => a.semiMajorAxisM - b.semiMajorAxisM);
     expect(pair[1].semiMajorAxisM / pair[0].semiMajorAxisM).toBeCloseTo(Math.pow(1.5, 2 / 3), 3);
   });
 
