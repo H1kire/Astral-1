@@ -207,7 +207,8 @@ function relativeOrbit(body: MassiveBody, star: MassiveBody): {
   return {
     semiMajorAxisM: energy < 0 ? -mu / (2 * energy) : null,
     eccentricity,
-    inclinationRad: hMagnitude > 0 ? Math.acos(Math.max(-1, Math.min(1, h.z / hMagnitude))) : 0,
+    // Astral-1 uses the XZ orbital plane; +Y is the north-pole axis.
+    inclinationRad: hMagnitude > 0 ? Math.acos(Math.max(-1, Math.min(1, -h.y / hMagnitude))) : 0,
     energy,
     status: energy < 0 ? "bound" : "unbound"
   };
