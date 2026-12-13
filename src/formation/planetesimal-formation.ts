@@ -10,6 +10,8 @@ export interface PlanetesimalFormationOptions {
   minimumStokesNumber?: number;
   maximumStokesNumber?: number;
   conversionTimescaleSeconds?: number;
+  /** Lower pressure-gradient bound for dust-rich ring shoulders. */
+  minimumPressureGradient?: number;
 }
 export interface PlanetesimalFormationSnapshot {
   elapsedTimeSeconds: number;
@@ -27,7 +29,8 @@ const freeze = (values: number[]) => Object.freeze(values.slice());
 
 /**
  * Converts a bounded fraction of solids where midplane enrichment and pebble
- * concentration conditions indicate possible streaming instability.
+ * concentration conditions indicate possible streaming instability. A configurable
+ * pressure-gradient floor admits dense dust rings on the shoulder of a trap.
  */
 export function formPlanetesimals(
   disk: ProtoplanetaryDisk,
@@ -40,10 +43,14 @@ export function formPlanetesimals(
   const minStokes = options.minimumStokesNumber ?? 1e-3;
   const maxStokes = options.maximumStokesNumber ?? 1;
   const timescale = options.conversionTimescaleSeconds ?? 1e5 * 365.25 * 86400;
+  const minimumPressureGradient = options.minimumPressureGradient ?? -0.5;
   positive(threshold, "midplaneMetallicityThreshold");
   positive(minStokes, "minimumStokesNumber");
   positive(maxStokes, "maximumStokesNumber");
   positive(timescale, "conversionTimescaleSeconds");
+  if (!Number.isFinite(minimumPressureGradient)) {
+    throw new RangeError("minimumPressureGradient must be finite.");
+  }
   if (maxStokes <= minStokes) throw new RangeError("maximumStokesNumber must exceed minimumStokesNumber.");
 
   const n = growth.dustSurfaceDensityKgM2.length;
@@ -66,7 +73,7 @@ export function formPlanetesimals(
     const alpha = disk.input.alphaViscosity;
     const midplaneEnrichment = gas > 0
       ? (dust / gas) * Math.sqrt((alpha + st) / alpha) : 0;
-    const pressureConcentration = growth.pressureGradient[i] > -0.5;
+    const pressureConcentration = growth.pressureGradient[i] > minimumPressureGradient;
     const streamingEligible = st >= minStokes && st <= maxStokes &&
       midplaneEnrichment >= threshold && pressureConcentration;
     if (streamingEligible) {
