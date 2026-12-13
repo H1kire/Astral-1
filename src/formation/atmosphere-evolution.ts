@@ -226,19 +226,20 @@ export function evolvePlanetaryAtmosphere(
     throw new RangeError("impactElapsedTimeSeconds must lie within the modeled interval.");
   }
 
+  const outgassedVolatileMassKg = input.solidVolatileReservoirKg * input.outgassingFraction;
+  const remainingSolidMassKg = input.solidMassKg - outgassedVolatileMassKg;
   const atmosphere: AtmosphericMassInventory = {
     hydrogenHeliumKg: input.initialAtmosphereMassKg * initialComposition.hydrogenHelium,
     waterVapourKg: input.initialAtmosphereMassKg * initialComposition.waterVapour,
     carbonDioxideKg: input.initialAtmosphereMassKg * initialComposition.carbonDioxide,
     nitrogenKg: input.initialAtmosphereMassKg * initialComposition.nitrogen
   };
-  const outgassedVolatileMassKg = input.solidVolatileReservoirKg * input.outgassingFraction;
   atmosphere.waterVapourKg += outgassedVolatileMassKg * volatileComposition.waterVapour;
   atmosphere.carbonDioxideKg += outgassedVolatileMassKg * volatileComposition.carbonDioxide;
   atmosphere.nitrogenKg += outgassedVolatileMassKg * volatileComposition.nitrogen;
 
   const initialAtmosphericMassKg = totalMass(atmosphere);
-  const maxEnvelopeMassKg = input.solidMassKg * settings.maximumEnvelopeToCoreMassRatio;
+  const maxEnvelopeMassKg = remainingSolidMassKg * settings.maximumEnvelopeToCoreMassRatio;
   const maximumCaptureKg = Math.max(0, maxEnvelopeMassKg - atmosphere.hydrogenHeliumKg);
   const remainingDiskGasKg = Math.min(input.diskGasAvailableKg, maximumCaptureKg);
   const radiusXuvM = input.solidRadiusM * settings.xuvRadiusFactor;
@@ -257,7 +258,7 @@ export function evolvePlanetaryAtmosphere(
 
   const record = (elapsedTimeSeconds: number, xuvLuminosityW: number): void => {
     const atmosphericMassKg = totalMass(atmosphere);
-    const planetMassKg = input.solidMassKg + atmosphericMassKg;
+    const planetMassKg = remainingSolidMassKg + atmosphericMassKg;
     const gravity = DISK_G * planetMassKg / (input.solidRadiusM ** 2);
     history.push(Object.freeze({
       elapsedTimeSeconds,
@@ -291,7 +292,7 @@ export function evolvePlanetaryAtmosphere(
     if (!impactApplied && input.impactEnergyJ !== undefined &&
         nextElapsed >= settings.impactElapsedTimeSeconds) {
       const atmosphereMass = totalMass(atmosphere);
-      const planetMass = input.solidMassKg + atmosphereMass;
+      const planetMass = remainingSolidMassKg + atmosphereMass;
       const bindingEnergyJ = atmosphereMass > 0
         ? DISK_G * planetMass * atmosphereMass / input.solidRadiusM
         : 0;
@@ -321,7 +322,7 @@ export function evolvePlanetaryAtmosphere(
   }
 
   const atmosphericMassKg = totalMass(atmosphere);
-  const finalPlanetMassKg = input.solidMassKg + atmosphericMassKg;
+  const finalPlanetMassKg = remainingSolidMassKg + atmosphericMassKg;
   const surfaceGravity = DISK_G * finalPlanetMassKg / input.solidRadiusM ** 2;
   const meanMolecularMassKg = meanParticleMass(atmosphere);
   const atmosphericScaleHeightM = atmosphericMassKg > 0
@@ -338,16 +339,17 @@ export function evolvePlanetaryAtmosphere(
     nitrogen: DISK_G * finalPlanetMassKg * SPECIES_MASS_KG.nitrogen /
       (BOLTZMANN * equilibriumTemperatureK * input.solidRadiusM)
   });
-  const accountedMassKg = initialAtmosphericMassKg + gasCapturedKg -
-    massEscapedKg - massStrippedByImpactKg;
-  const massConservationErrorKg = accountedMassKg - atmosphericMassKg;
+  const accountedMassKg = input.solidMassKg + input.initialAtmosphereMassKg +
+    gasCapturedKg - massEscapedKg - massStrippedByImpactKg;
+  const massConservationErrorKg = accountedMassKg -
+    (remainingSolidMassKg + atmosphericMassKg);
   const secondaryAtmosphereMassKg = atmosphere.waterVapourKg +
     atmosphere.carbonDioxideKg + atmosphere.nitrogenKg;
 
   return Object.freeze({
     id: input.id,
     finalAgeSeconds: input.stellarAgeAtStartSeconds + input.evolutionDurationSeconds,
-    solidMassKg: input.solidMassKg,
+    solidMassKg: remainingSolidMassKg,
     finalPlanetMassKg,
     atmosphericMassKg,
     gasEnvelopeMassKg: atmosphere.hydrogenHeliumKg,
