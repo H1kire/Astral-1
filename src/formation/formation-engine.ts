@@ -117,7 +117,7 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
   }),
   scenario: Object.freeze({
     id: "solar-system-formation-4p567gyr",
-    diskLifetimeSeconds: 3e6 * YEAR_SECONDS,
+    diskLifetimeSeconds: 2e6 * YEAR_SECONDS,
     solidGrowthDurationSeconds: 5e5 * YEAR_SECONDS,
     embryoAccretionDurationSeconds: 2.5e6 * YEAR_SECONDS,
     endpointAgeSeconds: 4.567e9 * YEAR_SECONDS,
