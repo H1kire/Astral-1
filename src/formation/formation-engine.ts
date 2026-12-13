@@ -230,7 +230,9 @@ export function runPlanetaryFormation(
     scenario.embryoAccretionDurationSeconds
   );
   const migration = evolveOrbitalMigration(disk, accretion.embryos, scenario.diskLifetimeSeconds, {
-    gasDepletionTimescaleSeconds: scenario.diskLifetimeSeconds,
+    // Зменшений залишковий газовий момент після раннього розсіювання диска.
+    initialGasFraction: 0.25,
+    gasDepletionTimescaleSeconds: 1e6 * YEAR_SECONDS,
     maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
   });
   const bulkDensityKgM3 = 3000;
