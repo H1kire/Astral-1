@@ -32,6 +32,8 @@ export interface DiskEvolutionSnapshot {
   gasSurfaceDensityKgM2: readonly number[];
   dustSurfaceDensityKgM2: readonly number[];
   temperatureK: readonly number[];
+  toomreQ: readonly number[];
+  gravitationallyUnstableCellCount: number;
 }
 export interface DiskEvolutionSummary {
   elapsedTimeSeconds: number;
@@ -48,6 +50,7 @@ export interface DiskEvolutionSummary {
   stellarAccretionRateKgPerSecond: number;
   waterSnowLineRadiusM: number | null;
   radialCellCount: number;
+  gravitationallyUnstableCellCount: number;
 }
 interface Cell {
   innerM: number;
@@ -65,6 +68,7 @@ interface Fields {
   gasVelocity: number[];
   dustVelocity: number[];
   dustDiffusivity: number[];
+  toomreQ: number[];
 }
 const DEFAULTS = {
   photoevaporationRateKgPerSecond: 0,
@@ -155,8 +159,10 @@ export class ProtoplanetaryDiskEvolution {
         widthM: outerM - innerM
       });
     }));
-    this.#gas = this.#cells.map(cell => disk.surfaceDensityAt(cell.centreM).gasKgM2);
-    this.#dust = this.#cells.map(cell => disk.surfaceDensityAt(cell.centreM).dustKgM2);
+    // Store annulus-averaged surface density so the finite-volume mesh starts
+    // with the same integrated gas and dust masses as the continuous Stage 1 disk.
+    this.#gas = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "gasKgM2"));
+    this.#dust = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "dustKgM2"));
     this.#initialGasMassKg = this.massOf(this.#gas);
     this.#initialDustMassKg = this.massOf(this.#dust);
     this.#accretionRate = disk.input.accretionRateKgPerSecond;
@@ -179,7 +185,8 @@ export class ProtoplanetaryDiskEvolution {
       dustMassConservationErrorKg: this.#initialDustMassKg - dustMassKg - this.#accretedDust - this.#windDust,
       stellarAccretionRateKgPerSecond: this.#accretionRate,
       waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
-      radialCellCount: this.#cells.length
+      radialCellCount: this.#cells.length,
+      gravitationallyUnstableCellCount: fields.toomreQ.filter(value => value < 1).length
     });
   }
 
@@ -197,7 +204,9 @@ export class ProtoplanetaryDiskEvolution {
       waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
       gasSurfaceDensityKgM2: frozen(this.#gas),
       dustSurfaceDensityKgM2: frozen(this.#dust),
-      temperatureK: frozen(fields.temperatureK)
+      temperatureK: frozen(fields.temperatureK),
+      toomreQ: frozen(fields.toomreQ),
+      gravitationallyUnstableCellCount: fields.toomreQ.filter(value => value < 1).length
     });
   }
 
@@ -223,6 +232,15 @@ export class ProtoplanetaryDiskEvolution {
   private massOf(surfaceDensity: readonly number[]): number {
     return surfaceDensity.reduce((mass, sigma, index) => mass + sigma * this.#cells[index].areaM2, 0);
   }
+  private annulusAverage(innerM: number, outerM: number, component: "gasKgM2" | "dustKgM2"): number {
+    const middleM = 0.5 * (innerM + outerM);
+    const inner = this.disk.surfaceDensityAt(innerM)[component] * innerM;
+    const middle = this.disk.surfaceDensityAt(middleM)[component] * middleM;
+    const outer = this.disk.surfaceDensityAt(outerM)[component] * outerM;
+    const integratedMass = 2 * Math.PI * (outerM - innerM) * (inner + 4 * middle + outer) / 6;
+    const annulusArea = Math.PI * (outerM * outerM - innerM * innerM);
+    return integratedMass / annulusArea;
+  }
 
   private deriveFields(): Fields {
     const n = this.#cells.length;
@@ -235,6 +253,7 @@ export class ProtoplanetaryDiskEvolution {
     const gasVelocity = new Array<number>(n);
     const dustVelocity = new Array<number>(n);
     const dustDiffusivity = new Array<number>(n);
+    const toomreQ = new Array<number>(n);
     const input = this.disk.input;
     const mu = input.meanMolecularWeight * PROTON_MASS;
 
@@ -253,6 +272,9 @@ export class ProtoplanetaryDiskEvolution {
       const scaleHeight = soundSpeed[i] / omega;
       viscosity[i] = input.alphaViscosity * soundSpeed[i] * scaleHeight;
       pressure[i] = this.#gas[i] * soundSpeed[i] * omega / Math.sqrt(2 * Math.PI);
+      toomreQ[i] = this.#gas[i] > 0
+        ? soundSpeed[i] * omega / (Math.PI * DISK_G * this.#gas[i])
+        : Number.POSITIVE_INFINITY;
     }
 
     for (let i = 0; i < n; i += 1) {
@@ -288,7 +310,7 @@ export class ProtoplanetaryDiskEvolution {
       dustVelocity[i] = gasVelocity[i] / (1 + st * st) - 2 * eta * vK * st / (1 + st * st);
       dustDiffusivity[i] = viscosity[i] / (1 + st * st);
     }
-    return { temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux, gasVelocity, dustVelocity, dustDiffusivity };
+    return { temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux, gasVelocity, dustVelocity, dustDiffusivity, toomreQ };
   }
 
   private stableTimeStep(fields: Fields): number {
