@@ -35,7 +35,9 @@ describe("PSFE stage 3 solid body formation", () => {
 
   it("converts a bounded fraction of eligible solids and reports the mass ledger", () => {
     const disk = makeDisk({ dustStokesNumber: 0.1, alphaViscosity: 1e-4 });
-    const state = new ProtoplanetaryDiskEvolution(disk).snapshot();
+    const state = new ProtoplanetaryDiskEvolution(disk, {
+      pressureBumps: [{ radiusM: 5 * ASTRONOMICAL_UNIT, widthM: 0.8 * ASTRONOMICAL_UNIT, amplitude: 1.2 }]
+    }).snapshot();
     const growth = evolveDustGrowth(disk, state, 1e12);
     const formed = formPlanetesimals(disk, growth, 1e12, {
       midplaneMetallicityThreshold: 0.001,
