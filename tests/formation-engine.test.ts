@@ -10,7 +10,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
     console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
       planetCount: result.system.planets.length,
       planets: result.system.planets.map(planet => ({ id: planet.id, massKg: planet.massKg, radiusM: planet.physicalRadiusM, semiMajorAxisM: planet.orbital.semiMajorAxisM, eccentricity: planet.orbital.eccentricity, inclinationRad: planet.orbital.inclinationRad })),
-      benchmarkScore: result.benchmark.score,
+      diskInitialDustKg: result.archive.payload.stageSnapshots.diskInitial.dustMassKg,\n      diskEndGasKg: result.archive.payload.stageSnapshots.diskDispersal.gasMassKg,\n      formedPlanetesimalMassKg: result.archive.payload.stageSnapshots.planetesimalFormation.formedMassKg,\n      streamingCells: result.archive.payload.stageSnapshots.planetesimalFormation.streamingUnstableCellCount,\n      seededMassKg: result.archive.payload.stageSnapshots.embryoSeeding.seededMassKg,\n      accretedMassKg: result.archive.payload.stageSnapshots.embryoAccretion.accretedMassKg,\n      remainingPlanetesimalMassKg: result.archive.payload.stageSnapshots.embryoAccretion.remainingPlanetesimalMassKg,\n      benchmarkScore: result.benchmark.score,
       benchmarkPassed: result.benchmark.passed,
       missing: result.benchmark.missingPlanetIds,
       unexpected: result.benchmark.unexpectedPlanetIds,
