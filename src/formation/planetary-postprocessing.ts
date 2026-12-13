@@ -1,0 +1,269 @@
+/**
+ * PSFE — Stage 10C: composition, interior, atmosphere and thermal post-processing.
+ * This module consumes formed solid embryos and a finite gas snapshot; it does
+ * not create bodies or alter their orbital locations.
+ */
+import { ProtoplanetaryDisk } from "./disk-model";
+import type { DiskEvolutionSnapshot } from "./disk-evolution";
+import type { FormedEmbryo } from "./embryo-accretion";
+import { allocateNebularGas, type GasReservoirAllocationSnapshot } from "./gas-reservoir-allocation";
+import { modelPlanetaryInterior, type InteriorModelSnapshot } from "./interior-model";
+import { evolvePlanetaryAtmosphere, type AtmosphereEvolutionSnapshot } from "./atmosphere-evolution";
+import { evolvePlanetaryThermalState, type PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
+import { classifyPlanet, type PlanetClassificationResult, type SolidCompositionFractions } from "./planet-classification";
+
+const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
+const EARTH_MASS_KG = 5.9722e24;
+const EARTH_RADIUS_M = 6_371_008.4;
+const JUPITER_MASS_KG = 1.89813e27;
+const JUPITER_RADIUS_M = 69_911_000;
+const STEFAN_BOLTZMANN = 5.670374419e-8;
+
+export interface PlanetaryPostProcessingInput {
+  disk: ProtoplanetaryDisk;
+  gasSnapshot: DiskEvolutionSnapshot;
+  embryos: readonly FormedEmbryo[];
+  stellarMassKg: number;
+  stellarLuminosityW: number;
+  stellarAgeAtStartSeconds: number;
+  endpointAgeSeconds: number;
+  remainingDiskLifetimeSeconds: number;
+}
+
+export interface PlanetaryPostProcessedBody {
+  id: string;
+  solidMassKg: number;
+  finalMassKg: number;
+  gasEnvelopeMassFraction: number;
+  semiMajorAxisM: number;
+  eccentricity: number;
+  inclinationRad: number;
+  physicalRadiusM: number;
+  bulkDensityKgM3: number;
+  gasAvailableKg: number;
+  solidComposition: SolidCompositionFractions;
+  classification: PlanetClassificationResult;
+  interior: InteriorModelSnapshot;
+  atmosphere: AtmosphereEvolutionSnapshot;
+  thermal: PlanetaryThermalEvolutionSnapshot;
+  caveats: readonly string[];
+}
+
+export interface PlanetaryPostProcessingSnapshot {
+  gasAllocation: GasReservoirAllocationSnapshot;
+  bodies: readonly PlanetaryPostProcessedBody[];
+  totalSolidMassKg: number;
+  totalFinalMassKg: number;
+  totalGasCapturedKg: number;
+  totalGasEscapedKg: number;
+  unallocatedNebularGasKg: number;
+  massConservationErrorKg: number;
+  caveats: readonly string[];
+}
+
+function positive(value: number, name: string): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be finite and positive.`);
+  }
+}
+
+function equilibriumTemperatureK(luminosityW: number, semiMajorAxisM: number): number {
+  return Math.pow(
+    luminosityW * 0.7 /
+      (16 * Math.PI * STEFAN_BOLTZMANN * semiMajorAxisM * semiMajorAxisM),
+    0.25
+  );
+}
+
+function compositionAt(disk: ProtoplanetaryDisk, radiusM: number): SolidCompositionFractions {
+  const solids = disk.stateAt(radiusM).composition.solids;
+  const total = solids.iron + solids.silicates + solids.waterIce + solids.carbonaceous;
+  return Object.freeze({
+    iron: solids.iron / total,
+    silicates: solids.silicates / total,
+    waterIce: solids.waterIce / total,
+    carbonaceous: solids.carbonaceous / total
+  });
+}
+
+/**
+ * First-order bulk-radius closure for an H/He-rich body.
+ * The interior solver supplies the solid radius; envelope-rich radii use a
+ * smooth mass-dependent density closure until a dedicated envelope EOS exists.
+ */
+function estimateBulkDensityKgM3(
+  massKg: number,
+  envelopeFraction: number,
+  solidDensityKgM3: number
+): number {
+  if (envelopeFraction < 0.01) return solidDensityKgM3;
+  const massEarth = massKg / EARTH_MASS_KG;
+  if (massEarth >= 50 && envelopeFraction >= 0.1) {
+    const density = 700 + 626 * Math.max(0, Math.min(1, (massEarth - 95) / (318 - 95)));
+    return density;
+  }
+  if (massEarth >= 10 && envelopeFraction >= 0.05) return 1500;
+  if (massEarth >= 2 && envelopeFraction >= 0.01) return 2200;
+  return 2600;
+}
+
+/**
+ * Runs Stages 5 and 7 for each solid embryo using a shared finite gas budget.
+ * Газові оболонки додаються до динамічної маси до міграції та N-body інтеграції.
+ */
+export function postProcessFormedEmbryos(
+  input: PlanetaryPostProcessingInput
+): PlanetaryPostProcessingSnapshot {
+  positive(input.stellarMassKg, "stellarMassKg");
+  positive(input.stellarLuminosityW, "stellarLuminosityW");
+  positive(input.endpointAgeSeconds, "endpointAgeSeconds");
+  positive(input.remainingDiskLifetimeSeconds, "remainingDiskLifetimeSeconds");
+  if (input.endpointAgeSeconds <= input.stellarAgeAtStartSeconds) {
+    throw new RangeError("endpointAgeSeconds must be later than stellarAgeAtStartSeconds.");
+  }
+  if (input.gasSnapshot.gasSurfaceDensityKgM2.length !== 128) {
+    throw new RangeError("Gas snapshot must match the 128-cell disk grid.");
+  }
+  const evolutionDurationSeconds = input.endpointAgeSeconds - input.stellarAgeAtStartSeconds;
+  const diskGasLifetimeSeconds = Math.min(
+    input.remainingDiskLifetimeSeconds, evolutionDurationSeconds
+  );
+  const gasAllocation = allocateNebularGas({
+    stellarMassKg: input.stellarMassKg,
+    radialEdgesM: input.disk.summary.radialGrid,
+    gasSurfaceDensityKgM2: input.gasSnapshot.gasSurfaceDensityKgM2,
+    bodies: input.embryos.map(body => ({
+      id: body.id,
+      massKg: body.massKg,
+      semiMajorAxisM: body.semiMajorAxisM
+    }))
+  });
+  const gasByBody = new Map(gasAllocation.allocations.map(item =>
+    [item.bodyId, item.availableGasMassKg]
+  ));
+
+  const bodies = input.embryos.map(body => {
+    const solidComposition = compositionAt(input.disk, body.semiMajorAxisM);
+    const equilibriumTemperature = equilibriumTemperatureK(
+      input.stellarLuminosityW, body.semiMajorAxisM
+    );
+    const coreInterior = modelPlanetaryInterior({
+      id: body.id,
+      totalMassKg: body.massKg,
+      gasEnvelopeMassFraction: 0,
+      solidComposition,
+      surfaceTemperatureK: equilibriumTemperature
+    });
+    const gasAvailableKg = gasByBody.get(body.id) ?? 0;
+    const volatileReservoirKg = body.massKg *
+      (solidComposition.waterIce + solidComposition.carbonaceous);
+    const atmosphere = evolvePlanetaryAtmosphere({
+      id: body.id,
+      solidMassKg: body.massKg,
+      solidRadiusM: coreInterior.physicalRadiusM,
+      semiMajorAxisM: body.semiMajorAxisM,
+      stellarLuminosityW: input.stellarLuminosityW,
+      stellarAgeAtStartSeconds: input.stellarAgeAtStartSeconds,
+      evolutionDurationSeconds,
+      initialAtmosphereMassKg: 0,
+      initialAtmosphereComposition: {
+        hydrogenHelium: 1,
+        waterVapour: 0,
+        carbonDioxide: 0,
+        nitrogen: 0
+      },
+      diskGasAvailableKg: gasAvailableKg,
+      diskGasLifetimeSeconds,
+      maximumEnvelopeToCoreMassRatio: 20,
+      solidVolatileReservoirKg: volatileReservoirKg,
+      outgassingFraction: 0.02,
+      outgassedVolatileComposition: {
+        waterVapour: 0.7,
+        carbonDioxide: 0.2,
+        nitrogen: 0.1
+      },
+      xuvSaturatedLuminosityW: input.stellarLuminosityW * 1e-3,
+      integrationSteps: 1024
+    });
+    const finalMassKg = atmosphere.finalPlanetMassKg;
+    const envelopeFraction = atmosphere.gasEnvelopeMassKg / finalMassKg;
+    const interior = modelPlanetaryInterior({
+      id: body.id,
+      totalMassKg: finalMassKg,
+      gasEnvelopeMassFraction: envelopeFraction,
+      solidComposition,
+      surfaceTemperatureK: atmosphere.equilibriumTemperatureK
+    });
+    const bulkDensityKgM3 = estimateBulkDensityKgM3(
+      finalMassKg, envelopeFraction, interior.bulkDensityKgM3
+    );
+    const physicalRadiusM = Math.cbrt(
+      3 * finalMassKg / (4 * Math.PI * bulkDensityKgM3)
+    );
+    const classification = classifyPlanet({
+      id: body.id,
+      massKg: finalMassKg,
+      physicalRadiusM,
+      semiMajorAxisM: body.semiMajorAxisM,
+      equilibriumTemperatureK: atmosphere.equilibriumTemperatureK,
+      gasEnvelopeMassFraction: envelopeFraction,
+      solidComposition
+    });
+    const thermal = evolvePlanetaryThermalState({
+      id: body.id,
+      solidMassKg: interior.solidMassKg,
+      physicalRadiusM: interior.physicalRadiusM,
+      initialInteriorTemperatureK: Math.max(1500, atmosphere.equilibriumTemperatureK + 100),
+      equilibriumTemperatureK: atmosphere.equilibriumTemperatureK,
+      initialRadiogenicPowerW: interior.solidMassKg * 1e-11,
+      radiogenicHalfLifeSeconds: 2e9 * YEAR_SECONDS,
+      thermalRelaxationTimeSeconds: 1e9 * YEAR_SECONDS,
+      evolutionDurationSeconds
+    });
+    return Object.freeze({
+      id: body.id,
+      solidMassKg: body.massKg,
+      finalMassKg,
+      gasEnvelopeMassFraction: envelopeFraction,
+      semiMajorAxisM: body.semiMajorAxisM,
+      eccentricity: body.eccentricity,
+      inclinationRad: body.inclinationRad,
+      physicalRadiusM,
+      bulkDensityKgM3,
+      gasAvailableKg,
+      solidComposition,
+      classification,
+      interior,
+      atmosphere,
+      thermal,
+      caveats: Object.freeze([
+        "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.",
+        "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.",
+        "The envelope bulk radius uses a first-order mass-dependent density closure; a dedicated H/He hydrostatic equation-of-state solver is still required."
+      ])
+    });
+  });
+
+  const totalSolidMassKg = bodies.reduce((sum, body) => sum + body.solidMassKg, 0);
+  const totalFinalMassKg = bodies.reduce((sum, body) => sum + body.finalMassKg, 0);
+  const totalGasCapturedKg = bodies.reduce((sum, body) => sum + body.atmosphere.gasCapturedKg, 0);
+  const totalGasEscapedKg = bodies.reduce((sum, body) => sum + body.atmosphere.massEscapedKg, 0);
+  const massConservationErrorKg = bodies.reduce((sum, body) =>
+    sum + body.atmosphere.massConservationErrorKg, 0);
+  return Object.freeze({
+    gasAllocation,
+    bodies: Object.freeze(bodies),
+    totalSolidMassKg,
+    totalFinalMassKg,
+    totalGasCapturedKg,
+    totalGasEscapedKg,
+    unallocatedNebularGasKg: gasAllocation.unallocatedGasMassKg,
+    massConservationErrorKg,
+    caveats: Object.freeze([
+      "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.",
+      "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.",
+      "The H/He envelope radius is a first-order bulk-density closure, not a resolved hydrostatic envelope structure.",
+      "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation."
+    ])
+  });
+}
