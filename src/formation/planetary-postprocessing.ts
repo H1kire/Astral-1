@@ -39,6 +39,8 @@ export interface PlanetaryPostProcessedBody {
   physicalRadiusM: number;
   bulkDensityKgM3: number;
   gasAvailableKg: number;
+  gasAccretionRateLimitKgPerSecond: number;
+  gapSupplyReductionFactor: number;
   solidComposition: SolidCompositionFractions;
   classification: PlanetClassificationResult;
   interior: InteriorModelSnapshot;
@@ -71,6 +73,48 @@ function equilibriumTemperatureK(luminosityW: number, semiMajorAxisM: number): n
       (16 * Math.PI * STEFAN_BOLTZMANN * semiMajorAxisM * semiMajorAxisM),
     0.25
   );
+}
+
+function diskGasSupplyAt(
+  input: PlanetaryPostProcessingInput,
+  body: FormedEmbryo,
+  gasAvailableKg: number,
+  diskGasLifetimeSeconds: number
+): { rateLimitKgPerSecond: number; gapSupplyReductionFactor: number } {
+  const edges = input.disk.summary.radialGrid;
+  let cell = edges.length - 2;
+  for (let index = 0; index < edges.length - 1; index += 1) {
+    if (body.semiMajorAxisM >= edges[index] && body.semiMajorAxisM < edges[index + 1]) {
+      cell = index;
+      break;
+    }
+  }
+  const radiusM = body.semiMajorAxisM;
+  const temperatureK = input.gasSnapshot.temperatureK[cell];
+  const gasSurfaceDensityKgM2 = input.gasSnapshot.gasSurfaceDensityKgM2[cell];
+  const soundSpeedMPerSecond = Math.sqrt(
+    1.380649e-23 * temperatureK / (2.34 * 1.67262192369e-27)
+  );
+  const omegaPerSecond = Math.sqrt(6.6743e-11 * input.stellarMassKg / radiusM ** 3);
+  const scaleHeightM = soundSpeedMPerSecond / omegaPerSecond;
+  const aspectRatio = scaleHeightM / radiusM;
+  const viscosityM2PerSecond = input.disk.input.alphaViscosity *
+    soundSpeedMPerSecond * scaleHeightM;
+  const unperturbedViscousSupplyKgPerSecond =
+    3 * Math.PI * viscosityM2PerSecond * gasSurfaceDensityKgM2;
+  const massRatio = body.massKg / input.stellarMassKg;
+  const gapParameter = massRatio ** 2 /
+    (input.disk.input.alphaViscosity * Math.max(aspectRatio, 1e-6) ** 5);
+  const gapSupplyReductionFactor = 1 / (1 + 0.04 * gapParameter);
+  const localViscousSupplyKgPerSecond =
+    unperturbedViscousSupplyKgPerSecond * gapSupplyReductionFactor;
+  const finiteReservoirRateKgPerSecond = diskGasLifetimeSeconds > 0
+    ? gasAvailableKg / diskGasLifetimeSeconds
+    : 0;
+  return Object.freeze({
+    rateLimitKgPerSecond: Math.min(localViscousSupplyKgPerSecond, finiteReservoirRateKgPerSecond),
+    gapSupplyReductionFactor
+  });
 }
 
 function compositionAt(disk: ProtoplanetaryDisk, radiusM: number): SolidCompositionFractions {
@@ -153,6 +197,7 @@ export function postProcessFormedEmbryos(
       surfaceTemperatureK: equilibriumTemperature
     });
     const gasAvailableKg = gasByBody.get(body.id) ?? 0;
+    const gasSupply = diskGasSupplyAt(input, body, gasAvailableKg, diskGasLifetimeSeconds);
     const volatileReservoirKg = body.massKg *
       (solidComposition.waterIce + solidComposition.carbonaceous);
     const atmosphere = evolvePlanetaryAtmosphere({
@@ -172,6 +217,7 @@ export function postProcessFormedEmbryos(
       },
       diskGasAvailableKg: gasAvailableKg,
       diskGasLifetimeSeconds,
+      gasAccretionRateLimitKgPerSecond: gasSupply.rateLimitKgPerSecond,
       maximumEnvelopeToCoreMassRatio: 20,
       solidVolatileReservoirKg: volatileReservoirKg,
       outgassingFraction: 0.02,
@@ -230,6 +276,8 @@ export function postProcessFormedEmbryos(
       physicalRadiusM,
       bulkDensityKgM3,
       gasAvailableKg,
+      gasAccretionRateLimitKgPerSecond: gasSupply.rateLimitKgPerSecond,
+      gapSupplyReductionFactor: gasSupply.gapSupplyReductionFactor,
       solidComposition,
       classification,
       interior,
@@ -261,6 +309,7 @@ export function postProcessFormedEmbryos(
     caveats: Object.freeze([
       "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.",
       "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.",
+      "Each body\u2019s capture is additionally capped by local 3πνΣ viscous supply, reduced with a Kanagawa-style gap parameter and capped by its finite allocated reservoir over the remaining disk lifetime. This local closure does not yet solve global gas-flow competition between planets.",
       "The H/He envelope radius is a first-order bulk-density closure, not a resolved hydrostatic envelope structure.",
       "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation."
     ])
