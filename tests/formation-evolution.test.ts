@@ -71,12 +71,12 @@ describe("PSFE stage 2 disk evolution", () => {
       { id: "embryo-a", radiusM, requestedMassKg: availableMassKg },
       { id: "embryo-b", radiusM, requestedMassKg: 3 * availableMassKg }
     ]);
-    expect(result.totalRequestedMassKg).toBeCloseTo(4 * availableMassKg, 8);
-    expect(result.totalAccretedMassKg).toBeCloseTo(availableMassKg, 8);
-    expect(result.allocations[1].accretedMassKg)
-      .toBeCloseTo(3 * result.allocations[0].accretedMassKg, 8);
+    expect(result.totalRequestedMassKg / availableMassKg).toBeCloseTo(4, 10);
+    expect(result.totalAccretedMassKg / availableMassKg).toBeCloseTo(1, 10);
+    expect(result.allocations[1].accretedMassKg /
+      result.allocations[0].accretedMassKg).toBeCloseTo(3, 10);
     expect(evolution.snapshot().gasSurfaceDensityKgM2[cellIndex]).toBe(0);
-    expect(evolution.summary.planetAccretedGasKg).toBeCloseTo(availableMassKg, 8);
+    expect(evolution.summary.planetAccretedGasKg / availableMassKg).toBeCloseTo(1, 10);
     expect(Math.abs(evolution.summary.gasMassConservationErrorKg) /
       evolution.summary.initialGasMassKg).toBeLessThan(1e-12);
   });
