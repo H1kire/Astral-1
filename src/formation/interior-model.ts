@@ -156,7 +156,11 @@ export function modelPlanetaryInterior(input: InteriorModelInput): InteriorModel
     throw new RangeError("Solid composition fractions must sum to 1.");
   }
 
-  const settings = { ...DEFAULTS, ...input };
+  const settings = {
+    meanGeothermalGradientKPerM: input.meanGeothermalGradientKPerM ?? DEFAULTS.meanGeothermalGradientKPerM,
+    radialShellCountPerLayer: input.radialShellCountPerLayer ?? DEFAULTS.radialShellCountPerLayer,
+    maximumCompressionIterations: input.maximumCompressionIterations ?? DEFAULTS.maximumCompressionIterations
+  };
   positive(settings.meanGeothermalGradientKPerM, "meanGeothermalGradientKPerM");
   positive(settings.radialShellCountPerLayer, "radialShellCountPerLayer");
   positive(settings.maximumCompressionIterations, "maximumCompressionIterations");
