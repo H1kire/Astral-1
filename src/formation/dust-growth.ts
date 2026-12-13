@@ -43,25 +43,14 @@ export function evolveDustGrowth(
   if (efficiency > 1) throw new RangeError("growthEfficiency must not exceed 1.");
 
   const n = diskState.gasSurfaceDensityKgM2.length;
-  if (n < 3 || diskState.dustSurfaceDensityKgM2.length !== n || diskState.temperatureK.length !== n) {
+  if (n < 3 || diskState.dustSurfaceDensityKgM2.length !== n || diskState.temperatureK.length !== n || diskState.pressureGradient.length !== n) {
     throw new RangeError("Disk snapshot arrays must have the same length and at least three cells.");
   }
   const edges = disk.summary.radialGrid;
   if (edges.length !== n + 1) throw new RangeError("Disk snapshot does not match the disk radial grid.");
 
   const radius = Array.from({ length: n }, (_, i) => Math.sqrt(edges[i] * edges[i + 1]));
-  const pressure = radius.map((r, i) => {
-    const omega = Math.sqrt(DISK_G * disk.input.stellarMassKg / r ** 3);
-    const soundSpeedSquared = 1.380649e-23 * diskState.temperatureK[i] /
-      (disk.input.meanMolecularWeight * 1.67262192369e-27);
-    return Math.max(1e-300, diskState.gasSurfaceDensityKgM2[i] *
-      Math.sqrt(soundSpeedSquared) * omega / Math.sqrt(2 * Math.PI));
-  });
-  const gradient = radius.map((_, i) => {
-    const left = Math.max(0, i - 1), right = Math.min(n - 1, i + 1);
-    return (Math.log(pressure[right]) - Math.log(pressure[left])) /
-      (Math.log(radius[right]) - Math.log(radius[left]));
-  });
+  const gradient = [...diskState.pressureGradient];
 
   const stokes: number[] = [], fragmentation: number[] = [], drift: number[] = [];
   const barrier: number[] = [], particleRadius: number[] = [];
