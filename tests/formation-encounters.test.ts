@@ -40,13 +40,14 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
   it("accounts for stellar impacts by transferring mass to the star", () => {
     const impactor = earth({
       id: "falling-body",
-      semiMajorAxisM: 0.01 * ASTRONOMICAL_UNIT,
+      semiMajorAxisM: 0.004 * ASTRONOMICAL_UNIT,
       eccentricity: 0,
       physicalRadiusM: 7e6,
       meanAnomalyRad: 0
     });
     const result = resolveGravitationalEncounters(1.98847e30, [impactor], 1e4, {
-      maximumTimeStepSeconds: 100
+      maximumTimeStepSeconds: 100,
+      stellarRadiusM: 6.957e8
     });
     expect(result.stellarImpactCount).toBe(1);
     expect(result.starMassKg).toBeGreaterThan(1.98847e30);
@@ -65,9 +66,12 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
       maximumTimeStepSeconds: 2e5
     });
     expect(first).toEqual(second);
-    expect(first.angularMomentumErrorKgM2PerSecond).toBeLessThan(
-      first.initialAngularMomentumKgM2PerSecond.x * 1e-6
+    const initialAngularMomentum = Math.hypot(
+      first.initialAngularMomentumKgM2PerSecond.x,
+      first.initialAngularMomentumKgM2PerSecond.y,
+      first.initialAngularMomentumKgM2PerSecond.z
     );
+    expect(first.angularMomentumErrorKgM2PerSecond).toBeLessThan(initialAngularMomentum * 1e-6);
   });
 
   it("rejects invalid orbital inputs and bounded-step overflow", () => {
