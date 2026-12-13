@@ -61,7 +61,7 @@ export interface FormationEngineOptions {
   maximumMigrationSubsteps?: number;
   maximumEncounterSubsteps?: number;
 }
-export interface FormationEngineHistory {
+export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
   diskEvolution: Readonly<Record<string, unknown>>;
   dustGrowth: Readonly<Record<string, unknown>>;
