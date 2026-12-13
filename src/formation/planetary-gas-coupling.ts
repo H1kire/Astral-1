@@ -199,11 +199,6 @@ export function evolveDiskPlanetGasCoupling(
   const finalDiskSnapshot = diskEvolution.snapshot();
   const capturedGasMassKg = states.reduce((sum, state) =>
     sum + state.capturedGasMassKg, 0);
-  const gasMassConservationErrorKg =
-    initialDiskGasMassKg - finalDiskSnapshot.gasMassKg -
-    (finalDiskSnapshot.accretedGasKg + finalDiskSnapshot.photoevaporatedGasKg -
-      diskEvolution.summary.accretedGasKg - diskEvolution.summary.photoevaporatedGasKg) -
-    capturedGasMassKg;
   return Object.freeze({
     elapsedTimeSeconds,
     stepCount,
