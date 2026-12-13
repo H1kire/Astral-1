@@ -29,7 +29,7 @@ describe("PSFE stage 7A differentiated interiors", () => {
     });
     expect(result.solidMassKg + result.gasEnvelopeMassKg).toBeCloseTo(6e24, 8);
     expect(Math.abs(result.massConservationErrorKg)).toBeLessThan(1e10);
-    expect(result.gasEnvelopeMassKg).toBeCloseTo(6e23, 8);
+    expect(Math.abs(result.gasEnvelopeMassKg - 6e23) / 6e23).toBeLessThan(1e-14);
   });
 
   it("returns a deterministic bounded radial pressure-density-temperature profile", () => {
