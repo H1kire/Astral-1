@@ -131,7 +131,7 @@ export function evolvePlanetaryRing(
   const finalOuterRingRadiusM = Math.min(
     fluidRocheLimitM,
     Math.sqrt(input.ringOuterRadiusM ** 2 +
-      2 * effectiveKinematicViscosityM2PerSecond * input.evolutionDurationSeconds)
+      12 * effectiveKinematicViscosityM2PerSecond * input.evolutionDurationSeconds)
   );
 
   const proposedSatelliteMassKg =
@@ -159,7 +159,9 @@ export function evolvePlanetaryRing(
     });
   }
 
-  const finalOpticalDepth = finalRingMassKg / ringAreaM2 *
+  const finalRingAreaM2 = Math.PI *
+    (finalOuterRingRadiusM ** 2 - input.ringInnerRadiusM ** 2);
+  const finalOpticalDepth = finalRingMassKg / finalRingAreaM2 *
     3 / (4 * input.particleBulkDensityKgM3 * input.characteristicParticleRadiusM);
   const accountedMassKg = finalRingMassKg + satelliteMassFormedKg + residualDebrisMassKg;
   const massConservationErrorKg = input.initialRingMassKg - accountedMassKg;
