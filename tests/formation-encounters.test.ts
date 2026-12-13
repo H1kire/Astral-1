@@ -21,6 +21,13 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
     });
     expect(result.remainingBodies).toHaveLength(1);
     expect(result.remainingBodies[0].status).toBe("bound");
+    expect(result.initialTotalMassKg).toBeCloseTo(1.98847e30 + earth().massKg, 12);
+    expect(result.starState.id).toBe("star");
+    expect(result.starState.massKg).toBe(result.starMassKg);
+    expect([result.starState.positionM.x, result.starState.positionM.y,
+      result.starState.positionM.z, result.starState.velocityMPerSecond.x,
+      result.starState.velocityMPerSecond.y, result.starState.velocityMPerSecond.z]
+      .every(Number.isFinite)).toBe(true);
     expect(Math.abs(result.remainingBodies[0].semiMajorAxisM! - ASTRONOMICAL_UNIT) / ASTRONOMICAL_UNIT).toBeLessThan(1e-4);
     expect(result.remainingBodies[0].eccentricity).toBeCloseTo(0.0167, 3);
     expect(result.substepCount).toBeGreaterThan(1);
