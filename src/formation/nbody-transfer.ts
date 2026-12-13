@@ -208,12 +208,10 @@ export function buildNBodyInitialState(
 
   return Object.freeze({
     state: Object.freeze({
-      ids: Object.freeze(ids.size === masses.length
-        ? ["star", ...system.planets.map(body => body.id), ...satellites.map(body => body.id)]
-        : [] ) as unknown as string[],
-      masses: Object.freeze(masses),
-      positions: Object.freeze(centredPositions.map(position => Object.freeze(position))),
-      velocities: Object.freeze(centredVelocities.map(velocity => Object.freeze(velocity)))
+      ids: ["star", ...system.planets.map(body => body.id), ...satellites.map(body => body.id)],
+      masses: [...masses],
+      positions: centredPositions.map(position => ({ ...position })),
+      velocities: centredVelocities.map(velocity => ({ ...velocity }))
     }),
     transferredAtAgeSeconds: system.endpointAgeSeconds,
     bodyCount: masses.length,
