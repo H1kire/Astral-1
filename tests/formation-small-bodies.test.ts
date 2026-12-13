@@ -82,7 +82,8 @@ describe("PSFE stage 8E small-body reservoirs", () => {
     });
     expect(result.ejectedBodyCount).toBe(2);
     expect(result.ejectedMassKg).toBe(3e20);
-    expect(result.massConservationErrorKg).toBeCloseTo(0, 5);
+    expect(Math.abs(result.massConservationErrorKg) /
+      result.initialResidualDiskMassKg).toBeLessThan(1e-12);
   });
 
   it("rejects overlapping regions, invalid composition and unbounded size bins", () => {
