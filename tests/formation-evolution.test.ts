@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { ASTRONOMICAL_UNIT, ProtoplanetaryDisk } from "../src/formation/disk-model";
+import { ProtoplanetaryDiskEvolution } from "../src/formation/disk-evolution";
+
+const makeDisk = (overrides: Record<string, number> = {}) => new ProtoplanetaryDisk({
+  stellarMassKg: 1.98847e30, stellarLuminosityW: 3.828e26, stellarRadiusM: 6.957e8,
+  diskMassKg: 0.02 * 1.98847e30,
+  innerRadiusM: 0.1 * ASTRONOMICAL_UNIT, outerRadiusM: 80 * ASTRONOMICAL_UNIT,
+  characteristicRadiusM: 25 * ASTRONOMICAL_UNIT, alphaViscosity: 1e-3,
+  dustStokesNumber: 1e-3, ...overrides
+});
+
+describe("PSFE stage 2 disk evolution", () => {
+  it("starts from the stage 1 gas and dust profiles", () => {
+    const snapshot = new ProtoplanetaryDiskEvolution(makeDisk()).snapshot();
+    expect(snapshot.gasSurfaceDensityKgM2).toHaveLength(128);
+    expect(snapshot.dustSurfaceDensityKgM2).toHaveLength(128);
+    expect(snapshot.gasMassKg).toBeGreaterThan(snapshot.dustMassKg);
+  });
+
+  it("conserves gas and dust mass with no wind or boundary loss", () => {
+    const evolution = new ProtoplanetaryDiskEvolution(makeDisk(), { maximumTimeStepSeconds: 1e7 });
+    const initial = evolution.summary;
+    evolution.advance(2e7);
+    const final = evolution.summary;
+    expect(final.gasMassConservationErrorKg).toBeCloseTo(0, -4);
+    expect(final.dustMassConservationErrorKg).toBeCloseTo(0, -4);
+    expect(final.elapsedTimeSeconds).toBeCloseTo(2e7, 4);
+    expect(final.gasMassKg).toBeLessThan(initial.gasMassKg);
+  });
+
+  it("accounts for gas and dust accreted by the star", () => {
+    const evolution = new ProtoplanetaryDiskEvolution(makeDisk({
+      accretionRateKgPerSecond: 1e-8 * 1.98847e30 / (365.25 * 86400)
+    }));
+    evolution.advance(1e7);
+    const summary = evolution.summary;
+    expect(summary.accretedGasKg).toBeGreaterThan(0);
+    expect(summary.gasMassConservationErrorKg).toBeCloseTo(0, -3);
+    expect(summary.dustMassConservationErrorKg).toBeCloseTo(0, -3);
+  });
+
+  it("removes gas and entrained dust through a normalized photoevaporative wind", () => {
+    const evolution = new ProtoplanetaryDiskEvolution(makeDisk(), {
+      photoevaporationRateKgPerSecond: 1e10,
+      photoevaporationRadiusM: 10 * ASTRONOMICAL_UNIT,
+      photoevaporationLogWidth: 0.4
+    });
+    evolution.advance(1e7);
+    expect(evolution.summary.photoevaporatedGasKg).toBeGreaterThan(0);
+    expect(evolution.summary.gasMassConservationErrorKg).toBeCloseTo(0, -3);
+    expect(evolution.summary.dustMassConservationErrorKg).toBeCloseTo(0, -3);
+  });
+
+  it("models pressure bumps as dust traps during radial transport", () => {
+    const disk = makeDisk();
+    const baseline = new ProtoplanetaryDiskEvolution(disk);
+    const trapped = new ProtoplanetaryDiskEvolution(disk, {
+      pressureBumps: [{ radiusM: 5 * ASTRONOMICAL_UNIT, widthM: 0.8 * ASTRONOMICAL_UNIT, amplitude: 1.2 }]
+    });
+    baseline.advance(1e7);
+    trapped.advance(1e7);
+    expect(trapped.snapshot().dustSurfaceDensityKgM2).not.toEqual(baseline.snapshot().dustSurfaceDensityKgM2);
+  });
+
+  it("rejects invalid durations, wind parameters and pressure bumps", () => {
+    const disk = makeDisk();
+    expect(() => new ProtoplanetaryDiskEvolution(disk, { stabilityFactor: 0.9 })).toThrow(RangeError);
+    expect(() => new ProtoplanetaryDiskEvolution(disk, {
+      pressureBumps: [{ radiusM: 0, widthM: 1, amplitude: 1 }]
+    })).toThrow(RangeError);
+    expect(() => new ProtoplanetaryDiskEvolution(disk, {
+      photoevaporationRateKgPerSecond: 1, photoevaporationRadiusM: 1e20
+    })).toThrow(RangeError);
+    expect(() => new ProtoplanetaryDiskEvolution(disk).advance(0)).toThrow(RangeError);
+  });
+
+  it("enforces the adaptive-substep ceiling", () => {
+    const evolution = new ProtoplanetaryDiskEvolution(makeDisk(), { maximumSubsteps: 1 });
+    expect(() => evolution.advance(1e15)).toThrow(RangeError);
+  });
+});
