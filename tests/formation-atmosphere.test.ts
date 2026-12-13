@@ -88,7 +88,7 @@ describe("PSFE stage 7B atmosphere evolution", () => {
       }
     })).toThrow(RangeError);
     expect(() => evolvePlanetaryAtmosphere({
-      ...earthLike, diskGasLifetimeSeconds: earthLike.evolutionDurationSeconds + 1
+      ...earthLike, diskGasLifetimeSeconds: earthLike.evolutionDurationSeconds * 1.1
     })).toThrow(RangeError);
     expect(() => evolvePlanetaryAtmosphere({ ...earthLike, integrationSteps: 100_000 })).toThrow(RangeError);
   });
