@@ -43,6 +43,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 8A — Satellite formation from circumplanetary disks](docs/PSFE-STAGE-8A.md)
 - [Stage 8B — Impact-generated satellites](docs/PSFE-STAGE-8B-IMPACTS.md)
 - [Stage 8B — Dissipative gravitational capture](docs/PSFE-STAGE-8B-CAPTURE.md)
+- [Stage 8C — Tidal satellite evolution](docs/PSFE-STAGE-8C.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
