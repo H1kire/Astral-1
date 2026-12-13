@@ -30,6 +30,8 @@ export interface AtmosphereEvolutionInput {
   /** Finite local gas reservoir available while the disk is present. */
   diskGasAvailableKg: number;
   diskGasLifetimeSeconds: number;
+  /** Disk-physics supply ceiling applied independently at each integration step. */
+  gasAccretionRateLimitKgPerSecond?: number;
   /** Kelvin–Helmholtz capture timescale may be supplied to calibrate opacity. */
   kelvinHelmholtzTimescaleSeconds?: number;
   maximumEnvelopeToCoreMassRatio?: number;
@@ -177,6 +179,9 @@ export function evolvePlanetaryAtmosphere(
   nonNegative(input.initialAtmosphereMassKg, "initialAtmosphereMassKg");
   nonNegative(input.diskGasAvailableKg, "diskGasAvailableKg");
   nonNegative(input.diskGasLifetimeSeconds, "diskGasLifetimeSeconds");
+  if (input.gasAccretionRateLimitKgPerSecond !== undefined) {
+    nonNegative(input.gasAccretionRateLimitKgPerSecond, "gasAccretionRateLimitKgPerSecond");
+  }
   nonNegative(input.solidVolatileReservoirKg, "solidVolatileReservoirKg");
   fraction(input.outgassingFraction, "outgassingFraction");
   nonNegative(input.xuvSaturatedLuminosityW, "xuvSaturatedLuminosityW");
@@ -281,7 +286,10 @@ export function evolvePlanetaryAtmosphere(
       const activeSeconds = Math.min(stepSeconds, input.diskGasLifetimeSeconds - elapsed);
       const captured = diskGasRemainingKg *
         (1 - Math.exp(-activeSeconds / settings.kelvinHelmholtzTimescaleSeconds));
-      const accepted = Math.min(captured, diskGasRemainingKg,
+      const supplyLimitedKg = input.gasAccretionRateLimitKgPerSecond === undefined
+        ? Number.POSITIVE_INFINITY
+        : input.gasAccretionRateLimitKgPerSecond * activeSeconds;
+      const accepted = Math.min(captured, diskGasRemainingKg, supplyLimitedKg,
         Math.max(0, maxEnvelopeMassKg - totalMass(atmosphere)));
       atmosphere.hydrogenHeliumKg += accepted;
       diskGasRemainingKg -= accepted;
@@ -368,6 +376,7 @@ export function evolvePlanetaryAtmosphere(
     integrationStepCount: settings.integrationSteps,
     caveats: Object.freeze([
       "Gas capture uses a Kelvin–Helmholtz timescale parameterization and a finite supplied disk-gas reservoir; it is not a radiation-hydrodynamic envelope solver.",
+      "When supplied, the per-step gas accretion ceiling limits capture to the local viscous disk supply after an approximate gap-opening reduction; it is not a global hydrodynamic flow calculation.",
       "Atmospheric escape is energy-limited and uses a prescribed saturated XUV luminosity followed by a power-law decay; recombination-limited and diffusion-limited regimes are omitted.",
       "Escape removes the mixed atmosphere proportionally. Jeans parameters are diagnostics, not a species-resolved kinetic escape calculation.",
       "Outgassing is supplied as a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.",
