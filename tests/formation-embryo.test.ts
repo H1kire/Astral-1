@@ -40,6 +40,30 @@ describe("PSFE stage 4 embryo accretion", () => {
     expect(Math.abs(remainingMass + first.seededMassKg - reservoir.remainingSolidMassKg)).toBeLessThan(1e-12 * reservoir.remainingSolidMassKg);
   });
 
+  it("can seed multiple embryos across distinct streaming-unstable cells", () => {
+    const disk = makeDisk();
+    const source = makeReservoir(disk, 64, 1000);
+    const sigma = [...source.planetesimalSurfaceDensityKgM2];
+    sigma[63] = 800;
+    sigma[65] = 900;
+    sigma[67] = 700;
+    const distributed: PlanetesimalFormationSnapshot = {
+      ...source,
+      planetesimalSurfaceDensityKgM2: sigma,
+      streamingUnstableCellCount: 4,
+      eligibleCellCount: 4
+    };
+    const result = seedEmbryosFromPlanetesimals(disk, distributed, {
+      candidateMode: "all-unstable-cells",
+      targetSeedMassKg: 1e20,
+      minimumSeedMassKg: 1e18,
+      minimumSpacingMutualHillRadii: 4
+    });
+    expect(result.seeds.length).toBeGreaterThan(1);
+    expect(new Set(result.selectedCellIndices).size).toBe(result.seeds.length);
+    expect(result.seededMassKg).toBeGreaterThan(0);
+  });
+
   it("grows an embryo by accreting planetesimals and preserves the mass ledger", () => {
     const disk = makeDisk();
     const reservoir = makeReservoir(disk);
