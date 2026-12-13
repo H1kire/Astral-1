@@ -311,7 +311,7 @@ export function evolvePlanetaryAtmosphere(
     );
     const atmosphericMass = totalMass(atmosphere);
     if (atmosphericMass > 0 && xuv > 0) {
-      const planetMass = input.solidMassKg + atmosphericMass;
+      const planetMass = remainingSolidMassKg + atmosphericMass;
       const fluxWm2 = xuv / (4 * Math.PI * input.semiMajorAxisM ** 2);
       const escapeRateKgPerSecond = settings.escapeEfficiency * Math.PI *
         Math.pow(radiusXuvM, 3) * fluxWm2 / (DISK_G * planetMass);
