@@ -15,6 +15,7 @@ import type { InteriorModelSnapshot } from "./interior-model";
 import type { AtmosphereEvolutionSnapshot } from "./atmosphere-evolution";
 import type { PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
 import type { SmallBodyReservoirSnapshot } from "./small-body-reservoir";
+import type { StellarEvolutionSnapshot } from "./stellar-evolution";
 
 export type StellarEvolutionState =
   | "main-sequence"
@@ -50,6 +51,7 @@ export interface FinalSystemInput {
   dynamics: EncounterDynamicsSnapshot;
   bodyPhysics?: readonly FinalBodyPhysicsInput[];
   smallBodyReservoirs?: readonly SmallBodyReservoirSnapshot[];
+  stellarEvolution?: StellarEvolutionSnapshot;
 }
 
 export interface FinalOrbitalElements {
@@ -86,7 +88,8 @@ export interface FinalSystemDiagnostic {
     | "mass-conservation-error"
     | "unbound-body"
     | "ejected-body"
-    | "angular-momentum-drift";
+    | "angular-momentum-drift"
+    | "stellar-mass-loss";
   bodyIds: readonly string[];
   severity: "info" | "warning";
   message: string;
@@ -98,6 +101,7 @@ export interface FinalSystemMassLedger {
   finalBoundPlanetMassKg: number;
   remainingUnboundMassKg: number;
   ejectedMassKg: number;
+  stellarMassLostKg: number;
   accountedFinalMassKg: number;
   massConservationErrorKg: number;
   relativeMassError: number;
@@ -107,6 +111,7 @@ export interface FinalizedPlanetarySystem {
   id: string;
   endpointAgeSeconds: number;
   stellar: FinalStellarInput;
+  stellarEvolution: StellarEvolutionSnapshot | null;
   starState: EncounterStarResult;
   planets: readonly FinalPlanetRecord[];
   remainingUnboundBodies: readonly EncounterBodyResult[];
@@ -157,7 +162,7 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
   const mu = G * (star.massKg + body.massKg);
   const speedSquared = dot(relativeVelocity, relativeVelocity);
   const energy = speedSquared / 2 - mu / radius;
-  if (energy >= 0) throw new RangeError(`Body "${body.id}" is not gravitationally bound to the final star.`);
+  if (energy >= 0) return null;
   const semiMajorAxisM = -mu / (2 * energy);
   const angularMomentum = cross(relativePosition, relativeVelocity);
   const angularMomentumMagnitude = magnitude(angularMomentum);
@@ -187,6 +192,113 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
     specificOrbitalEnergyJPerKg: energy,
     angularMomentumM2PerSecond: angularMomentumMagnitude
   });
+}
+
+function applyStellarEndpoint(
+  input: FinalSystemInput
+): { starState: EncounterStarResult; bodies: readonly EncounterBodyResult[]; stellarMassLostKg: number } {
+  const dynamics = input.dynamics;
+  const evolution = input.stellarEvolution;
+  if (!evolution) {
+    if (Math.abs(input.stellar.massKg - dynamics.starMassKg) /
+        dynamics.starMassKg > MASS_RELATIVE_TOLERANCE) {
+      throw new RangeError("Final stellar mass must match the Stage 6 encounter result unless a stellar-evolution snapshot is supplied.");
+    }
+    return {
+      starState: dynamics.starState,
+      bodies: dynamics.remainingBodies,
+      stellarMassLostKg: 0
+    };
+  }
+  if (evolution.id !== input.stellar.id) {
+    throw new RangeError("Stellar-evolution snapshot ID must match the final star ID.");
+  }
+  if (Math.abs(evolution.initialMassKg - dynamics.starMassKg) /
+      dynamics.starMassKg > MASS_RELATIVE_TOLERANCE) {
+    throw new RangeError("Stellar-evolution initial mass must match the Stage 6 star mass.");
+  }
+  if (Math.abs(evolution.finalMassKg - input.stellar.massKg) /
+      input.stellar.massKg > MASS_RELATIVE_TOLERANCE) {
+    throw new RangeError("Final stellar mass must match the stellar-evolution endpoint.");
+  }
+  if (Math.abs(evolution.finalAgeSeconds - input.endpointAgeSeconds) >
+      Math.max(1, input.endpointAgeSeconds * 1e-12)) {
+    throw new RangeError("Stellar-evolution endpoint age must match the final system epoch.");
+  }
+  if (input.stellar.evolutionState !== evolution.finalState) {
+    throw new RangeError("Final stellar evolutionary state must match the stellar-evolution snapshot.");
+  }
+  const expansion = evolution.massLossRegime === "adiabatic"
+    ? evolution.initialMassKg / evolution.finalMassKg
+    : 1;
+  const provisionalBodies = dynamics.remainingBodies.map(body => {
+    const relativePosition = subtract(body.positionM, dynamics.starState.positionM);
+    const relativeVelocity = subtract(body.velocityMPerSecond, dynamics.starState.velocityMPerSecond);
+    return {
+      ...body,
+      positionM: {
+        x: dynamics.starState.positionM.x + relativePosition.x * expansion,
+        y: dynamics.starState.positionM.y + relativePosition.y * expansion,
+        z: dynamics.starState.positionM.z + relativePosition.z * expansion
+      },
+      velocityMPerSecond: {
+        x: dynamics.starState.velocityMPerSecond.x + relativeVelocity.x / expansion,
+        y: dynamics.starState.velocityMPerSecond.y + relativeVelocity.y / expansion,
+        z: dynamics.starState.velocityMPerSecond.z + relativeVelocity.z / expansion
+      }
+    };
+  });
+  const provisionalStar = {
+    ...dynamics.starState,
+    massKg: evolution.finalMassKg
+  };
+  const totalMassKg = provisionalStar.massKg +
+    provisionalBodies.reduce((sum, body) => sum + body.massKg, 0);
+  let weightedPosition = { x: 0, y: 0, z: 0 };
+  let weightedVelocity = { x: 0, y: 0, z: 0 };
+  weightedPosition = {
+    x: provisionalStar.positionM.x * provisionalStar.massKg,
+    y: provisionalStar.positionM.y * provisionalStar.massKg,
+    z: provisionalStar.positionM.z * provisionalStar.massKg
+  };
+  weightedVelocity = {
+    x: provisionalStar.velocityMPerSecond.x * provisionalStar.massKg,
+    y: provisionalStar.velocityMPerSecond.y * provisionalStar.massKg,
+    z: provisionalStar.velocityMPerSecond.z * provisionalStar.massKg
+  };
+  for (const body of provisionalBodies) {
+    weightedPosition.x += body.positionM.x * body.massKg;
+    weightedPosition.y += body.positionM.y * body.massKg;
+    weightedPosition.z += body.positionM.z * body.massKg;
+    weightedVelocity.x += body.velocityMPerSecond.x * body.massKg;
+    weightedVelocity.y += body.velocityMPerSecond.y * body.massKg;
+    weightedVelocity.z += body.velocityMPerSecond.z * body.massKg;
+  }
+  const centre = {
+    x: weightedPosition.x / totalMassKg,
+    y: weightedPosition.y / totalMassKg,
+    z: weightedPosition.z / totalMassKg
+  };
+  const barycentricVelocity = {
+    x: weightedVelocity.x / totalMassKg,
+    y: weightedVelocity.y / totalMassKg,
+    z: weightedVelocity.z / totalMassKg
+  };
+  const starState: EncounterStarResult = Object.freeze({
+    ...provisionalStar,
+    positionM: Object.freeze(subtract(provisionalStar.positionM, centre)),
+    velocityMPerSecond: Object.freeze(subtract(provisionalStar.velocityMPerSecond, barycentricVelocity))
+  });
+  const bodies = provisionalBodies.map(body => Object.freeze({
+    ...body,
+    positionM: Object.freeze(subtract(body.positionM, centre)),
+    velocityMPerSecond: Object.freeze(subtract(body.velocityMPerSecond, barycentricVelocity))
+  }));
+  return {
+    starState,
+    bodies: Object.freeze(bodies),
+    stellarMassLostKg: evolution.massLostKg
+  };
 }
 
 function attachPhysics(
@@ -234,14 +346,17 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
   if (input.stellar.id !== "star" || input.dynamics.starState.id !== "star") {
     throw new RangeError("The final stellar ID must be 'star'.");
   }
-  if (Math.abs(input.stellar.massKg - input.dynamics.starMassKg) /
-      input.dynamics.starMassKg > MASS_RELATIVE_TOLERANCE) {
-    throw new RangeError("Final stellar mass must match the Stage 6 encounter result.");
-  }
   if (input.stellar.ageSeconds > input.endpointAgeSeconds + 1) {
     throw new RangeError("Stellar age cannot exceed the system endpoint age.");
   }
-  const sourceBodies = input.dynamics.remainingBodies;
+  if (input.stellarEvolution &&
+      Math.abs(input.stellar.ageSeconds - input.stellarEvolution.finalAgeSeconds) >
+      Math.max(1, input.endpointAgeSeconds * 1e-12)) {
+    throw new RangeError("Final stellar age must match the stellar-evolution snapshot.");
+  }
+  const endpoint = applyStellarEndpoint(input);
+  const finalStarState = endpoint.starState;
+  const sourceBodies = endpoint.bodies;
   const physicsById = new Map<string, FinalBodyPhysicsInput>();
   for (const metadata of input.bodyPhysics ?? []) {
     if (!metadata.id.trim() || physicsById.has(metadata.id)) {
@@ -254,17 +369,19 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
   const remainingUnboundBodies: EncounterBodyResult[] = [];
   const diagnostics: FinalSystemDiagnostic[] = [];
   for (const body of sourceBodies) {
-    if (body.status === "unbound" || body.semiMajorAxisM === null) {
+    const orbital = body.status === "unbound"
+      ? null
+      : deriveOrbit(body, finalStarState);
+    if (!orbital) {
       remainingUnboundBodies.push(body);
       diagnostics.push(Object.freeze({
         code: "unbound-body",
         bodyIds: Object.freeze([body.id]),
         severity: "warning",
-        message: "This body remains in the encounter integration output but is not a bound planet at the endpoint."
+        message: "This body is not gravitationally bound to the final stellar mass at the endpoint."
       }));
       continue;
     }
-    const orbital = deriveOrbit(body, input.dynamics.starState);
     const physical = attachPhysics(body, physicsById.get(body.id));
     if (physical.metadataMassMismatch.length > 0) {
       diagnostics.push(Object.freeze({
@@ -322,8 +439,8 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
   const remainingUnboundMassKg = remainingUnboundBodies.reduce((sum, body) => sum + body.massKg, 0);
   const ejectedMassKg = ejectedBodies.reduce((sum, body) => sum + body.massKg, 0);
   const finalBoundPlanetMassKg = planets.reduce((sum, body) => sum + body.massKg, 0);
-  const accountedFinalMassKg = input.dynamics.starMassKg + finalBoundPlanetMassKg +
-    remainingUnboundMassKg + ejectedMassKg;
+  const accountedFinalMassKg = input.stellar.massKg + finalBoundPlanetMassKg +
+    remainingUnboundMassKg + ejectedMassKg + endpoint.stellarMassLostKg;
   const massConservationErrorKg = input.dynamics.initialTotalMassKg - accountedFinalMassKg;
   const relativeMassError = massConservationErrorKg / input.dynamics.initialTotalMassKg;
   if (Math.abs(relativeMassError) > MASS_RELATIVE_TOLERANCE) {
@@ -353,7 +470,8 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
     id: input.id,
     endpointAgeSeconds: input.endpointAgeSeconds,
     stellar: Object.freeze({ ...input.stellar }),
-    starState: input.dynamics.starState,
+    stellarEvolution: input.stellarEvolution ?? null,
+    starState: finalStarState,
     planets: Object.freeze(planets),
     remainingUnboundBodies: Object.freeze(remainingUnboundBodies),
     ejectedBodies: Object.freeze(ejectedBodies),
@@ -361,10 +479,11 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
     diagnostics: Object.freeze(diagnostics),
     massLedger: Object.freeze({
       initialTotalMassKg: input.dynamics.initialTotalMassKg,
-      finalStellarMassKg: input.dynamics.starMassKg,
+      finalStellarMassKg: input.stellar.massKg,
       finalBoundPlanetMassKg,
       remainingUnboundMassKg,
       ejectedMassKg,
+      stellarMassLostKg: endpoint.stellarMassLostKg,
       accountedFinalMassKg,
       massConservationErrorKg,
       relativeMassError
@@ -372,7 +491,7 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
     angularMomentumErrorKgM2PerSecond: input.dynamics.angularMomentumErrorKgM2PerSecond,
     smallBodyReservoirs: Object.freeze([...(input.smallBodyReservoirs ?? [])]),
     caveats: Object.freeze([
-      "The stellar endpoint (mass, radius, luminosity and evolutionary state) is supplied by the caller; this stage does not independently evolve stellar structure.",
+      "If a Stage 9D stellar-evolution snapshot is supplied, isotropic giant-branch mass loss expands bound orbits adiabatically and core-collapse mass loss is applied impulsively; detailed stellar structure and natal kicks remain outside this approximation.",
       "Final orbital elements are osculating two-body elements derived from the instantaneous barycentric Cartesian state.",
       "Radial orbit overlap and mutual-Hill spacing are diagnostics only; long-term secular stability requires Stage 10 integrations.",
       "Physical metadata is attached by stable body ID. Metadata whose mass differs from the final dynamical body by more than 5% is flagged, not silently rescaled.",
