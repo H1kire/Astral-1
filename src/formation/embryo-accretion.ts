@@ -105,7 +105,7 @@ export function accreteEmbryos(
 
   const ids = new Set<string>();
   const embryos: MutableEmbryo[] = seeds.map((seed, index) => {
-    if (!seed.id.trim() || ids.has(seed.id)) throw new RangeError("Embryo IDs must be non-empty and unique.");
+    if (!seed.id.trim() || seed.id.includes("+") || ids.has(seed.id)) throw new RangeError("Embryo IDs must be non-empty, unique, and must not contain the reserved + character.");
     ids.add(seed.id);
     positive(seed.semiMajorAxisM, `seeds[${index}].semiMajorAxisM`);
     positive(seed.massKg, `seeds[${index}].massKg`);
@@ -138,13 +138,16 @@ export function accreteEmbryos(
     if (merger.mergerCount > 0) {
       mergerCount += merger.mergerCount;
       mergedEmbryoIds.push(...merger.mergedIds);
-      const oldAccreted = new Map(embryos.map(body => [body.id, body.accretedMassKg]));
-      embryos.splice(0, embryos.length, ...merger.embryos.map(body => ({
-        ...body,
-        accretedMassKg: body.id.includes("+")
-          ? body.id.split("+").reduce((sum, id) => sum + (oldAccreted.get(id) ?? 0), 0)
-          : oldAccreted.get(body.id) ?? 0
-      })));
+      const previousEmbryos = [...embryos];
+      embryos.splice(0, embryos.length, ...merger.embryos.map(body => {
+        const mergedParts = new Set(body.id.split("+"));
+        const accretedMassKg = previousEmbryos.reduce((sum, previous) => {
+          const previousParts = previous.id.split("+");
+          return previousParts.every(part => mergedParts.has(part))
+            ? sum + previous.accretedMassKg : sum;
+        }, 0);
+        return { ...body, accretedMassKg };
+      }));
     }
 
     const demands = embryos.map(() => new Array<number>(n).fill(0));
