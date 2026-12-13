@@ -42,6 +42,7 @@ export interface EncounterBodyResult {
   eccentricity: number;
   inclinationRad: number;
   orbitalEnergyJPerKg: number;
+  spinAngularMomentumKgM2PerSecond: Vector3;
   status: "bound" | "unbound";
 }
 
@@ -74,6 +75,7 @@ interface MassiveBody {
   radiusM: number;
   position: Vector3;
   velocity: Vector3;
+  spinAngularMomentum: Vector3;
 }
 const DEFAULTS = {
   maximumTimeStepSeconds: 1e6,
@@ -158,8 +160,17 @@ function acceleration(bodies: readonly MassiveBody[]): Vector3[] {
 }
 function angularMomentum(bodies: readonly MassiveBody[]): Vector3 {
   return bodies.reduce((sum, body) =>
-    add(sum, scale(cross(body.position, body.velocity), body.massKg)),
+    add(sum, add(
+      scale(cross(body.position, body.velocity), body.massKg),
+      body.spinAngularMomentum
+    )),
   { x: 0, y: 0, z: 0 });
+}
+function pairAngularMomentum(first: MassiveBody, second: MassiveBody): Vector3 {
+  return add(
+    add(scale(cross(first.position, first.velocity), first.massKg), first.spinAngularMomentum),
+    add(scale(cross(second.position, second.velocity), second.massKg), second.spinAngularMomentum)
+  );
 }
 function centreOfMassState(a: MassiveBody, b: MassiveBody): { position: Vector3; velocity: Vector3 } {
   const mass = a.massKg + b.massKg;
@@ -198,7 +209,8 @@ function resultBody(body: MassiveBody, star: MassiveBody): EncounterBodyResult {
     positionM: Object.freeze({ ...body.position }),
     velocityMPerSecond: Object.freeze({ ...body.velocity }),
     ...orbit,
-    orbitalEnergyJPerKg: orbit.energy
+    orbitalEnergyJPerKg: orbit.energy,
+    spinAngularMomentumKgM2PerSecond: Object.freeze({ ...body.spinAngularMomentum })
   });
 }
 
@@ -233,7 +245,8 @@ export function resolveGravitationalEncounters(
     massKg: stellarMassKg,
     radiusM: settings.stellarRadiusM,
     position: { x: 0, y: 0, z: 0 },
-    velocity: { x: 0, y: 0, z: 0 }
+    velocity: { x: 0, y: 0, z: 0 },
+    spinAngularMomentum: { x: 0, y: 0, z: 0 }
   };
   const bodies: MassiveBody[] = source.map((body, index) => {
     if (!body.id.trim() || ids.has(body.id) || body.id === "star") {
@@ -261,7 +274,8 @@ export function resolveGravitationalEncounters(
     const orbit = orbitalState(body, stellarMassKg);
     return {
       id: body.id, massKg: body.massKg, radiusM,
-      position: orbit.position, velocity: orbit.velocity
+      position: orbit.position, velocity: orbit.velocity,
+      spinAngularMomentum: { x: 0, y: 0, z: 0 }
     };
   });
 
@@ -300,12 +314,19 @@ export function resolveGravitationalEncounters(
           if (separation > first.radiusM + second.radiusM) continue;
           collisionCount += 1;
           const mergedState = centreOfMassState(first, second);
+          const totalPairAngularMomentum = pairAngularMomentum(first, second);
+          const mergedMass = first.massKg + second.massKg;
+          const mergedSpin = subtract(
+            totalPairAngularMomentum,
+            scale(cross(mergedState.position, mergedState.velocity), mergedMass)
+          );
           if (first.id === "star" || second.id === "star") {
             const planet = first.id === "star" ? second : first;
             const central = first.id === "star" ? first : second;
             central.massKg += planet.massKg;
             central.position = mergedState.position;
             central.velocity = mergedState.velocity;
+            central.spinAngularMomentum = mergedSpin;
             active.splice(active.indexOf(planet), 1);
             stellarImpactCount += 1;
             events.push(Object.freeze({
@@ -320,7 +341,8 @@ export function resolveGravitationalEncounters(
               massKg: first.massKg + second.massKg,
               radiusM: Math.cbrt(first.radiusM ** 3 + second.radiusM ** 3),
               position: mergedState.position,
-              velocity: mergedState.velocity
+              velocity: mergedState.velocity,
+              spinAngularMomentum: mergedSpin
             };
             active.splice(j, 1);
             active.splice(i, 1, merged);
