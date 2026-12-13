@@ -149,10 +149,13 @@ function migrationProperties(
   }
 
   const epsilon = 1e-3;
-  const innerSigma = disk.surfaceDensityAt(radius * (1 - epsilon)).gasKgM2;
-  const outerSigma = disk.surfaceDensityAt(radius * (1 + epsilon)).gasKgM2;
-  const densitySlope = -Math.log(outerSigma / innerSigma) /
-    Math.log((radius * (1 + epsilon)) / (radius * (1 - epsilon)));
+  const innerSampleRadius = Math.max(disk.input.innerRadiusM, radius * (1 - epsilon));
+  const outerSampleRadius = Math.min(disk.input.outerRadiusM, radius * (1 + epsilon));
+  const innerSigma = disk.surfaceDensityAt(innerSampleRadius).gasKgM2;
+  const outerSigma = disk.surfaceDensityAt(outerSampleRadius).gasKgM2;
+  const densitySlope = innerSampleRadius === outerSampleRadius ? 1 :
+    -Math.log(outerSigma / innerSigma) /
+      Math.log(outerSampleRadius / innerSampleRadius);
   const torqueCoefficient = Math.max(0.5, 2.7 + 1.1 * densitySlope);
   const timescale = (stellarMassKg / body.massKg) *
     (stellarMassKg / Math.max(sigma * radius * radius, 1)) *
@@ -266,6 +269,8 @@ export function evolveOrbitalMigration(
   const history: MigrationFrame[] = [];
   const captures: ResonanceCapture[] = [];
   const capturedPairs = new Set<string>();
+  const lockedBodyIds = new Set<string>();
+  const activeResonances: { innerBodyId: string; outerBodyId: string; periodRatio: number }[] = [];
   let elapsed = 0;
   let steps = 0;
   let projectionError = 0;
@@ -304,7 +309,7 @@ export function evolveOrbitalMigration(
         const innerIndex = orderedIndices[pair], outerIndex = orderedIndices[pair + 1];
         const inner = bodies[innerIndex], outer = bodies[outerIndex];
         const pairKey = `${inner.id}|${outer.id}`;
-        if (capturedPairs.has(pairKey)) continue;
+        if (capturedPairs.has(pairKey) || lockedBodyIds.has(inner.id) || lockedBodyIds.has(outer.id)) continue;
         const oldInner = before.find(body => body.id === inner.id)!;
         const oldOuter = before.find(body => body.id === outer.id)!;
         const previousRatio = periodRatio(oldInner.semiMajorAxisM, oldOuter.semiMajorAxisM);
@@ -320,10 +325,14 @@ export function evolveOrbitalMigration(
         if (!target) continue;
         const projection = projectResonantPair(inner, outer, target.ratio, stellarMassKg);
         if (projection.innerA < disk.input.innerRadiusM) continue;
-        inner.semiMajorAxisM = projection.innerA;
-        outer.semiMajorAxisM = projection.outerA;
-        projectionError += projection.angularMomentumError;
         capturedPairs.add(pairKey);
+        lockedBodyIds.add(inner.id);
+        lockedBodyIds.add(outer.id);
+        activeResonances.push({
+          innerBodyId: inner.id,
+          outerBodyId: outer.id,
+          periodRatio: target.ratio
+        });
         captures.push(Object.freeze({
           innerBodyId: inner.id,
           outerBodyId: outer.id,
@@ -331,6 +340,19 @@ export function evolveOrbitalMigration(
           resonance: target.label,
           capturedAtSeconds: elapsed + dt
         }));
+      }
+
+      // Keep captured pairs resonantly locked while disk torques continue to
+      // change their shared orbital angular momentum.
+      for (const resonance of activeResonances) {
+        const inner = bodies.find(body => body.id === resonance.innerBodyId)!;
+        const outer = bodies.find(body => body.id === resonance.outerBodyId)!;
+        const projection = projectResonantPair(inner, outer, resonance.periodRatio, stellarMassKg);
+        if (projection.innerA >= disk.input.innerRadiusM) {
+          inner.semiMajorAxisM = projection.innerA;
+          outer.semiMajorAxisM = projection.outerA;
+          projectionError += projection.angularMomentumError;
+        }
       }
     }
 
