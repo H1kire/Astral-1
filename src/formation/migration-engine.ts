@@ -291,7 +291,10 @@ export function evolveOrbitalMigration(
       migrationProperties(body, disk, stellarMassKg, gasFraction, merged.gapOpeningThreshold));
     for (let index = 0; index < bodies.length; index += 1) {
       const tau = properties[index].migrationTimescaleSeconds;
-      bodies[index].semiMajorAxisM *= Math.exp(-dt / tau);
+      bodies[index].semiMajorAxisM = Math.max(
+        disk.input.innerRadiusM,
+        bodies[index].semiMajorAxisM * Math.exp(-dt / tau)
+      );
     }
 
     if (merged.enableResonanceCapture) {
@@ -316,6 +319,7 @@ export function evolveOrbitalMigration(
           currentRatio >= item.ratio * (1 - merged.resonanceCaptureWindow));
         if (!target) continue;
         const projection = projectResonantPair(inner, outer, target.ratio, stellarMassKg);
+        if (projection.innerA < disk.input.innerRadiusM) continue;
         inner.semiMajorAxisM = projection.innerA;
         outer.semiMajorAxisM = projection.outerA;
         projectionError += projection.angularMomentumError;
