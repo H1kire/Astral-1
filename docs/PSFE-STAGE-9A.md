@@ -4,7 +4,7 @@ Stage 9A turns the terminal Stage 6 encounter snapshot and optional Stage 5/7 ph
 
 ## Inputs and outputs
 
-- Final stellar endpoint: mass, radius, luminosity, age and evolutionary state.
+- Final stellar endpoint: mass, radius, luminosity, age and evolutionary state. Stage 9D can derive this endpoint from the star's initial mass and metallicity.
 - Stage 6 final star barycentric position/velocity, bound bodies, unbound bodies, ejections, encounter events and mass/angular-momentum ledgers.
 - Optional Stage 5 classification and Stage 7 interior, atmosphere and thermal snapshots keyed by stable final body ID.
 - Optional Stage 8 statistical small-body reservoirs.
@@ -23,7 +23,7 @@ These are diagnostics, not automatic orbital repairs. Long-term stability is res
 
 ## Approximation boundaries
 
-The stellar endpoint is supplied; this substage does not evolve stellar structure. Orbital elements are instantaneous osculating two-body elements, not a secularly averaged solution. Statistical asteroid/comet reservoirs remain metadata and are not expanded into individual N-body particles.
+Without Stage 9D, the stellar endpoint is supplied by the caller. With Stage 9D, isotropic giant-branch mass loss expands bound orbits adiabatically, while core-collapse mass loss is applied impulsively and can unbind planets. Orbital elements are instantaneous osculating two-body elements, not a secularly averaged solution. Statistical asteroid/comet reservoirs remain metadata and are not expanded into individual N-body particles.
 
 ## Verification
 
