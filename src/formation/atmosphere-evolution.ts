@@ -238,7 +238,6 @@ export function evolvePlanetaryAtmosphere(
   atmosphere.carbonDioxideKg += outgassedVolatileMassKg * volatileComposition.carbonDioxide;
   atmosphere.nitrogenKg += outgassedVolatileMassKg * volatileComposition.nitrogen;
 
-  const initialAtmosphericMassKg = totalMass(atmosphere);
   const maxEnvelopeMassKg = remainingSolidMassKg * settings.maximumEnvelopeToCoreMassRatio;
   const maximumCaptureKg = Math.max(0, maxEnvelopeMassKg - atmosphere.hydrogenHeliumKg);
   const remainingDiskGasKg = Math.min(input.diskGasAvailableKg, maximumCaptureKg);
