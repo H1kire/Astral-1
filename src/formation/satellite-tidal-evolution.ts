@@ -234,9 +234,22 @@ export function evolveSatelliteTides(
       semiMajorAxisM ** 6;
     const torque = Math.sign(spinDifference) * torqueMagnitude;
     let deltaL = torque * dt;
-    const requestedAxis = ((orbitalL + deltaL) / input.satelliteMassKg) ** 2 / mu;
+    const requestedOrbitalL = orbitalL + deltaL;
+    const requestedAxis = requestedOrbitalL > 0
+      ? (requestedOrbitalL / input.satelliteMassKg) ** 2 / mu
+      : 0;
     let hitBoundary = false;
-    if (requestedAxis <= fluidRocheLimitM) {
+    const nextSpin = (spinL - deltaL) / momentOfInertiaKgM2;
+    const nextDifference = requestedOrbitalL > 0
+      ? nextSpin - meanMotion(input.parentMassKg, requestedAxis)
+      : -Math.sign(spinDifference) * Number.POSITIVE_INFINITY;
+    if (Math.sign(nextDifference) !== Math.sign(spinDifference)) {
+      deltaL = solveSynchronizingTorqueStep(
+        deltaL, orbitalL, spinL, input.satelliteMassKg,
+        input.parentMassKg, momentOfInertiaKgM2
+      );
+      terminalEvent = "synchronized";
+    } else if (requestedOrbitalL <= 0 || requestedAxis <= fluidRocheLimitM) {
       deltaL = orbitalAngularMomentum(
         input.satelliteMassKg, input.parentMassKg, fluidRocheLimitM
       ) - orbitalL;
@@ -248,18 +261,6 @@ export function evolveSatelliteTides(
       ) - orbitalL;
       terminalEvent = "hill-stability-limit";
       hitBoundary = true;
-    } else {
-      const nextOrbitalL = orbitalL + deltaL;
-      const nextSpin = (spinL - deltaL) / momentOfInertiaKgM2;
-      const nextAxis = (nextOrbitalL / input.satelliteMassKg) ** 2 / mu;
-      const nextDifference = nextSpin - meanMotion(input.parentMassKg, nextAxis);
-      if (Math.sign(nextDifference) !== Math.sign(spinDifference)) {
-        deltaL = solveSynchronizingTorqueStep(
-          deltaL, orbitalL, spinL, input.satelliteMassKg,
-          input.parentMassKg, momentOfInertiaKgM2
-        );
-        terminalEvent = "synchronized";
-      }
     }
 
     orbitalL += deltaL;
