@@ -35,6 +35,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 3 — Solid body formation](docs/PSFE-STAGE-3.md)
 - [Stage 4 — Protoplanet growth and accretion](docs/PSFE-STAGE-4.md)
 - [Stage 5 — Physical planetary classification](docs/PSFE-STAGE-5.md)
+- [Stage 6A — Gas-driven migration and resonance capture](docs/PSFE-STAGE-6A.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
