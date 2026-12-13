@@ -18,8 +18,8 @@ Initial Keplerian states are transformed to Cartesian coordinates and shifted to
 
 ## Collision and ejection outcomes
 
-- Planet-planet contact merges bodies inelastically. Mass and linear momentum are conserved; radii combine by volume.
-- Contact with the star transfers the impactor's mass and momentum to the star.
+- Planet-planet contact merges bodies inelastically. Mass and linear momentum are conserved; radii combine by volume. Unresolved orbital angular momentum about the merged centre of mass is retained in a spin-angular-momentum ledger.
+- Contact with the star transfers the impactor's mass and momentum to the star, with unresolved orbital angular momentum transferred into the star's spin ledger.
 - A body is recorded as ejected only when its stellar-relative specific orbital energy is non-negative, it has crossed the configured ejection radius and it is moving outward.
 - Ejected bodies remain in the output ledger, so their angular momentum is included in the final accounted system value.
 
