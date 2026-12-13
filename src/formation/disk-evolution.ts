@@ -22,6 +22,7 @@ export interface DiskEvolutionOptions {
 export interface DiskEvolutionSnapshot {
   elapsedTimeSeconds: number;
   gasMassKg: number;
+  planetAccretedGasKg: number;
   dustMassKg: number;
   accretedGasKg: number;
   accretedDustKg: number;
@@ -39,6 +40,7 @@ export interface DiskEvolutionSnapshot {
 export interface DiskEvolutionSummary {
   elapsedTimeSeconds: number;
   initialGasMassKg: number;
+  planetAccretedGasKg: number;
   initialDustMassKg: number;
   gasMassKg: number;
   dustMassKg: number;
@@ -53,6 +55,23 @@ export interface DiskEvolutionSummary {
   radialCellCount: number;
   gravitationallyUnstableCellCount: number;
 }
+export interface DiskGasAccretionRequest {
+  id: string;
+  radiusM: number;
+  requestedMassKg: number;
+}
+export interface DiskGasAccretionAllocation {
+  id: string;
+  cellIndex: number;
+  requestedMassKg: number;
+  accretedMassKg: number;
+}
+export interface DiskGasAccretionResult {
+  totalRequestedMassKg: number;
+  totalAccretedMassKg: number;
+  allocations: readonly DiskGasAccretionAllocation[];
+}
+
 interface Cell {
   innerM: number;
   outerM: number;
@@ -113,6 +132,7 @@ export class ProtoplanetaryDiskEvolution {
   #accretedDust = 0;
   #windGas = 0;
   #windDust = 0;
+  #planetAccretedGas = 0;
   #accretionRate: number;
 
   constructor(disk: ProtoplanetaryDisk, options: DiskEvolutionOptions = {}) {
@@ -177,12 +197,13 @@ export class ProtoplanetaryDiskEvolution {
       elapsedTimeSeconds: this.#elapsed,
       initialGasMassKg: this.#initialGasMassKg,
       initialDustMassKg: this.#initialDustMassKg,
+      planetAccretedGasKg: this.#planetAccretedGas,
       gasMassKg, dustMassKg,
       accretedGasKg: this.#accretedGas,
       accretedDustKg: this.#accretedDust,
       photoevaporatedGasKg: this.#windGas,
       photoevaporatedDustKg: this.#windDust,
-      gasMassConservationErrorKg: this.#initialGasMassKg - gasMassKg - this.#accretedGas - this.#windGas,
+      gasMassConservationErrorKg: this.#initialGasMassKg - gasMassKg - this.#accretedGas - this.#windGas - this.#planetAccretedGas,
       dustMassConservationErrorKg: this.#initialDustMassKg - dustMassKg - this.#accretedDust - this.#windDust,
       stellarAccretionRateKgPerSecond: this.#accretionRate,
       waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
@@ -196,6 +217,7 @@ export class ProtoplanetaryDiskEvolution {
     return Object.freeze({
       elapsedTimeSeconds: this.#elapsed,
       gasMassKg: this.massOf(this.#gas),
+      planetAccretedGasKg: this.#planetAccretedGas,
       dustMassKg: this.massOf(this.#dust),
       accretedGasKg: this.#accretedGas,
       accretedDustKg: this.#accretedDust,
@@ -229,6 +251,70 @@ export class ProtoplanetaryDiskEvolution {
       steps += 1;
     }
     return this.snapshot();
+  }
+
+  /**
+   * Removes gas captured by formed embryos from the live disk reservoir.
+   * Requests in the same annulus share its finite mass proportionally.
+   */
+  accreteGasAtRadii(
+    requests: readonly DiskGasAccretionRequest[]
+  ): DiskGasAccretionResult {
+    const ids = new Set<string>();
+    const grouped = new Map<number, { request: DiskGasAccretionRequest; index: number }[]>();
+    const allocations: DiskGasAccretionAllocation[] = requests.map(request => {
+      if (!request.id.trim() || ids.has(request.id)) {
+        throw new RangeError("Gas accretion request IDs must be non-empty and unique.");
+      }
+      ids.add(request.id);
+      positive(request.radiusM, "gas accretion radius");
+      nonNegative(request.requestedMassKg, "requested gas mass");
+      if (request.radiusM < this.#edges[0] || request.radiusM > this.#edges[this.#edges.length - 1]) {
+        throw new RangeError("Gas accretion radius must lie inside the disk.");
+      }
+      let cellIndex = this.#cells.length - 1;
+      for (let index = 0; index < this.#cells.length; index += 1) {
+        if (request.radiusM >= this.#cells[index].innerM &&
+            request.radiusM < this.#cells[index].outerM) {
+          cellIndex = index;
+          break;
+        }
+      }
+      const group = grouped.get(cellIndex) ?? [];
+      group.push({ request, index: allocations.length });
+      grouped.set(cellIndex, group);
+      return {
+        id: request.id,
+        cellIndex,
+        requestedMassKg: request.requestedMassKg,
+        accretedMassKg: 0
+      };
+    });
+
+    let totalRequestedMassKg = 0;
+    let totalAccretedMassKg = 0;
+    for (const [cellIndex, group] of grouped) {
+      const cell = this.#cells[cellIndex];
+      const availableMassKg = this.#gas[cellIndex] * cell.areaM2;
+      const requestedMassKg = group.reduce((sum, item) => sum + item.request.requestedMassKg, 0);
+      const acceptedMassKg = Math.min(availableMassKg, requestedMassKg);
+      const acceptedFraction = requestedMassKg > 0 ? acceptedMassKg / requestedMassKg : 0;
+      this.#gas[cellIndex] = (availableMassKg - acceptedMassKg) / cell.areaM2;
+      for (const item of group) {
+        allocations[item.index] = Object.freeze({
+          ...allocations[item.index],
+          accretedMassKg: item.request.requestedMassKg * acceptedFraction
+        });
+      }
+      totalRequestedMassKg += requestedMassKg;
+      totalAccretedMassKg += acceptedMassKg;
+    }
+    this.#planetAccretedGas += totalAccretedMassKg;
+    return Object.freeze({
+      totalRequestedMassKg,
+      totalAccretedMassKg,
+      allocations: Object.freeze(allocations)
+    });
   }
 
   private massOf(surfaceDensity: readonly number[]): number {
