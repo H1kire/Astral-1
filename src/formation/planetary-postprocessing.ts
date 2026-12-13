@@ -29,6 +29,7 @@ export interface PlanetaryPostProcessingInput {
 
 export interface PlanetaryPostProcessedBody {
   id: string;
+  initialSolidMassKg: number;
   solidMassKg: number;
   finalMassKg: number;
   gasEnvelopeMassFraction: number;
@@ -219,7 +220,8 @@ export function postProcessFormedEmbryos(
     });
     return Object.freeze({
       id: body.id,
-      solidMassKg: body.massKg,
+      initialSolidMassKg: body.massKg,
+      solidMassKg: atmosphere.solidMassKg,
       finalMassKg,
       gasEnvelopeMassFraction: envelopeFraction,
       semiMajorAxisM: body.semiMajorAxisM,
