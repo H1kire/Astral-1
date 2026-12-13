@@ -38,6 +38,22 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(result.history.length).toBeGreaterThan(2);
   });
 
+  it("traps Type-I embryos near a pressure maximum instead of sending them into the star", () => {
+    const disk = makeDisk();
+    const initial = body("trapped-embryo", 0.9, 1);
+    const result = evolveOrbitalMigration(disk, [initial], 1e11, {
+      maximumTimeStepSeconds: 1e9,
+      migrationTraps: [{
+        radiusM: ASTRONOMICAL_UNIT,
+        widthM: 0.1 * ASTRONOMICAL_UNIT,
+        strength: 4
+      }]
+    });
+    expect(result.bodies[0].semiMajorAxisM).toBeGreaterThan(initial.semiMajorAxisM);
+    expect(result.bodies[0].semiMajorAxisM).toBeLessThan(1.05 * ASTRONOMICAL_UNIT);
+    expect(result.bodies[0].semiMajorAxisM).toBeGreaterThan(0.9 * ASTRONOMICAL_UNIT);
+  });
+
   it("opens a gap and selects Type-II migration for a sufficiently massive planet", () => {
     const disk = makeDisk();
     const giant = body("giant", 5, 300);
