@@ -64,6 +64,7 @@ export interface FormationEngineOptions {
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
   diskEvolution: Readonly<Record<string, unknown>>;
+  diskDispersal: Readonly<Record<string, unknown>>;
   dustGrowth: Readonly<Record<string, unknown>>;
   planetesimalFormation: Readonly<Record<string, unknown>>;
   embryoSeeding: Readonly<Record<string, unknown>>;
@@ -196,9 +197,14 @@ export function runPlanetaryFormation(
     pressureBumps: config.disk.pressureBumps,
     maximumSubsteps: options.maximumDiskSubsteps ?? 200_000
   });
-  const diskState = diskEvolution.advance(scenario.diskLifetimeSeconds);
+  // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
+  const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
   const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds);
+  const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
+  const diskDispersal = remainingDiskLifetime > 0
+    ? diskEvolution.advance(remainingDiskLifetime)
+    : diskState;
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
     maximumEmbryos: scenario.maximumEmbryos
   });
@@ -260,6 +266,7 @@ export function runPlanetaryFormation(
   const history: FormationEngineHistory = Object.freeze({
     diskInitial: Object.freeze({ ...disk.summary }),
     diskEvolution: Object.freeze({ ...diskState }),
+    diskDispersal: Object.freeze({ ...diskDispersal }),
     dustGrowth: Object.freeze({ ...growth }),
     planetesimalFormation: Object.freeze({ ...planetesimals }),
     embryoSeeding: Object.freeze({ seeds: seeding.seeds, seededMassKg: seeding.seededMassKg,
