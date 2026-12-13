@@ -9,7 +9,15 @@ import type { EmbryoBody } from "./embryo-collisions";
 
 export type MigrationRegime = "type-I" | "type-II";
 
+export interface MigrationTrap {
+  radiusM: number;
+  widthM: number;
+  /** Dimensionless restoring-torque strength of a pressure maximum. */
+  strength: number;
+}
+
 export interface MigrationOptions {
+  migrationTraps?: readonly MigrationTrap[];
   maximumTimeStepSeconds?: number;
   maximumSubsteps?: number;
   gasDepletionTimescaleSeconds?: number;
@@ -119,12 +127,40 @@ export function calculateGapOpeningParameter(
     50 * viscosityAlpha * aspectRatio * aspectRatio / massRatio;
 }
 
+function migrationTimescale(radiusM: number, rateMPerSecond: number, fallback: number): number {
+  return Math.abs(rateMPerSecond) > 0 ? radiusM / Math.abs(rateMPerSecond) : fallback;
+}
+
+/**
+ * A pressure maximum creates a restoring torque: bodies interior to the trap
+ * drift outward and bodies exterior to it drift inward. Type-II response is
+ * deliberately weaker because a gap-opening planet is less tightly coupled.
+ */
+function applyMigrationTraps(
+  radiusM: number,
+  baseRateMPerSecond: number,
+  baseTimescaleSeconds: number,
+  traps: readonly MigrationTrap[],
+  regimeScale: number
+): number {
+  let rate = baseRateMPerSecond;
+  for (const trap of traps) {
+    const offset = (radiusM - trap.radiusM) / trap.widthM;
+    if (Math.abs(offset) > 4) continue;
+    const restoringShape = -offset * Math.exp(-0.5 * offset * offset);
+    rate += restoringShape * trap.strength * regimeScale *
+      radiusM / baseTimescaleSeconds;
+  }
+  return rate;
+}
+
 function migrationProperties(
   body: EmbryoBody,
   disk: ProtoplanetaryDisk,
   stellarMassKg: number,
   gasFraction: number,
-  gapThreshold: number
+  gapThreshold: number,
+  migrationTraps: readonly MigrationTrap[]
 ): Omit<MigratingBody, keyof EmbryoBody> {
   const radius = body.semiMajorAxisM;
   const state = disk.stateAt(radius);
@@ -140,10 +176,14 @@ function migrationProperties(
     const localDiskMass = 4 * Math.PI * sigma * radius * radius;
     const planetInertiaFactor = Math.max(1, body.massKg / Math.max(localDiskMass, 1));
     const timescale = viscousTime * planetInertiaFactor;
+    const baseRate = -radius / timescale;
+    const migrationRateMPerSecond = applyMigrationTraps(
+      radius, baseRate, timescale, migrationTraps, 0.25
+    );
     return {
       migrationRegime: "type-II",
-      migrationTimescaleSeconds: timescale,
-      migrationRateMPerSecond: -radius / timescale,
+      migrationTimescaleSeconds: migrationTimescale(radius, migrationRateMPerSecond, timescale),
+      migrationRateMPerSecond,
       gapOpeningParameter: gapParameter
     };
   }
@@ -160,10 +200,14 @@ function migrationProperties(
   const timescale = (stellarMassKg / body.massKg) *
     (stellarMassKg / Math.max(sigma * radius * radius, 1)) *
     aspectRatio * aspectRatio / (torqueCoefficient * omega);
+  const baseRate = -radius / timescale;
+  const migrationRateMPerSecond = applyMigrationTraps(
+    radius, baseRate, timescale, migrationTraps, 1
+  );
   return {
     migrationRegime: "type-I",
-    migrationTimescaleSeconds: timescale,
-    migrationRateMPerSecond: -radius / timescale,
+    migrationTimescaleSeconds: migrationTimescale(radius, migrationRateMPerSecond, timescale),
+    migrationRateMPerSecond,
     gapOpeningParameter: gapParameter
   };
 }
@@ -245,6 +289,16 @@ export function evolveOrbitalMigration(
   if (options.gasDepletionTimescaleSeconds !== undefined) {
     positive(options.gasDepletionTimescaleSeconds, "gasDepletionTimescaleSeconds");
   }
+  const migrationTraps = (options.migrationTraps ?? []).map((trap, index) => {
+    positive(trap.radiusM, `migrationTraps[${index}].radiusM`);
+    positive(trap.widthM, `migrationTraps[${index}].widthM`);
+    positive(trap.strength, `migrationTraps[${index}].strength`);
+    if (trap.radiusM < disk.input.innerRadiusM || trap.radiusM > disk.input.outerRadiusM ||
+        trap.strength > 10) {
+      throw new RangeError(`migrationTraps[${index}] is outside the supported range.`);
+    }
+    return Object.freeze({ ...trap });
+  });
 
   const ids = new Set<string>();
   const bodies: EmbryoBody[] = source.map((body, index) => {
@@ -293,12 +347,14 @@ export function evolveOrbitalMigration(
       : merged.initialGasFraction * Math.exp(-elapsed / options.gasDepletionTimescaleSeconds);
     const before = bodies.map(body => ({ ...body }));
     const properties = before.map(body =>
-      migrationProperties(body, disk, stellarMassKg, gasFraction, merged.gapOpeningThreshold));
+      migrationProperties(body, disk, stellarMassKg, gasFraction, merged.gapOpeningThreshold, migrationTraps));
     for (let index = 0; index < bodies.length; index += 1) {
-      const tau = properties[index].migrationTimescaleSeconds;
+      const currentAxis = bodies[index].semiMajorAxisM;
+      const exponent = properties[index].migrationRateMPerSecond * dt / currentAxis;
+      const nextAxis = currentAxis * Math.exp(Math.max(-20, Math.min(20, exponent)));
       bodies[index].semiMajorAxisM = Math.max(
         disk.input.innerRadiusM,
-        bodies[index].semiMajorAxisM * Math.exp(-dt / tau)
+        Math.min(disk.input.outerRadiusM, nextAxis)
       );
     }
 
@@ -370,7 +426,7 @@ export function evolveOrbitalMigration(
     ? merged.initialGasFraction
     : merged.initialGasFraction * Math.exp(-durationSeconds / options.gasDepletionTimescaleSeconds);
   const finalBodies: MigratingBody[] = bodies.map(body => {
-    const properties = migrationProperties(body, disk, stellarMassKg, finalGasFraction, merged.gapOpeningThreshold);
+    const properties = migrationProperties(body, disk, stellarMassKg, finalGasFraction, merged.gapOpeningThreshold, migrationTraps);
     return Object.freeze({ ...body, ...properties });
   });
   const finalAngularMomentum = totalAngularMomentum(bodies, stellarMassKg);
