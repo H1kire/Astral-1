@@ -209,7 +209,8 @@ export function runPlanetaryFormation(
   const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds, {
     // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
     minimumStokesNumber: 5e-5,
-    midplaneMetallicityThreshold: 0.015
+    midplaneMetallicityThreshold: 0.015,
+    minimumPressureGradient: -5
   });
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
   const diskDispersal = remainingDiskLifetime > 0
