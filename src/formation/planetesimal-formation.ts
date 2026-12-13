@@ -3,7 +3,7 @@
  * A deterministic streaming-instability-inspired threshold model.
  */
 import { DISK_G, ProtoplanetaryDisk } from "./disk-model";
-import { DustGrowthSnapshot } from "./dust-growth";
+import type { DustGrowthSnapshot } from "./dust-growth";
 
 export interface PlanetesimalFormationOptions {
   midplaneMetallicityThreshold?: number;
