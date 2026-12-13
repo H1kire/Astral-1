@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { ASTRONOMICAL_UNIT, ProtoplanetaryDisk } from "../src/formation/disk-model";
+import {
+  calculateGapOpeningParameter,
+  evolveOrbitalMigration
+} from "../src/formation/migration-engine";
+import type { EmbryoBody } from "../src/formation/embryo-collisions";
+
+const makeDisk = (overrides: Record<string, number> = {}) => new ProtoplanetaryDisk({
+  stellarMassKg: 1.98847e30,
+  stellarLuminosityW: 3.828e26,
+  stellarRadiusM: 6.957e8,
+  diskMassKg: 0.03 * 1.98847e30,
+  innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
+  outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+  characteristicRadiusM: 25 * ASTRONOMICAL_UNIT,
+  alphaViscosity: 1e-3,
+  ...overrides
+});
+
+const body = (id: string, aAU: number, massEarth: number, e = 0): EmbryoBody => ({
+  id,
+  semiMajorAxisM: aAU * ASTRONOMICAL_UNIT,
+  massKg: massEarth * 5.9722e24,
+  eccentricity: e,
+  inclinationRad: 0
+});
+
+describe("PSFE stage 6A orbital migration", () => {
+  it("moves low-mass embryos inward through Type-I migration", () => {
+    const disk = makeDisk();
+    const initial = body("embryo-a", 5, 0.01);
+    const result = evolveOrbitalMigration(disk, [initial], 1e11, {
+      maximumTimeStepSeconds: 1e10
+    });
+    expect(result.bodies[0].migrationRegime).toBe("type-I");
+    expect(result.bodies[0].semiMajorAxisM).toBeLessThan(initial.semiMajorAxisM);
+    expect(result.history.length).toBeGreaterThan(2);
+  });
+
+  it("opens a gap and selects Type-II migration for a sufficiently massive planet", () => {
+    const disk = makeDisk();
+    const giant = body("giant", 5, 300);
+    const parameter = calculateGapOpeningParameter(
+      giant.massKg, disk.input.stellarMassKg, giant.semiMajorAxisM, disk
+    );
+    expect(parameter).toBeLessThan(1);
+    const result = evolveOrbitalMigration(disk, [giant], 1e10);
+    expect(result.bodies[0].migrationRegime).toBe("type-II");
+  });
+
+  it("slows migration as the gas disk depletes", () => {
+    const disk = makeDisk();
+    const initial = body("embryo", 5, 0.1);
+    const fullGas = evolveOrbitalMigration(disk, [initial], 1e11);
+    const depleted = evolveOrbitalMigration(disk, [initial], 1e11, {
+      initialGasFraction: 0.01
+    });
+    expect(depleted.bodies[0].semiMajorAxisM).toBeGreaterThan(fullGas.bodies[0].semiMajorAxisM);
+  });
+
+  it("captures convergently migrating bodies into a first-order resonance", () => {
+    const disk = makeDisk({ diskMassKg: 0.08 * 1.98847e30 });
+    const inner = body("inner", 5, 1);
+    const outer = body("outer", 8.1, 1);
+    const result = evolveOrbitalMigration(disk, [inner, outer], 2e12, {
+      maximumTimeStepSeconds: 2e10,
+      resonanceCaptureWindow: 0.04
+    });
+    expect(result.resonanceCaptures.length).toBeGreaterThan(0);
+    const pair = result.bodies.sort((a, b) => a.semiMajorAxisM - b.semiMajorAxisM);
+    expect(pair[1].semiMajorAxisM / pair[0].semiMajorAxisM).toBeCloseTo(Math.pow(1.5, 2 / 3), 3);
+  });
+
+  it("preserves pair angular momentum during resonance projection", () => {
+    const disk = makeDisk({ diskMassKg: 0.08 * 1.98847e30 });
+    const result = evolveOrbitalMigration(disk, [
+      body("inner", 5, 1),
+      body("outer", 8.1, 1)
+    ], 2e12, { maximumTimeStepSeconds: 2e10, resonanceCaptureWindow: 0.04 });
+    expect(Math.abs(result.resonanceProjectionAngularMomentumErrorKgM2PerSecond)).toBeLessThan(
+      result.initialOrbitalAngularMomentumKgM2PerSecond * 1e-12
+    );
+  });
+
+  it("reports orbit-crossing and close-encounter candidates without fabricating scattering outcomes", () => {
+    const disk = makeDisk();
+    const result = evolveOrbitalMigration(disk, [
+      body("inner", 5, 1, 0.1),
+      body("outer", 5.8, 1, 0.1)
+    ], 1e8);
+    expect(result.encounterCandidates.length).toBeGreaterThan(0);
+    expect(result.encounterCandidates[0].radialOrbitsOverlap).toBe(true);
+  });
+
+  it("is deterministic and rejects invalid bodies, durations and bounds", () => {
+    const disk = makeDisk();
+    const bodies = [body("planet", 3, 0.1)];
+    expect(evolveOrbitalMigration(disk, bodies, 1e10)).toEqual(
+      evolveOrbitalMigration(disk, bodies, 1e10)
+    );
+    expect(() => evolveOrbitalMigration(disk, bodies, 0)).toThrow(RangeError);
+    expect(() => evolveOrbitalMigration(disk, [body("bad", 3, 0.1), body("bad", 4, 0.1)], 1e10)).toThrow(RangeError);
+    expect(() => evolveOrbitalMigration(disk, bodies, 1e15, { maximumSubsteps: 1 })).toThrow(RangeError);
+    expect(() => evolveOrbitalMigration(disk, bodies, 1e10, { initialGasFraction: 2 })).toThrow(RangeError);
+  });
+});
