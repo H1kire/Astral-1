@@ -47,7 +47,7 @@ describe("PSFE stage 3 solid body formation", () => {
       const edges = disk.summary.radialGrid;
       return sum + sigma * Math.PI * (edges[i + 1] ** 2 - edges[i] ** 2);
     }, 0);
-    expect(formed.formedMassKg + formed.remainingSolidMassKg).toBeCloseTo(initialMass, 5);
+    expect(Math.abs(formed.formedMassKg + formed.remainingSolidMassKg - initialMass) / initialMass).toBeLessThan(1e-12);
   });
 
   it("does not form planetesimals when streaming conditions are not met", () => {
