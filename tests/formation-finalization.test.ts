@@ -53,6 +53,7 @@ describe("PSFE stage 9A final system assembly", () => {
       result.planets[1].orbital.semiMajorAxisM
     );
     expect(result.planets[0].orbital.orbitalPeriodSeconds).toBeGreaterThan(0);
+    expect(result.planets[0].orbital.inclinationRad).toBeCloseTo(0.01, 5);
     expect(result.planets.every(body => body.bulkDensityKgM3 > 0)).toBe(true);
   });
 
