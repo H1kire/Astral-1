@@ -11,7 +11,7 @@ A browser-based Solar System simulation built with TypeScript, Three.js and WebG
 - Navigation menu for the Sun, eight planets and selected major moons.
 - Smooth camera teleport/focus, cosmetic orbit-line visibility with distance fading, and distance-faded object labels.
 - Renderer-independent physics core with Vitest coverage.
-- Planetary System Formation Engine (PSFE), currently implementing its physical protoplanetary-disk model and time evolution.
+- Planetary System Formation Engine (PSFE), a deterministic physical model developed independently from the renderer and live N-body simulation.
 
 ## Local development
 Node.js 22 recommended:
@@ -34,6 +34,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 2 — Disk evolution](docs/PSFE-STAGE-2.md)
 - [Stage 3 — Solid body formation](docs/PSFE-STAGE-3.md)
 - [Stage 4 — Protoplanet growth and accretion](docs/PSFE-STAGE-4.md)
+- [Stage 5 — Physical planetary classification](docs/PSFE-STAGE-5.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
