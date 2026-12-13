@@ -10,7 +10,7 @@ const base = {
   stellarMassKg: 1.98847e30,
   satelliteBulkDensityKgM3: 3000,
   radialEdgesM: [1e8, 2e8, 4e8, 8e8, 1.6e9, 3.2e9],
-  solidSurfaceDensityKgM2: [1000, 3000, 1000, 5000, 1000],
+  solidSurfaceDensityKgM2: [1000, 5000, 1000, 10000, 1000],
   diskLifetimeSeconds: 1e6 * 365.25 * 24 * 3600,
   evolutionDurationSeconds: 5e6 * 365.25 * 24 * 3600
 } as const;
