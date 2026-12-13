@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ASTRONOMICAL_UNIT, ProtoplanetaryDisk } from "../src/formation/disk-model";
 import { accreteEmbryos } from "../src/formation/embryo-accretion";
 import { resolveCloseEncounterMergers } from "../src/formation/embryo-collisions";
+import { seedEmbryosFromPlanetesimals } from "../src/formation/embryo-seeding";
 import type { PlanetesimalFormationSnapshot } from "../src/formation/planetesimal-formation";
 
 const makeDisk = () => new ProtoplanetaryDisk({
@@ -25,6 +26,20 @@ function makeReservoir(disk: ProtoplanetaryDisk, index = 64, surfaceDensity = 10
   };
 }
 describe("PSFE stage 4 embryo accretion", () => {
+  it("extracts deterministic embryo seeds from planetesimal concentration peaks without duplicating mass", () => {
+    const disk = makeDisk();
+    const reservoir = makeReservoir(disk);
+    const first = seedEmbryosFromPlanetesimals(disk, reservoir, { targetSeedMassKg: 1e20 });
+    const second = seedEmbryosFromPlanetesimals(disk, reservoir, { targetSeedMassKg: 1e20 });
+    expect(first.seeds).toEqual(second.seeds);
+    expect(first.seeds).toHaveLength(1);
+    expect(first.seededMassKg).toBeGreaterThan(0);
+    const edges = disk.summary.radialGrid;
+    const remainingMass = first.remainingPlanetesimals.planetesimalSurfaceDensityKgM2.reduce((sum, value, i) =>
+      sum + value * Math.PI * (edges[i + 1] ** 2 - edges[i] ** 2), 0);
+    expect(Math.abs(remainingMass + first.seededMassKg - reservoir.remainingSolidMassKg)).toBeLessThan(1e-12 * reservoir.remainingSolidMassKg);
+  });
+
   it("grows an embryo by accreting planetesimals and preserves the mass ledger", () => {
     const disk = makeDisk();
     const reservoir = makeReservoir(disk);
