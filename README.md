@@ -1,4 +1,5 @@
 # Astral-1
+
 A browser-based Solar System simulation built with TypeScript, Three.js and WebGPU.
 
 ## Current architecture
@@ -10,17 +11,31 @@ A browser-based Solar System simulation built with TypeScript, Three.js and WebG
 - Navigation menu for the Sun, eight planets and selected major moons.
 - Smooth camera teleport/focus, cosmetic orbit-line visibility with distance fading, and distance-faded object labels.
 - Renderer-independent physics core with Vitest coverage.
+- Planetary System Formation Engine (PSFE), currently implementing its physical protoplanetary-disk model and time evolution.
 
 ## Local development
 Node.js 22 recommended:
-```bash
+```
 npm install
 npm run dev
 npm run check
 ```
 
 ## Physics scope and accuracy
-The live planetary clock now integrates the Sun and eight major planets together with Newtonian mutual gravity using a barycentric initial state derived from J2000-style compact orbital elements. The integrator uses a leapfrog (kick-drift-kick / velocity-Verlet) scheme with a maximum timestep of six hours. This is a real interacting N-body model, but it is not a precision ephemeris: the initial elements are compact approximations, no relativistic corrections or planetary figure effects are included, and no comparison against JPL Horizons has yet been performed. Selected moons are propagated on parent-relative Keplerian orbits and are not yet part of the mutual N-body integration.
+The live planetary clock integrates the Sun and eight major planets together with Newtonian mutual gravity using a barycentric initial state derived from J2000-style compact orbital elements. The integrator uses a leapfrog (kick-drift-kick / velocity-Verlet) scheme with a maximum timestep of six hours. This is a real interacting N-body model, but it is not a precision ephemeris: the initial elements are compact approximations, no relativistic corrections or planetary figure effects are included, and no comparison against JPL Horizons has yet been performed. Selected moons are propagated on parent-relative Keplerian orbits and are not yet part of the mutual N-body integration.
 
 ## Rendering scope
 The current milestone intentionally keeps plain untextured spheres. Planet surface textures, terrain, atmospheres, clouds, rings, bloom and post-processing are excluded for now. Orbit paths are cosmetic overlays and are not the authoritative N-body trajectory.
+
+## Planetary System Formation Engine (PSFE)
+PSFE is a separate, deterministic, renderer-independent physical model. Its output is intended to become the initial condition for later planetary-system formation stages and, ultimately, the existing N-body engine. Formation calculations do not run inside the rendering loop.
+
+- [Stage 1 — Disk physical foundation](docs/PSFE-STAGE-1.md)
+- [Stage 2 — Disk evolution](docs/PSFE-STAGE-2.md)
+
+## Copyright and usage
+Copyright © 2026 H1kire. All rights reserved.
+
+Astral-1 is an independently developed project. Unless explicit written permission is granted by the copyright holder, no permission is granted to copy, redistribute, publish, sublicense, or commercially exploit this repository's source code or original project assets. Third-party libraries and assets remain the property of their respective authors and are governed by their own licenses.
+
+This repository does not currently include an open-source license. Public visibility on GitHub does not by itself grant permission to reuse or redistribute the project's original code or assets. For permissions or licensing enquiries, contact the repository owner.
