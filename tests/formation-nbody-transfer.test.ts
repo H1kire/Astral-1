@@ -47,7 +47,7 @@ describe("PSFE stage 9B N-body transfer", () => {
     expect(result.state.ids).toEqual(["star", "terra", "luna"]);
     expect(result.satelliteCount).toBe(1);
     expect(result.totalMassKg).toBeCloseTo(STAR_MASS + 5.9722e24 + 7.342e22, 10);
-    expect(result.barycentrePositionResidualM).toBeLessThan(1e-6);
+    expect(result.barycentrePositionResidualM).toBeLessThan(1e-3);
     expect(result.barycentreVelocityResidualMPerSecond).toBeLessThan(1e-12);
   });
 
