@@ -14,9 +14,6 @@ import { classifyPlanet, type PlanetClassificationResult, type SolidCompositionF
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const EARTH_MASS_KG = 5.9722e24;
-const EARTH_RADIUS_M = 6_371_008.4;
-const JUPITER_MASS_KG = 1.89813e27;
-const JUPITER_RADIUS_M = 69_911_000;
 const STEFAN_BOLTZMANN = 5.670374419e-8;
 
 export interface PlanetaryPostProcessingInput {
@@ -186,7 +183,7 @@ export function postProcessFormedEmbryos(
       integrationSteps: 1024
     });
     const finalMassKg = atmosphere.finalPlanetMassKg;
-    const envelopeFraction = atmosphere.gasEnvelopeMassKg / finalMassKg;
+    const envelopeFraction = atmosphere.atmosphericMassKg / finalMassKg;
     const interior = modelPlanetaryInterior({
       id: body.id,
       totalMassKg: finalMassKg,
@@ -211,7 +208,7 @@ export function postProcessFormedEmbryos(
     });
     const thermal = evolvePlanetaryThermalState({
       id: body.id,
-      solidMassKg: interior.solidMassKg,
+      solidMassKg: atmosphere.solidMassKg,
       physicalRadiusM: interior.physicalRadiusM,
       initialInteriorTemperatureK: Math.max(1500, atmosphere.equilibriumTemperatureK + 100),
       equilibriumTemperatureK: atmosphere.equilibriumTemperatureK,
