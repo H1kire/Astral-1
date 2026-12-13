@@ -216,11 +216,12 @@ export function runPlanetaryFormation(
     ? diskEvolution.advance(remainingDiskLifetime)
     : diskState;
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
-    // Розподілені зародки можуть виникати в різних нестабільних кільцях одного пилового максимуму.
-    candidateMode: "all-unstable-cells",
-    targetSeedMassKg: 2e24,
-    minimumSeedMassKg: 5e22,
-    maximumCellMassFraction: 0.15,
+    // Один первинний зародок на локальний максимум; додаткові тіла потребують окремої моделі росту всередині кільця.
+    candidateMode: "local-maxima",
+    targetSeedMassKg: 1e25,
+    minimumSeedMassKg: 1e23,
+    maximumCellMassFraction: 0.2,
+    minimumPeakContrast: 1.02,
     minimumSpacingMutualHillRadii: 4,
     maximumEmbryos: scenario.maximumEmbryos
   });
