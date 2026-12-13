@@ -34,6 +34,8 @@ describe("PSFE stage 8D planetary ring evolution", () => {
     const result = evolvePlanetaryRing(base);
     expect(result.massTransferredBeyondRocheKg).toBeGreaterThan(0);
     expect(result.finalRingMassKg).toBeLessThan(base.initialRingMassKg);
+    expect(result.finalVerticalOpticalDepth).toBeLessThan(result.initialVerticalOpticalDepth);
+    expect(result.finalOuterRingRadiusM).toBeGreaterThan(base.ringOuterRadiusM);
     expect(result.satellite).not.toBeNull();
     expect(result.satellite?.semiMajorAxisM).toBeGreaterThan(result.fluidRocheLimitM);
     expect(result.satellite?.semiMajorAxisM).toBeLessThan(result.stableOuterRadiusM);
