@@ -3,13 +3,16 @@
  *
  * This compares a finalized PSFE endpoint against the eight major planets
  * represented by Astral-1's J2000 Solar System reference catalogue.
+ * Planetary masses and mean radii use the JPL Solar System Dynamics physical
+ * parameter table; initial osculating elements are the application's pinned
+ * J2000 baseline until a Horizons state-vector import is added.
  * The score is a normalized engineering tolerance score, not a probability
  * or a claim of universal scientific accuracy.
  */
 import type { FinalizedPlanetarySystem } from "./system-finalization";
 
 const AU_M = 149_597_870_700;
-const EARTH_MASS_KG = 5.9722e24;
+const EARTH_MASS_KG = 5.97217e24;
 const EARTH_RADIUS_M = 6_371_008.4;
 const SOLAR_MASS_KG = 1.98847e30;
 const SOLAR_RADIUS_M = 695_700_000;
@@ -35,14 +38,14 @@ export interface SolarSystemReferencePlanet {
 }
 export const SOLAR_SYSTEM_REFERENCE_PLANETS: readonly SolarSystemReferencePlanet[] =
   Object.freeze([
-    { id: "mercury", massKg: 3.3011e23, radiusM: 2_439_700, semiMajorAxisM: 0.38709927 * AU_M, eccentricity: 0.20563593, inclinationRad: 7.00497902 * Math.PI / 180 },
-    { id: "venus", massKg: 4.8675e24, radiusM: 6_051_800, semiMajorAxisM: 0.72333566 * AU_M, eccentricity: 0.00677672, inclinationRad: 3.39467605 * Math.PI / 180 },
+    { id: "mercury", massKg: 3.30103e23, radiusM: 2_439_400, semiMajorAxisM: 0.38709927 * AU_M, eccentricity: 0.20563593, inclinationRad: 7.00497902 * Math.PI / 180 },
+    { id: "venus", massKg: 4.86731e24, radiusM: 6_051_800, semiMajorAxisM: 0.72333566 * AU_M, eccentricity: 0.00677672, inclinationRad: 3.39467605 * Math.PI / 180 },
     { id: "earth", massKg: EARTH_MASS_KG, radiusM: EARTH_RADIUS_M, semiMajorAxisM: 1.00000011 * AU_M, eccentricity: 0.01671022, inclinationRad: 0.00005 * Math.PI / 180 },
-    { id: "mars", massKg: 6.4171e23, radiusM: 3_389_500, semiMajorAxisM: 1.52371034 * AU_M, eccentricity: 0.09339410, inclinationRad: 1.84969142 * Math.PI / 180 },
-    { id: "jupiter", massKg: 1.8982e27, radiusM: 69_911_000, semiMajorAxisM: 5.202887 * AU_M, eccentricity: 0.04838624, inclinationRad: 1.30439695 * Math.PI / 180 },
-    { id: "saturn", massKg: 5.6834e26, radiusM: 58_232_000, semiMajorAxisM: 9.53667594 * AU_M, eccentricity: 0.05386179, inclinationRad: 2.48599187 * Math.PI / 180 },
-    { id: "uranus", massKg: 8.681e25, radiusM: 25_362_000, semiMajorAxisM: 19.18916464 * AU_M, eccentricity: 0.04725744, inclinationRad: 0.77263783 * Math.PI / 180 },
-    { id: "neptune", massKg: 1.02413e26, radiusM: 24_622_000, semiMajorAxisM: 30.06992276 * AU_M, eccentricity: 0.00859048, inclinationRad: 1.77004347 * Math.PI / 180 }
+    { id: "mars", massKg: 6.41691e23, radiusM: 3_389_500, semiMajorAxisM: 1.52371034 * AU_M, eccentricity: 0.09339410, inclinationRad: 1.84969142 * Math.PI / 180 },
+    { id: "jupiter", massKg: 1.898125e27, radiusM: 69_911_000, semiMajorAxisM: 5.202887 * AU_M, eccentricity: 0.04838624, inclinationRad: 1.30439695 * Math.PI / 180 },
+    { id: "saturn", massKg: 5.68317e26, radiusM: 58_232_000, semiMajorAxisM: 9.53667594 * AU_M, eccentricity: 0.05386179, inclinationRad: 2.48599187 * Math.PI / 180 },
+    { id: "uranus", massKg: 8.68099e25, radiusM: 25_362_000, semiMajorAxisM: 19.18916464 * AU_M, eccentricity: 0.04725744, inclinationRad: 0.77263783 * Math.PI / 180 },
+    { id: "neptune", massKg: 1.024092e26, radiusM: 24_622_000, semiMajorAxisM: 30.06992276 * AU_M, eccentricity: 0.00859048, inclinationRad: 1.77004347 * Math.PI / 180 }
   ]);
 
 export type SolarSystemBenchmarkParameter =
