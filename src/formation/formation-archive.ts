@@ -66,7 +66,11 @@ function canonicalize(value: unknown, ancestors: Set<object>): unknown {
 }
 
 export function serializeFormationArchive(value: unknown): string {
-  return JSON.stringify(canonicalize(value, new Set<object>()));
+  const serialized = JSON.stringify(canonicalize(value, new Set<object>()));
+  if (serialized === undefined) {
+    throw new RangeError("Formation archive could not be serialized to JSON.");
+  }
+  return serialized;
 }
 
 function checksum(text: string): string {
