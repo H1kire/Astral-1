@@ -1,0 +1,292 @@
+/**
+ * PSFE — Stage 10B: deterministic end-to-end formation orchestrator.
+ * Усі розрахунки виконуються поза рендерером; одиниці SI.
+ */
+import { ProtoplanetaryDisk, ASTRONOMICAL_UNIT } from "./disk-model";
+import { ProtoplanetaryDiskEvolution } from "./disk-evolution";
+import { evolveDustGrowth } from "./dust-growth";
+import { formPlanetesimals } from "./planetesimal-formation";
+import { seedEmbryosFromPlanetesimals } from "./embryo-seeding";
+import { accreteEmbryos } from "./embryo-accretion";
+import { evolveOrbitalMigration } from "./migration-engine";
+import { resolveGravitationalEncounters } from "./encounter-dynamics";
+import { evolveStarToEndpoint } from "./stellar-evolution";
+import { finalizePlanetarySystem, type FinalizedPlanetarySystem } from "./system-finalization";
+import { createFormationArchive, type FormationArchive } from "./formation-archive";
+import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
+
+const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
+const SOLAR_MASS_KG = 1.98847e30;
+const SOLAR_RADIUS_M = 695_700_000;
+const SOLAR_LUMINOSITY_W = 3.828e26;
+
+export interface FormationStarPreset {
+  id: string;
+  name: string;
+  massKg: number;
+  radiusM: number;
+  luminosityW: number;
+  metallicitySolar: number;
+}
+export interface FormationDiskPreset {
+  id: string;
+  diskMassKg: number;
+  innerRadiusM: number;
+  outerRadiusM: number;
+  characteristicRadiusM: number;
+  metallicityDex: number;
+  alphaViscosity: number;
+  gasToDustRatio: number;
+  photoevaporationRateKgPerSecond: number;
+  pressureBumps: readonly { radiusM: number; widthM: number; amplitude: number }[];
+}
+export interface FormationScenarioPreset {
+  id: string;
+  diskLifetimeSeconds: number;
+  solidGrowthDurationSeconds: number;
+  embryoAccretionDurationSeconds: number;
+  endpointAgeSeconds: number;
+  encounterIntegrationSeconds: number;
+  maximumEmbryos: number;
+}
+export interface FormationEngineConfig {
+  seed: string;
+  modelVersion: string;
+  star: FormationStarPreset;
+  disk: FormationDiskPreset;
+  scenario: FormationScenarioPreset;
+}
+export interface FormationEngineOptions {
+  maximumDiskSubsteps?: number;
+  maximumMigrationSubsteps?: number;
+  maximumEncounterSubsteps?: number;
+}
+export interface FormationEngineHistory {
+  diskInitial: Readonly<Record<string, unknown>>;
+  diskEvolution: Readonly<Record<string, unknown>>;
+  dustGrowth: Readonly<Record<string, unknown>>;
+  planetesimalFormation: Readonly<Record<string, unknown>>;
+  embryoSeeding: Readonly<Record<string, unknown>>;
+  embryoAccretion: Readonly<Record<string, unknown>>;
+  migration: Readonly<Record<string, unknown>>;
+  encounters: Readonly<Record<string, unknown>>;
+  stellarEvolution: Readonly<Record<string, unknown>>;
+}
+export interface FormationEngineResult {
+  config: FormationEngineConfig;
+  system: FinalizedPlanetarySystem;
+  benchmark: SolarSystemBenchmarkReport;
+  archive: FormationArchive<FormationEngineHistory>;
+  diagnostics: readonly string[];
+}
+
+/** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
+export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
+  seed: "astral1-solar-calibration-v1",
+  modelVersion: "psfe-10b.1",
+  star: Object.freeze({
+    id: "solar-g2v",
+    name: "Sun-like G2V",
+    massKg: SOLAR_MASS_KG,
+    radiusM: SOLAR_RADIUS_M,
+    luminosityW: SOLAR_LUMINOSITY_W,
+    metallicitySolar: 1
+  }),
+  disk: Object.freeze({
+    id: "solar-nebula-reference",
+    diskMassKg: 0.05 * SOLAR_MASS_KG,
+    innerRadiusM: 0.05 * ASTRONOMICAL_UNIT,
+    outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+    characteristicRadiusM: 35 * ASTRONOMICAL_UNIT,
+    metallicityDex: 0,
+    alphaViscosity: 1e-3,
+    gasToDustRatio: 100,
+    photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
+    pressureBumps: Object.freeze([
+      Object.freeze({ radiusM: 0.45 * ASTRONOMICAL_UNIT, widthM: 0.12 * ASTRONOMICAL_UNIT, amplitude: 0.7 }),
+      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.2 * ASTRONOMICAL_UNIT, amplitude: 0.7 }),
+      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 0.9 }),
+      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
+      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
+      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.8 })
+    ])
+  }),
+  scenario: Object.freeze({
+    id: "solar-system-formation-4p567gyr",
+    diskLifetimeSeconds: 3e6 * YEAR_SECONDS,
+    solidGrowthDurationSeconds: 5e5 * YEAR_SECONDS,
+    embryoAccretionDurationSeconds: 1e6 * YEAR_SECONDS,
+    endpointAgeSeconds: 4.567e9 * YEAR_SECONDS,
+    // Прямий N-body етап обмежений; це не інтеграція на весь вік системи.
+    encounterIntegrationSeconds: 1e8,
+    maximumEmbryos: 48
+  })
+});
+
+function hashSeed(seed: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+function phaseFor(seed: string, id: string): number {
+  const hash = hashSeed(seed + "|" + id);
+  return hash / 0x1_0000_0000 * 2 * Math.PI;
+}
+function validateConfig(config: FormationEngineConfig): void {
+  if (!config.seed.trim() || !config.modelVersion.trim()) {
+    throw new RangeError("Formation seed and model version must not be empty.");
+  }
+  if (!config.star.id.trim() || !config.disk.id.trim() || !config.scenario.id.trim()) {
+    throw new RangeError("Preset IDs must not be empty.");
+  }
+  for (const [name, value] of [
+    ["stellar mass", config.star.massKg],
+    ["stellar radius", config.star.radiusM],
+    ["stellar luminosity", config.star.luminosityW],
+    ["disk mass", config.disk.diskMassKg],
+    ["disk lifetime", config.scenario.diskLifetimeSeconds],
+    ["solid growth duration", config.scenario.solidGrowthDurationSeconds],
+    ["embryo accretion duration", config.scenario.embryoAccretionDurationSeconds],
+    ["endpoint age", config.scenario.endpointAgeSeconds],
+    ["encounter integration duration", config.scenario.encounterIntegrationSeconds]
+  ] as const) {
+    if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be finite and positive.`);
+  }
+  if (!Number.isInteger(config.scenario.maximumEmbryos) ||
+      config.scenario.maximumEmbryos < 1 || config.scenario.maximumEmbryos > 128) {
+    throw new RangeError("maximumEmbryos must be an integer from 1 to 128.");
+  }
+  if (config.disk.innerRadiusM <= config.star.radiusM ||
+      config.disk.outerRadiusM <= config.disk.innerRadiusM ||
+      config.disk.characteristicRadiusM < config.disk.innerRadiusM ||
+      config.disk.characteristicRadiusM > config.disk.outerRadiusM) {
+    throw new RangeError("Disk radial boundaries are inconsistent.");
+  }
+}
+
+/**
+ * Пов'язує фізичні етапи 1–6 та 9 в один headless запуск.
+ * Підсумковий benchmark навмисно може не пройти: це вимірювання моделі, а не
+ * підміна сформованих тіл еталонними планетами.
+ */
+export function runPlanetaryFormation(
+  config: FormationEngineConfig,
+  options: FormationEngineOptions = {}
+): FormationEngineResult {
+  validateConfig(config);
+  const star = config.star;
+  const scenario = config.scenario;
+  const disk = new ProtoplanetaryDisk({
+    stellarMassKg: star.massKg,
+    stellarLuminosityW: star.luminosityW,
+    stellarRadiusM: star.radiusM,
+    diskMassKg: config.disk.diskMassKg,
+    innerRadiusM: config.disk.innerRadiusM,
+    outerRadiusM: config.disk.outerRadiusM,
+    characteristicRadiusM: config.disk.characteristicRadiusM,
+    metallicityDex: config.disk.metallicityDex,
+    alphaViscosity: config.disk.alphaViscosity,
+    gasToDustRatio: config.disk.gasToDustRatio
+  });
+  const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
+    photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
+    pressureBumps: config.disk.pressureBumps,
+    maximumSubsteps: options.maximumDiskSubsteps ?? 200_000
+  });
+  const diskState = diskEvolution.advance(scenario.diskLifetimeSeconds);
+  const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
+  const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds);
+  const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
+    maximumEmbryos: scenario.maximumEmbryos
+  });
+  if (seeding.seeds.length === 0) {
+    throw new RangeError(
+      "PSFE produced no embryo seeds from this disk. The run is retained as a failed calibration; adjust disk physics rather than injecting planets."
+    );
+  }
+  const accretion = accreteEmbryos(
+    disk,
+    seeding.remainingPlanetesimals,
+    seeding.seeds,
+    scenario.embryoAccretionDurationSeconds
+  );
+  const migration = evolveOrbitalMigration(disk, accretion.embryos, scenario.diskLifetimeSeconds, {
+    gasDepletionTimescaleSeconds: scenario.diskLifetimeSeconds,
+    maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
+  });
+  const bulkDensityKgM3 = 3000;
+  const encounters = resolveGravitationalEncounters(
+    star.massKg,
+    migration.bodies.map(body => ({
+      id: body.id,
+      massKg: body.massKg,
+      semiMajorAxisM: body.semiMajorAxisM,
+      eccentricity: body.eccentricity,
+      inclinationRad: body.inclinationRad,
+      physicalRadiusM: Math.cbrt(3 * body.massKg / (4 * Math.PI * bulkDensityKgM3)),
+      meanAnomalyRad: phaseFor(config.seed, body.id),
+      ascendingNodeRad: phaseFor(config.seed, body.id + "-node"),
+      argumentOfPeriapsisRad: phaseFor(config.seed, body.id + "-periapsis")
+    })),
+    scenario.encounterIntegrationSeconds,
+    { maximumSubsteps: options.maximumEncounterSubsteps ?? 20_000 }
+  );
+  const stellarEvolution = evolveStarToEndpoint({
+    id: "star",
+    initialMassKg: star.massKg,
+    initialAgeSeconds: 0,
+    endpointAgeSeconds: scenario.endpointAgeSeconds,
+    metallicitySolar: star.metallicitySolar
+  });
+  const finalSystem = finalizePlanetarySystem({
+    id: config.scenario.id,
+    endpointAgeSeconds: scenario.endpointAgeSeconds,
+    stellar: {
+      id: "star",
+      name: star.name,
+      massKg: stellarEvolution.finalMassKg,
+      radiusM: stellarEvolution.finalRadiusM,
+      luminosityW: stellarEvolution.finalLuminosityW,
+      ageSeconds: scenario.endpointAgeSeconds,
+      evolutionState: stellarEvolution.finalState
+    },
+    dynamics: encounters,
+    stellarEvolution
+  });
+  const benchmark = evaluateSolarSystemBenchmark(finalSystem);
+  const history: FormationEngineHistory = Object.freeze({
+    diskInitial: Object.freeze({ ...disk.summary }),
+    diskEvolution: Object.freeze({ ...diskState }),
+    dustGrowth: Object.freeze({ ...growth }),
+    planetesimalFormation: Object.freeze({ ...planetesimals }),
+    embryoSeeding: Object.freeze({ seeds: seeding.seeds, seededMassKg: seeding.seededMassKg,
+      selectedCellIndices: seeding.selectedCellIndices }),
+    embryoAccretion: Object.freeze({ ...accretion }),
+    migration: Object.freeze({ ...migration }),
+    encounters: Object.freeze({ ...encounters }),
+    stellarEvolution: Object.freeze({ ...stellarEvolution })
+  });
+  const archive = createFormationArchive({
+    seed: config.seed,
+    modelVersion: config.modelVersion,
+    endpointAgeSeconds: scenario.endpointAgeSeconds,
+    finalizedSystem: finalSystem,
+    stageSnapshots: history
+  });
+  const diagnostics = Object.freeze([
+    ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
+    "Stages 7–8 physical post-processing (interiors, atmospheres, satellites, rings and small-body reservoirs) is not yet wired into this first global orchestration pass.",
+    "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
+    "The seed controls reproducible orbital phases and is archived; stage-level disk solvers remain deterministic and do not yet sample a stochastic ensemble."
+  ]);
+  return Object.freeze({
+    config,
+    system: finalSystem,
+    benchmark,
+    archive,
+    diagnostics
+  });
+}
