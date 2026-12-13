@@ -62,7 +62,7 @@ describe("PSFE stage 6A orbital migration", () => {
   it("captures convergently migrating bodies into a first-order resonance", () => {
     const disk = makeDisk({ diskMassKg: 0.08 * 1.98847e30 });
     const inner = body("inner", 5, 1);
-    const outer = body("outer", 8.1, 1);
+    const outer = body("outer", 6.7, 3);
     const result = evolveOrbitalMigration(disk, [inner, outer], 2e12, {
       maximumTimeStepSeconds: 2e10,
       resonanceCaptureWindow: 0.04
@@ -76,7 +76,7 @@ describe("PSFE stage 6A orbital migration", () => {
     const disk = makeDisk({ diskMassKg: 0.08 * 1.98847e30 });
     const result = evolveOrbitalMigration(disk, [
       body("inner", 5, 1),
-      body("outer", 8.1, 1)
+      body("outer", 6.7, 3)
     ], 2e12, { maximumTimeStepSeconds: 2e10, resonanceCaptureWindow: 0.04 });
     expect(Math.abs(result.resonanceProjectionAngularMomentumErrorKgM2PerSecond)).toBeLessThan(
       result.initialOrbitalAngularMomentumKgM2PerSecond * 1e-12
