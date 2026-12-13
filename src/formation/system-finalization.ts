@@ -83,6 +83,7 @@ export interface FinalSystemDiagnostic {
     | "orbit-crossing"
     | "tight-mutual-hill-spacing"
     | "metadata-mass-mismatch"
+    | "mass-conservation-error"
     | "unbound-body"
     | "ejected-body"
     | "angular-momentum-drift";
@@ -326,7 +327,7 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
   const relativeMassError = massConservationErrorKg / input.dynamics.initialTotalMassKg;
   if (Math.abs(relativeMassError) > MASS_RELATIVE_TOLERANCE) {
     diagnostics.push(Object.freeze({
-      code: "angular-momentum-drift",
+      code: "mass-conservation-error",
       bodyIds: Object.freeze([]),
       severity: "warning",
       message: "The mass ledger does not close within the configured relative tolerance."
