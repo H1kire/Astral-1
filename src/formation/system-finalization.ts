@@ -154,7 +154,7 @@ function cross(a: Vector3, b: Vector3): Vector3 {
   };
 }
 
-function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): FinalOrbitalElements {
+function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): FinalOrbitalElements | null {
   const relativePosition = subtract(body.positionM, star.positionM);
   const relativeVelocity = subtract(body.velocityMPerSecond, star.velocityMPerSecond);
   const radius = magnitude(relativePosition);
