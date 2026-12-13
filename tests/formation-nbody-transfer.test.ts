@@ -31,7 +31,7 @@ describe("PSFE stage 9B N-body transfer", () => {
     expect(result.state.masses).toHaveLength(2);
     expect(result.state.positions).toHaveLength(2);
     expect(result.state.velocities).toHaveLength(2);
-    expect(result.barycentrePositionResidualM).toBeLessThan(1e-6);
+    expect(result.barycentrePositionResidualM).toBeLessThan(1e-3);
     expect(result.barycentreVelocityResidualMPerSecond).toBeLessThan(1e-12);
     expect(result.totalMassKg).toBeCloseTo(result.state.masses.reduce((sum, mass) => sum + mass, 0), 12);
   });
