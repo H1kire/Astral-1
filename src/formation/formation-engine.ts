@@ -96,11 +96,11 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
   disk: Object.freeze({
     id: "solar-nebula-reference",
     diskMassKg: 0.05 * SOLAR_MASS_KG,
-    innerRadiusM: 0.05 * ASTRONOMICAL_UNIT,
+    innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
     outerRadiusM: 100 * ASTRONOMICAL_UNIT,
     characteristicRadiusM: 35 * ASTRONOMICAL_UNIT,
     metallicityDex: 0,
-    alphaViscosity: 1e-3,
+    alphaViscosity: 1e-4,
     gasToDustRatio: 100,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
@@ -195,6 +195,7 @@ export function runPlanetaryFormation(
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
     pressureBumps: config.disk.pressureBumps,
+    stabilityFactor: 0.35,
     maximumSubsteps: options.maximumDiskSubsteps ?? 200_000
   });
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
