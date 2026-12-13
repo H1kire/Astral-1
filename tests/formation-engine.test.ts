@@ -18,6 +18,11 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       diskEndGasKg: result.archive.payload.stageSnapshots.diskDispersal.gasMassKg,
       formedPlanetesimalMassKg: result.archive.payload.stageSnapshots.planetesimalFormation.formedMassKg,
       streamingCells: result.archive.payload.stageSnapshots.planetesimalFormation.streamingUnstableCellCount,
+      seedCellIndices: result.archive.payload.stageSnapshots.embryoSeeding.selectedCellIndices,
+      planetesimalCells: snapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2
+        .map((density, index) => ({ index, density, stokes: snapshots.dustGrowth.particleStokesNumber[index],
+          pressureGradient: snapshots.dustGrowth.pressureGradient[index] }))
+        .filter(cell => cell.density > 0),
       innerDiskStokes: snapshots.dustGrowth.particleStokesNumber.slice(0, 50),
       innerDiskPressureGradient: snapshots.dustGrowth.pressureGradient.slice(0, 50),
       innerDiskPlanetesimals: snapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2.slice(0, 50),
