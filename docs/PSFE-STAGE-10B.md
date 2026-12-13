@@ -18,7 +18,7 @@ The Solar System calibration preset starts from a Sun-like star and a massive pr
 - Stage 4: extract embryo seeds from the finite planetesimal reservoir and accrete solids.
 - Stage 6A: apply gas-driven migration and resonance-capture approximations.
 - Stage 6B: integrate a bounded direct-gravity encounter interval with collisions and ejections.
-- Stage 7: post-process formed bodies with composition, interior, atmosphere and thermal evolution; allocate a finite shared nebular gas reservoir before migration. This is a coupled post-processing approximation, not a fully simultaneous envelope-hydrodynamics solver.
+- Stage 7: post-process formed bodies with composition, interior, atmosphere and thermal evolution; allocate a finite shared nebular gas reservoir before migration. Atmospheric capture is now limited per integration step by a local viscous-supply estimate (3πνΣ), a Kanagawa-style gap-depletion factor and the finite allocated reservoir. This is still a post-processing closure, not a fully simultaneous envelope-hydrodynamics solver.
 - Stage 9D: evolve the star to the requested endpoint.
 - Stage 9A: finalize the system and evaluate it with the Stage 10A Solar System benchmark.
 - Stage 9C: archive the seed, model version, stage snapshots and final system.
@@ -42,9 +42,10 @@ This is the first global orchestration pass, not the final scientific acceptance
 - When a run forms more than eight procedural bodies, the benchmark now uses ordered dynamic-programming matching to select the best eight-body subsequence by orbital, mass and radius residuals; unmatched bodies remain explicit unexpected bodies and still fail the planet-count criterion. This avoids shifting every match after an extra inner embryo, but it does not excuse excess bodies.
 - The current disk/solid-growth solvers do not yet form a calibrated, multi-seed population. A single seed is not sufficient evidence of procedural reliability.
 - The Stage 10A orbital reference still mirrors Astral-1's compact J2000 baseline rather than an independently pinned JPL Horizons state-vector solution.
+- The current gas-supply limiter estimates local viscous flow from a single disk snapshot. It does not yet evolve the gas profile while embryos accrete, solve global competition for radial mass flux, or couple gap hydrodynamics back into disk transport.
 - The current stage models contain documented approximations; passing a tolerance score is an engineering acceptance criterion, not a universal percentage of scientific truth.
 
-Therefore, this pass establishes the missing orchestration boundary and a real disk-to-embryo-to-system trial path. It does not yet establish 90–100% reproduction of the Solar System. The next acceptance work must run the preset, inspect the actual generated body count and benchmark residuals, calibrate disk physics without hard-coded planets, connect Stages 7–8, and validate multiple seeds and long-term stability.
+Therefore, this pass establishes the missing orchestration boundary and a real disk-to-embryo-to-system trial path. It does not yet establish 90–100% reproduction of the Solar System. The next acceptance work must run the preset, inspect the actual generated body count and benchmark residuals, replace the single-snapshot gas-supply closure with time-resolved disk/planet coupling, connect Stage 8, and validate multiple seeds and long-term stability.
 
 ## Resource bounds
 
