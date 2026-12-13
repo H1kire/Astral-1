@@ -47,6 +47,8 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [Stage 8D — Ring spreading and moon accretion](docs/PSFE-STAGE-8D.md)
 - [Stage 8E — Small-body reservoirs](docs/PSFE-STAGE-8E.md)
 - [Stage 9A — Final system assembly](docs/PSFE-STAGE-9A.md)
+- [Stage 9B — N-body transfer](docs/PSFE-STAGE-9B.md)
+- [Stage 9C — Formation archive and reproducibility](docs/PSFE-STAGE-9C.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
