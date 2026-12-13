@@ -33,8 +33,10 @@ describe("PSFE stage 8A circumplanetary satellite formation", () => {
     const result = formSatellitesFromCircumplanetaryDisk(base);
     expect(Math.abs(result.massConservationErrorKg) /
       result.initialDiskSolidMassKg).toBeLessThan(1e-12);
-    expect(result.ringReservoirMassKg + result.formedSatelliteMassKg +
-      result.remainingDiskSolidMassKg).toBeCloseTo(result.initialDiskSolidMassKg, 5);
+    const accountedMassKg = result.ringReservoirMassKg + result.formedSatelliteMassKg +
+      result.remainingDiskSolidMassKg;
+    expect(Math.abs(accountedMassKg - result.initialDiskSolidMassKg) /
+      result.initialDiskSolidMassKg).toBeLessThan(1e-12);
     expect(result.formedSatelliteMassKg).toBeGreaterThan(0);
     expect(result.remainingDiskSolidMassKg).toBeGreaterThanOrEqual(0);
   });
