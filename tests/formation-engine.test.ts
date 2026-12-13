@@ -7,6 +7,10 @@ import {
 describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
   it("forms a non-empty planetary system from the Solar System disk preset", () => {
     const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
+    const snapshots = result.archive.payload.stageSnapshots as unknown as {
+      dustGrowth: { particleStokesNumber: readonly number[]; pressureGradient: readonly number[] };
+      planetesimalFormation: { planetesimalSurfaceDensityKgM2: readonly number[] };
+    };
     console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
       planetCount: result.system.planets.length,
       planets: result.system.planets.map(planet => ({ id: planet.id, massKg: planet.massKg, radiusM: planet.physicalRadiusM, semiMajorAxisM: planet.orbital.semiMajorAxisM, eccentricity: planet.orbital.eccentricity, inclinationRad: planet.orbital.inclinationRad })),
@@ -14,9 +18,9 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       diskEndGasKg: result.archive.payload.stageSnapshots.diskDispersal.gasMassKg,
       formedPlanetesimalMassKg: result.archive.payload.stageSnapshots.planetesimalFormation.formedMassKg,
       streamingCells: result.archive.payload.stageSnapshots.planetesimalFormation.streamingUnstableCellCount,
-      innerDiskStokes: result.archive.payload.stageSnapshots.dustGrowth.particleStokesNumber.slice(0, 50),
-      innerDiskPressureGradient: result.archive.payload.stageSnapshots.dustGrowth.pressureGradient.slice(0, 50),
-      innerDiskPlanetesimals: result.archive.payload.stageSnapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2.slice(0, 50),
+      innerDiskStokes: snapshots.dustGrowth.particleStokesNumber.slice(0, 50),
+      innerDiskPressureGradient: snapshots.dustGrowth.pressureGradient.slice(0, 50),
+      innerDiskPlanetesimals: snapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2.slice(0, 50),
       seededMassKg: result.archive.payload.stageSnapshots.embryoSeeding.seededMassKg,
       accretedMassKg: result.archive.payload.stageSnapshots.embryoAccretion.accretedMassKg,
       remainingPlanetesimalMassKg: result.archive.payload.stageSnapshots.embryoAccretion.remainingPlanetesimalMassKg,
