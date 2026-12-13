@@ -52,6 +52,36 @@ describe("PSFE stage 3 solid body formation", () => {
     expect(Math.abs(formed.formedMassKg + formed.remainingSolidMassKg - initialMass) / initialMass).toBeLessThan(1e-12);
   });
 
+  it("allows dense dust rings on a pressure-trap shoulder to undergo streaming instability", () => {
+    const disk = makeDisk();
+    const state = new ProtoplanetaryDiskEvolution(disk).snapshot();
+    const base = evolveDustGrowth(disk, state, 1e9);
+    const dust = new Array<number>(128).fill(0);
+    const gas = new Array<number>(128).fill(1000);
+    const stokes = new Array<number>(128).fill(1e-6);
+    const gradient = new Array<number>(128).fill(-10);
+    dust[50] = 100;
+    stokes[50] = 0.01;
+    gradient[50] = -2;
+    const ringSnapshot = {
+      ...base,
+      dustSurfaceDensityKgM2: dust,
+      gasSurfaceDensityKgM2: gas,
+      particleStokesNumber: stokes,
+      pressureGradient: gradient
+    };
+    const strict = formPlanetesimals(disk, ringSnapshot, 1e12, {
+      midplaneMetallicityThreshold: 0.001
+    });
+    const shoulder = formPlanetesimals(disk, ringSnapshot, 1e12, {
+      midplaneMetallicityThreshold: 0.001,
+      minimumPressureGradient: -5
+    });
+    expect(strict.streamingUnstableCellCount).toBe(0);
+    expect(shoulder.streamingUnstableCellCount).toBe(1);
+    expect(shoulder.planetesimalSurfaceDensityKgM2[50]).toBeGreaterThan(0);
+  });
+
   it("does not form planetesimals when streaming conditions are not met", () => {
     const disk = makeDisk({ dustStokesNumber: 1e-4 });
     const state = new ProtoplanetaryDiskEvolution(disk).snapshot();
