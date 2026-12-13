@@ -104,8 +104,11 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     gasToDustRatio: 100,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
-      Object.freeze({ radiusM: 0.45 * ASTRONOMICAL_UNIT, widthM: 0.12 * ASTRONOMICAL_UNIT, amplitude: 0.7 }),
-      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.2 * ASTRONOMICAL_UNIT, amplitude: 0.7 }),
+      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
+      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
+      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
+      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 4.0 }),
+      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 2.5 }),
       Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 0.9 }),
       Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
       Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
@@ -203,7 +206,7 @@ export function runPlanetaryFormation(
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
   const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds, {
     // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
-    minimumStokesNumber: 1e-4,
+    minimumStokesNumber: 5e-5,
     midplaneMetallicityThreshold: 0.015
   });
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
@@ -231,8 +234,8 @@ export function runPlanetaryFormation(
   );
   const migration = evolveOrbitalMigration(disk, accretion.embryos, scenario.diskLifetimeSeconds, {
     // Зменшений залишковий газовий момент після раннього розсіювання диска.
-    initialGasFraction: 0.25,
-    gasDepletionTimescaleSeconds: 1e6 * YEAR_SECONDS,
+    initialGasFraction: 0.02,
+    gasDepletionTimescaleSeconds: 5e5 * YEAR_SECONDS,
     maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
   });
   const bulkDensityKgM3 = 3000;
