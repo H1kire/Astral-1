@@ -12,7 +12,8 @@ const makeDisk = (overrides: Record<string, number> = {}) => new ProtoplanetaryD
 
 describe("PSFE stage 2 disk evolution", () => {
   it("starts from the stage 1 gas and dust profiles", () => {
-    const snapshot = new ProtoplanetaryDiskEvolution(makeDisk()).snapshot();
+    const disk = makeDisk();
+    const snapshot = new ProtoplanetaryDiskEvolution(disk).snapshot();
     expect(snapshot.gasSurfaceDensityKgM2).toHaveLength(128);
     expect(snapshot.dustSurfaceDensityKgM2).toHaveLength(128);
     expect(snapshot.gasMassKg).toBeGreaterThan(snapshot.dustMassKg);
