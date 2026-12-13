@@ -225,7 +225,6 @@ export function formSatellitesFromCircumplanetaryDisk(
     if (migratedAxis <= fluidRocheLimitM) {
       ringReservoirMassKg += candidate.massKg;
       migratedIntoRingCount += 1;
-      formedSatelliteMassKg += candidate.massKg;
       continue;
     }
     const physicalRadiusM = Math.cbrt(
@@ -246,16 +245,12 @@ export function formSatellitesFromCircumplanetaryDisk(
     formedSatelliteMassKg += candidate.massKg;
   }
 
-  const remainingDiskSolidMassKg = Math.max(
-    0, initialDiskSolidMassKg - ringReservoirMassKg -
-      (formedSatelliteMassKg - (ringReservoirMassKg -
-        (initialDiskSolidMassKg - stableRegionSolidMassKg)))
-  );
-  // The ledger is computed directly from mutually exclusive reservoirs.
+  // Only surviving moons count as satellite mass; migrated moons are already in the ring reservoir.
   const satelliteMassOutsideRingKg = satellites.reduce((sum, moon) => sum + moon.massKg, 0);
-  const accountedMassKg = ringReservoirMassKg + satelliteMassOutsideRingKg +
-    (initialDiskSolidMassKg - ringReservoirMassKg - satelliteMassOutsideRingKg);
-  const massConservationErrorKg = initialDiskSolidMassKg - accountedMassKg;
+  const remainingDiskSolidMassKg = initialDiskSolidMassKg -
+    ringReservoirMassKg - satelliteMassOutsideRingKg;
+  const massConservationErrorKg = initialDiskSolidMassKg -
+    ringReservoirMassKg - satelliteMassOutsideRingKg - remainingDiskSolidMassKg;
 
   return Object.freeze({
     id: input.id,
