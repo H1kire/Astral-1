@@ -52,9 +52,21 @@ export interface Vector3 {
   z: number;
 }
 
+export interface EncounterStarResult {
+  id: "star";
+  massKg: number;
+  positionM: Vector3;
+  velocityMPerSecond: Vector3;
+  spinAngularMomentumKgM2PerSecond: Vector3;
+}
+
 export interface EncounterDynamicsSnapshot {
   elapsedTimeSeconds: number;
+  /** Initial total gravitating mass before mergers, impacts or ejections. */
+  initialTotalMassKg: number;
   starMassKg: number;
+  /** Final barycentric stellar state required for lossless N-body handoff. */
+  starState: EncounterStarResult;
   remainingBodies: readonly EncounterBodyResult[];
   ejectedBodies: readonly EncounterBodyResult[];
   events: readonly EncounterEvent[];
@@ -445,7 +457,15 @@ export function resolveGravitationalEncounters(
   const ejectedBodies = ejected.map(body => resultBody(body, starFinal));
   return Object.freeze({
     elapsedTimeSeconds: durationSeconds,
+    initialTotalMassKg: totalMass,
     starMassKg: starFinal.massKg,
+    starState: Object.freeze({
+      id: "star" as const,
+      massKg: starFinal.massKg,
+      positionM: Object.freeze({ ...starFinal.position }),
+      velocityMPerSecond: Object.freeze({ ...starFinal.velocity }),
+      spinAngularMomentumKgM2PerSecond: Object.freeze({ ...starFinal.spinAngularMomentum })
+    }),
     remainingBodies: Object.freeze(remainingBodies),
     ejectedBodies: Object.freeze(ejectedBodies),
     events: Object.freeze(events),
