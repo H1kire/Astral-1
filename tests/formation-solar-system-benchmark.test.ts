@@ -77,6 +77,42 @@ describe("PSFE stage 10 — Solar System calibration", () => {
     )?.passed).toBe(false);
   });
 
+  it("matches procedurally named bodies by orbital order and reports their real IDs", () => {
+    const reference = makeReferenceSystem();
+    const procedural = {
+      ...reference,
+      planets: reference.planets.map((planet, index) => ({
+        ...planet,
+        id: `embryo-${String(index + 1).padStart(3, "0")}`
+      }))
+    };
+    const report = evaluateSolarSystemBenchmark(procedural);
+    expect(report.passed).toBe(true);
+    expect(report.score).toBeGreaterThan(99.9);
+    expect(report.missingPlanetIds).toEqual([]);
+    expect(report.unexpectedPlanetIds).toEqual([]);
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("embryo-003");
+  });
+
+  it("maps a seven-body procedural system by radius and identifies the missing outer planet", () => {
+    const reference = makeReferenceSystem();
+    const procedural = {
+      ...reference,
+      planets: reference.planets.slice(0, 7).map((planet, index) => ({
+        ...planet,
+        id: `formed-body-${index + 1}`
+      }))
+    };
+    const report = evaluateSolarSystemBenchmark(procedural);
+    expect(report.passed).toBe(false);
+    expect(report.missingPlanetIds).toEqual(["neptune"]);
+    expect(report.metrics.find(item =>
+      item.bodyId === "uranus" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("formed-body-7");
+  });
+
   it("is deterministic for identical finalized system inputs", () => {
     const system = makeReferenceSystem();
     expect(evaluateSolarSystemBenchmark(system))
