@@ -335,6 +335,19 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
     }));
   }
   finite(input.dynamics.angularMomentumErrorKgM2PerSecond, "angularMomentumErrorKgM2PerSecond");
+  const initialAngularMomentumMagnitude = magnitude(
+    input.dynamics.initialAngularMomentumKgM2PerSecond
+  );
+  const relativeAngularMomentumError = input.dynamics.angularMomentumErrorKgM2PerSecond /
+    Math.max(initialAngularMomentumMagnitude, 1);
+  if (relativeAngularMomentumError > 1e-6) {
+    diagnostics.push(Object.freeze({
+      code: "angular-momentum-drift",
+      bodyIds: Object.freeze([]),
+      severity: "warning",
+      message: "The Stage 6 angular-momentum ledger drift exceeds 1e-6 relative to its initial magnitude."
+    }));
+  }
 
   return Object.freeze({
     id: input.id,
