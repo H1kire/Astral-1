@@ -201,12 +201,21 @@ export function runPlanetaryFormation(
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
-  const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds);
+  const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds, {
+    // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
+    minimumStokesNumber: 1e-4,
+    midplaneMetallicityThreshold: 0.015
+  });
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
   const diskDispersal = remainingDiskLifetime > 0
     ? diskEvolution.advance(remainingDiskLifetime)
     : diskState;
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
+    targetSeedMassKg: 1e25,
+    minimumSeedMassKg: 1e23,
+    maximumCellMassFraction: 0.2,
+    minimumPeakContrast: 1.02,
+    minimumSpacingMutualHillRadii: 4,
     maximumEmbryos: scenario.maximumEmbryos
   });
   if (seeding.seeds.length === 0) {
