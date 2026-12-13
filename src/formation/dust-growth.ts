@@ -3,7 +3,7 @@
  * Local, deterministic annulus model; SI units throughout.
  */
 import { DISK_G, ProtoplanetaryDisk } from "./disk-model";
-import { DiskEvolutionSnapshot } from "./disk-evolution";
+import type { DiskEvolutionSnapshot } from "./disk-evolution";
 
 export interface DustGrowthOptions {
   fragmentationVelocityMPerSecond?: number;
