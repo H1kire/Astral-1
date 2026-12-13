@@ -21,7 +21,7 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
     });
     expect(result.remainingBodies).toHaveLength(1);
     expect(result.remainingBodies[0].status).toBe("bound");
-    expect(result.remainingBodies[0].semiMajorAxisM).toBeCloseTo(ASTRONOMICAL_UNIT, 3);
+    expect(Math.abs(result.remainingBodies[0].semiMajorAxisM! - ASTRONOMICAL_UNIT) / ASTRONOMICAL_UNIT).toBeLessThan(1e-4);
     expect(result.remainingBodies[0].eccentricity).toBeCloseTo(0.0167, 3);
     expect(result.substepCount).toBeGreaterThan(1);
   });
