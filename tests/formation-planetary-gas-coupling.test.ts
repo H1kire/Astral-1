@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { ASTRONOMICAL_UNIT, ProtoplanetaryDisk } from "../src/formation/disk-model";
+import { ProtoplanetaryDiskEvolution } from "../src/formation/disk-evolution";
+import { evolveDiskPlanetGasCoupling } from "../src/formation/planetary-gas-coupling";
+
+const makeDisk = () => new ProtoplanetaryDisk({
+  stellarMassKg: 1.98847e30, stellarLuminosityW: 3.828e26, stellarRadiusM: 6.957e8,
+  diskMassKg: 0.02 * 1.98847e30,
+  innerRadiusM: 0.1 * ASTRONOMICAL_UNIT, outerRadiusM: 80 * ASTRONOMICAL_UNIT,
+  characteristicRadiusM: 25 * ASTRONOMICAL_UNIT, alphaViscosity: 1e-3,
+  dustStokesNumber: 1e-3
+});
+
+describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
+  it("captures gas from the live disk and closes the combined mass ledger", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      maximumTimeStepSeconds: 1e7
+    });
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [{
+      id: "embryo-a",
+      semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+      coreMassKg: 5.9722e24,
+      kelvinHelmholtzTimescaleSeconds: 1e6,
+      maximumEnvelopeToCoreMassRatio: 10
+    }], {
+      durationSeconds: 2e7,
+      couplingStepSeconds: 1e7
+    });
+    expect(result.stepCount).toBe(2);
+    expect(result.capturedGasMassKg).toBeGreaterThan(0);
+    expect(result.bodies[0].finalEnvelopeMassKg)
+      .toBe(result.bodies[0].capturedGasMassKg);
+    expect(result.finalDiskGasMassKg).toBeLessThan(result.initialDiskGasMassKg);
+    expect(Math.abs(result.gasMassConservationErrorKg) /
+      result.initialDiskGasMassKg).toBeLessThan(1e-12);
+    expect(result.finalDiskSnapshot.planetAccretedGasKg)
+      .toBeCloseTo(result.capturedGasMassKg, 8);
+  });
+
+  it("shares a depleted annulus between planets without exceeding its inventory", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      maximumTimeStepSeconds: 1e7
+    });
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [
+      {
+        id: "inner",
+        semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+        coreMassKg: 1e25,
+        kelvinHelmholtzTimescaleSeconds: 1e5
+      },
+      {
+        id: "outer",
+        semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+        coreMassKg: 2e25,
+        kelvinHelmholtzTimescaleSeconds: 1e5
+      }
+    ], {
+      durationSeconds: 2e7,
+      couplingStepSeconds: 1e7
+    });
+    expect(result.capturedGasMassKg).toBeLessThanOrEqual(
+      result.initialDiskGasMassKg
+    );
+    expect(result.finalDiskSnapshot.planetAccretedGasKg)
+      .toBeCloseTo(result.capturedGasMassKg, 8);
+    expect(result.bodies.every(body => body.capturedGasMassKg >= 0)).toBe(true);
+    expect(Math.abs(result.gasMassConservationErrorKg) /
+      result.initialDiskGasMassKg).toBeLessThan(1e-12);
+  });
+
+  it("is deterministic for identical initial conditions", () => {
+    const run = () => {
+      const disk = makeDisk();
+      const evolution = new ProtoplanetaryDiskEvolution(disk, {
+        maximumTimeStepSeconds: 1e7
+      });
+      return evolveDiskPlanetGasCoupling(disk, evolution, [{
+        id: "embryo-a",
+        semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+        coreMassKg: 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e6
+      }], {
+        durationSeconds: 2e7,
+        couplingStepSeconds: 1e7
+      });
+    };
+    expect(run().bodies).toEqual(run().bodies);
+  });
+
+  it("rejects invalid body radii, duplicate IDs and excessive step counts", () => {
+    const disk = makeDisk();
+    const create = () => new ProtoplanetaryDiskEvolution(disk);
+    expect(() => evolveDiskPlanetGasCoupling(disk, create(), [{
+      id: "outside", semiMajorAxisM: 100 * ASTRONOMICAL_UNIT,
+      coreMassKg: 1e24, kelvinHelmholtzTimescaleSeconds: 1e6
+    }], { durationSeconds: 1, couplingStepSeconds: 1 })).toThrow(RangeError);
+    expect(() => evolveDiskPlanetGasCoupling(disk, create(), [
+      { id: "same", semiMajorAxisM: ASTRONOMICAL_UNIT, coreMassKg: 1e24, kelvinHelmholtzTimescaleSeconds: 1e6 },
+      { id: "same", semiMajorAxisM: 2 * ASTRONOMICAL_UNIT, coreMassKg: 1e24, kelvinHelmholtzTimescaleSeconds: 1e6 }
+    ], { durationSeconds: 1, couplingStepSeconds: 1 })).toThrow(RangeError);
+    expect(() => evolveDiskPlanetGasCoupling(disk, create(), [], {
+      durationSeconds: 2, couplingStepSeconds: 1, maximumCouplingSteps: 1
+    })).toThrow(RangeError);
+  });
+});
