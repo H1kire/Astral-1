@@ -96,6 +96,33 @@ describe("PSFE stage 10 — Solar System calibration", () => {
     )?.actualBodyId).toBe("embryo-003");
   });
 
+  it("skips an extra inner embryo instead of shifting every planetary match", () => {
+    const reference = makeReferenceSystem();
+    const proceduralPlanets = reference.planets.map((planet, index) => ({
+      ...planet,
+      id: `embryo-${String(index + 1).padStart(3, "0")}`
+    }));
+    const extraInnerBody = {
+      ...proceduralPlanets[0],
+      id: "embryo-extra-inner",
+      massKg: 1e22,
+      physicalRadiusM: 1_000_000,
+      orbital: { ...proceduralPlanets[0].orbital, semiMajorAxisM: 0.25 * 149_597_870_700 }
+    };
+    const report = evaluateSolarSystemBenchmark({
+      ...reference,
+      planets: [extraInnerBody, ...proceduralPlanets]
+    });
+    expect(report.passed).toBe(false);
+    expect(report.unexpectedPlanetIds).toContain("embryo-extra-inner");
+    expect(report.metrics.find(item =>
+      item.bodyId === "mercury" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("embryo-001");
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("embryo-003");
+  });
+
   it("maps a seven-body procedural system by radius and identifies the missing outer planet", () => {
     const reference = makeReferenceSystem();
     const procedural = {
