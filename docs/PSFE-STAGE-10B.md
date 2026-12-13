@@ -18,6 +18,7 @@ The Solar System calibration preset starts from a Sun-like star and a massive pr
 - Stage 4: extract embryo seeds from the finite planetesimal reservoir and accrete solids.
 - Stage 6A: apply gas-driven migration and resonance-capture approximations.
 - Stage 6B: integrate a bounded direct-gravity encounter interval with collisions and ejections.
+- Stage 7: post-process formed bodies with composition, interior, atmosphere and thermal evolution; allocate a finite shared nebular gas reservoir before migration. This is a coupled post-processing approximation, not a fully simultaneous envelope-hydrodynamics solver.
 - Stage 9D: evolve the star to the requested endpoint.
 - Stage 9A: finalize the system and evaluate it with the Stage 10A Solar System benchmark.
 - Stage 9C: archive the seed, model version, stage snapshots and final system.
@@ -36,8 +37,9 @@ A successful function return means the physical pipeline completed and produced 
 
 This is the first global orchestration pass, not the final scientific acceptance milestone:
 
-- Stages 7–8 (interiors, atmosphere evolution, satellite formation/capture/tides, rings and small-body reservoirs) are not yet connected to this orchestration path.
+- Stage 8 (satellite formation/capture/tides, rings and statistical small-body reservoirs) is not yet connected to this orchestration path. Stage 7 is connected through a post-processing pass, with the documented limitations of the gas-envelope and thermal approximations.
 - The direct encounter solver is run only for the explicitly bounded short interval. It does not integrate 4.567 billion years, and the current orbital state must not be interpreted as a fully evolved present-day ephemeris.
+- When a run forms more than eight procedural bodies, the benchmark now uses ordered dynamic-programming matching to select the best eight-body subsequence by orbital, mass and radius residuals; unmatched bodies remain explicit unexpected bodies and still fail the planet-count criterion. This avoids shifting every match after an extra inner embryo, but it does not excuse excess bodies.
 - The current disk/solid-growth solvers do not yet form a calibrated, multi-seed population. A single seed is not sufficient evidence of procedural reliability.
 - The Stage 10A orbital reference still mirrors Astral-1's compact J2000 baseline rather than an independently pinned JPL Horizons state-vector solution.
 - The current stage models contain documented approximations; passing a tolerance score is an engineering acceptance criterion, not a universal percentage of scientific truth.
