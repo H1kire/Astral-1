@@ -177,8 +177,9 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
   return Object.freeze({
     semiMajorAxisM,
     eccentricity,
+    // Match Astral-1's XZ orbital plane, whose normal is the Y axis.
     inclinationRad: Math.acos(Math.max(-1, Math.min(1,
-      angularMomentum.z / angularMomentumMagnitude
+      -angularMomentum.y / angularMomentumMagnitude
     ))),
     periapsisM: semiMajorAxisM * (1 - eccentricity),
     apoapsisM: semiMajorAxisM * (1 + eccentricity),
