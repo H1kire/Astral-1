@@ -27,14 +27,32 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
   });
 
   it("merges physically overlapping embryos and conserves their combined mass", () => {
-    const first = earth({ id: "a", semiMajorAxisM: ASTRONOMICAL_UNIT, meanAnomalyRad: 0 });
-    const second = earth({ id: "b", semiMajorAxisM: ASTRONOMICAL_UNIT, meanAnomalyRad: 0 });
+    const first = earth({
+      id: "a", semiMajorAxisM: ASTRONOMICAL_UNIT, meanAnomalyRad: 0,
+      physicalRadiusM: 0.02 * ASTRONOMICAL_UNIT
+    });
+    const second = earth({
+      id: "b", semiMajorAxisM: ASTRONOMICAL_UNIT, meanAnomalyRad: 0.02,
+      physicalRadiusM: 0.02 * ASTRONOMICAL_UNIT
+    });
     const result = resolveGravitationalEncounters(1.98847e30, [first, second], 1e5);
     expect(result.mergerCount).toBe(1);
     expect(result.remainingBodies).toHaveLength(1);
     expect(result.remainingBodies[0].id).toBe("a+b");
     expect(result.remainingBodies[0].massKg).toBeCloseTo(2 * first.massKg, 8);
     expect(result.events[0].type).toBe("collision-merger");
+    expect(Math.hypot(
+      result.remainingBodies[0].spinAngularMomentumKgM2PerSecond.x,
+      result.remainingBodies[0].spinAngularMomentumKgM2PerSecond.y,
+      result.remainingBodies[0].spinAngularMomentumKgM2PerSecond.z
+    )).toBeGreaterThan(0);
+    expect(result.angularMomentumErrorKgM2PerSecond).toBeLessThan(
+      Math.hypot(
+        result.initialAngularMomentumKgM2PerSecond.x,
+        result.initialAngularMomentumKgM2PerSecond.y,
+        result.initialAngularMomentumKgM2PerSecond.z
+      ) * 1e-10
+    );
   });
 
   it("accounts for stellar impacts by transferring mass to the star", () => {
