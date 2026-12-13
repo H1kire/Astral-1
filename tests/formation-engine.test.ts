@@ -5,6 +5,40 @@ import {
 } from "../src/formation/formation-engine";
 
 describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
+  it("records a controlled disk-mass calibration sweep without injecting planets", () => {
+    const variants = [0.02, 0.03];
+    for (const diskMassSolar of variants) {
+      const config = {
+        ...SOLAR_SYSTEM_FORMATION_PRESET,
+        seed: `astral1-solar-disk-mass-${diskMassSolar}`,
+        disk: {
+          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+          diskMassKg: diskMassSolar * 1.98847e30
+        }
+      };
+      const result = runPlanetaryFormation(config);
+      const post = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
+        bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
+          gasEnvelopeMassFraction: number; atmosphere: { gasCapturedKg: number } }[];
+      };
+      console.info("PSFE_DISK_MASS_SWEEP", JSON.stringify({
+        diskMassSolar,
+        planetCount: result.system.planets.length,
+        benchmarkScore: result.benchmark.score,
+        benchmarkPassed: result.benchmark.passed,
+        bodies: post.bodies.map(body => ({
+          id: body.id,
+          solidCoreEarthMasses: body.initialSolidMassKg / 5.9722e24,
+          finalEarthMasses: body.finalMassKg / 5.9722e24,
+          envelopeFraction: body.gasEnvelopeMassFraction,
+          capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24
+        }))
+      }));
+      expect(result.system.planets.length).toBeGreaterThan(0);
+      expect(Number.isFinite(result.benchmark.score)).toBe(true);
+    }
+  }, 120_000);
+
   it("forms a non-empty planetary system from the Solar System disk preset", () => {
     const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
     const snapshots = result.archive.payload.stageSnapshots as unknown as {
