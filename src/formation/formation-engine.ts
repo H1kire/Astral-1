@@ -102,7 +102,7 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     metallicityDex: 0,
     alphaViscosity: 1e-4,
     gasToDustRatio: 100,
-    photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
+    photoevaporationRateKgPerSecond: 1e-8 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
       Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
       Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
@@ -214,10 +214,11 @@ export function runPlanetaryFormation(
     ? diskEvolution.advance(remainingDiskLifetime)
     : diskState;
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
-    targetSeedMassKg: 1e25,
-    minimumSeedMassKg: 1e23,
-    maximumCellMassFraction: 0.2,
-    minimumPeakContrast: 1.02,
+    // Розподілені зародки можуть виникати в різних нестабільних кільцях одного пилового максимуму.
+    candidateMode: "all-unstable-cells",
+    targetSeedMassKg: 2e24,
+    minimumSeedMassKg: 5e22,
+    maximumCellMassFraction: 0.15,
     minimumSpacingMutualHillRadii: 4,
     maximumEmbryos: scenario.maximumEmbryos
   });
