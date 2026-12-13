@@ -228,6 +228,16 @@ function applyStellarEndpoint(
   if (input.stellar.evolutionState !== evolution.finalState) {
     throw new RangeError("Final stellar evolutionary state must match the stellar-evolution snapshot.");
   }
+  if (Math.abs(evolution.massLostKg - (evolution.initialMassKg - evolution.finalMassKg)) /
+      evolution.initialMassKg > MASS_RELATIVE_TOLERANCE) {
+    throw new RangeError("Stellar-evolution mass-loss ledger is inconsistent.");
+  }
+  if (Math.abs(input.stellar.radiusM - evolution.finalRadiusM) /
+      evolution.finalRadiusM > MASS_RELATIVE_TOLERANCE ||
+      Math.abs(input.stellar.luminosityW - evolution.finalLuminosityW) /
+      evolution.finalLuminosityW > MASS_RELATIVE_TOLERANCE) {
+    throw new RangeError("Final stellar radius and luminosity must match the stellar-evolution snapshot.");
+  }
   const expansion = evolution.massLossRegime === "adiabatic"
     ? evolution.initialMassKg / evolution.finalMassKg
     : 1;
@@ -331,10 +341,9 @@ function attachPhysics(
 }
 
 /**
- * Assembles the terminal system without changing its Cartesian N-body state.
- * Unbound and ejected bodies remain explicitly accounted for but are not
- * mislabeled as planets. Orbital overlap is reported as a diagnostic, not
- * silently "fixed" by moving bodies.
+ * Assembles the terminal system and optionally applies stellar mass-loss
+ * response to star-relative Cartesian states. Unbound and ejected bodies remain
+ * explicitly accounted for; orbital overlap is diagnosed, never auto-repaired.
  */
 export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlanetarySystem {
   if (!input.id.trim()) throw new RangeError("id must not be empty.");
@@ -411,7 +420,7 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
       const outer = planets[outerIndex];
       const overlap = inner.orbital.apoapsisM >= outer.orbital.periapsisM;
       const mutualHill = 0.5 * (inner.orbital.semiMajorAxisM + outer.orbital.semiMajorAxisM) *
-        Math.cbrt((inner.massKg + outer.massKg) / (3 * input.dynamics.starMassKg));
+        Math.cbrt((inner.massKg + outer.massKg) / (3 * input.stellar.massKg));
       const separation = (outer.orbital.semiMajorAxisM - inner.orbital.semiMajorAxisM) /
         mutualHill;
       if (overlap) diagnostics.push(Object.freeze({
@@ -429,6 +438,12 @@ export function finalizePlanetarySystem(input: FinalSystemInput): FinalizedPlane
     }
   }
 
+  if (endpoint.stellarMassLostKg > 0) diagnostics.push(Object.freeze({
+    code: "stellar-mass-loss",
+    bodyIds: Object.freeze(["star"]),
+    severity: "info",
+    message: `The star lost ${endpoint.stellarMassLostKg} kg; orbital response used the ${input.stellarEvolution?.massLossRegime ?? "none"} mass-loss regime.`
+  }));
   const ejectedBodies = [...input.dynamics.ejectedBodies];
   for (const body of ejectedBodies) diagnostics.push(Object.freeze({
     code: "ejected-body",
