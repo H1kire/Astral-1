@@ -11,6 +11,12 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       dustGrowth: { particleStokesNumber: readonly number[]; pressureGradient: readonly number[]; dustSurfaceDensityKgM2: readonly number[]; gasSurfaceDensityKgM2: readonly number[] };
       planetesimalFormation: { planetesimalSurfaceDensityKgM2: readonly number[] };
     };
+    const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
+      bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
+        gasEnvelopeMassFraction: number; gasAvailableKg: number; atmosphere: { gasCapturedKg: number } }[];
+      gasAllocation: { initialGasMassKg: number; allocatedGasMassKg: number; unallocatedGasMassKg: number };
+      totalGasCapturedKg: number;
+    };
     console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
       planetCount: result.system.planets.length,
       planets: result.system.planets.map(planet => ({ id: planet.id, massKg: planet.massKg, radiusM: planet.physicalRadiusM, semiMajorAxisM: planet.orbital.semiMajorAxisM, eccentricity: planet.orbital.eccentricity, inclinationRad: planet.orbital.inclinationRad })),
@@ -32,6 +38,16 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       innerDiskPressureGradient: snapshots.dustGrowth.pressureGradient.slice(0, 50),
       innerDiskPlanetesimals: snapshots.planetesimalFormation.planetesimalSurfaceDensityKgM2.slice(0, 50),
       seededMassKg: result.archive.payload.stageSnapshots.embryoSeeding.seededMassKg,
+      gasBudget: postProcessing.gasAllocation,
+      gasCapturedTotalKg: postProcessing.totalGasCapturedKg,
+      gasByBody: postProcessing.bodies.map(body => ({
+        id: body.id,
+        solidCoreEarthMasses: body.initialSolidMassKg / 5.9722e24,
+        finalEarthMasses: body.finalMassKg / 5.9722e24,
+        envelopeFraction: body.gasEnvelopeMassFraction,
+        allocatedGasEarthMasses: body.gasAvailableKg / 5.9722e24,
+        capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24
+      })),
       accretedMassKg: result.archive.payload.stageSnapshots.embryoAccretion.accretedMassKg,
       remainingPlanetesimalMassKg: result.archive.payload.stageSnapshots.embryoAccretion.remainingPlanetesimalMassKg,
       benchmarkScore: result.benchmark.score,
