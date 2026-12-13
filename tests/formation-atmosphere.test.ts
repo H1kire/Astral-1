@@ -34,6 +34,32 @@ describe("PSFE stage 7B atmosphere evolution", () => {
     expect(result.finalPlanetMassKg).toBeGreaterThan(result.solidMassKg);
   });
 
+  it("caps each integration step by the supplied viscous gas flow rate", () => {
+    const rateLimitKgPerSecond = 1e8;
+    const diskGasLifetimeSeconds = 1e6;
+    const result = evolvePlanetaryAtmosphere({
+      ...earthLike,
+      evolutionDurationSeconds: 2e6,
+      diskGasLifetimeSeconds,
+      diskGasAvailableKg: 1e25,
+      kelvinHelmholtzTimescaleSeconds: 1e3,
+      gasAccretionRateLimitKgPerSecond: rateLimitKgPerSecond
+    });
+    expect(result.gasCapturedKg).toBeGreaterThan(0);
+    expect(result.gasCapturedKg).toBeLessThanOrEqual(
+      rateLimitKgPerSecond * diskGasLifetimeSeconds * (1 + 1e-12)
+    );
+    expect(Math.abs(result.massConservationErrorKg) / earthLike.solidMassKg).toBeLessThan(1e-12);
+  });
+
+  it("does not accrete nebular gas when the local supply rate is zero", () => {
+    const result = evolvePlanetaryAtmosphere({
+      ...earthLike,
+      gasAccretionRateLimitKgPerSecond: 0
+    });
+    expect(result.gasCapturedKg).toBe(0);
+  });
+
   it("accounts for volatile outgassing and exposes secondary atmosphere species", () => {
     const result = evolvePlanetaryAtmosphere(earthLike);
     expect(result.outgassedVolatileMassKg).toBe(2e20);
