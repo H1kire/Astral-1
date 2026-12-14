@@ -41,6 +41,7 @@ export interface PlanetaryPostProcessedBody {
   physicalRadiusM: number;
   bulkDensityKgM3: number;
   gasAvailableKg: number;
+  nebularGasCapturedKg: number;
   gasAccretionRateLimitKgPerSecond: number;
   gapSupplyReductionFactor: number;
   solidComposition: SolidCompositionFractions;
@@ -281,6 +282,7 @@ export function postProcessFormedEmbryos(
       physicalRadiusM,
       bulkDensityKgM3,
       gasAvailableKg,
+      nebularGasCapturedKg: preAccretedEnvelopeKg + atmosphere.gasCapturedKg,
       gasAccretionRateLimitKgPerSecond: gasSupply.rateLimitKgPerSecond,
       gapSupplyReductionFactor: gasSupply.gapSupplyReductionFactor,
       solidComposition,
@@ -298,7 +300,7 @@ export function postProcessFormedEmbryos(
 
   const totalSolidMassKg = bodies.reduce((sum, body) => sum + body.solidMassKg, 0);
   const totalFinalMassKg = bodies.reduce((sum, body) => sum + body.finalMassKg, 0);
-  const totalGasCapturedKg = bodies.reduce((sum, body) => sum + body.atmosphere.gasCapturedKg, 0);
+  const totalGasCapturedKg = bodies.reduce((sum, body) => sum + body.nebularGasCapturedKg, 0);
   const totalGasEscapedKg = bodies.reduce((sum, body) => sum + body.atmosphere.massEscapedKg, 0);
   const massConservationErrorKg = bodies.reduce((sum, body) =>
     sum + body.atmosphere.massConservationErrorKg, 0);
