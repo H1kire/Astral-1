@@ -34,8 +34,8 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(result.finalDiskGasMassKg).toBeLessThan(result.initialDiskGasMassKg);
     expect(Math.abs(result.gasMassConservationErrorKg) /
       result.initialDiskGasMassKg).toBeLessThan(1e-12);
-    expect(result.finalDiskSnapshot.planetAccretedGasKg)
-      .toBeCloseTo(result.capturedGasMassKg, 8);
+    expect(Math.abs(result.finalDiskSnapshot.planetAccretedGasKg - result.capturedGasMassKg) /
+      result.capturedGasMassKg).toBeLessThan(1e-12);
   });
 
   it("shares a depleted annulus between planets without exceeding its inventory", () => {
