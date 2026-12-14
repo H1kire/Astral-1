@@ -15,6 +15,7 @@ import { finalizePlanetarySystem, type FinalizedPlanetarySystem } from "./system
 import { createFormationArchive, type FormationArchive } from "./formation-archive";
 import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
+import { evolveDiskPlanetGasCoupling } from "./planetary-gas-coupling";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -75,6 +76,7 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   encounters: Readonly<Record<string, unknown>>;
   stellarEvolution: Readonly<Record<string, unknown>>;
   planetaryPostProcessing: Readonly<Record<string, unknown>>;
+  gasCoupling: Readonly<Record<string, unknown>>;
 }
 export interface FormationEngineResult {
   config: FormationEngineConfig;
@@ -217,9 +219,6 @@ export function runPlanetaryFormation(
     minimumPressureGradient: -5
   });
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
-  const diskDispersal = remainingDiskLifetime > 0
-    ? diskEvolution.advance(remainingDiskLifetime)
-    : diskState;
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
     // Один первинний зародок на локальний максимум; додаткові тіла потребують окремої моделі росту всередині кільця.
     candidateMode: "local-maxima",
@@ -241,9 +240,36 @@ export function runPlanetaryFormation(
     seeding.seeds,
     scenario.embryoAccretionDurationSeconds
   );
+  // Після формування твердих зародків газовий диск і оболонки еволюціонують спільно.
+  const gasCoupling = remainingDiskLifetime > 0
+    ? evolveDiskPlanetGasCoupling(
+      disk,
+      diskEvolution,
+      accretion.embryos.map(body => ({
+        id: body.id,
+        semiMajorAxisM: body.semiMajorAxisM,
+        coreMassKg: body.massKg,
+        kelvinHelmholtzTimescaleSeconds: Math.max(
+          1e4 * YEAR_SECONDS,
+          1e7 * YEAR_SECONDS * Math.pow(body.massKg / (5 * 5.9722e24), -3)
+        ),
+        maximumEnvelopeToCoreMassRatio: 20
+      })),
+      {
+        durationSeconds: remainingDiskLifetime,
+        couplingStepSeconds: 25_000 * YEAR_SECONDS,
+        maximumCouplingSteps: 256
+      }
+    )
+    : null;
+  const diskDispersal = gasCoupling?.finalDiskSnapshot ?? diskState;
+  const preAccretedEnvelopeMassKgByBody = new Map(
+    (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])
+  );
   const planetaryPostProcessing = postProcessFormedEmbryos({
     disk,
-    gasSnapshot: diskState,
+    gasSnapshot: diskDispersal,
+    preAccretedEnvelopeMassKgByBody,
     embryos: accretion.embryos,
     stellarMassKg: star.massKg,
     stellarLuminosityW: star.luminosityW,
@@ -336,7 +362,8 @@ export function runPlanetaryFormation(
     migration: Object.freeze({ ...migration }),
     encounters: Object.freeze({ ...encounters }),
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
-    planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing })
+    planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),
+    gasCoupling: Object.freeze(gasCoupling ? { ...gasCoupling } : { skipped: true })
   });
   const archive = createFormationArchive({
     seed: config.seed,
@@ -348,6 +375,7 @@ export function runPlanetaryFormation(
   const diagnostics = Object.freeze([
     ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
     "Stage 8 satellite systems, rings and statistical small-body reservoirs are not yet connected to this global orchestration pass.",
+    ...(gasCoupling ? [] : ["Time-resolved planetary gas coupling was skipped because no disk lifetime remained after solid growth."]),
     "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
     "The seed controls reproducible orbital phases and is archived; stage-level disk solvers remain deterministic and do not yet sample a stochastic ensemble."
   ]);
