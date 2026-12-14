@@ -152,49 +152,52 @@ function orbitalMatchCost(
  * gaps. A gap costs 25 squared tolerance units; this lets a missing inner
  * planet remain missing instead of shifting every outer planet inward.
  */
-const UNMATCHED_BODY_PENALTY = 25;
-
+/**
+ * Sequence alignment maps every available procedural body to a reference slot.
+ * If fewer than eight bodies formed, only reference slots may be skipped; if
+ * more than eight formed, only actual bodies may be skipped. This preserves
+ * radial identity without silently shifting outer planets or discarding a
+ * badly matching formed body instead of reporting its parameter errors.
+ */
 function matchProceduralBodies(
   orderedActual: FinalizedPlanetarySystem["planets"]
 ): Map<string, FinalizedPlanetarySystem["planets"][number]> {
   const references = SOLAR_SYSTEM_REFERENCE_PLANETS;
   const rows = references.length + 1;
   const columns = orderedActual.length + 1;
+  const hasMissingReferences = orderedActual.length < references.length;
   const costs = Array.from({ length: rows }, () =>
     Array<number>(columns).fill(Number.POSITIVE_INFINITY));
   const actions = Array.from({ length: rows }, () =>
     Array<"match" | "skip-reference" | "skip-actual" | null>(columns).fill(null));
 
   costs[0][0] = 0;
-  for (let i = 1; i < rows; i += 1) {
-    costs[i][0] = costs[i - 1][0] + UNMATCHED_BODY_PENALTY;
-    actions[i][0] = "skip-reference";
-  }
-  for (let j = 1; j < columns; j += 1) {
-    costs[0][j] = costs[0][j - 1] + UNMATCHED_BODY_PENALTY;
-    actions[0][j] = "skip-actual";
+  if (hasMissingReferences) {
+    for (let i = 1; i < rows; i += 1) {
+      costs[i][0] = 0;
+      actions[i][0] = "skip-reference";
+    }
+  } else {
+    for (let j = 1; j < columns; j += 1) {
+      costs[0][j] = 0;
+      actions[0][j] = "skip-actual";
+    }
   }
 
   for (let i = 1; i < rows; i += 1) {
     for (let j = 1; j < columns; j += 1) {
       const matchCost = costs[i - 1][j - 1] +
         orbitalMatchCost(references[i - 1], orderedActual[j - 1]);
-      const skipReferenceCost = costs[i - 1][j] + UNMATCHED_BODY_PENALTY;
-      const skipActualCost = costs[i][j - 1] + UNMATCHED_BODY_PENALTY;
-
-      // Prefer a physical match on exact ties, then a missing reference.
-      let bestCost = matchCost;
-      let action: "match" | "skip-reference" | "skip-actual" = "match";
-      if (skipReferenceCost < bestCost) {
-        bestCost = skipReferenceCost;
-        action = "skip-reference";
+      const gapCost = hasMissingReferences
+        ? costs[i - 1][j]
+        : costs[i][j - 1];
+      if (matchCost <= gapCost) {
+        costs[i][j] = matchCost;
+        actions[i][j] = "match";
+      } else {
+        costs[i][j] = gapCost;
+        actions[i][j] = hasMissingReferences ? "skip-reference" : "skip-actual";
       }
-      if (skipActualCost < bestCost) {
-        bestCost = skipActualCost;
-        action = "skip-actual";
-      }
-      costs[i][j] = bestCost;
-      actions[i][j] = action;
     }
   }
 

@@ -2,7 +2,7 @@
 
 ## Scope
 
-The Solar System benchmark now aligns procedural bodies against the eight-planet reference catalogue with a sequence-alignment dynamic program. Both missing reference planets and unexpected formed bodies are represented as explicit gaps with a documented penalty in squared tolerance units.
+The Solar System benchmark now aligns procedural bodies against the eight-planet reference catalogue with a sequence-alignment dynamic program. When fewer than eight bodies form, it skips only missing reference slots; when more than eight form, it skips only unexpected actual bodies. Every formed body remains measurable even when its physical parameters are far outside tolerance.
 
 ## Correctness change
 
@@ -12,6 +12,7 @@ The new alignment handles all body counts uniformly:
 - missing reference planets remain missing in the report;
 - unexpected formed bodies remain unexpected;
 - valid outer planets retain their proper reference identities when an inner planet is absent;
+- every formed body is still assigned a reference slot when fewer than eight bodies exist, so severe mass/orbit errors remain visible rather than being hidden as an unexpected body;
 - exact eight-planet systems and extra-inner-body cases retain deterministic matching.
 
 ## Validation

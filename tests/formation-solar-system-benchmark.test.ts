@@ -164,6 +164,28 @@ describe("PSFE stage 10 — Solar System calibration", () => {
     )?.actualBodyId).toBe("outer-body-7");
   });
 
+  it("maps every formed body even when its physical values are far outside tolerance", () => {
+    const reference = makeReferenceSystem();
+    const procedural = {
+      ...reference,
+      planets: reference.planets.slice(0, 6).map((planet, index) => ({
+        ...planet,
+        id: `out-of-range-body-${index + 1}`,
+        massKg: planet.massKg * 8,
+        physicalRadiusM: planet.physicalRadiusM * 2
+      }))
+    };
+    const report = evaluateSolarSystemBenchmark(procedural);
+    expect(report.missingPlanetIds).toHaveLength(2);
+    expect(report.unexpectedPlanetIds).toEqual([]);
+    expect(report.metrics.filter(item =>
+      item.parameter === "planet-mass" && item.actualValue !== null
+    )).toHaveLength(6);
+    expect(report.metrics.filter(item =>
+      item.parameter === "planet-mass" && item.actualValue === null
+    )).toHaveLength(2);
+  });
+
   it("is deterministic for identical finalized system inputs", () => {
     const system = makeReferenceSystem();
     expect(evaluateSolarSystemBenchmark(system))
