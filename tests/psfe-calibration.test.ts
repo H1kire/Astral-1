@@ -48,6 +48,8 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
         id: string; initialCoreMassKg: number; coreMassKg: number;
         pebbleAccretedMassKg: number; pebbleIsolationMassKg: number;
         finalEnvelopeMassKg: number; capturedGasMassKg: number;
+        finalKelvinHelmholtzTimescaleSeconds: number;
+        finalRunawayAccretionFactor: number;
       }[];
     };
     migration: {
@@ -98,7 +100,9 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
         id: body.id, coreEarth: Number((body.coreMassKg / EARTH_MASS_KG).toFixed(4)),
         envelopeEarth: Number((body.finalEnvelopeMassKg / EARTH_MASS_KG).toFixed(4)),
         capturedEarth: Number((body.capturedGasMassKg / EARTH_MASS_KG).toFixed(4)),
-        isolationEarth: Number((body.pebbleIsolationMassKg / EARTH_MASS_KG).toFixed(4))
+        isolationEarth: Number((body.pebbleIsolationMassKg / EARTH_MASS_KG).toFixed(4)),
+        finalKhYears: Number((body.finalKelvinHelmholtzTimescaleSeconds / (365.25 * 24 * 60 * 60)).toFixed(1)),
+        runawayFactor: Number(body.finalRunawayAccretionFactor.toFixed(5))
       }))
     },
     migration: {
@@ -193,8 +197,8 @@ describe("PSFE offline Solar calibration matrices", () => {
     }
     const traceConfig = { ...SOLAR_SYSTEM_FORMATION_PRESET, seed: "astral1-10d6-gas-flow-matrix", disk: { ...SOLAR_SYSTEM_FORMATION_PRESET.disk, diskMassKg: 0.02 * SOLAR_MASS_KG } };
     const traceResult = runPlanetaryFormation(traceConfig, { maximumPebbleTransportStokesNumber: 0.01, gasSupplyMode: "shared-throughput", globalFlowBudgetFraction: 0.25 });
-    console.info("PSFE_10D14_SHARED_TRACE", JSON.stringify(formationStageTrace(traceResult)));
-    console.info("PSFE_10D14_SHARED_FLOW_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D15_SHARED_TRACE", JSON.stringify(formationStageTrace(traceResult)));
+    console.info("PSFE_10D15_SHARED_FLOW_MATRIX", JSON.stringify(variants));
     expect(variants).toHaveLength(5);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
@@ -249,8 +253,8 @@ describe("PSFE offline Solar calibration matrices", () => {
       expect(Math.abs(gas.gasMassConservationErrorKg) /
         gas.initialDiskGasMassKg).toBeLessThan(1e-10);
     }
-    console.info("PSFE_10D14_LOCAL_TRACE_MATRIX", JSON.stringify(variants));
-    console.info("PSFE_10D14_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D15_LOCAL_TRACE_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D15_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
     expect(variants).toHaveLength(2);
     expect(variants.every(item => Number.isFinite(item.score) && item.planetCount > 0)).toBe(true);
   }, 90_000);

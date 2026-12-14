@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ASTRONOMICAL_UNIT, ProtoplanetaryDisk } from "../src/formation/disk-model";
 import { ProtoplanetaryDiskEvolution } from "../src/formation/disk-evolution";
-import { evolveDiskPlanetGasCoupling } from "../src/formation/planetary-gas-coupling";
+import {
+  calculateKelvinHelmholtzTimescaleSeconds,
+  calculateRunawayAccretionFactor,
+  MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS,
+  evolveDiskPlanetGasCoupling
+} from "../src/formation/planetary-gas-coupling";
 import { evolveDustGrowth } from "../src/formation/dust-growth";
 
 const makeDisk = () => new ProtoplanetaryDisk({
@@ -13,6 +18,22 @@ const makeDisk = () => new ProtoplanetaryDisk({
 });
 
 describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
+  it("accelerates Kelvin–Helmholtz contraction as the envelope approaches runaway", () => {
+    const coreMassKg = 10 * 5.9722e24;
+    const baseTimescale = 1e7 * 365.25 * 24 * 60 * 60;
+    expect(calculateRunawayAccretionFactor(0, coreMassKg)).toBe(1);
+    expect(calculateRunawayAccretionFactor(coreMassKg, coreMassKg)).toBeCloseTo(0.25, 12);
+    expect(calculateRunawayAccretionFactor(9 * coreMassKg, coreMassKg)).toBeCloseTo(0.01, 12);
+    const noEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, 0);
+    const equalEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, coreMassKg);
+    const massiveEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, 9 * coreMassKg);
+    expect(equalEnvelope).toBe(noEnvelope / 4);
+    expect(massiveEnvelope).toBe(noEnvelope / 100);
+    expect(calculateKelvinHelmholtzTimescaleSeconds(1, coreMassKg, coreMassKg, 100 * coreMassKg))
+      .toBe(MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS);
+  });
+
+
   it("captures gas from the live disk and closes the combined mass ledger", () => {
     const disk = makeDisk();
     const evolution = new ProtoplanetaryDiskEvolution(disk, {

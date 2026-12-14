@@ -42,6 +42,8 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         initialSemiMajorAxisM: number;
         finalSemiMajorAxisM: number;
         netMigrationM: number;
+        finalKelvinHelmholtzTimescaleSeconds: number;
+        finalRunawayAccretionFactor: number;
       }[];
     };
     const pebbleAccretion = result.archive.payload.stageSnapshots.pebbleAccretion as unknown as {
@@ -122,6 +124,12 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     expect(Array.isArray(gasCoupling.migrationResonanceCaptures)).toBe(true);
     expect(Array.isArray(gasCoupling.activeMigrationResonances)).toBe(true);
     expect(gasCoupling.bodies.some(body => body.netMigrationM !== 0)).toBe(true);
+    expect(gasCoupling.bodies.every(body =>
+      Number.isFinite(body.finalKelvinHelmholtzTimescaleSeconds) &&
+      body.finalKelvinHelmholtzTimescaleSeconds > 0 &&
+      body.finalRunawayAccretionFactor > 0 &&
+      body.finalRunawayAccretionFactor <= 1
+    )).toBe(true);
     expect(diskDispersal.gasMassKg).toBe(0);
     expect(diskDispersal.photoevaporatedGasKg).toBeGreaterThan(0);
     expect(diskDispersal.dustMassKg).toBeGreaterThan(0);

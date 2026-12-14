@@ -70,6 +70,8 @@ export interface CoupledGasAccretionBodyResult {
   finalMigrationRateMPerSecond: number;
   finalMigrationTimescaleSeconds: number;
   finalLocalGasFraction: number;
+  finalKelvinHelmholtzTimescaleSeconds: number;
+  finalRunawayAccretionFactor: number;
 }
 export interface DiskPlanetGasCouplingResult {
   elapsedTimeSeconds: number;
@@ -107,6 +109,39 @@ const DEFAULT_MAXIMUM_STEPS = 20_000;
 
 /** Shared envelope ceiling used by disk capture and post-disk atmosphere evolution. */
 export const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO = 20;
+
+export const MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS =
+  1e4 * 365.25 * 24 * 60 * 60;
+
+/**
+ * Envelope self-gravity accelerates Kelvin–Helmholtz contraction as the
+ * envelope approaches and exceeds the core mass.
+ */
+export function calculateRunawayAccretionFactor(
+  envelopeMassKg: number,
+  coreMassKg: number
+): number {
+  positive(coreMassKg, "coreMassKg");
+  nonNegative(envelopeMassKg, "envelopeMassKg");
+  return 1 / Math.pow(1 + envelopeMassKg / coreMassKg, 2);
+}
+
+export function calculateKelvinHelmholtzTimescaleSeconds(
+  baseTimescaleSeconds: number,
+  initialCoreMassKg: number,
+  currentCoreMassKg: number,
+  envelopeMassKg: number
+): number {
+  positive(baseTimescaleSeconds, "baseTimescaleSeconds");
+  positive(initialCoreMassKg, "initialCoreMassKg");
+  positive(currentCoreMassKg, "currentCoreMassKg");
+  const coreGrowthFactor = Math.pow(initialCoreMassKg / currentCoreMassKg, 3);
+  const runawayFactor = calculateRunawayAccretionFactor(envelopeMassKg, currentCoreMassKg);
+  return Math.max(
+    MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS,
+    baseTimescaleSeconds * coreGrowthFactor * runawayFactor
+  );
+}
 
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
@@ -256,6 +291,8 @@ export function evolveDiskPlanetGasCoupling(
       finalMigrationRateMPerSecond: 0,
       finalMigrationTimescaleSeconds: Number.MAX_VALUE,
       finalLocalGasFraction: 1,
+      finalKelvinHelmholtzTimescaleSeconds: body.kelvinHelmholtzTimescaleSeconds,
+      finalRunawayAccretionFactor: 1,
       initialEnvelopeMassKg,
       initialCoreMassKg: body.coreMassKg,
       coreMassKg: body.coreMassKg,
@@ -361,10 +398,16 @@ export function evolveDiskPlanetGasCoupling(
       state.accretionRateKgPerSecond = supply.rateKgPerSecond;
       const envelopeRoomKg = Math.max(0,
         state.maximumEnvelopeMassKg - state.envelopeMassKg);
-      const dynamicKhTimescaleSeconds = Math.max(
-        1e4 * 365.25 * 24 * 60 * 60,
-        state.body.kelvinHelmholtzTimescaleSeconds *
-          (state.initialCoreMassKg / state.coreMassKg) ** 3
+      const dynamicKhTimescaleSeconds = calculateKelvinHelmholtzTimescaleSeconds(
+        state.body.kelvinHelmholtzTimescaleSeconds,
+        state.initialCoreMassKg,
+        state.coreMassKg,
+        state.envelopeMassKg
+      );
+      state.finalKelvinHelmholtzTimescaleSeconds = dynamicKhTimescaleSeconds;
+      state.finalRunawayAccretionFactor = calculateRunawayAccretionFactor(
+        state.envelopeMassKg,
+        state.coreMassKg
       );
       const khDemandKg = envelopeRoomKg *
         (1 - Math.exp(-dt / dynamicKhTimescaleSeconds));
@@ -524,7 +567,9 @@ export function evolveDiskPlanetGasCoupling(
       finalMigrationRegime: state.finalMigrationRegime,
       finalMigrationRateMPerSecond: state.finalMigrationRateMPerSecond,
       finalMigrationTimescaleSeconds: state.finalMigrationTimescaleSeconds,
-      finalLocalGasFraction: state.finalLocalGasFraction
+      finalLocalGasFraction: state.finalLocalGasFraction,
+      finalKelvinHelmholtzTimescaleSeconds: state.finalKelvinHelmholtzTimescaleSeconds,
+      finalRunawayAccretionFactor: state.finalRunawayAccretionFactor
     }))),
     finalDiskSnapshot,
     caveats: Object.freeze([
