@@ -224,7 +224,7 @@ export function postProcessFormedEmbryos(
       diskGasAvailableKg: gasAvailableKg,
       diskGasLifetimeSeconds,
       gasAccretionRateLimitKgPerSecond: gasSupply.rateLimitKgPerSecond,
-      maximumEnvelopeToCoreMassRatio: 20,
+      maximumEnvelopeToCoreMassRatio: MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO,
       solidVolatileReservoirKg: volatileReservoirKg,
       outgassingFraction: 0.02,
       outgassedVolatileComposition: {

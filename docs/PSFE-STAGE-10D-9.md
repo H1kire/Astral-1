@@ -22,3 +22,10 @@ The benchmark tests cover exact reference systems, missing Mars, extra inner emb
 ## Next calibration work
 
 After this benchmark correction is deployed, continue physical calibration of embryo formation, pebble isolation, gas-envelope growth and migration. Do not tune physical parameters against a misaligned benchmark.
+
+
+## Stage 10D-10 — consistent envelope ceiling
+
+The disk-coupled Kelvin–Helmholtz accretion stage and post-disk atmospheric evolution now share one envelope-to-core ceiling (20:1). Previously the Solar formation orchestrator explicitly allowed 100:1 during disk capture, while post-processing declared a 20:1 ceiling. Since post-processing retained the pre-accreted H/He inventory rather than removing excess gas, those stages could disagree about the accepted envelope mass. The orchestrator now uses the same declared limit as the atmosphere stage. The PSFE model version advances to 10D-10.
+
+Validation adds a regression assertion that concurrent pebble/core growth does not allow the captured envelope to exceed the configured core-mass ratio. This consistency fix does not claim the physical calibration is complete.

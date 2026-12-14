@@ -139,6 +139,9 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(result.capturedPebbleMassKg).toBeGreaterThan(0);
     expect(result.capturedGasMassKg).toBeGreaterThan(0);
     expect(result.bodies[0].coreMassKg).toBeGreaterThan(1e25);
+    expect(result.bodies[0].finalEnvelopeMassKg).toBeLessThanOrEqual(
+      result.bodies[0].coreMassKg * 10
+    );
     expect(result.bodies[0].pebbleAccretedMassKg).toBeGreaterThan(0);
     expect(Math.abs(result.dustMassConservationErrorKg) /
       result.initialDiskDustMassKg).toBeLessThan(1e-10);

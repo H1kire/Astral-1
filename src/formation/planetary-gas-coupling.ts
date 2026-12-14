@@ -74,6 +74,9 @@ export interface DiskPlanetGasCouplingResult {
 
 const DEFAULT_MAXIMUM_STEPS = 20_000;
 
+/** Shared envelope ceiling used by disk capture and post-disk atmosphere evolution. */
+export const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO = 20;
+
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(`${name} must be finite and positive.`);
@@ -206,7 +209,7 @@ export function evolveDiskPlanetGasCoupling(
       `${body.id}.kelvinHelmholtzTimescaleSeconds`);
     const initialEnvelopeMassKg = body.initialEnvelopeMassKg ?? 0;
     nonNegative(initialEnvelopeMassKg, `${body.id}.initialEnvelopeMassKg`);
-    const maximumRatio = body.maximumEnvelopeToCoreMassRatio ?? 20;
+    const maximumRatio = body.maximumEnvelopeToCoreMassRatio ?? MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO;
     positive(maximumRatio, `${body.id}.maximumEnvelopeToCoreMassRatio`);
     if (initialEnvelopeMassKg > body.coreMassKg * maximumRatio) {
       throw new RangeError(`${body.id} initial envelope exceeds its configured ceiling.`);
