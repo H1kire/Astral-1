@@ -8,6 +8,7 @@ on:
       - "tests/psfe-calibration.test.ts"
       - "tests/psfe-migration-sensitivity.test.ts"
       - "tests/psfe-seeding-mode-sensitivity.test.ts"
+      - "tests/psfe-stellar-population.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
