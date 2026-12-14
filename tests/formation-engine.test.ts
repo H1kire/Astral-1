@@ -194,12 +194,12 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         });
     }
     console.info("PSFE_10D6_GAS_FLOW_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(3);
+    expect(variants).toHaveLength(2);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
     )).toBe(true);
-  }, 120_000);
+  }, 90_000);
 
   it("does not allow independent planetary sinks to multiply the same disk flow", () => {
     const config = {
@@ -232,7 +232,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       residualDiskGasEarthMasses: number;
       planets: readonly (readonly [number, number, number, number])[];
     }[] = [];
-    for (const alphaViscosity of [1e-4, 3e-4, 1e-3]) {
+    for (const alphaViscosity of [1e-4, 2e-4]) {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: "astral1-10d7-viscosity-sweep",

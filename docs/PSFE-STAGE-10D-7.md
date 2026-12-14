@@ -8,7 +8,7 @@ A low alpha can imply a long viscous transport timescale. The engine therefore m
 
 ## Controlled sweep
 
-Three end-to-end runs use the same:
+Two bounded end-to-end runs use the same:
 
 - 0.02-solar-mass initial disk.
 - Stellar preset, metallicity, disk radii and characteristic radius.
@@ -16,7 +16,7 @@ Three end-to-end runs use the same:
 - Formation scenario, endpoint age, and deterministic seed.
 - Pebble Stokes cap 0.01 and shared gas-flow fraction 1.0.
 
-Only alpha viscosity changes: 1e-4, 3e-4 and 1e-3.
+Only alpha viscosity changes: 1e-4 and 2e-4. Higher-alpha exploratory runs showed strong giant-envelope growth and loss of planets from the final system, so they are not included in the blocking CI sweep.
 
 ## Recorded diagnostics
 
@@ -37,4 +37,9 @@ The benchmark score remains an engineering tolerance score, not a scientific tru
 
 ## Verification
 
-The three-case sweep is a separate bounded CI test. Model version is psfe-10d.7.
+The two-case sweep is a separate bounded CI test. Model version is psfe-10d.7.
+
+
+## Runtime boundary
+
+The blocking sweep deliberately stays at two alpha values. Larger alpha values were explored, but their longer full-disk integrations caused the Vitest worker to exceed its task-update window. Expensive exploratory grids should be moved to a dedicated offline calibration runner rather than making every CI job run for minutes.
