@@ -64,6 +64,7 @@ export interface FormationEngineOptions {
   maximumMigrationSubsteps?: number;
   maximumEncounterSubsteps?: number;
   maximumPebbleTransportStokesNumber?: number;
+  globalFlowBudgetFraction?: number;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -195,6 +196,10 @@ export function runPlanetaryFormation(
       maximumPebbleTransportStokesNumber <= 0 || maximumPebbleTransportStokesNumber > 1) {
     throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
   }
+  const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  if (!Number.isFinite(globalFlowBudgetFraction) || globalFlowBudgetFraction <= 0 || globalFlowBudgetFraction > 1) {
+    throw new RangeError("globalFlowBudgetFraction must be in (0, 1].");
+  }
   const star = config.star;
   const scenario = config.scenario;
   const disk = new ProtoplanetaryDisk({
@@ -299,6 +304,7 @@ export function runPlanetaryFormation(
         couplingStepSeconds: 25_000 * YEAR_SECONDS,
         maximumCouplingSteps: 256,
         pebbleGrowthSnapshot: coupledGrowth,
+        globalFlowBudgetFraction,
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5
       }

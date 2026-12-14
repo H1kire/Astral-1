@@ -27,6 +27,7 @@ export interface DiskPlanetGasCouplingOptions {
   durationSeconds: number;
   couplingStepSeconds: number;
   maximumCouplingSteps?: number;
+  globalFlowBudgetFraction?: number;
   pebbleGrowthSnapshot?: DustGrowthSnapshot;
   pebbleFeedingZoneHillRadii?: number;
   minimumPebbleStokesNumber?: number;
@@ -175,6 +176,9 @@ export function evolveDiskPlanetGasCoupling(
 ): DiskPlanetGasCouplingResult {
   positive(options.durationSeconds, "durationSeconds");
   positive(options.couplingStepSeconds, "couplingStepSeconds");
+  const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  positive(globalFlowBudgetFraction, "globalFlowBudgetFraction");
+  if (globalFlowBudgetFraction > 1) throw new RangeError("globalFlowBudgetFraction must be in (0, 1].");
   const maximumSteps = options.maximumCouplingSteps ?? DEFAULT_MAXIMUM_STEPS;
   positive(maximumSteps, "maximumCouplingSteps");
   if (!Number.isInteger(maximumSteps)) {
@@ -322,7 +326,7 @@ export function evolveDiskPlanetGasCoupling(
       sum + item.requestedMassKg, 0);
     const maximumSharedFlowRateKgPerSecond = supplies.reduce((maximum, item) =>
       Math.max(maximum, item.localDiskFlowLimitKgPerSecond), 0);
-    const sharedFlowBudgetKg = maximumSharedFlowRateKgPerSecond * dt;
+    const sharedFlowBudgetKg = maximumSharedFlowRateKgPerSecond * dt * globalFlowBudgetFraction;
     const sharedFlowScale = totalRequestedMassKg > 0
       ? Math.min(1, sharedFlowBudgetKg / totalRequestedMassKg)
       : 1;

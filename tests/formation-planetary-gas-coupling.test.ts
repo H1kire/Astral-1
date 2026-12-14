@@ -110,6 +110,12 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(() => evolveDiskPlanetGasCoupling(disk, create(), [], {
       durationSeconds: 2, couplingStepSeconds: 1, maximumCouplingSteps: 1
     })).toThrow(RangeError);
+    expect(() => evolveDiskPlanetGasCoupling(disk, create(), [], {
+      durationSeconds: 1, couplingStepSeconds: 1, globalFlowBudgetFraction: 0
+    })).toThrow(RangeError);
+    expect(() => evolveDiskPlanetGasCoupling(disk, create(), [], {
+      durationSeconds: 1, couplingStepSeconds: 1, globalFlowBudgetFraction: 1.1
+    })).toThrow(RangeError);
   });
 
   it("accretes pebbles and gas concurrently on one disk clock", () => {
@@ -160,7 +166,7 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
       { id: "inner", semiMajorAxisM: 3 * ASTRONOMICAL_UNIT,
         coreMassKg: 10 * 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e4,
         maximumEnvelopeToCoreMassRatio: 100 }
-    ], { durationSeconds: 2e7, couplingStepSeconds: 1e7 });
+    ], { durationSeconds: 2e7, couplingStepSeconds: 1e7, globalFlowBudgetFraction: 0.01 });
     expect(result.globalFlowRequestedMassKg).toBeGreaterThan(0);
     expect(result.globalDiskFlowBudgetKg).toBeGreaterThan(0);
     expect(result.globalFlowLimitedStepCount).toBeGreaterThan(0);

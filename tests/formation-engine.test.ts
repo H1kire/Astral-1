@@ -130,6 +130,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     expect(() => invalid(SOLAR_SYSTEM_FORMATION_PRESET, {
       maximumPebbleTransportStokesNumber: 0
     })).toThrow(RangeError);
+    expect(() => invalid(SOLAR_SYSTEM_FORMATION_PRESET, {
+      globalFlowBudgetFraction: 0
+    })).toThrow(RangeError);
   });
 
   it("compares higher disk masses with the same physical calibration", () => {
