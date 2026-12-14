@@ -13,4 +13,4 @@ The thermodynamic-front plus turbulent-zonal-flow disk produced four final plane
 
 ## Validation
 
-The no-hand-placed-orbit Solar calibration must now create multiple embryos from each sufficiently broad streaming-unstable ring and recover an eight-planet final system. The mass of all extracted seeds must remain accounted for in the solid-mass ledger; no artificial planets or reference orbital radii are inserted.
+The first full run created 24 seeds and retained 23 planets. This demonstrated that the old four-mutual-Hill-radius spacing was too permissive for the short post-disk encounter interval: the direct N-body stage is not long enough to merge a crowded seed population into a mature system. Stage 10D-20.4 therefore exposes mutual-Hill spacing as a physical seeding parameter and calibrates it independently. The eight-planet target is not yet achieved.

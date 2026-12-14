@@ -72,6 +72,7 @@ export interface FormationEngineOptions {
   runawayAccretionExponent?: number;
   enableOrbitalMigration?: boolean;
   migrationTrapStrengthScale?: number;
+  minimumSeedSpacingMutualHillRadii?: number;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -99,7 +100,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.21",
+  modelVersion: "psfe-10d.22",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -309,6 +310,13 @@ export function runPlanetaryFormation(
   }
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
   const migrationTrapStrengthScale = options.migrationTrapStrengthScale ?? 1;
+  const minimumSeedSpacingMutualHillRadii =
+    options.minimumSeedSpacingMutualHillRadii ?? 8;
+  if (!Number.isFinite(minimumSeedSpacingMutualHillRadii) ||
+      minimumSeedSpacingMutualHillRadii < 2 ||
+      minimumSeedSpacingMutualHillRadii > 32) {
+    throw new RangeError("minimumSeedSpacingMutualHillRadii must be in [2, 32].");
+  }
   if (!Number.isFinite(migrationTrapStrengthScale) || migrationTrapStrengthScale < 0 || migrationTrapStrengthScale > 2) {
     throw new RangeError("migrationTrapStrengthScale must be in [0, 2].");
   }
@@ -394,7 +402,7 @@ export function runPlanetaryFormation(
     minimumSeedMassKg: 1e23,
     maximumCellMassFraction: 0.2,
     minimumPeakContrast: 1.02,
-    minimumSpacingMutualHillRadii: 4,
+    minimumSpacingMutualHillRadii: minimumSeedSpacingMutualHillRadii,
     maximumEmbryos: scenario.maximumEmbryos
   });
   if (seeding.seeds.length === 0) {
