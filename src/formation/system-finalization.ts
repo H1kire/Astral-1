@@ -157,6 +157,7 @@ function cross(a: Vector3, b: Vector3): Vector3 {
   };
 }
 
+/** Orbital angles use the same XZ-plane convention as Astral-1's renderer. */
 function wrapAngle(angle: number): number {
   const full = 2 * Math.PI;
   return ((angle % full) + full) % full;
