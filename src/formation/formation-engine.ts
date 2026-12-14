@@ -3,7 +3,10 @@
  * Усі розрахунки виконуються поза рендерером; одиниці SI.
  */
 import { ProtoplanetaryDisk, ASTRONOMICAL_UNIT } from "./disk-model";
-import { ProtoplanetaryDiskEvolution } from "./disk-evolution";
+import {
+  ProtoplanetaryDiskEvolution,
+  type PressureBump
+} from "./disk-evolution";
 import { evolveDustGrowth } from "./dust-growth";
 import { formPlanetesimals } from "./planetesimal-formation";
 import { seedEmbryosFromPlanetesimals } from "./embryo-seeding";
@@ -96,7 +99,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.18",
+  modelVersion: "psfe-10d.19",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -142,6 +145,64 @@ function hashSeed(seed: string): number {
 function phaseFor(seed: string, id: string): number {
   const hash = hashSeed(seed + "|" + id);
   return hash / 0x1_0000_0000 * 2 * Math.PI;
+}
+
+export interface CondensationFrontPressureBump extends PressureBump {
+  volatile: "water" | "ammonia" | "carbon-dioxide" | "methane" | "carbon-monoxide";
+  condensationTemperatureK: number;
+}
+
+/**
+ * Derive dust-trapping pressure structures from volatile condensation fronts.
+ * Radii follow the disk's own thermal profile; no planetary semimajor axes are
+ * embedded in the Solar preset.
+ */
+export function deriveCondensationFrontPressureBumps(
+  disk: ProtoplanetaryDisk
+): readonly CondensationFrontPressureBump[] {
+  const fronts = [
+    { volatile: "water", temperatureK: 170, relativeAmplitude: 1 },
+    { volatile: "ammonia", temperatureK: 90, relativeAmplitude: 0.9 },
+    { volatile: "carbon-dioxide", temperatureK: 70, relativeAmplitude: 0.85 },
+    { volatile: "methane", temperatureK: 30, relativeAmplitude: 0.75 },
+    { volatile: "carbon-monoxide", temperatureK: 20, relativeAmplitude: 0.7 }
+  ] as const;
+  const inner = disk.input.innerRadiusM;
+  const outer = disk.input.outerRadiusM;
+  const innerTemperature = disk.temperatureAt(inner);
+  const outerTemperature = disk.temperatureAt(outer);
+  const logCellRatio = Math.log(outer / inner) / 128;
+  const minimumResolvedWidthFactor = 2 * (Math.exp(logCellRatio) - 1);
+  const turbulenceAmplitude = Math.min(
+    0.9,
+    0.25 + 0.1 * Math.log10(1 / disk.input.alphaViscosity)
+  );
+  const bumps: CondensationFrontPressureBump[] = [];
+
+  for (const front of fronts) {
+    if (front.temperatureK >= innerTemperature || front.temperatureK <= outerTemperature) continue;
+    let low = inner;
+    let high = outer;
+    for (let iteration = 0; iteration < 64; iteration += 1) {
+      const middle = Math.sqrt(low * high);
+      if (disk.temperatureAt(middle) > front.temperatureK) low = middle;
+      else high = middle;
+    }
+    const radiusM = Math.sqrt(low * high);
+    const state = disk.stateAt(radiusM);
+    const widthM = Math.max(
+      2.5 * state.gasScaleHeightM,
+      minimumResolvedWidthFactor * radiusM
+    );
+    bumps.push(Object.freeze({
+      volatile: front.volatile,
+      condensationTemperatureK: front.temperatureK,
+      radiusM,
+      widthM,
+      amplitude: turbulenceAmplitude * front.relativeAmplitude
+    }));
+  }
+  return Object.freeze(bumps.sort((a, b) => a.radiusM - b.radiusM));
 }
 function validateConfig(config: FormationEngineConfig): void {
   if (!config.seed.trim() || !config.modelVersion.trim()) {
@@ -218,9 +279,14 @@ export function runPlanetaryFormation(
     gasToDustRatio: config.disk.gasToDustRatio,
     ...(config.disk.dustStokesNumber === undefined ? {} : { dustStokesNumber: config.disk.dustStokesNumber })
   });
+  const condensationFrontBumps = deriveCondensationFrontPressureBumps(disk);
+  const physicalPressureBumps: readonly PressureBump[] = Object.freeze([
+    ...condensationFrontBumps,
+    ...config.disk.pressureBumps
+  ]);
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
-    pressureBumps: config.disk.pressureBumps,
+    pressureBumps: physicalPressureBumps,
     stabilityFactor: 0.35,
     maximumSubsteps: options.maximumDiskSubsteps ?? 200_000
   });
@@ -315,7 +381,7 @@ export function runPlanetaryFormation(
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5,
         enableOrbitalMigration: options.enableOrbitalMigration ?? true,
-        migrationTraps: migrationTrapStrengthScale === 0 ? [] : config.disk.pressureBumps.map(bump => ({
+        migrationTraps: migrationTrapStrengthScale === 0 ? [] : physicalPressureBumps.map(bump => ({
           radiusM: bump.radiusM,
           widthM: bump.widthM,
           strength: migrationTrapStrengthScale * Math.min(8, Math.max(4, bump.amplitude * 3))

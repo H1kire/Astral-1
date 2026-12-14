@@ -16,3 +16,7 @@ The Solar formation preset included nine pressure bumps centred at approximately
 ## Validation target
 
 The smooth-disk run must finish migration and the direct encounter stage, form eight planets, and close the gas ledger. Its benchmark score is diagnostic; the model is not allowed to reintroduce orbit-centred traps merely to recover a higher score.
+
+## Stage 10D-20.1 — thermal-front pressure structures
+
+Removing the nine orbit-aligned bumps revealed that they were also the source of streaming-instability seed sites: disk evolution used them to reshape the pressure gradient before planetesimal formation. The model now derives pressure perturbations from five volatile condensation fronts (H₂O, NH₃, CO₂, CH₄ and CO). Each front radius is found by solving the disk's own temperature profile for its condensation temperature; widths are tied to the local gas scale height and radial grid resolution; amplitudes are tied to the disk's turbulence parameter. The Solar preset itself remains free of manually placed pressure bumps.

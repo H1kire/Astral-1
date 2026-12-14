@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  deriveCondensationFrontPressureBumps,
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
@@ -152,8 +153,33 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       .toBe(config.scenario.endpointAgeSeconds);
     expect(Number.isFinite(result.benchmark.score)).toBe(true);
   }, 120_000);
-  it("does not encode the reference planets as pre-seeded disk pressure traps", () => {
+  it("derives pressure structures from volatile condensation temperatures, not planetary orbits", () => {
     expect(SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps).toEqual([]);
+    const disk = new ProtoplanetaryDisk({
+      stellarMassKg: SOLAR_SYSTEM_FORMATION_PRESET.star.massKg,
+      stellarLuminosityW: SOLAR_SYSTEM_FORMATION_PRESET.star.luminosityW,
+      stellarRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.star.radiusM,
+      diskMassKg: SOLAR_SYSTEM_FORMATION_PRESET.disk.diskMassKg,
+      innerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.innerRadiusM,
+      outerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.outerRadiusM,
+      characteristicRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.characteristicRadiusM,
+      metallicityDex: SOLAR_SYSTEM_FORMATION_PRESET.disk.metallicityDex,
+      alphaViscosity: SOLAR_SYSTEM_FORMATION_PRESET.disk.alphaViscosity,
+      gasToDustRatio: SOLAR_SYSTEM_FORMATION_PRESET.disk.gasToDustRatio
+    });
+    const bumps = deriveCondensationFrontPressureBumps(disk);
+    expect(bumps.map(item => item.volatile)).toEqual([
+      "water", "ammonia", "carbon-dioxide", "methane", "carbon-monoxide"
+    ]);
+    for (const bump of bumps) {
+      expect(disk.temperatureAt(bump.radiusM)).toBeCloseTo(bump.condensationTemperatureK, 8);
+      expect(bump.widthM).toBeGreaterThan(0);
+      expect(bump.amplitude).toBeGreaterThan(0);
+      expect(bump.amplitude).toBeLessThanOrEqual(0.9);
+    }
+    expect(bumps.every((bump, index) =>
+      index === 0 || bump.radiusM > bumps[index - 1].radiusM
+    )).toBe(true);
   });
 
   it("bounds the Stokes profile used by the explicit coupled disk solver", () => {

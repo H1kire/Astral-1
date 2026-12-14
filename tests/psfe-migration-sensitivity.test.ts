@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  deriveCondensationFrontPressureBumps,
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
+import { ProtoplanetaryDisk } from "../src/formation/disk-model";
 
 const EARTH_MASS_KG = 5.9722e24;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -46,7 +48,21 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
         axisAU: Number((planet.orbital.semiMajorAxisM / 149_597_870_700).toFixed(3))
       }))
     };
-    console.info("PSFE_10D20_NO_PRESET_TRAPS", JSON.stringify(measurement));
+    console.info("PSFE_10D20_CONDENSATION_FRONT_DISK", JSON.stringify({
+      frontBumps: deriveCondensationFrontPressureBumps(new ProtoplanetaryDisk({
+        stellarMassKg: SOLAR_SYSTEM_FORMATION_PRESET.star.massKg,
+        stellarLuminosityW: SOLAR_SYSTEM_FORMATION_PRESET.star.luminosityW,
+        stellarRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.star.radiusM,
+        diskMassKg: 0.02 * SOLAR_MASS_KG,
+        innerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.innerRadiusM,
+        outerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.outerRadiusM,
+        characteristicRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.characteristicRadiusM,
+        metallicityDex: SOLAR_SYSTEM_FORMATION_PRESET.disk.metallicityDex,
+        alphaViscosity: SOLAR_SYSTEM_FORMATION_PRESET.disk.alphaViscosity,
+        gasToDustRatio: SOLAR_SYSTEM_FORMATION_PRESET.disk.gasToDustRatio
+      })),
+      measurement
+    }));
     expect(measurement.planetCount).toBe(8);
     expect(Number.isFinite(measurement.score)).toBe(true);
     expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
