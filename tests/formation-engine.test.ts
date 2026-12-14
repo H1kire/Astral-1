@@ -112,4 +112,11 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       .toBe(config.scenario.endpointAgeSeconds);
     expect(Number.isFinite(result.benchmark.score)).toBe(true);
   }, 120_000);
+  it("keeps prescribed Solar pressure traps within moderate log-pressure amplitudes", () => {
+    const amplitudes = SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps.map(bump => bump.amplitude);
+    expect(amplitudes.length).toBe(9);
+    expect(Math.max(...amplitudes)).toBeLessThanOrEqual(0.9);
+    expect(amplitudes.every(value => value > 0 && Number.isFinite(value))).toBe(true);
+  });
+
 });

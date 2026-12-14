@@ -90,7 +90,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10b.1",
+  modelVersion: "psfe-10d.4",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -111,15 +111,15 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     dustStokesNumber: 0.003,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
-      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
-      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
-      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 4.5 }),
-      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 4.0 }),
-      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 2.5 }),
-      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 0.9 }),
-      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
-      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
-      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.8 })
+      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 0.85 }),
+      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
+      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
+      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 0.5 }),
+      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 0.4 }),
+      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
+      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 0.4 }),
+      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.3 }),
+      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.3 })
     ])
   }),
   scenario: Object.freeze({
