@@ -16,3 +16,7 @@ Thermal condensation fronts alone produced four bodies in the 0.0200 solar-mass 
 ## Validation
 
 The next full calibration determines whether the combined thermal-front and turbulent-zonal-flow model produces a richer seed population without restoring hard-coded planetary orbit locations. The target is a self-consistent eight-body result with closed gas and dust ledgers, not a benchmark score alone.
+
+## Stage 10D-20.3 — multiple embryos per streaming-unstable ring
+
+The zonal-flow run produced four final planets despite thirteen imposed physical pressure structures. The seeding stage still selected only one embryo per radial local maximum, which artificially limited each dust ring to a single starting body. Stage 10D-20.3 changes the engine to seed from all streaming-unstable cells, while retaining finite per-cell mass extraction and mutual-Hill spacing. This allows several embryos to emerge within a broad unstable ring without copying any Solar System orbital radii.

@@ -27,6 +27,15 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
       runawayAccretionExponent: 0,
       maximumEncounterSubsteps: 100_000
     });
+    const seedStage = result.archive.payload.stageSnapshots.embryoSeeding as unknown as {
+      seeds: readonly { id: string; semiMajorAxisM: number; massKg: number }[];
+      seededMassKg: number;
+      selectedCellIndices: readonly number[];
+    };
+    const planetesimalStage = result.archive.payload.stageSnapshots.planetesimalFormation as unknown as {
+      streamingUnstableCellCount: number;
+      formedMassKg: number;
+    };
     const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
       capturedGasMassKg: number;
       globalDiskFlowBudgetKg: number;
@@ -39,6 +48,9 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
     };
     const measurement = {
       planetCount: result.system.planets.length,
+      seedCount: seedStage.seeds.length,
+      unstableCellCount: planetesimalStage.streamingUnstableCellCount,
+      seededSolidEarthMasses: seedStage.seededMassKg / EARTH_MASS_KG,
       score: result.benchmark.score,
       capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
       maximumInwardMigrationFactor: Math.max(...gas.bodies.map(body =>
@@ -49,7 +61,7 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
         axisAU: Number((planet.orbital.semiMajorAxisM / 149_597_870_700).toFixed(3))
       }))
     };
-    console.info("PSFE_10D20_CONDENSATION_FRONT_DISK", JSON.stringify({
+    console.info("PSFE_10D21_MULTI_EMBRYO_STREAMING", JSON.stringify({
       frontBumps: deriveCondensationFrontPressureBumps(new ProtoplanetaryDisk({
         stellarMassKg: SOLAR_SYSTEM_FORMATION_PRESET.star.massKg,
         stellarLuminosityW: SOLAR_SYSTEM_FORMATION_PRESET.star.luminosityW,
@@ -76,6 +88,8 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
       }), "astral1-10d18-no-preset-pressure-traps"),
       measurement
     }));
+    expect(measurement.seedCount).toBeGreaterThan(4);
+    expect(seedStage.selectedCellIndices.length).toBe(seedStage.seeds.length);
     expect(measurement.planetCount).toBe(8);
     expect(Number.isFinite(measurement.score)).toBe(true);
     expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)

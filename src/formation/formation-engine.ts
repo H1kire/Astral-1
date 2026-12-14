@@ -99,7 +99,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.20",
+  modelVersion: "psfe-10d.21",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -387,8 +387,9 @@ export function runPlanetaryFormation(
   }
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
-    // Один первинний зародок на локальний максимум; додаткові тіла потребують окремої моделі росту всередині кільця.
-    candidateMode: "local-maxima",
+    // Streaming-unstable annuli can spawn multiple embryos; mutual-Hill spacing
+    // prevents adjacent cells from being interpreted as arbitrarily dense seeds.
+    candidateMode: "all-unstable-cells",
     targetSeedMassKg: 1e25,
     minimumSeedMassKg: 1e23,
     maximumCellMassFraction: 0.2,
