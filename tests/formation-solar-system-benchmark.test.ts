@@ -140,6 +140,30 @@ describe("PSFE stage 10 — Solar System calibration", () => {
     )?.actualBodyId).toBe("formed-body-7");
   });
 
+  it("keeps a missing inner planet from shifting every outer reference match", () => {
+    const reference = makeReferenceSystem();
+    const procedural = {
+      ...reference,
+      planets: reference.planets.slice(1).map((planet, index) => ({
+        ...planet,
+        id: `outer-body-${index + 1}`
+      }))
+    };
+    const report = evaluateSolarSystemBenchmark(procedural);
+    expect(report.passed).toBe(false);
+    expect(report.missingPlanetIds).toEqual(["mercury"]);
+    expect(report.unexpectedPlanetIds).toEqual([]);
+    expect(report.metrics.find(item =>
+      item.bodyId === "venus" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("outer-body-1");
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("outer-body-2");
+    expect(report.metrics.find(item =>
+      item.bodyId === "neptune" && item.parameter === "planet-mass"
+    )?.actualBodyId).toBe("outer-body-7");
+  });
+
   it("is deterministic for identical finalized system inputs", () => {
     const system = makeReferenceSystem();
     expect(evaluateSolarSystemBenchmark(system))

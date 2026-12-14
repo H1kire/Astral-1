@@ -147,52 +147,72 @@ function orbitalMatchCost(
 }
 
 /**
- * Ordered dynamic programming selects the best eight-body subsequence when a
- * run produces extras. It never silently shifts every reference match just
- * because an additional embryo formed inside the innermost orbit.
+ * Sequence alignment matches procedural bodies to the reference catalogue.
+ * Both missing reference planets and unexpected formed bodies are explicit
+ * gaps. A gap costs 25 squared tolerance units; this lets a missing inner
+ * planet remain missing instead of shifting every outer planet inward.
  */
+const UNMATCHED_BODY_PENALTY = 25;
+
 function matchProceduralBodies(
   orderedActual: FinalizedPlanetarySystem["planets"]
 ): Map<string, FinalizedPlanetarySystem["planets"][number]> {
   const references = SOLAR_SYSTEM_REFERENCE_PLANETS;
-  const actualByReferenceId = new Map<string, FinalizedPlanetarySystem["planets"][number]>();
-  if (orderedActual.length <= references.length) {
-    references.forEach((reference, index) => {
-      const actual = orderedActual[index];
-      if (actual) actualByReferenceId.set(reference.id, actual);
-    });
-    return actualByReferenceId;
-  }
-
   const rows = references.length + 1;
   const columns = orderedActual.length + 1;
-  const costs = Array.from({ length: rows }, () => Array<number>(columns).fill(Number.POSITIVE_INFINITY));
-  const take = Array.from({ length: rows }, () => Array<boolean>(columns).fill(false));
-  for (let j = 0; j < columns; j += 1) costs[0][j] = 0;
+  const costs = Array.from({ length: rows }, () =>
+    Array<number>(columns).fill(Number.POSITIVE_INFINITY));
+  const actions = Array.from({ length: rows }, () =>
+    Array<"match" | "skip-reference" | "skip-actual" | null>(columns).fill(null));
+
+  costs[0][0] = 0;
+  for (let i = 1; i < rows; i += 1) {
+    costs[i][0] = costs[i - 1][0] + UNMATCHED_BODY_PENALTY;
+    actions[i][0] = "skip-reference";
+  }
+  for (let j = 1; j < columns; j += 1) {
+    costs[0][j] = costs[0][j - 1] + UNMATCHED_BODY_PENALTY;
+    actions[0][j] = "skip-actual";
+  }
 
   for (let i = 1; i < rows; i += 1) {
     for (let j = 1; j < columns; j += 1) {
-      const skipCost = costs[i][j - 1];
       const matchCost = costs[i - 1][j - 1] +
         orbitalMatchCost(references[i - 1], orderedActual[j - 1]);
-      if (matchCost <= skipCost) {
-        costs[i][j] = matchCost;
-        take[i][j] = true;
-      } else {
-        costs[i][j] = skipCost;
+      const skipReferenceCost = costs[i - 1][j] + UNMATCHED_BODY_PENALTY;
+      const skipActualCost = costs[i][j - 1] + UNMATCHED_BODY_PENALTY;
+
+      // Prefer a physical match on exact ties, then a missing reference.
+      let bestCost = matchCost;
+      let action: "match" | "skip-reference" | "skip-actual" = "match";
+      if (skipReferenceCost < bestCost) {
+        bestCost = skipReferenceCost;
+        action = "skip-reference";
       }
+      if (skipActualCost < bestCost) {
+        bestCost = skipActualCost;
+        action = "skip-actual";
+      }
+      costs[i][j] = bestCost;
+      actions[i][j] = action;
     }
   }
 
+  const actualByReferenceId = new Map<string, FinalizedPlanetarySystem["planets"][number]>();
   let i = references.length;
   let j = orderedActual.length;
-  while (i > 0 && j > 0) {
-    if (take[i][j]) {
+  while (i > 0 || j > 0) {
+    const action = actions[i][j];
+    if (action === "match") {
       actualByReferenceId.set(references[i - 1].id, orderedActual[j - 1]);
       i -= 1;
       j -= 1;
-    } else {
+    } else if (action === "skip-reference") {
+      i -= 1;
+    } else if (action === "skip-actual") {
       j -= 1;
+    } else {
+      throw new RangeError("Solar benchmark sequence alignment could not be reconstructed.");
     }
   }
   return actualByReferenceId;
