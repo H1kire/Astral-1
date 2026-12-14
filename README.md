@@ -19,7 +19,10 @@ Node.js 22 recommended:
 npm install
 npm run dev
 npm run check
+npm run calibrate # long-running PSFE Solar calibration matrices
 ```
+
+The long-running Solar System formation parameter sweeps are kept separate from the blocking CI suite. Run `npm run calibrate` to execute the dedicated deterministic PSFE calibration matrices and print their per-planet diagnostics.
 
 ## Physics scope and accuracy
 The live planetary clock integrates the Sun and eight major planets together with Newtonian mutual gravity using a barycentric initial state derived from J2000-style compact orbital elements. The integrator uses a leapfrog (kick-drift-kick / velocity-Verlet) scheme with a maximum timestep of six hours. This is a real interacting N-body model, but it is not a precision ephemeris: the initial elements are compact approximations, no relativistic corrections or planetary figure effects are included, and no comparison against JPL Horizons has yet been performed. Selected moons are propagated on parent-relative Keplerian orbits and are not yet part of the mutual N-body integration.
