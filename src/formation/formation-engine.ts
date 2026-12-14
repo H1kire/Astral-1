@@ -96,7 +96,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.17",
+  modelVersion: "psfe-10d.18",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -116,17 +116,8 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     gasToDustRatio: 100,
     dustStokesNumber: 0.003,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
-    pressureBumps: Object.freeze([
-      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
-      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
-      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
-      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 1.2 }),
-      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 0.9 }),
-      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 1.2 }),
-      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 1.0 }),
-      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
-      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.7 })
-    ])
+    // No Solar-System-aligned traps are pre-seeded; any trap must come from disk physics or explicit scenario input.
+    pressureBumps: Object.freeze([])
   }),
   scenario: Object.freeze({
     id: "solar-system-formation-4p567gyr",

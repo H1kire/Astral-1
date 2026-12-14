@@ -23,3 +23,7 @@ The first strict calibration run (after enabling pipefail) correctly surfaced an
 ## Stage 10D-19 — calibration task isolation
 
 The first strict 10D-17 run correctly surfaced two independent issues: the zero-trap migration case reaches the encounter integrator's bounded-substep limit, and the long synchronous matrix tests can starve Vitest's worker update channel. Stage 10D-19 splits each full formation scenario into its own Vitest test task, preserves the explicit expected-instability record for zero trap strength, and runs the calibration pool in a single forked worker. The known unstable scenario remains visible in the report and is not counted as a successful physical formation.
+
+## Stage 10D-20 — remove Solar-System-aligned migration traps
+
+The preset previously contained nine pressure bumps centred at approximately 0.39, 0.72, 1.00, 1.52, 2.5, 5.2, 9.5, 19.2 and 30.1 AU. These values closely reproduce the reference planets' semimajor axes and therefore leaked the target architecture into the initial conditions. The production Solar preset now has no pre-seeded pressure bumps. Custom disk scenarios may still provide pressure bumps as explicit input, but the Solar calibration cannot use them to pre-place the planets. The encounter substep budget was raised to 100,000 to allow the untrapped migration case to complete its short direct N-body stage.
