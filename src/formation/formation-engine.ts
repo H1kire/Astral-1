@@ -454,6 +454,8 @@ export function runPlanetaryFormation(
     migration: Object.freeze({ ...migration, coupledDiskMigration: gasCoupling ? {
       substepCount: gasCoupling.migrationSubstepCount,
       angularMomentumChangeKgM2PerSecond: gasCoupling.migrationAngularMomentumChangeKgM2PerSecond,
+      resonanceCaptures: gasCoupling.migrationResonanceCaptures,
+      activeResonances: gasCoupling.activeMigrationResonances,
       history: gasCoupling.migrationHistory,
       bodies: gasCoupling.bodies.map(body => ({
         id: body.id, initialSemiMajorAxisM: body.initialSemiMajorAxisM,

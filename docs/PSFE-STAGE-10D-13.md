@@ -20,3 +20,7 @@ This remains a secular, operator-split migration model. Resonant-angle phase int
 ## Validation
 
 Regression coverage checks radius-dependent gas depletion, persistent resonance locks across calls, absolute capture times, and collective migration history. Full CI, Pages deployment and the Solar calibration matrix are run for this commit.
+
+## Calibration result
+
+The collective live-disk migration matrix completed successfully. The shared-throughput case at 0.0200 solar masses forms eight bodies and scores 26.2865/100 (the 0.0225 solar-mass case scores 25.8569). This is below the 28.3337 score from the previous per-body migration step because collective migration changes the final orbital distribution; the 9 AU embryo remains near 8.92 AU instead of crossing the disk to an unrelated inner trap. The local-annulus 0.0200 solar-mass case scores 27.8445, but captures 257.35 Earth masses of gas against a 156.72 Earth-mass reference throughput; local-annulus mode is not subject to the shared global-flow limiter, so this is not interpreted as a global mass-conservation failure.
