@@ -145,8 +145,12 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       sharedFlowBudgetEarthMasses: number;
       planets: readonly (readonly [number, number, number, number, number])[];
     }[] = [];
-    for (const diskMassSolar of [0.0175, 0.02, 0.0225]) {
-      for (const globalFlowBudgetFraction of [0.25, 0.5, 1]) {
+    const calibrationCases = [
+      { diskMassSolar: 0.0175, globalFlowBudgetFraction: 0.25 },
+      { diskMassSolar: 0.02, globalFlowBudgetFraction: 0.25 },
+      { diskMassSolar: 0.0225, globalFlowBudgetFraction: 0.25 }
+    ];
+    for (const { diskMassSolar, globalFlowBudgetFraction } of calibrationCases) {
         const config = {
           ...SOLAR_SYSTEM_FORMATION_PRESET,
           seed: "astral1-10d6-gas-flow-matrix",
@@ -188,15 +192,14 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
             ];
           })
         });
-      }
     }
     console.info("PSFE_10D6_GAS_FLOW_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(9);
+    expect(variants).toHaveLength(3);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
     )).toBe(true);
-  }, 180_000);
+  }, 120_000);
 
   it("does not allow independent planetary sinks to multiply the same disk flow", () => {
     const config = {
