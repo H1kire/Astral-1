@@ -101,7 +101,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.23",
+  modelVersion: "psfe-10d.24",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
