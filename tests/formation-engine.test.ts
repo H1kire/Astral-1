@@ -23,6 +23,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     const gasCoupling = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
       stepCount: number;
       capturedGasMassKg: number;
+      globalDiskFlowBudgetKg: number;
+      globalFlowRejectedDemandKg: number;
+      globalFlowLimitedStepCount: number;
       gasMassConservationErrorKg: number;
       bodies: readonly {
         id: string;
@@ -68,6 +71,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       benchmarkScore: result.benchmark.score,
       benchmarkPassed: result.benchmark.passed,
       capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
+      globalGasFlowBudgetEarthMasses: gasCoupling.globalDiskFlowBudgetKg / EARTH_MASS_KG,
+      rejectedDuplicateFlowDemandEarthMasses: gasCoupling.globalFlowRejectedDemandKg / EARTH_MASS_KG,
+      globalFlowLimitedStepCount: gasCoupling.globalFlowLimitedStepCount,
       capturedPebbleEarthMasses: pebbleAccretion.totalAccretedPebbleMassKg / EARTH_MASS_KG,
       pebbleLedgerRelativeError: Math.abs(pebbleAccretion.massConservationErrorKg) /
         Math.max(pebbleAccretion.initialPebbleMassKg, 1),
@@ -152,6 +158,26 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     console.info("PSFE_10D4_DISK_MASS_SWEEP", JSON.stringify(variants));
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0)).toBe(true);
+  }, 120_000);
+
+  it("does not allow independent planetary sinks to multiply the same disk flow", () => {
+    const config = {
+      ...SOLAR_SYSTEM_FORMATION_PRESET,
+      seed: "astral1-global-flow-budget-regression",
+      disk: { ...SOLAR_SYSTEM_FORMATION_PRESET.disk, diskMassKg: 0.015 * SOLAR_MASS_KG }
+    };
+    const result = runPlanetaryFormation(config);
+    const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+      capturedGasMassKg: number;
+      globalDiskFlowBudgetKg: number;
+      globalFlowRejectedDemandKg: number;
+      globalFlowLimitedStepCount: number;
+    };
+    expect(gas.globalFlowLimitedStepCount).toBeGreaterThan(0);
+    expect(gas.globalFlowRejectedDemandKg).toBeGreaterThan(0);
+    expect(gas.capturedGasMassKg).toBeLessThanOrEqual(
+      gas.globalDiskFlowBudgetKg * (1 + 1e-12)
+    );
   }, 120_000);
 
 });

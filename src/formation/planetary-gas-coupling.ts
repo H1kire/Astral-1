@@ -55,6 +55,10 @@ export interface DiskPlanetGasCouplingResult {
   initialDiskGasMassKg: number;
   finalDiskGasMassKg: number;
   capturedGasMassKg: number;
+  globalDiskFlowBudgetKg: number;
+  globalFlowRequestedMassKg: number;
+  globalFlowRejectedDemandKg: number;
+  globalFlowLimitedStepCount: number;
   initialDiskDustMassKg: number;
   finalDiskDustMassKg: number;
   capturedPebbleMassKg: number;
@@ -224,6 +228,10 @@ export function evolveDiskPlanetGasCoupling(
   const initialPlanetAccretedDustKg = diskEvolution.summary.planetAccretedDustKg;
   let elapsedTimeSeconds = 0;
   let stepCount = 0;
+  let globalDiskFlowBudgetKg = 0;
+  let globalFlowRequestedMassKg = 0;
+  let globalFlowRejectedDemandKg = 0;
+  let globalFlowLimitedStepCount = 0;
   while (elapsedTimeSeconds < options.durationSeconds -
     Math.max(1e-9, options.durationSeconds * 1e-14)) {
     if (stepCount >= maximumSteps) {
@@ -279,7 +287,7 @@ export function evolveDiskPlanetGasCoupling(
       snapshot = diskEvolution.snapshot();
     }
 
-    const requests = states.map(state => {
+    const supplies = states.map(state => {
       const supply = localSupplyRate(
         disk, snapshot, state.body, state.coreMassKg, state.envelopeMassKg
       );
@@ -301,9 +309,34 @@ export function evolveDiskPlanetGasCoupling(
       return {
         id: state.body.id,
         radiusM: state.body.semiMajorAxisM,
-        requestedMassKg: Math.min(khDemandKg, viscousDemandKg)
+        requestedMassKg: Math.min(khDemandKg, viscousDemandKg),
+        localDiskFlowLimitKgPerSecond: supply.diskSupplyLimitKgPerSecond
       };
     });
+
+    // Одна и та же вязкая аккреционная струя проходит через радиусы диска.
+    // Поэтому нельзя выдавать каждому зародышу независимые 80% локального
+    // потока: это многократно считает один и тот же переносимый газ.
+    // Все планеты делят общий потоковый бюджет пропорционально спросу.
+    const totalRequestedMassKg = supplies.reduce((sum, item) =>
+      sum + item.requestedMassKg, 0);
+    const maximumSharedFlowRateKgPerSecond = supplies.reduce((maximum, item) =>
+      Math.max(maximum, item.localDiskFlowLimitKgPerSecond), 0);
+    const sharedFlowBudgetKg = maximumSharedFlowRateKgPerSecond * dt;
+    const sharedFlowScale = totalRequestedMassKg > 0
+      ? Math.min(1, sharedFlowBudgetKg / totalRequestedMassKg)
+      : 1;
+    globalDiskFlowBudgetKg += sharedFlowBudgetKg;
+    globalFlowRequestedMassKg += totalRequestedMassKg;
+    if (sharedFlowScale < 1) {
+      globalFlowLimitedStepCount += 1;
+      globalFlowRejectedDemandKg += totalRequestedMassKg * (1 - sharedFlowScale);
+    }
+    const requests = supplies.map(item => ({
+      id: item.id,
+      radiusM: item.radiusM,
+      requestedMassKg: item.requestedMassKg * sharedFlowScale
+    }));
     const allocation = diskEvolution.accreteGasAtRadii(requests);
     const allocationById = new Map(allocation.allocations.map(item =>
       [item.id, item.accretedMassKg]
@@ -327,6 +360,10 @@ export function evolveDiskPlanetGasCoupling(
     initialDiskGasMassKg,
     finalDiskGasMassKg: finalDiskSnapshot.gasMassKg,
     capturedGasMassKg,
+    globalDiskFlowBudgetKg,
+    globalFlowRequestedMassKg,
+    globalFlowRejectedDemandKg,
+    globalFlowLimitedStepCount,
     initialDiskDustMassKg,
     finalDiskDustMassKg: finalDiskSnapshot.dustMassKg,
     capturedPebbleMassKg,
@@ -354,7 +391,7 @@ export function evolveDiskPlanetGasCoupling(
     finalDiskSnapshot,
     caveats: Object.freeze([
       "The disk advances once per coupling interval; pebble and gas sinks are then applied from the same live snapshot, with pebble growth updating the core before that interval's envelope demand is evaluated.",
-      "Gas capture is limited by Kelvin–Helmholtz demand, the minimum of the Machida et al. 3D/2D rates using Kanagawa-style gap-depleted surface density, and 80% of the local viscous disk mass flux; it is not radiation-hydrodynamic envelope evolution.",
+      "Gas capture is limited by Kelvin–Helmholtz demand, the minimum of the Machida et al. 3D/2D rates using Kanagawa-style gap-depleted surface density, and a shared system-wide viscous-flow budget. The same inward disk flow is not independently counted once per planet.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
       "Pebble growth uses a fixed Stage 3 representative Stokes number and a bounded analytic isolation-mass fit; the model is not a simultaneous multi-fluid hydrodynamic solver.",
       "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."

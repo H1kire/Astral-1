@@ -60,6 +60,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [PSFE Stage 10D-2 — concurrent pebble and gas growth](docs/PSFE-STAGE-10D-2.md)
 - [PSFE Stage 10D-3 — grown-pebble radial drift](docs/PSFE-STAGE-10D-3.md)
 - [PSFE Stage 10D-4 — physically bounded pressure traps](docs/PSFE-STAGE-10D-4.md)
+- [PSFE Stage 10D-5 — shared global gas-flow budget](docs/PSFE-STAGE-10D-5.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
