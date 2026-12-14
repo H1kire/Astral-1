@@ -60,7 +60,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
           solidCoreEarthMasses: body.initialSolidMassKg / 5.9722e24,
           finalEarthMasses: body.finalMassKg / 5.9722e24,
           envelopeFraction: body.gasEnvelopeMassFraction,
-          capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24,
+          capturedGasEarthMasses: body.nebularGasCapturedKg / 5.9722e24,
           gapSupplyReductionFactor: body.gapSupplyReductionFactor
         }))
       }));
@@ -130,6 +130,9 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
     expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
+    expect(postProcessing.totalGasCapturedKg).toBeCloseTo(gasCoupling.capturedGasMassKg, 10);
+    expect(postProcessing.bodies.reduce((sum, body) => sum + body.nebularGasCapturedKg, 0))
+      .toBeCloseTo(gasCoupling.capturedGasMassKg, 10);
     expect(Math.abs(gasCoupling.gasMassConservationErrorKg) / gasCoupling.capturedGasMassKg)
       .toBeLessThan(1e-8);
     expect(result.archive.payload.seed).toBe(SOLAR_SYSTEM_FORMATION_PRESET.seed);
