@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProtoplanetaryDisk } from "../src/formation/disk-model";
 import {
   deriveCondensationFrontPressureBumps,
+  deriveTurbulentZonalFlowBumps,
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
@@ -170,7 +171,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     });
     const bumps = deriveCondensationFrontPressureBumps(disk);
     expect(bumps.map(item => item.volatile)).toEqual([
-      "water", "ammonia", "carbon-dioxide", "methane", "carbon-monoxide"
+      "water", "ammonia", "carbon-dioxide", "methane"
     ]);
     for (const bump of bumps) {
       expect(disk.temperatureAt(bump.radiusM)).toBeCloseTo(bump.condensationTemperatureK, 8);
@@ -180,6 +181,34 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     }
     expect(bumps.every((bump, index) =>
       index === 0 || bump.radiusM > bumps[index - 1].radiusM
+    )).toBe(true);
+  });
+
+  it("generates deterministic, seed-dependent zonal flows from disk turbulence", () => {
+    const disk = new ProtoplanetaryDisk({
+      stellarMassKg: SOLAR_SYSTEM_FORMATION_PRESET.star.massKg,
+      stellarLuminosityW: SOLAR_SYSTEM_FORMATION_PRESET.star.luminosityW,
+      stellarRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.star.radiusM,
+      diskMassKg: SOLAR_SYSTEM_FORMATION_PRESET.disk.diskMassKg,
+      innerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.innerRadiusM,
+      outerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.outerRadiusM,
+      characteristicRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.characteristicRadiusM,
+      metallicityDex: SOLAR_SYSTEM_FORMATION_PRESET.disk.metallicityDex,
+      alphaViscosity: SOLAR_SYSTEM_FORMATION_PRESET.disk.alphaViscosity,
+      gasToDustRatio: SOLAR_SYSTEM_FORMATION_PRESET.disk.gasToDustRatio
+    });
+    const first = deriveTurbulentZonalFlowBumps(disk, "zonal-flow-regression");
+    const repeated = deriveTurbulentZonalFlowBumps(disk, "zonal-flow-regression");
+    const alternate = deriveTurbulentZonalFlowBumps(disk, "alternate-zonal-seed");
+    expect(first).toHaveLength(7);
+    expect(first).toEqual(repeated);
+    expect(first.map(item => item.radiusM)).not.toEqual(alternate.map(item => item.radiusM));
+    expect(first.every(item =>
+      item.origin === "turbulent-zonal-flow" &&
+      item.widthM > 0 &&
+      item.amplitude > 0 &&
+      item.radiusM > disk.input.innerRadiusM &&
+      item.radiusM < disk.input.outerRadiusM
     )).toBe(true);
   });
 

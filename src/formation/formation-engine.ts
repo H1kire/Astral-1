@@ -99,7 +99,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.19",
+  modelVersion: "psfe-10d.20",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -204,6 +204,61 @@ export function deriveCondensationFrontPressureBumps(
   }
   return Object.freeze(bumps.sort((a, b) => a.radiusM - b.radiusM));
 }
+export interface ZonalFlowPressureBump extends PressureBump {
+  origin: "turbulent-zonal-flow";
+  ordinal: number;
+}
+
+/**
+ * Reduced-order zonal-flow model: deterministic, log-spaced turbulent
+ * pressure structures with seed-dependent radial jitter. Their locations
+ * depend only on the disk extent, viscosity, scale height and formation seed.
+ */
+export function deriveTurbulentZonalFlowBumps(
+  disk: ProtoplanetaryDisk,
+  seed: string
+): readonly ZonalFlowPressureBump[] {
+  if (!seed.trim()) throw new RangeError("Zonal-flow seed must not be empty.");
+  const inner = disk.input.innerRadiusM;
+  const outer = disk.input.outerRadiusM;
+  const logSpan = Math.log(outer / inner);
+  const count = Math.max(6, Math.min(9, Math.round(logSpan * 1.5)));
+  let state = hashSeed(seed + "|zonal-flow");
+  const random = (): number => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 0x1_0000_0000;
+  };
+  const logCellRatio = logSpan / 128;
+  const minimumResolvedWidthFactor = 2 * (Math.exp(logCellRatio) - 1);
+  const amplitudeBase = Math.min(
+    0.95,
+    0.35 + 0.1 * Math.log10(1 / disk.input.alphaViscosity)
+  );
+  const bumps: ZonalFlowPressureBump[] = [];
+  for (let ordinal = 0; ordinal < count; ordinal += 1) {
+    const jitter = (random() - 0.5) * 0.3;
+    const fraction = Math.min(0.97, Math.max(0.03,
+      (ordinal + 0.5 + jitter) / count
+    ));
+    const radiusM = inner * Math.exp(fraction * logSpan);
+    const stateAtRadius = disk.stateAt(radiusM);
+    const widthM = Math.max(
+      1.5 * stateAtRadius.gasScaleHeightM,
+      minimumResolvedWidthFactor * radiusM
+    );
+    bumps.push(Object.freeze({
+      origin: "turbulent-zonal-flow",
+      ordinal,
+      radiusM,
+      widthM,
+      amplitude: amplitudeBase * (0.8 + 0.4 * random())
+    }));
+  }
+  return Object.freeze(bumps.sort((a, b) => a.radiusM - b.radiusM));
+}
+
 function validateConfig(config: FormationEngineConfig): void {
   if (!config.seed.trim() || !config.modelVersion.trim()) {
     throw new RangeError("Formation seed and model version must not be empty.");
@@ -280,8 +335,10 @@ export function runPlanetaryFormation(
     ...(config.disk.dustStokesNumber === undefined ? {} : { dustStokesNumber: config.disk.dustStokesNumber })
   });
   const condensationFrontBumps = deriveCondensationFrontPressureBumps(disk);
+  const zonalFlowBumps = deriveTurbulentZonalFlowBumps(disk, config.seed);
   const physicalPressureBumps: readonly PressureBump[] = Object.freeze([
     ...condensationFrontBumps,
+    ...zonalFlowBumps,
     ...config.disk.pressureBumps
   ]);
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {

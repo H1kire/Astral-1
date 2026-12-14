@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   deriveCondensationFrontPressureBumps,
+  deriveTurbulentZonalFlowBumps,
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
@@ -61,6 +62,18 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
         alphaViscosity: SOLAR_SYSTEM_FORMATION_PRESET.disk.alphaViscosity,
         gasToDustRatio: SOLAR_SYSTEM_FORMATION_PRESET.disk.gasToDustRatio
       })),
+      zonalFlowBumps: deriveTurbulentZonalFlowBumps(new ProtoplanetaryDisk({
+        stellarMassKg: SOLAR_SYSTEM_FORMATION_PRESET.star.massKg,
+        stellarLuminosityW: SOLAR_SYSTEM_FORMATION_PRESET.star.luminosityW,
+        stellarRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.star.radiusM,
+        diskMassKg: 0.02 * SOLAR_MASS_KG,
+        innerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.innerRadiusM,
+        outerRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.outerRadiusM,
+        characteristicRadiusM: SOLAR_SYSTEM_FORMATION_PRESET.disk.characteristicRadiusM,
+        metallicityDex: SOLAR_SYSTEM_FORMATION_PRESET.disk.metallicityDex,
+        alphaViscosity: SOLAR_SYSTEM_FORMATION_PRESET.disk.alphaViscosity,
+        gasToDustRatio: SOLAR_SYSTEM_FORMATION_PRESET.disk.gasToDustRatio
+      }), "astral1-10d18-no-preset-pressure-traps"),
       measurement
     }));
     expect(measurement.planetCount).toBe(8);
