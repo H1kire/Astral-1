@@ -9,6 +9,7 @@ import type { FormedEmbryo } from "./embryo-accretion";
 import { allocateNebularGas, type GasReservoirAllocationSnapshot } from "./gas-reservoir-allocation";
 import { modelPlanetaryInterior, type InteriorModelSnapshot } from "./interior-model";
 import { evolvePlanetaryAtmosphere, type AtmosphereEvolutionSnapshot } from "./atmosphere-evolution";
+import { MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evolvePlanetaryThermalState, type PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
 import { classifyPlanet, type PlanetClassificationResult, type SolidCompositionFractions } from "./planet-classification";
 
