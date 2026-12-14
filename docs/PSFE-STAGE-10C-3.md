@@ -41,3 +41,8 @@ The benchmark remains an engineering tolerance score, not a percentage of scient
 ## Verification
 
 The global formation test reports the updated benchmark and per-planet gas budget. Tests also verify that the pre-accreted envelope path does not request a second gas reservoir during atmospheric post-processing.
+
+
+## Stage 10C-4 update
+
+The gas-capture kernel now selects the minimum of Kelvin–Helmholtz demand, the Machida et al. 3D/2D accretion branches evaluated with the Kanagawa gap-bottom surface density, and an 80% viscous disk-flow ceiling. The gap-depth factor is no longer applied a second time to the global disk-flow cap. The Solar calibration envelope/core numerical ceiling is 100, while the finite disk reservoir and physical rate limits remain active. See [Stage 10C-4](PSFE-STAGE-10C-4.md).
