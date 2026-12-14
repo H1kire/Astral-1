@@ -431,7 +431,9 @@ export function evolveDiskPlanetGasCoupling(
         maximumSubsteps: 4,
         migrationTraps: options.migrationTraps ?? [],
         enableResonanceCapture: options.enableResonanceCapture ?? true,
-        resonanceCaptureWindow: options.resonanceCaptureWindow,
+        ...(options.resonanceCaptureWindow === undefined
+          ? {}
+          : { resonanceCaptureWindow: options.resonanceCaptureWindow }),
         initialResonances: activeMigrationResonances,
         timeOffsetSeconds: elapsedTimeSeconds
       });
