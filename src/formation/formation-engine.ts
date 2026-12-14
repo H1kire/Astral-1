@@ -181,6 +181,7 @@ export function createFormationDiskPreset(
   });
 }
 
+/** Stage 10D.28: expose embryo-population policy for controlled sensitivity benchmarks. */
 export interface FormationEngineOptions {
   maximumDiskSubsteps?: number;
   maximumMigrationSubsteps?: number;
