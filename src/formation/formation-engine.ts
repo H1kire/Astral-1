@@ -474,7 +474,7 @@ export function runPlanetaryFormation(
       };
     }),
     scenario.encounterIntegrationSeconds,
-    { maximumSubsteps: options.maximumEncounterSubsteps ?? 20_000 }
+    { maximumSubsteps: options.maximumEncounterSubsteps ?? 100_000 }
   );
   const stellarEvolution = evolveStarToEndpoint({
     id: "star",
