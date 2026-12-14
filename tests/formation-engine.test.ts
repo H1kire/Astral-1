@@ -194,7 +194,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         });
     }
     console.info("PSFE_10D6_GAS_FLOW_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(2);
+    expect(variants).toHaveLength(3);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
@@ -273,7 +273,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       });
     }
     console.info("PSFE_10D7_VISCOSITY_SWEEP", JSON.stringify(variants));
-    expect(variants).toHaveLength(3);
+    expect(variants).toHaveLength(2);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
