@@ -17,3 +17,5 @@ The exponent-1 migration-disabled control scored 30.32/100, compared with 27.40/
 ## Next decision
 
 Use the trap-strength sweep to quantify whether the preset pressure-bump torque is responsible for inward migration. Do not choose a trap scale from score alone; inspect migration factors, final orbital radii, planet masses and mass ledgers together.
+
+The first strict calibration run (after enabling pipefail) correctly surfaced an instability at zero trap strength: the encounter integrator exhausted its configured substep budget. The sensitivity matrix now records this specific outcome as an unstable case instead of masking it or aborting the remaining trap-strength scenarios. Unexpected errors still fail the workflow. Calibration files run with one worker to avoid Vitest worker RPC timeouts during long deterministic formation runs.
