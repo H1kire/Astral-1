@@ -139,86 +139,82 @@ afterEach(async () => {
 
 describe("PSFE offline Solar calibration matrices", () => {
   const sharedFlowCases = [
-  { diskMassSolar: 0.0175, globalFlowBudgetFraction: 0.25 },
-  { diskMassSolar: 0.02, globalFlowBudgetFraction: 0.25 },
-  { diskMassSolar: 0.02, globalFlowBudgetFraction: 0.5 },
-  { diskMassSolar: 0.02, globalFlowBudgetFraction: 1 },
-  { diskMassSolar: 0.0225, globalFlowBudgetFraction: 0.25 }
-] as const;
+    { diskMassSolar: 0.0175, globalFlowBudgetFraction: 0.25 },
+    { diskMassSolar: 0.02, globalFlowBudgetFraction: 0.25 },
+    { diskMassSolar: 0.02, globalFlowBudgetFraction: 0.5 },
+    { diskMassSolar: 0.02, globalFlowBudgetFraction: 1 },
+    { diskMassSolar: 0.0225, globalFlowBudgetFraction: 0.25 }
+  ] as const;
 
-const sharedFlowMeasurements: {
-  diskMassSolar: number;
-  globalFlowBudgetFraction: number;
-  planetCount: number;
-  score: number;
-  capturedGasEarthMasses: number;
-  sharedFlowBudgetEarthMasses: number;
-}[] = [];
+  const sharedFlowMeasurements: {
+    diskMassSolar: number;
+    globalFlowBudgetFraction: number;
+    planetCount: number;
+    score: number;
+    capturedGasEarthMasses: number;
+    sharedFlowBudgetEarthMasses: number;
+  }[] = [];
 
-for (const scenario of sharedFlowCases) {
-  it(`calibrates shared flow at ${scenario.diskMassSolar} solar masses and fraction ${scenario.globalFlowBudgetFraction}`, () => {
-    const config = {
-      ...SOLAR_SYSTEM_FORMATION_PRESET,
-      seed: "astral1-10d6-gas-flow-matrix",
-      disk: {
-        ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
-        diskMassKg: scenario.diskMassSolar * SOLAR_MASS_KG
-      }
-    };
-    const result = runPlanetaryFormation(config, {
-      maximumPebbleTransportStokesNumber: 0.01,
-      gasSupplyMode: "shared-throughput",
-      globalFlowBudgetFraction: scenario.globalFlowBudgetFraction
-    });
-    const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
-      capturedGasMassKg: number;
-      globalDiskFlowBudgetKg: number;
-      peakInwardDiskFlowRateKgPerSecond: number;
-      gasMassConservationErrorKg: number;
-      initialDiskGasMassKg: number;
-      bodies: readonly {
-        id: string;
-        coreMassKg: number;
+  for (const scenario of sharedFlowCases) {
+    it(`calibrates shared flow at ${scenario.diskMassSolar} solar masses and fraction ${scenario.globalFlowBudgetFraction}`, () => {
+      const config = {
+        ...SOLAR_SYSTEM_FORMATION_PRESET,
+        seed: "astral1-10d6-gas-flow-matrix",
+        disk: {
+          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+          diskMassKg: scenario.diskMassSolar * SOLAR_MASS_KG
+        }
+      };
+      const result = runPlanetaryFormation(config, {
+        maximumPebbleTransportStokesNumber: 0.01,
+        gasSupplyMode: "shared-throughput",
+        globalFlowBudgetFraction: scenario.globalFlowBudgetFraction
+      });
+      const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
         capturedGasMassKg: number;
-        finalGapSupplyReductionFactor: number;
-      }[];
-    };
-    const measurement = {
-      diskMassSolar: scenario.diskMassSolar,
-      globalFlowBudgetFraction: scenario.globalFlowBudgetFraction,
-      planetCount: result.system.planets.length,
-      score: result.benchmark.score,
-      capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
-      sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG
-    };
-    sharedFlowMeasurements.push(measurement);
-    console.info("PSFE_10D19_SHARED_FLOW_CASE", JSON.stringify(measurement));
-    if (scenario.diskMassSolar === 0.02 && scenario.globalFlowBudgetFraction === 0.25) {
-      console.info("PSFE_10D19_SHARED_TRACE", JSON.stringify(formationStageTrace(result)));
-    }
-    expect(Number.isFinite(measurement.score)).toBe(true);
-    expect(measurement.planetCount).toBeGreaterThan(0);
-    expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
-      .toBeLessThan(1e-10);
-    expect(gas.capturedGasMassKg).toBeLessThanOrEqual(
-      gas.globalDiskFlowBudgetKg * (1 + 1e-12)
-    );
-  }, 90_000);
-}
-it("records all five independent shared-flow calibration cases", () => {
-  expect(sharedFlowMeasurements).toHaveLength(5);
-});
+        globalDiskFlowBudgetKg: number;
+        gasMassConservationErrorKg: number;
+        initialDiskGasMassKg: number;
+      };
+      const measurement = {
+        diskMassSolar: scenario.diskMassSolar,
+        globalFlowBudgetFraction: scenario.globalFlowBudgetFraction,
+        planetCount: result.system.planets.length,
+        score: result.benchmark.score,
+        capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
+        sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG
+      };
+      sharedFlowMeasurements.push(measurement);
+      console.info("PSFE_10D20_SHARED_FLOW_CASE", JSON.stringify(measurement));
+      if (scenario.diskMassSolar === 0.02 && scenario.globalFlowBudgetFraction === 0.25) {
+        console.info("PSFE_10D20_SHARED_TRACE", JSON.stringify(formationStageTrace(result)));
+      }
+      expect(Number.isFinite(measurement.score)).toBe(true);
+      expect(measurement.planetCount).toBeGreaterThan(0);
+      expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
+        .toBeLessThan(1e-10);
+      expect(gas.capturedGasMassKg).toBeLessThanOrEqual(
+        gas.globalDiskFlowBudgetKg * (1 + 1e-12)
+      );
+    }, 90_000);
+  }
 
-    it("calibrates local-annulus gas capture across higher Solar disk masses", () => {
-    const variants: {
-      diskMassSolar: number;
-      planetCount: number;
-      score: number;
-      capturedGasEarthMasses: number;
-      referenceFlowEarthMasses: number;
-      planets: readonly (readonly [number, number])[];
-    }[] = [];
-    for (const diskMassSolar of [0.02, 0.0225]) {
+  it("records all five independent shared-flow calibration cases", () => {
+    expect(sharedFlowMeasurements).toHaveLength(5);
+  });
+
+  const localAnnulusCases = [0.02, 0.0225] as const;
+  const localAnnulusMeasurements: {
+    diskMassSolar: number;
+    planetCount: number;
+    score: number;
+    capturedGasEarthMasses: number;
+    referenceFlowEarthMasses: number;
+    planets: readonly (readonly [number, number])[];
+  }[] = [];
+
+  for (const diskMassSolar of localAnnulusCases) {
+    it(`calibrates local-annulus gas capture at ${diskMassSolar} solar masses`, () => {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: "astral1-10d8-local-annulus-mass-sweep",
@@ -239,7 +235,7 @@ it("records all five independent shared-flow calibration cases", () => {
         gasMassConservationErrorKg: number;
         initialDiskGasMassKg: number;
       };
-      variants.push({
+      const measurement = {
         diskMassSolar,
         planetCount: result.system.planets.length,
         score: result.benchmark.score,
@@ -248,17 +244,20 @@ it("records all five independent shared-flow calibration cases", () => {
         planets: result.system.planets.map(planet => [
           Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
           Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3))
-        ])
-      });
+        ] as const)
+      };
+      localAnnulusMeasurements.push(measurement);
+      console.info("PSFE_10D20_LOCAL_ANNULUS_CASE", JSON.stringify(measurement));
       expect(gas.gasSupplyMode).toBe("local-annulus");
       expect(gas.globalFlowLimitedStepCount).toBe(0);
       expect(Math.abs(gas.gasMassConservationErrorKg) /
         gas.initialDiskGasMassKg).toBeLessThan(1e-10);
-    }
-    console.info("PSFE_10D19_LOCAL_TRACE_MATRIX", JSON.stringify(variants));
-    console.info("PSFE_10D19_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(2);
-    expect(variants.every(item => Number.isFinite(item.score) && item.planetCount > 0)).toBe(true);
-  }, 90_000);
+      expect(Number.isFinite(measurement.score)).toBe(true);
+      expect(measurement.planetCount).toBeGreaterThan(0);
+    }, 90_000);
+  }
 
-});
+  it("records both independent local-annulus calibration cases", () => {
+    expect(localAnnulusMeasurements).toHaveLength(2);
+  });
+});;
