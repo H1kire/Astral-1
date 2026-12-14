@@ -43,7 +43,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       const result = runPlanetaryFormation(config);
       const post = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
         bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
-          gasEnvelopeMassFraction: number; semiMajorAxisM: number;
+          gasEnvelopeMassFraction: number; semiMajorAxisM: number; nebularGasCapturedKg: number;
           atmosphere: { gasCapturedKg: number };
           gapSupplyReductionFactor: number }[];
       };
@@ -81,7 +81,8 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
     };
     const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
       bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
-        gasEnvelopeMassFraction: number; gasAvailableKg: number; atmosphere: { gasCapturedKg: number } }[];
+        gasEnvelopeMassFraction: number; gasAvailableKg: number; nebularGasCapturedKg: number;
+        atmosphere: { gasCapturedKg: number } }[];
       gasAllocation: { initialGasMassKg: number; allocatedGasMassKg: number; unallocatedGasMassKg: number };
       totalGasCapturedKg: number;
     };
@@ -117,7 +118,7 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
         finalEarthMasses: body.finalMassKg / 5.9722e24,
         envelopeFraction: body.gasEnvelopeMassFraction,
         allocatedGasEarthMasses: body.gasAvailableKg / 5.9722e24,
-        capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24
+        capturedGasEarthMasses: body.nebularGasCapturedKg / 5.9722e24
       })),
       accretedMassKg: result.archive.payload.stageSnapshots.embryoAccretion.accretedMassKg,
       remainingPlanetesimalMassKg: result.archive.payload.stageSnapshots.embryoAccretion.remainingPlanetesimalMassKg,
