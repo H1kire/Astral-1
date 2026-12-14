@@ -51,43 +51,12 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         capturedGasMassKg: number;
         gasMassConservationErrorKg: number;
       };
-      const post = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
-        bodies: readonly {
-          id: string;
-          initialSolidMassKg: number;
-          finalMassKg: number;
-          gasEnvelopeMassFraction: number;
-          semiMajorAxisM: number;
-          nebularGasCapturedKg: number;
-          gapSupplyReductionFactor: number;
-        }[];
-      };
 
-      console.info("PSFE_DISK_TRAP_SWEEP", JSON.stringify({
-        label: variant.label,
-        diskMassSolar: variant.diskMassSolar,
-        planetCount: result.system.planets.length,
-        benchmarkScore: result.benchmark.score,
-        benchmarkPassed: result.benchmark.passed,
-        gasCoupling: {
-          stepCount: gasCoupling.stepCount,
-          capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
-          relativeGasLedgerError: Math.abs(gasCoupling.gasMassConservationErrorKg) /
-            Math.max(gasCoupling.capturedGasMassKg, 1)
-        },
-        bodies: post.bodies.map(body => ({
-          id: body.id,
-          semiMajorAxisAU: body.semiMajorAxisM / AU_M,
-          solidCoreEarthMasses: body.initialSolidMassKg / EARTH_MASS_KG,
-          finalEarthMasses: body.finalMassKg / EARTH_MASS_KG,
-          capturedGasEarthMasses: body.nebularGasCapturedKg / EARTH_MASS_KG,
-          envelopeFraction: body.gasEnvelopeMassFraction,
-          gapSupplyReductionFactor: body.gapSupplyReductionFactor
-        }))
-      }));
       expect(result.system.planets.length).toBeGreaterThan(0);
       expect(gasCoupling.stepCount).toBeGreaterThan(0);
       expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
+      expect(Math.abs(gasCoupling.gasMassConservationErrorKg) /
+        gasCoupling.capturedGasMassKg).toBeLessThan(1e-8);
       expect(Number.isFinite(result.benchmark.score)).toBe(true);
     },
     120_000
@@ -110,31 +79,6 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       }[];
       totalGasCapturedKg: number;
     };
-
-    console.info("PSFE_SOLAR_TRIAL", JSON.stringify({
-      planetCount: result.system.planets.length,
-      benchmarkScore: result.benchmark.score,
-      benchmarkPassed: result.benchmark.passed,
-      planets: result.system.planets.map(planet => ({
-        id: planet.id,
-        massEarth: planet.massKg / EARTH_MASS_KG,
-        semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M,
-        eccentricity: planet.orbital.eccentricity
-      })),
-      gasCoupling: {
-        stepCount: gasCoupling.stepCount,
-        capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
-        relativeGasLedgerError: Math.abs(gasCoupling.gasMassConservationErrorKg) /
-          Math.max(gasCoupling.capturedGasMassKg, 1)
-      },
-      bodies: postProcessing.bodies.map(body => ({
-        id: body.id,
-        solidCoreEarthMasses: body.initialSolidMassKg / EARTH_MASS_KG,
-        finalEarthMasses: body.finalMassKg / EARTH_MASS_KG,
-        capturedGasEarthMasses: body.nebularGasCapturedKg / EARTH_MASS_KG,
-        envelopeFraction: body.gasEnvelopeMassFraction
-      }))
-    }));
 
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
