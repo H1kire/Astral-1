@@ -324,6 +324,7 @@ export function runPlanetaryFormation(
       return {
         ...body,
         massKg: coupled.coreMassKg,
+        semiMajorAxisM: coupled.finalSemiMajorAxisM,
         physicalRadiusM: body.physicalRadiusM * radiusScale,
         pebbleAccretedMassKg: coupled.pebbleAccretedMassKg
       };
