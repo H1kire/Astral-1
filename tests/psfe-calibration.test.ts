@@ -135,6 +135,7 @@ describe("PSFE offline Solar calibration matrices", () => {
       score: number;
       capturedGasEarthMasses: number;
       sharedFlowBudgetEarthMasses: number;
+      peakInwardFlowEarthMassesPerYear: number;
       planets: readonly (readonly [number, number, number, number, number])[];
     }[] = [];
     const calibrationCases = [
@@ -177,7 +178,7 @@ describe("PSFE offline Solar calibration matrices", () => {
           score: result.benchmark.score,
           capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
           sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG,
-          peakInwardFlowEarthMassesPerYear: gas.peakInwardDiskFlowRateKgPerSecond * YEAR_SECONDS / EARTH_MASS_KG,
+          peakInwardFlowEarthMassesPerYear: gas.peakInwardDiskFlowRateKgPerSecond * (365.25 * 24 * 60 * 60) / EARTH_MASS_KG,
           planets: result.system.planets.map(planet => {
             const body = gasById.get(planet.id);
             return [
