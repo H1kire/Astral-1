@@ -344,7 +344,7 @@ export function runPlanetaryFormation(
       pebbleIsolationMassKg: body.pebbleIsolationMassKg
     }))
   } : null;
-  const diskDispersal = gasCoupling?.finalDiskSnapshot ?? diskState;
+  const diskDispersal = diskEvolution.disperseGas();
   const preAccretedEnvelopeMassKgByBody = new Map(
     (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])
   );
@@ -372,9 +372,9 @@ export function runPlanetaryFormation(
     };
   });
   const migration = evolveOrbitalMigration(disk, migrationSource, scenario.diskLifetimeSeconds, {
-    // Зменшений залишковий газовий момент після раннього розсіювання диска.
-    initialGasFraction: 0.02,
-    gasDepletionTimescaleSeconds: 5e5 * YEAR_SECONDS,
+    // The gas disk is explicitly cleared at its configured lifetime above.
+    // Do not apply a synthetic post-dispersal gas torque.
+    initialGasFraction: 0,
     migrationTraps: config.disk.pressureBumps.map(bump => ({
       radiusM: bump.radiusM,
       widthM: bump.widthM,

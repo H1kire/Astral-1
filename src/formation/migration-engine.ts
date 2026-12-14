@@ -169,6 +169,14 @@ function migrationProperties(
   const aspectRatio = state.gasScaleHeightM / radius;
   const gapParameter = calculateGapOpeningParameter(body.massKg, stellarMassKg, radius, disk);
   const gapOpened = gapParameter < gapThreshold;
+  if (gasFraction === 0) {
+    return {
+      migrationRegime: gapOpened ? "type-II" : "type-I",
+      migrationTimescaleSeconds: Number.MAX_VALUE,
+      migrationRateMPerSecond: 0,
+      gapOpeningParameter: gapParameter
+    };
+  }
   const viscosity = disk.input.alphaViscosity *
     state.soundSpeedMPerSecond * state.gasScaleHeightM;
   if (gapOpened) {
@@ -281,7 +289,7 @@ export function evolveOrbitalMigration(
   positive(merged.gapOpeningThreshold, "gapOpeningThreshold");
   if (!Number.isInteger(merged.maximumSubsteps)) throw new RangeError("maximumSubsteps must be an integer.");
   if (merged.initialGasFraction > 1 || !Number.isFinite(merged.initialGasFraction) ||
-      merged.initialGasFraction <= 0) throw new RangeError("initialGasFraction must be in (0, 1].");
+      merged.initialGasFraction < 0) throw new RangeError("initialGasFraction must be in [0, 1].");
   if (!Number.isFinite(merged.resonanceCaptureWindow) ||
       merged.resonanceCaptureWindow <= 0 || merged.resonanceCaptureWindow > 0.2) {
     throw new RangeError("resonanceCaptureWindow must be in (0, 0.2].");

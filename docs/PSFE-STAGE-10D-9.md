@@ -29,3 +29,10 @@ After this benchmark correction is deployed, continue physical calibration of em
 The disk-coupled Kelvin–Helmholtz accretion stage and post-disk atmospheric evolution now share one envelope-to-core ceiling (20:1). Previously the Solar formation orchestrator explicitly allowed 100:1 during disk capture, while post-processing declared a 20:1 ceiling. Since post-processing retained the pre-accreted H/He inventory rather than removing excess gas, those stages could disagree about the accepted envelope mass. The orchestrator now uses the same declared limit as the atmosphere stage. The PSFE model version advances to 10D-10.
 
 Validation adds a regression assertion that concurrent pebble/core growth does not allow the captured envelope to exceed the configured core-mass ratio. This consistency fix does not claim the physical calibration is complete.
+
+
+## Stage 10D-11 — enforce the physical disk lifetime
+
+The calibration trace showed that the configured 2 Myr disk lifetime ended with 92.86% of the initial gas still in the disk. The previous orchestration treated the end of gas coupling as dispersal without actually clearing the finite-volume gas reservoir, then applied a synthetic 2% gas torque during a later migration pass. This made the lifetime and migration phases inconsistent with the modeled gas inventory.
+
+The disk now has an explicit, mass-conserving terminal gas-clearance operation. Residual gas is transferred to the photoevaporated sink at the end of the configured disk lifetime; solids remain. Post-dispersal migration accepts a zero gas fraction and therefore produces no gas-driven drift or artificial resonance capture after the nebula is gone. A later coupled migration treatment can evolve migration concurrently with the live gas disk rather than applying torque after dispersal.

@@ -65,6 +65,21 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(result.bodies[0].migrationRegime).toBe("type-II");
   });
 
+  it("does not move planets or capture resonances after the gas disk is cleared", () => {
+    const disk = makeDisk();
+    const initial = [body("inner", 1, 1), body("outer", 1.6, 2)];
+    const result = evolveOrbitalMigration(disk, initial, 1e12, {
+      initialGasFraction: 0,
+      migrationTraps: [{ radiusM: ASTRONOMICAL_UNIT, widthM: 0.1 * ASTRONOMICAL_UNIT, strength: 8 }]
+    });
+    expect(result.bodies.map(item => item.semiMajorAxisM)).toEqual(
+      initial.map(item => item.semiMajorAxisM)
+    );
+    expect(result.bodies.every(item => item.migrationRateMPerSecond === 0)).toBe(true);
+    expect(result.resonanceCaptures).toHaveLength(0);
+    expect(result.gasFractionRemaining).toBe(0);
+  });
+
   it("slows migration as the gas disk depletes", () => {
     const disk = makeDisk();
     const initial = body("embryo", 5, 0.1);

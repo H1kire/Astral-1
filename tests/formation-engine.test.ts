@@ -46,6 +46,11 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       diskDustMassConservationErrorKg: number;
       bodies: readonly { id: string; initialMassKg: number; massKg: number; pebbleAccretedMassKg: number; pebbleIsolationMassKg: number }[];
     };
+    const diskDispersal = result.archive.payload.stageSnapshots.diskDispersal as unknown as {
+      gasMassKg: number;
+      photoevaporatedGasKg: number;
+      dustMassKg: number;
+    };
     const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
       bodies: readonly {
         id: string;
@@ -101,6 +106,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
 
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
+    expect(diskDispersal.gasMassKg).toBe(0);
+    expect(diskDispersal.photoevaporatedGasKg).toBeGreaterThan(0);
+    expect(diskDispersal.dustMassKg).toBeGreaterThan(0);
     expect(pebbleAccretion.stepCount).toBeGreaterThan(0);
     expect(pebbleAccretion.totalAccretedPebbleMassKg).toBeGreaterThan(0);
     expect(Math.abs(pebbleAccretion.massConservationErrorKg) /

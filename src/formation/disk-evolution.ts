@@ -304,6 +304,21 @@ export class ProtoplanetaryDiskEvolution {
   }
 
   /**
+   * Clears the remaining nebular gas when the configured disk lifetime ends.
+   * The removed gas is booked to the photoevaporated sink, preserving the
+   * finite-volume gas mass ledger. Solids remain in the disk reservoir.
+   */
+  disperseGas(): DiskEvolutionSnapshot {
+    const remainingGasKg = this.massOf(this.#gas);
+    if (remainingGasKg > 0) {
+      this.#gas.fill(0);
+      this.#windGas += remainingGasKg;
+      this.#accretionRate = 0;
+    }
+    return this.snapshot();
+  }
+
+  /**
    * Removes gas captured by formed embryos from the live disk reservoir.
    * Requests in the same annulus share its finite mass proportionally.
    */
