@@ -1,0 +1,36 @@
+name: PSFE calibration
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-calibration.yml"
+      - "src/formation/**"
+      - "tests/psfe-calibration.test.ts"
+      - "package.json"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-calibration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  calibrate:
+    name: Run Solar formation calibration matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Run PSFE calibration
+        run: npm run calibrate 2>&1 | tee psfe-calibration.log
+      - name: Upload calibration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: psfe-calibration-${{ github.sha }}
+          path: psfe-calibration.log
+          if-no-files-found: warn
+          retention-days: 30
