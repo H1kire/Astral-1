@@ -14,7 +14,13 @@ import {
 } from "./disk-evolution";
 import type { DustGrowthSnapshot } from "./dust-growth";
 import { createPebbleAccretionRequests } from "./pebble-accretion";
-import { evolveOrbitalMigration, type MigrationTrap, type MigrationRegime } from "./migration-engine";
+import {
+  evolveOrbitalMigration,
+  type ActiveMigrationResonance,
+  type MigrationTrap,
+  type MigrationRegime,
+  type ResonanceCapture
+} from "./migration-engine";
 
 export interface CoupledGasAccretionBody {
   id: string;
@@ -23,6 +29,8 @@ export interface CoupledGasAccretionBody {
   initialEnvelopeMassKg?: number;
   kelvinHelmholtzTimescaleSeconds: number;
   maximumEnvelopeToCoreMassRatio?: number;
+  eccentricity?: number;
+  inclinationRad?: number;
 }
 export interface DiskPlanetGasCouplingOptions {
   durationSeconds: number;
@@ -35,6 +43,8 @@ export interface DiskPlanetGasCouplingOptions {
   minimumPebbleStokesNumber?: number;
   enableOrbitalMigration?: boolean;
   migrationTraps?: readonly MigrationTrap[];
+  enableResonanceCapture?: boolean;
+  resonanceCaptureWindow?: number;
 }
 export interface CoupledGasAccretionBodyResult {
   id: string;
@@ -79,7 +89,14 @@ export interface DiskPlanetGasCouplingResult {
   gasMassConservationErrorKg: number;
   migrationSubstepCount: number;
   migrationAngularMomentumChangeKgM2PerSecond: number;
-  migrationHistory: readonly { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[];
+  migrationResonanceCaptures: readonly ResonanceCapture[];
+  activeMigrationResonances: readonly ActiveMigrationResonance[];
+  migrationHistory: readonly {
+    elapsedTimeSeconds: number;
+    semiMajorAxesM: readonly number[];
+    localGasFractions: readonly number[];
+    activeResonances: readonly ActiveMigrationResonance[];
+  }[];
   bodies: readonly CoupledGasAccretionBodyResult[];
   finalDiskSnapshot: DiskEvolutionSnapshot;
   caveats: readonly string[];
@@ -265,7 +282,14 @@ export function evolveDiskPlanetGasCoupling(
   let globalFlowLimitedStepCount = 0;
   let migrationSubstepCount = 0;
   let migrationAngularMomentumChangeKgM2PerSecond = 0;
-  const migrationHistory: { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[] = [];
+  const migrationResonanceCaptures: ResonanceCapture[] = [];
+  let activeMigrationResonances: readonly ActiveMigrationResonance[] = Object.freeze([]);
+  const migrationHistory: {
+    elapsedTimeSeconds: number;
+    semiMajorAxesM: readonly number[];
+    localGasFractions: readonly number[];
+    activeResonances: readonly ActiveMigrationResonance[];
+  }[] = [];
   while (elapsedTimeSeconds < options.durationSeconds -
     Math.max(1e-9, options.durationSeconds * 1e-14)) {
     if (stepCount >= maximumSteps) {
@@ -386,43 +410,53 @@ export function evolveDiskPlanetGasCoupling(
     // its current annulus; an empty annulus therefore produces zero gas torque.
     if (options.enableOrbitalMigration) {
       snapshot = diskEvolution.snapshot();
-      const localGasFractions: number[] = [];
-      for (const state of states) {
-        const cell = locateCell(disk.summary.radialGrid, state.body.semiMajorAxisM);
+      const localGasFractionAtRadius = (radiusM: number): number => {
+        const cell = locateCell(disk.summary.radialGrid, radiusM);
         const liveSigma = snapshot.gasSurfaceDensityKgM2[cell];
-        const referenceSigma = disk.surfaceDensityAt(state.body.semiMajorAxisM).gasKgM2;
-        const localGasFraction = referenceSigma > 0
+        const referenceSigma = disk.surfaceDensityAt(radiusM).gasKgM2;
+        return referenceSigma > 0
           ? Math.max(0, Math.min(1, liveSigma / referenceSigma))
           : 0;
-        localGasFractions.push(localGasFraction);
-        const migrated = evolveOrbitalMigration(disk, [{
-          id: state.body.id,
-          massKg: state.coreMassKg + state.envelopeMassKg,
-          semiMajorAxisM: state.body.semiMajorAxisM,
-          eccentricity: 0,
-          inclinationRad: 0
-        }], dt, {
-          initialGasFraction: localGasFraction,
-          maximumTimeStepSeconds: Math.max(1, dt / 4),
-          maximumSubsteps: 4,
-          migrationTraps: options.migrationTraps ?? [],
-          enableResonanceCapture: false
-        });
-        const migratedBody = migrated.bodies[0];
+      };
+      const migrated = evolveOrbitalMigration(disk, states.map(state => ({
+        id: state.body.id,
+        massKg: state.coreMassKg + state.envelopeMassKg,
+        semiMajorAxisM: state.body.semiMajorAxisM,
+        eccentricity: state.body.eccentricity ?? 0,
+        inclinationRad: state.body.inclinationRad ?? 0
+      })), dt, {
+        initialGasFraction: 1,
+        gasFractionAtRadius: localGasFractionAtRadius,
+        maximumTimeStepSeconds: Math.max(1, dt / 4),
+        maximumSubsteps: 4,
+        migrationTraps: options.migrationTraps ?? [],
+        enableResonanceCapture: options.enableResonanceCapture ?? true,
+        resonanceCaptureWindow: options.resonanceCaptureWindow,
+        initialResonances: activeMigrationResonances,
+        timeOffsetSeconds: elapsedTimeSeconds
+      });
+      const localGasFractions: number[] = [];
+      for (let index = 0; index < states.length; index += 1) {
+        const state = states[index];
+        const migratedBody = migrated.bodies[index];
         state.body.semiMajorAxisM = migratedBody.semiMajorAxisM;
         state.finalMigrationRegime = migratedBody.migrationRegime;
         state.finalMigrationRateMPerSecond = migratedBody.migrationRateMPerSecond;
         state.finalMigrationTimescaleSeconds = migratedBody.migrationTimescaleSeconds;
-        state.finalLocalGasFraction = localGasFraction;
-        migrationSubstepCount += migrated.substepCount;
-        migrationAngularMomentumChangeKgM2PerSecond +=
-          migrated.finalOrbitalAngularMomentumKgM2PerSecond -
-          migrated.initialOrbitalAngularMomentumKgM2PerSecond;
+        state.finalLocalGasFraction = localGasFractionAtRadius(migratedBody.semiMajorAxisM);
+        localGasFractions.push(state.finalLocalGasFraction);
       }
+      migrationSubstepCount += migrated.substepCount;
+      migrationAngularMomentumChangeKgM2PerSecond +=
+        migrated.finalOrbitalAngularMomentumKgM2PerSecond -
+        migrated.initialOrbitalAngularMomentumKgM2PerSecond;
+      migrationResonanceCaptures.push(...migrated.resonanceCaptures);
+      activeMigrationResonances = migrated.activeResonances;
       migrationHistory.push(Object.freeze({
         elapsedTimeSeconds: elapsedTimeSeconds + dt,
         semiMajorAxesM: Object.freeze(states.map(state => state.body.semiMajorAxisM)),
-        localGasFractions: Object.freeze(localGasFractions)
+        localGasFractions: Object.freeze(localGasFractions),
+        activeResonances: Object.freeze(activeMigrationResonances.map(item => Object.freeze({ ...item })))
       }));
     }
     elapsedTimeSeconds += dt;
@@ -452,6 +486,8 @@ export function evolveDiskPlanetGasCoupling(
       diskEvolution.summary.gasMassConservationErrorKg,
     migrationSubstepCount,
     migrationAngularMomentumChangeKgM2PerSecond,
+    migrationResonanceCaptures: Object.freeze(migrationResonanceCaptures),
+    activeMigrationResonances: Object.freeze(activeMigrationResonances.map(item => Object.freeze({ ...item }))),
     migrationHistory: Object.freeze(migrationHistory),
     bodies: Object.freeze(states.map(state => Object.freeze({
       id: state.body.id,

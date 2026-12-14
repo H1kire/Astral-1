@@ -25,6 +25,9 @@ export interface MigrationOptions {
   gapOpeningThreshold?: number;
   resonanceCaptureWindow?: number;
   enableResonanceCapture?: boolean;
+  gasFractionAtRadius?: (radiusM: number) => number;
+  initialResonances?: readonly ActiveMigrationResonance[];
+  timeOffsetSeconds?: number;
 }
 
 export interface MigratingBody extends EmbryoBody {
@@ -32,6 +35,12 @@ export interface MigratingBody extends EmbryoBody {
   migrationTimescaleSeconds: number;
   migrationRateMPerSecond: number;
   gapOpeningParameter: number;
+}
+
+export interface ActiveMigrationResonance {
+  innerBodyId: string;
+  outerBodyId: string;
+  periodRatio: number;
 }
 
 export interface ResonanceCapture {
@@ -60,6 +69,7 @@ export interface MigrationSnapshot {
   bodies: readonly MigratingBody[];
   history: readonly MigrationFrame[];
   resonanceCaptures: readonly ResonanceCapture[];
+  activeResonances: readonly ActiveMigrationResonance[];
   encounterCandidates: readonly OrbitalEncounterCandidate[];
   initialOrbitalAngularMomentumKgM2PerSecond: number;
   finalOrbitalAngularMomentumKgM2PerSecond: number;
@@ -297,6 +307,12 @@ export function evolveOrbitalMigration(
   if (options.gasDepletionTimescaleSeconds !== undefined) {
     positive(options.gasDepletionTimescaleSeconds, "gasDepletionTimescaleSeconds");
   }
+  const timeOffsetSeconds = options.timeOffsetSeconds ?? 0;
+  nonNegative(timeOffsetSeconds, "timeOffsetSeconds");
+  if (options.gasFractionAtRadius !== undefined &&
+      typeof options.gasFractionAtRadius !== "function") {
+    throw new RangeError("gasFractionAtRadius must be a function.");
+  }
   const migrationTraps = (options.migrationTraps ?? []).map((trap, index) => {
     positive(trap.radiusM, `migrationTraps[${index}].radiusM`);
     positive(trap.widthM, `migrationTraps[${index}].widthM`);
@@ -332,7 +348,24 @@ export function evolveOrbitalMigration(
   const captures: ResonanceCapture[] = [];
   const capturedPairs = new Set<string>();
   const lockedBodyIds = new Set<string>();
-  const activeResonances: { innerBodyId: string; outerBodyId: string; periodRatio: number }[] = [];
+  const activeResonances: ActiveMigrationResonance[] = [];
+  for (const resonance of options.initialResonances ?? []) {
+    const inner = bodies.find(body => body.id === resonance.innerBodyId);
+    const outer = bodies.find(body => body.id === resonance.outerBodyId);
+    if (!inner || !outer || inner.id === outer.id ||
+        !Number.isFinite(resonance.periodRatio) || resonance.periodRatio <= 1 ||
+        inner.semiMajorAxisM >= outer.semiMajorAxisM) {
+      throw new RangeError("Initial resonance locks must reference ordered, distinct bodies and a period ratio greater than one.");
+    }
+    const pairKey = `${inner.id}|${outer.id}`;
+    if (capturedPairs.has(pairKey) || lockedBodyIds.has(inner.id) || lockedBodyIds.has(outer.id)) {
+      throw new RangeError("Initial resonance locks must not duplicate or share bodies.");
+    }
+    capturedPairs.add(pairKey);
+    lockedBodyIds.add(inner.id);
+    lockedBodyIds.add(outer.id);
+    activeResonances.push(Object.freeze({ ...resonance }));
+  }
   let elapsed = 0;
   let steps = 0;
   let projectionError = 0;
@@ -342,20 +375,33 @@ export function evolveOrbitalMigration(
   }
   const dt = durationSeconds / stepCount;
 
+  const getGasFractionAtRadius = (radiusM: number, elapsedSeconds: number): number => {
+    const value = options.gasFractionAtRadius
+      ? options.gasFractionAtRadius(radiusM)
+      : options.gasDepletionTimescaleSeconds === undefined
+        ? merged.initialGasFraction
+        : merged.initialGasFraction * Math.exp(-elapsedSeconds / options.gasDepletionTimescaleSeconds);
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      throw new RangeError("Gas fraction at each orbital radius must be in [0, 1].");
+    }
+    return value;
+  };
+  const meanGasFraction = (elapsedSeconds: number): number =>
+    bodies.reduce((sum, body) => sum + getGasFractionAtRadius(body.semiMajorAxisM, elapsedSeconds), 0) /
+    bodies.length;
+
   history.push(Object.freeze({
     elapsedTimeSeconds: 0,
     semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
-    gasFraction: merged.initialGasFraction
+    gasFraction: meanGasFraction(0)
   }));
 
   while (elapsed < durationSeconds) {
     if (++steps > merged.maximumSubsteps) throw new RangeError("Migration exceeded maximumSubsteps.");
-    const gasFraction = options.gasDepletionTimescaleSeconds === undefined
-      ? merged.initialGasFraction
-      : merged.initialGasFraction * Math.exp(-elapsed / options.gasDepletionTimescaleSeconds);
     const before = bodies.map(body => ({ ...body }));
-    const properties = before.map(body =>
-      migrationProperties(body, disk, stellarMassKg, gasFraction, merged.gapOpeningThreshold, migrationTraps));
+    const gasFractions = before.map(body => getGasFractionAtRadius(body.semiMajorAxisM, elapsed));
+    const properties = before.map((body, index) =>
+      migrationProperties(body, disk, stellarMassKg, gasFractions[index], merged.gapOpeningThreshold, migrationTraps));
     for (let index = 0; index < bodies.length; index += 1) {
       const currentAxis = bodies[index].semiMajorAxisM;
       const exponent = properties[index].migrationRateMPerSecond * dt / currentAxis;
@@ -402,7 +448,7 @@ export function evolveOrbitalMigration(
           outerBodyId: outer.id,
           periodRatio: target.ratio,
           resonance: target.label,
-          capturedAtSeconds: elapsed + dt
+          capturedAtSeconds: timeOffsetSeconds + elapsed + dt
         }));
       }
 
@@ -424,17 +470,14 @@ export function evolveOrbitalMigration(
     history.push(Object.freeze({
       elapsedTimeSeconds: elapsed,
       semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
-      gasFraction: options.gasDepletionTimescaleSeconds === undefined
-        ? merged.initialGasFraction
-        : merged.initialGasFraction * Math.exp(-elapsed / options.gasDepletionTimescaleSeconds)
+      gasFraction: meanGasFraction(elapsed)
     }));
   }
 
-  const finalGasFraction = options.gasDepletionTimescaleSeconds === undefined
-    ? merged.initialGasFraction
-    : merged.initialGasFraction * Math.exp(-durationSeconds / options.gasDepletionTimescaleSeconds);
+  const finalGasFraction = meanGasFraction(durationSeconds);
   const finalBodies: MigratingBody[] = bodies.map(body => {
-    const properties = migrationProperties(body, disk, stellarMassKg, finalGasFraction, merged.gapOpeningThreshold, migrationTraps);
+    const localGasFraction = getGasFractionAtRadius(body.semiMajorAxisM, durationSeconds);
+    const properties = migrationProperties(body, disk, stellarMassKg, localGasFraction, merged.gapOpeningThreshold, migrationTraps);
     return Object.freeze({ ...body, ...properties });
   });
   const finalAngularMomentum = totalAngularMomentum(bodies, stellarMassKg);
@@ -443,6 +486,7 @@ export function evolveOrbitalMigration(
     bodies: Object.freeze(finalBodies),
     history: Object.freeze(history),
     resonanceCaptures: Object.freeze(captures),
+    activeResonances: Object.freeze(activeResonances.map(item => Object.freeze({ ...item }))),
     encounterCandidates: Object.freeze(findEncounterCandidates(bodies, stellarMassKg)),
     initialOrbitalAngularMomentumKgM2PerSecond: initialAngularMomentum,
     finalOrbitalAngularMomentumKgM2PerSecond: finalAngularMomentum,

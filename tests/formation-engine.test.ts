@@ -29,7 +29,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       gasSupplyMode: "local-annulus" | "shared-throughput";
       gasMassConservationErrorKg: number;
       migrationSubstepCount: number;
-      migrationHistory: readonly { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[];
+      migrationHistory: readonly { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[]; activeResonances: readonly { innerBodyId: string; outerBodyId: string; periodRatio: number }[] }[];
+      migrationResonanceCaptures: readonly { innerBodyId: string; outerBodyId: string; resonance: string; capturedAtSeconds: number }[];
+      activeMigrationResonances: readonly { innerBodyId: string; outerBodyId: string; periodRatio: number }[];
       bodies: readonly {
         id: string;
         coreMassKg: number;
@@ -116,6 +118,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
     expect(gasCoupling.migrationSubstepCount).toBeGreaterThan(0);
     expect(gasCoupling.migrationHistory.length).toBe(gasCoupling.stepCount);
+    expect(gasCoupling.migrationHistory.every(frame => Array.isArray(frame.activeResonances))).toBe(true);
     expect(gasCoupling.bodies.some(body => body.netMigrationM !== 0)).toBe(true);
     expect(diskDispersal.gasMassKg).toBe(0);
     expect(diskDispersal.photoevaporatedGasKg).toBeGreaterThan(0);

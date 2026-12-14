@@ -298,6 +298,8 @@ export function runPlanetaryFormation(
         id: body.id,
         semiMajorAxisM: body.semiMajorAxisM,
         coreMassKg: body.massKg,
+        eccentricity: body.eccentricity,
+        inclinationRad: body.inclinationRad,
         kelvinHelmholtzTimescaleSeconds: Math.max(
           1e4 * YEAR_SECONDS,
           1e7 * YEAR_SECONDS * Math.pow(body.massKg / (5 * 5.9722e24), -3)

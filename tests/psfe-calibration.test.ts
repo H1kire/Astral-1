@@ -36,7 +36,10 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
         elapsedTimeSeconds: number;
         semiMajorAxesM: readonly number[];
         localGasFractions: readonly number[];
+        activeResonances: readonly { innerBodyId: string; outerBodyId: string; periodRatio: number }[];
       }[];
+      migrationResonanceCaptures: readonly { innerBodyId: string; outerBodyId: string; resonance: string; capturedAtSeconds: number }[];
+      activeMigrationResonances: readonly { innerBodyId: string; outerBodyId: string; periodRatio: number }[];
       gasSupplyMode: string;
       initialDiskGasMassKg: number;
       finalDiskGasMassKg: number;
@@ -101,6 +104,8 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
     migration: {
       coupledDisk: (stages.migration as unknown as { coupledDiskMigration?: {
         substepCount: number;
+        resonanceCaptures: readonly { innerBodyId: string; outerBodyId: string; resonance: string; capturedAtSeconds: number }[];
+        activeResonances: readonly { innerBodyId: string; outerBodyId: string; periodRatio: number }[];
         bodies: readonly { id: string; initialSemiMajorAxisM: number; finalSemiMajorAxisM: number; netMigrationM: number; finalLocalGasFraction: number }[];
       } }).coupledDiskMigration ?? null,
       startAxesAU: initialMigration?.semiMajorAxesM.map(value => Number((value / AU_M).toFixed(4))) ?? [],

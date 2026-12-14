@@ -70,6 +70,35 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     )).toBe(true);
   });
 
+  it("records collective resonance state in every live-disk migration frame", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [
+      {
+        id: "inner-resonant",
+        semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+        coreMassKg: 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e8
+      },
+      {
+        id: "outer-resonant",
+        semiMajorAxisM: 6.7 * ASTRONOMICAL_UNIT,
+        coreMassKg: 3 * 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e8
+      }
+    ], {
+      durationSeconds: 2e7,
+      couplingStepSeconds: 1e7,
+      enableOrbitalMigration: true,
+      enableResonanceCapture: true
+    });
+    expect(result.migrationHistory).toHaveLength(2);
+    expect(result.migrationHistory.every(frame => Array.isArray(frame.activeResonances))).toBe(true);
+    expect(result.migrationResonanceCaptures.every(item =>
+      Number.isFinite(item.capturedAtSeconds)
+    )).toBe(true);
+  });
+
   it("keeps orbital migration disabled when the coupling option is off", () => {
     const disk = makeDisk();
     const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });

@@ -106,6 +106,42 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(depleted.bodies[0].semiMajorAxisM).toBeGreaterThan(fullGas.bodies[0].semiMajorAxisM);
   });
 
+  it("uses the live gas fraction independently at each orbital radius", () => {
+    const disk = makeDisk();
+    const inner = body("gas-free-inner", 2, 1);
+    const outer = body("gas-rich-outer", 5, 1);
+    const result = evolveOrbitalMigration(disk, [inner, outer], 1e11, {
+      maximumTimeStepSeconds: 1e10,
+      gasFractionAtRadius: radius => radius < 3 * ASTRONOMICAL_UNIT ? 0 : 1
+    });
+    expect(result.bodies[0].semiMajorAxisM).toBe(inner.semiMajorAxisM);
+    expect(result.bodies[1].semiMajorAxisM).toBeLessThan(outer.semiMajorAxisM);
+    expect(result.activeResonances).toEqual([]);
+    expect(() => evolveOrbitalMigration(disk, [inner], 1e10, {
+      gasFractionAtRadius: () => 1.5
+    })).toThrow(RangeError);
+  });
+
+  it("preserves a resonance lock when migration is advanced in consecutive intervals", () => {
+    const disk = makeDisk();
+    const inner = body("inner", 5, 1);
+    const outer = body("outer", 5 * Math.pow(1.5, 2 / 3), 3);
+    const lock = { innerBodyId: "inner", outerBodyId: "outer", periodRatio: 1.5 };
+    const first = evolveOrbitalMigration(disk, [inner, outer], 1e10, {
+      initialGasFraction: 0,
+      initialResonances: [lock]
+    });
+    const second = evolveOrbitalMigration(disk, first.bodies, 1e10, {
+      initialGasFraction: 0,
+      initialResonances: first.activeResonances,
+      timeOffsetSeconds: 1e10
+    });
+    expect(first.activeResonances).toEqual([lock]);
+    expect(second.activeResonances).toEqual([lock]);
+    expect(second.bodies[1].semiMajorAxisM / second.bodies[0].semiMajorAxisM)
+      .toBeCloseTo(Math.pow(1.5, 2 / 3), 10);
+  });
+
   it("captures convergently migrating bodies into a first-order resonance", () => {
     const disk = makeDisk({ diskMassKg: 0.08 * 1.98847e30 });
     const inner = body("inner", 5, 1);
