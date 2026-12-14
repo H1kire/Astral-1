@@ -47,7 +47,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       id: planet.id,
       massEarth: planet.massKg / EARTH_MASS_KG,
       radiusEarth: planet.physicalRadiusM / 6_371_008.4,
-      semiMajorAxisAU: planet.semiMajorAxisM / AU_M
+      semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M
     }));
 
     // Один компактний рядок дозволяє зчитати реальний результат із CI без
