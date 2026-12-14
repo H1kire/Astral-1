@@ -504,7 +504,7 @@ export class ProtoplanetaryDiskEvolution {
       pressure[i] = this.#gas[i] * soundSpeed[i] * omega / Math.sqrt(2 * Math.PI);
       toomreQ[i] = this.#gas[i] > 0
         ? soundSpeed[i] * omega / (Math.PI * DISK_G * this.#gas[i])
-        : Number.POSITIVE_INFINITY;
+        : Number.MAX_VALUE; // Finite archive-safe representation of the gas-free limit.
     }
 
     for (let i = 0; i < n; i += 1) {

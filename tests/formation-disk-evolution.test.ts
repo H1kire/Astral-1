@@ -19,6 +19,7 @@ describe("PSFE disk-lifetime dispersal", () => {
     const after = evolution.disperseGas();
     expect(before.gasMassKg).toBeGreaterThan(0);
     expect(after.gasMassKg).toBe(0);
+    expect(after.toomreQ.every(Number.isFinite)).toBe(true);
     expect(after.photoevaporatedGasKg - before.photoevaporatedGasKg)
       .toBeCloseTo(before.gasMassKg, 4);
     expect(after.dustMassKg).toBeCloseTo(before.dustMassKg, 4);
