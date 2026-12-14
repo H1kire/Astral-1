@@ -15,3 +15,7 @@ With the measured radial gas-flow budget enabled, the 0.0200 solar-mass referenc
 ## Validation target
 
 The new law should spend more of the measured shared disk throughput on cores that have already entered envelope-dominated growth, while preserving the global flow cap, local annulus inventory, and disk mass ledger. Solar calibration results for this commit determine whether the gas giants gain mass without overgrowing the ice giants or breaking the orbital architecture.
+
+## Calibration findings from the first 10D-15 run
+
+The first 10D-15 calibration exposed a real edge case in the coupled migration: a previously captured resonance pair can lose radial ordering between coupling intervals. The next interval then attempted to restore an obsolete lock and raised a RangeError. The shared-throughput matrix completed, with its best score at 26.05/100 (0.0200 solar masses, flow fraction 0.25); the full-flow case scored 25.86/100 and overfed two envelopes to about 94 Earth masses each. This is a regression from Stage 10D-14's 28.79/100 best case, so no claim of a score improvement is made. The local-annulus calibration exposed the stale-lock error. Stage 10D-15.1 releases a resonance lock when its bodies have reversed radial order, rather than applying an unphysical constraint to a crossed pair.

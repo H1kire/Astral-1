@@ -90,6 +90,7 @@ export interface DiskPlanetGasCouplingResult {
   dustMassConservationErrorKg: number;
   gasMassConservationErrorKg: number;
   peakInwardDiskFlowRateKgPerSecond: number;
+  releasedResonanceLockCount: number;
   migrationSubstepCount: number;
   migrationAngularMomentumChangeKgM2PerSecond: number;
   migrationResonanceCaptures: readonly ResonanceCapture[];
@@ -322,6 +323,7 @@ export function evolveDiskPlanetGasCoupling(
   let globalFlowRejectedDemandKg = 0;
   let globalFlowLimitedStepCount = 0;
   let peakInwardDiskFlowRateKgPerSecond = 0;
+  let releasedResonanceLockCount = 0;
   let migrationSubstepCount = 0;
   let migrationAngularMomentumChangeKgM2PerSecond = 0;
   const migrationResonanceCaptures: ResonanceCapture[] = [];
@@ -470,6 +472,21 @@ export function evolveDiskPlanetGasCoupling(
           ? Math.max(0, Math.min(1, liveSigma / referenceSigma))
           : 0;
       };
+      // Resonance locks are only meaningful while their named bodies remain
+      // radially ordered. A close encounter or strong differential migration
+      // can reverse an orbit pair between coupling intervals; in that case
+      // release the old lock instead of passing stale geometry into the solver.
+      const currentAxes = new Map(states.map(state =>
+        [state.body.id, state.body.semiMajorAxisM] as const
+      ));
+      const orderedResonances = activeMigrationResonances.filter(resonance => {
+        const innerAxis = currentAxes.get(resonance.innerBodyId);
+        const outerAxis = currentAxes.get(resonance.outerBodyId);
+        const remainsOrdered = innerAxis !== undefined &&
+          outerAxis !== undefined && innerAxis < outerAxis;
+        if (!remainsOrdered) releasedResonanceLockCount += 1;
+        return remainsOrdered;
+      });
       const migrated = evolveOrbitalMigration(disk, states.map(state => ({
         id: state.body.id,
         massKg: state.coreMassKg + state.envelopeMassKg,
@@ -486,7 +503,7 @@ export function evolveDiskPlanetGasCoupling(
         ...(options.resonanceCaptureWindow === undefined
           ? {}
           : { resonanceCaptureWindow: options.resonanceCaptureWindow }),
-        initialResonances: activeMigrationResonances,
+        initialResonances: orderedResonances,
         timeOffsetSeconds: elapsedTimeSeconds
       });
       const localGasFractions: number[] = [];
@@ -539,6 +556,7 @@ export function evolveDiskPlanetGasCoupling(
     gasMassConservationErrorKg:
       diskEvolution.summary.gasMassConservationErrorKg,
     peakInwardDiskFlowRateKgPerSecond,
+    releasedResonanceLockCount,
     migrationSubstepCount,
     migrationAngularMomentumChangeKgM2PerSecond,
     migrationResonanceCaptures: Object.freeze(migrationResonanceCaptures),

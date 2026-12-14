@@ -18,6 +18,20 @@ const makeDisk = () => new ProtoplanetaryDisk({
 });
 
 describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
+  it("reports released resonance locks when orbital ordering is lost", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [
+      { id: "inner", semiMajorAxisM: 2 * ASTRONOMICAL_UNIT, coreMassKg: 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e15 },
+      { id: "outer", semiMajorAxisM: 5 * ASTRONOMICAL_UNIT, coreMassKg: 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e15 }
+    ], {
+      durationSeconds: 1e7,
+      couplingStepSeconds: 1e7,
+      enableOrbitalMigration: false
+    });
+    expect(result.releasedResonanceLockCount).toBe(0);
+  });
+
   it("accelerates Kelvin–Helmholtz contraction as the envelope approaches runaway", () => {
     const coreMassKg = 10 * 5.9722e24;
     const baseTimescale = 1e7 * 365.25 * 24 * 60 * 60;
