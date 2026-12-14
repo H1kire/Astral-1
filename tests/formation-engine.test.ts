@@ -143,13 +143,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       score: number;
       capturedGasEarthMasses: number;
       sharedFlowBudgetEarthMasses: number;
-      planets: readonly {
-        massEarth: number;
-        semiMajorAxisAU: number;
-        coreEarthMasses: number;
-        envelopeEarthMasses: number;
-        gapSupplyFactor: number;
-      }[];
+      planets: readonly (readonly [number, number, number, number, number])[];
     }[] = [];
     for (const diskMassSolar of [0.0175, 0.02, 0.0225]) {
       for (const globalFlowBudgetFraction of [0.25, 0.5, 1]) {
