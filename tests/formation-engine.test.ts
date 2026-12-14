@@ -162,7 +162,10 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       seed: "astral1-global-flow-budget-regression",
       disk: { ...SOLAR_SYSTEM_FORMATION_PRESET.disk, diskMassKg: 0.015 * SOLAR_MASS_KG }
     };
-    const result = runPlanetaryFormation(config, { gasSupplyMode: "shared-throughput" });
+    const result = runPlanetaryFormation(config, {
+      gasSupplyMode: "shared-throughput",
+      globalFlowBudgetFraction: 0.01
+    });
     const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
       capturedGasMassKg: number;
       globalDiskFlowBudgetKg: number;

@@ -20,3 +20,7 @@ This is deterministic operator splitting, not a simultaneous hydrodynamic solver
 ## Validation
 
 Regression tests verify inward migration in a live gas disk, updated orbital radii across coupling intervals, disabled-mode stationarity, and unchanged gas/dust mass conservation. Solar calibration and benchmark results are recorded by the CI run for this commit.
+
+## Calibration correction
+
+The first coupled run exposed inward drift that overwhelmed the configured pressure maxima. The live-disk trap mapping now uses a restoring strength floor of 4 (bounded at 8), so the prescribed pressure maxima can counter the inward Type-I torque instead of merely perturbing it. The shared-throughput regression explicitly uses a 1% flow fraction so it tests the global budget invariant independently of the changed orbital trajectories.

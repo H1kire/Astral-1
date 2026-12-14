@@ -317,7 +317,7 @@ export function runPlanetaryFormation(
         migrationTraps: config.disk.pressureBumps.map(bump => ({
           radiusM: bump.radiusM,
           widthM: bump.widthM,
-          strength: Math.min(8, Math.max(0.5, bump.amplitude * 0.75))
+          strength: Math.min(8, Math.max(4, bump.amplitude * 3))
         }))
       }
     )
@@ -385,7 +385,7 @@ export function runPlanetaryFormation(
     migrationTraps: config.disk.pressureBumps.map(bump => ({
       radiusM: bump.radiusM,
       widthM: bump.widthM,
-      strength: Math.min(8, Math.max(0.5, bump.amplitude * 0.75))
+      strength: Math.min(8, Math.max(4, bump.amplitude * 3))
     })),
     maximumSubsteps: options.maximumMigrationSubsteps ?? 20_000
   });
