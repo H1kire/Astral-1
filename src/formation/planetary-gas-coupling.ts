@@ -12,6 +12,8 @@ import {
   ProtoplanetaryDiskEvolution,
   type DiskEvolutionSnapshot
 } from "./disk-evolution";
+import type { DustGrowthSnapshot } from "./dust-growth";
+import { createPebbleAccretionRequests } from "./pebble-accretion";
 
 export interface CoupledGasAccretionBody {
   id: string;
@@ -25,10 +27,18 @@ export interface DiskPlanetGasCouplingOptions {
   durationSeconds: number;
   couplingStepSeconds: number;
   maximumCouplingSteps?: number;
+  pebbleGrowthSnapshot?: DustGrowthSnapshot;
+  pebbleFeedingZoneHillRadii?: number;
+  minimumPebbleStokesNumber?: number;
 }
 export interface CoupledGasAccretionBodyResult {
   id: string;
+  initialCoreMassKg: number;
   coreMassKg: number;
+  pebbleAccretedMassKg: number;
+  pebbleIsolationMassKg: number;
+  finalStokesNumber: number;
+  finalPebbleAccretionRateKgPerSecond: number;
   initialEnvelopeMassKg: number;
   finalEnvelopeMassKg: number;
   capturedGasMassKg: number;
@@ -45,6 +55,10 @@ export interface DiskPlanetGasCouplingResult {
   initialDiskGasMassKg: number;
   finalDiskGasMassKg: number;
   capturedGasMassKg: number;
+  initialDiskDustMassKg: number;
+  finalDiskDustMassKg: number;
+  capturedPebbleMassKg: number;
+  dustMassConservationErrorKg: number;
   gasMassConservationErrorKg: number;
   bodies: readonly CoupledGasAccretionBodyResult[];
   finalDiskSnapshot: DiskEvolutionSnapshot;
@@ -77,6 +91,7 @@ function localSupplyRate(
   disk: ProtoplanetaryDisk,
   snapshot: DiskEvolutionSnapshot,
   body: CoupledGasAccretionBody,
+  currentCoreMassKg: number,
   currentEnvelopeMassKg: number
 ): {
   rateKgPerSecond: number;
@@ -110,7 +125,7 @@ function localSupplyRate(
   const viscousSupplyKgPerSecond =
     3 * Math.PI * viscosityM2PerSecond * gasSurfaceDensityKgM2;
 
-  const planetMassKg = body.coreMassKg + currentEnvelopeMassKg;
+  const planetMassKg = currentCoreMassKg + currentEnvelopeMassKg;
   const massRatio = planetMassKg / disk.input.stellarMassKg;
   const gapParameter = massRatio ** 2 /
     (disk.input.alphaViscosity * Math.max(aspectRatio, 1e-6) ** 5);
@@ -186,6 +201,13 @@ export function evolveDiskPlanetGasCoupling(
     return {
       body,
       initialEnvelopeMassKg,
+      initialCoreMassKg: body.coreMassKg,
+      coreMassKg: body.coreMassKg,
+      pebbleAccretedMassKg: 0,
+      pebbleIsolationMassKg: 0,
+      stokesNumber: 0,
+      pebbleAccretionRateKgPerSecond: 0,
+      maximumEnvelopeToCoreMassRatio: maximumRatio,
       envelopeMassKg: initialEnvelopeMassKg,
       capturedGasMassKg: 0,
       maximumEnvelopeMassKg: body.coreMassKg * maximumRatio,
@@ -198,6 +220,8 @@ export function evolveDiskPlanetGasCoupling(
   });
 
   const initialDiskGasMassKg = diskEvolution.summary.gasMassKg;
+  const initialDiskDustMassKg = diskEvolution.summary.dustMassKg;
+  const initialPlanetAccretedDustKg = diskEvolution.summary.planetAccretedDustKg;
   let elapsedTimeSeconds = 0;
   let stepCount = 0;
   while (elapsedTimeSeconds < options.durationSeconds -
@@ -210,10 +234,54 @@ export function evolveDiskPlanetGasCoupling(
       options.durationSeconds - elapsedTimeSeconds
     );
     diskEvolution.advance(dt);
-    const snapshot = diskEvolution.snapshot();
+    let snapshot = diskEvolution.snapshot();
+    if (options.pebbleGrowthSnapshot) {
+      const pebblePlan = createPebbleAccretionRequests(
+        disk,
+        snapshot,
+        options.pebbleGrowthSnapshot,
+        states.map(state => ({
+          id: state.body.id,
+          semiMajorAxisM: state.body.semiMajorAxisM,
+          coreMassKg: state.coreMassKg
+        })),
+        dt,
+        {
+          feedingZoneHillRadii: options.pebbleFeedingZoneHillRadii,
+          minimumStokesNumber: options.minimumPebbleStokesNumber
+        }
+      );
+      const pebbleAllocation = diskEvolution.accreteDustAtCells(pebblePlan.requests);
+      const ownerByRequest = new Map(pebblePlan.requestOwners.map(item =>
+        [item.requestId, item.bodyId]
+      ));
+      const pebbleMassByBody = new Map<string, number>();
+      for (const item of pebbleAllocation.allocations) {
+        const owner = ownerByRequest.get(item.id);
+        if (owner) pebbleMassByBody.set(owner,
+          (pebbleMassByBody.get(owner) ?? 0) + item.accretedMassKg);
+      }
+      const diagnosticsByBody = new Map(pebblePlan.diagnostics.map(item =>
+        [item.bodyId, item]
+      ));
+      for (const state of states) {
+        const diagnostic = diagnosticsByBody.get(state.body.id);
+        const acceptedPebblesKg = pebbleMassByBody.get(state.body.id) ?? 0;
+        state.coreMassKg += acceptedPebblesKg;
+        state.pebbleAccretedMassKg += acceptedPebblesKg;
+        state.pebbleIsolationMassKg = diagnostic?.pebbleIsolationMassKg ?? 0;
+        state.stokesNumber = diagnostic?.stokesNumber ?? 0;
+        state.pebbleAccretionRateKgPerSecond =
+          diagnostic?.accretionRateKgPerSecond ?? 0;
+        state.maximumEnvelopeMassKg =
+          state.coreMassKg * state.maximumEnvelopeToCoreMassRatio;
+      }
+      snapshot = diskEvolution.snapshot();
+    }
+
     const requests = states.map(state => {
       const supply = localSupplyRate(
-        disk, snapshot, state.body, state.envelopeMassKg
+        disk, snapshot, state.body, state.coreMassKg, state.envelopeMassKg
       );
       state.gapReduction = supply.gapReduction;
       state.machida3DRateKgPerSecond = supply.machida3DRateKgPerSecond;
@@ -222,8 +290,13 @@ export function evolveDiskPlanetGasCoupling(
       state.accretionRateKgPerSecond = supply.rateKgPerSecond;
       const envelopeRoomKg = Math.max(0,
         state.maximumEnvelopeMassKg - state.envelopeMassKg);
+      const dynamicKhTimescaleSeconds = Math.max(
+        1e4 * 365.25 * 24 * 60 * 60,
+        state.body.kelvinHelmholtzTimescaleSeconds *
+          (state.initialCoreMassKg / state.coreMassKg) ** 3
+      );
       const khDemandKg = envelopeRoomKg *
-        (1 - Math.exp(-dt / state.body.kelvinHelmholtzTimescaleSeconds));
+        (1 - Math.exp(-dt / dynamicKhTimescaleSeconds));
       const viscousDemandKg = supply.rateKgPerSecond * dt;
       return {
         id: state.body.id,
@@ -247,17 +320,27 @@ export function evolveDiskPlanetGasCoupling(
   const finalDiskSnapshot = diskEvolution.snapshot();
   const capturedGasMassKg = states.reduce((sum, state) =>
     sum + state.capturedGasMassKg, 0);
+  const capturedPebbleMassKg = finalDiskSnapshot.planetAccretedDustKg - initialPlanetAccretedDustKg;
   return Object.freeze({
     elapsedTimeSeconds,
     stepCount,
     initialDiskGasMassKg,
     finalDiskGasMassKg: finalDiskSnapshot.gasMassKg,
     capturedGasMassKg,
+    initialDiskDustMassKg,
+    finalDiskDustMassKg: finalDiskSnapshot.dustMassKg,
+    capturedPebbleMassKg,
+    dustMassConservationErrorKg: diskEvolution.summary.dustMassConservationErrorKg,
     gasMassConservationErrorKg:
       diskEvolution.summary.gasMassConservationErrorKg,
     bodies: Object.freeze(states.map(state => Object.freeze({
       id: state.body.id,
-      coreMassKg: state.body.coreMassKg,
+      initialCoreMassKg: state.initialCoreMassKg,
+      coreMassKg: state.coreMassKg,
+      pebbleAccretedMassKg: state.pebbleAccretedMassKg,
+      pebbleIsolationMassKg: state.pebbleIsolationMassKg,
+      finalStokesNumber: state.stokesNumber,
+      finalPebbleAccretionRateKgPerSecond: state.pebbleAccretionRateKgPerSecond,
       initialEnvelopeMassKg: state.initialEnvelopeMassKg,
       finalEnvelopeMassKg: state.envelopeMassKg,
       capturedGasMassKg: state.capturedGasMassKg,
@@ -270,9 +353,10 @@ export function evolveDiskPlanetGasCoupling(
     }))),
     finalDiskSnapshot,
     caveats: Object.freeze([
-      "Disk transport and planetary gas capture are operator-split: the disk advances over each coupling interval before planetary sinks are applied.",
+      "The disk advances once per coupling interval; pebble and gas sinks are then applied from the same live snapshot, with pebble growth updating the core before that interval's envelope demand is evaluated.",
       "Gas capture is limited by Kelvin–Helmholtz demand, the minimum of the Machida et al. 3D/2D rates using Kanagawa-style gap-depleted surface density, and 80% of the local viscous disk mass flux; it is not radiation-hydrodynamic envelope evolution.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
+      "Pebble growth uses a fixed Stage 3 representative Stokes number and a bounded analytic isolation-mass fit; the model is not a simultaneous multi-fluid hydrodynamic solver.",
       "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."
     ])
   });

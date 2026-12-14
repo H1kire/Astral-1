@@ -27,6 +27,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       bodies: readonly {
         id: string;
         coreMassKg: number;
+        pebbleAccretedMassKg: number;
         capturedGasMassKg: number;
         finalEnvelopeMassKg: number;
         finalGapSupplyReductionFactor: number;
@@ -83,6 +84,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       gasByBody: gasCoupling.bodies.map(body => ({
         id: body.id,
         coreEarthMasses: body.coreMassKg / EARTH_MASS_KG,
+        pebbleAccretedEarthMasses: body.pebbleAccretedMassKg / EARTH_MASS_KG,
         capturedGasEarthMasses: body.capturedGasMassKg / EARTH_MASS_KG,
         finalEnvelopeEarthMasses: body.finalEnvelopeMassKg / EARTH_MASS_KG,
         gapSupplyFactor: body.finalGapSupplyReductionFactor

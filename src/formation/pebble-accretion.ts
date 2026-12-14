@@ -118,7 +118,125 @@ function accretionRateKgPerSecond(
   };
 }
 
+export interface PebbleCouplingBodyState {
+  id: string;
+  semiMajorAxisM: number;
+  coreMassKg: number;
+}
+export interface PebbleAccretionStepPlan {
+  requests: readonly DiskDustAccretionRequest[];
+  requestOwners: readonly { requestId: string; bodyId: string }[];
+  diagnostics: readonly {
+    bodyId: string;
+    pebbleIsolationMassKg: number;
+    stokesNumber: number;
+    accretionRateKgPerSecond: number;
+  }[];
+}
+
+/** Builds simultaneous per-annulus pebble demands for one disk/planet interval. */
+export function createPebbleAccretionRequests(
+  disk: ProtoplanetaryDisk,
+  snapshot: DiskEvolutionSnapshot,
+  growth: DustGrowthSnapshot,
+  bodies: readonly PebbleCouplingBodyState[],
+  durationSeconds: number,
+  options: Pick<PebbleAccretionOptions, "feedingZoneHillRadii" | "minimumStokesNumber"> = {}
+): PebbleAccretionStepPlan {
+  positive(durationSeconds, "durationSeconds");
+  const feedingZoneHillRadii = options.feedingZoneHillRadii ?? 2.5;
+  const minimumStokesNumber = options.minimumStokesNumber ?? 1e-5;
+  positive(feedingZoneHillRadii, "feedingZoneHillRadii");
+  positive(minimumStokesNumber, "minimumStokesNumber");
+  const edges = disk.summary.radialGrid;
+  const n = edges.length - 1;
+  if (growth.particleStokesNumber.length !== n ||
+      snapshot.dustSurfaceDensityKgM2.length !== n ||
+      snapshot.temperatureK.length !== n) {
+    throw new RangeError("Pebble-coupling inputs must match the disk radial grid.");
+  }
+  const ids = new Set<string>();
+  const requests: DiskDustAccretionRequest[] = [];
+  const requestOwners: { requestId: string; bodyId: string }[] = [];
+  const diagnostics: {
+    bodyId: string;
+    pebbleIsolationMassKg: number;
+    stokesNumber: number;
+    accretionRateKgPerSecond: number;
+  }[] = [];
+
+  for (const body of bodies) {
+    if (!body.id.trim() || ids.has(body.id)) {
+      throw new RangeError("Pebble-coupling body IDs must be non-empty and unique.");
+    }
+    ids.add(body.id);
+    positive(body.coreMassKg, `${body.id}.coreMassKg`);
+    positive(body.semiMajorAxisM, `${body.id}.semiMajorAxisM`);
+    const cellIndex = cellForRadius(edges, body.semiMajorAxisM);
+    const stokesNumber = growth.particleStokesNumber[cellIndex];
+    const local = accretionRateKgPerSecond(
+      body.coreMassKg,
+      body.semiMajorAxisM,
+      stokesNumber,
+      snapshot.dustSurfaceDensityKgM2[cellIndex],
+      snapshot.temperatureK[cellIndex],
+      disk.stateAt(body.semiMajorAxisM).pressureGradient,
+      disk
+    );
+    const rateKgPerSecond = stokesNumber >= minimumStokesNumber
+      ? local.rateKgPerSecond
+      : 0;
+    diagnostics.push({
+      bodyId: body.id,
+      pebbleIsolationMassKg: local.isolationMassKg,
+      stokesNumber,
+      accretionRateKgPerSecond: rateKgPerSecond
+    });
+    const isolationRoomKg = Math.max(0, local.isolationMassKg - body.coreMassKg);
+    const requestedMassKg = Math.min(isolationRoomKg, rateKgPerSecond * durationSeconds);
+    if (requestedMassKg <= 0 || local.hillRadiusM <= 0) continue;
+
+    const halfWidthM = Math.max(
+      feedingZoneHillRadii * local.hillRadiusM,
+      0.5 * (edges[cellIndex + 1] - edges[cellIndex])
+    );
+    const weights: { index: number; weight: number }[] = [];
+    let weightSum = 0;
+    for (let index = 0; index < n; index += 1) {
+      const distance = Math.abs(Math.sqrt(edges[index] * edges[index + 1]) -
+        body.semiMajorAxisM);
+      if (distance > halfWidthM) continue;
+      const sigma = Math.max(halfWidthM * 0.5, 1);
+      const weight = Math.exp(-0.5 * (distance / sigma) ** 2) *
+        cellArea(edges[index], edges[index + 1]);
+      if (weight <= 0) continue;
+      weights.push({ index, weight });
+      weightSum += weight;
+    }
+    if (weights.length === 0 || weightSum <= 0) {
+      weights.push({ index: cellIndex, weight: 1 });
+      weightSum = 1;
+    }
+    for (const item of weights) {
+      const requestId = `pebble:${body.id}:${item.index}`;
+      requests.push({
+        id: requestId,
+        cellIndex: item.index,
+        requestedMassKg: requestedMassKg * item.weight / weightSum
+      });
+      requestOwners.push({ requestId, bodyId: body.id });
+    }
+  }
+  return Object.freeze({
+    requests: Object.freeze(requests),
+    requestOwners: Object.freeze(requestOwners.map(item => Object.freeze(item))),
+    diagnostics: Object.freeze(diagnostics.map(item => Object.freeze(item)))
+  });
+}
+
 /**
+ * Standalone validation pass for the pebble kernel. The production engine
+ * uses createPebbleAccretionRequests inside the concurrent gas/dust coupling loop.
  * Accretes pebbles from the live dust inventory over bounded intervals.
  * The gas/dust disk is not advanced here; the caller runs gas coupling over
  * the same remaining disk lifetime after this operator-split solid-growth pass.

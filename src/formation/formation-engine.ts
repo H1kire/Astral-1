@@ -16,7 +16,6 @@ import { createFormationArchive, type FormationArchive } from "./formation-archi
 import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling } from "./planetary-gas-coupling";
-import { evolvePebbleAccretion } from "./pebble-accretion";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -264,23 +263,13 @@ export function runPlanetaryFormation(
   );
   // Pebble accretion consumes the remaining live dust while the gas disk is
   // still present; its solid-mass sink is recorded by DiskEvolution.
-  const pebbleAccretion = remainingDiskLifetime > 0
-    ? evolvePebbleAccretion(
-      disk,
-      diskEvolution,
-      growth,
-      accretion.embryos,
-      remainingDiskLifetime,
-      { maximumSubsteps: 256 }
-    )
-    : null;
-  const solidEmbryos = pebbleAccretion?.bodies ?? accretion.embryos;
-  // Після формування твердих зародків газовий диск і оболонки еволюціонують спільно.
+  // Pebble accretion and envelope capture now share one disk clock and one
+  // live gas/dust snapshot per interval; cores grow before gas demand is evaluated.
   const gasCoupling = remainingDiskLifetime > 0
     ? evolveDiskPlanetGasCoupling(
       disk,
       diskEvolution,
-      solidEmbryos.map(body => ({
+      accretion.embryos.map(body => ({
         id: body.id,
         semiMajorAxisM: body.semiMajorAxisM,
         coreMassKg: body.massKg,
@@ -293,10 +282,41 @@ export function runPlanetaryFormation(
       {
         durationSeconds: remainingDiskLifetime,
         couplingStepSeconds: 25_000 * YEAR_SECONDS,
-        maximumCouplingSteps: 256
+        maximumCouplingSteps: 256,
+        pebbleGrowthSnapshot: growth,
+        pebbleFeedingZoneHillRadii: 2.5,
+        minimumPebbleStokesNumber: 1e-5
       }
     )
     : null;
+  const solidEmbryos = gasCoupling
+    ? accretion.embryos.map(body => {
+      const coupled = gasCoupling.bodies.find(item => item.id === body.id);
+      if (!coupled) throw new RangeError(`Missing coupled core state for ${body.id}.`);
+      const radiusScale = Math.cbrt(coupled.coreMassKg / body.massKg);
+      return {
+        ...body,
+        massKg: coupled.coreMassKg,
+        physicalRadiusM: body.physicalRadiusM * radiusScale,
+        pebbleAccretedMassKg: coupled.pebbleAccretedMassKg
+      };
+    })
+    : accretion.embryos;
+  const pebbleAccretion = gasCoupling ? {
+    stepCount: gasCoupling.stepCount,
+    initialPebbleMassKg: gasCoupling.initialDiskDustMassKg,
+    remainingPebbleMassKg: gasCoupling.finalDiskDustMassKg,
+    totalAccretedPebbleMassKg: gasCoupling.capturedPebbleMassKg,
+    massConservationErrorKg: gasCoupling.dustMassConservationErrorKg,
+    diskDustMassConservationErrorKg: gasCoupling.dustMassConservationErrorKg,
+    bodies: gasCoupling.bodies.map(body => ({
+      id: body.id,
+      initialMassKg: body.initialCoreMassKg,
+      massKg: body.coreMassKg,
+      pebbleAccretedMassKg: body.pebbleAccretedMassKg,
+      pebbleIsolationMassKg: body.pebbleIsolationMassKg
+    }))
+  } : null;
   const diskDispersal = gasCoupling?.finalDiskSnapshot ?? diskState;
   const preAccretedEnvelopeMassKgByBody = new Map(
     (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])

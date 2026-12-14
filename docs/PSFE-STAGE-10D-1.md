@@ -32,11 +32,10 @@ The isolation-mass fit uses the local aspect ratio, alpha viscosity and the smoo
 1. Evolve the disk through the initial solid-growth interval.
 2. Convert a bounded fraction of dust into planetesimals and remove it from the live dust grid.
 3. Seed embryos and grow them through planetesimal accretion.
-4. Accrete pebbles from the remaining live dust reservoir over the remaining disk lifetime.
-5. Advance gas transport and planetary envelope growth over that same remaining disk lifetime.
-6. Pass the enlarged solid cores and gas envelopes to atmospheric/interior processing, migration and N-body dynamics.
+4. Advance the disk once per coupling interval. In that same interval, let all embryos compete for live pebbles, update their core masses, then evaluate and apply their gas-envelope demands.
+5. Pass the simultaneously grown solid cores and gas envelopes to atmospheric/interior processing, migration and N-body dynamics.
 
-Pebble accretion and gas accretion are operator-split over the same remaining lifetime. The pebble pass does not advance the disk clock a second time.
+Stage 10D-2 replaces the sequential operator split with a shared disk clock. Pebble sinks and gas sinks use the same interval snapshot; pebble growth updates the core before that interval's gas demand is calculated.
 
 ## Approximation boundaries
 
@@ -44,7 +43,7 @@ Pebble accretion and gas accretion are operator-split over the same remaining li
 - Pebble accretion uses an analytic 3D Hill-regime prescription, not resolved particle trajectories.
 - The Stage 2 dust profile supplies the live reservoir, but radial pebble drift is not re-integrated during this accretion pass.
 - The isolation-mass expression is a calibrated fit, not a universal hard boundary for every disk.
-- Pebble and gas accretion are operator-split; there is no simultaneous multi-fluid hydrodynamic solve.
+- Pebble and gas sinks are applied sequentially inside each bounded interval, not as a simultaneous multi-fluid hydrodynamic solve.
 - Embryo migration during the pebble pass is not integrated.
 
 ## References
@@ -56,3 +55,8 @@ Pebble accretion and gas accretion are operator-split over the same remaining li
 ## Verification
 
 Tests cover non-zero accretion, finite annulus inventory, multi-embryo competition, pebble-isolation stopping and dust-ledger conservation. The global Solar calibration reports pebble mass captured by every embryo before gas capture.
+
+
+## Stage 10D-2 update
+
+The production formation engine now runs pebble capture and envelope growth in the same disk-coupling loop. The disk advances once per interval; pebble requests are allocated from the live dust grid, core masses and isolation limits are updated, and only then are gas-envelope requests allocated from the live gas grid. The standalone pebble pass remains as a focused kernel test, not the production chronology.
