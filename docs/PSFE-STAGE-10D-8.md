@@ -36,4 +36,4 @@ Model version: psfe-10d.8. The selected gas supply mode is part of the formation
 
 ## Local-annulus calibration
 
-The CI suite now runs two additional end-to-end local-annulus cases at 0.0200 and 0.0225 solar masses. Both use the same deterministic seed, alpha viscosity, pressure-bump profile, Stokes cap and endpoint. The resulting planet count, tolerance score, captured gas, reference flow budget, masses and semimajor axes are logged for direct comparison with the shared-throughput matrix.
+The dedicated `npm run calibrate` suite runs the shared-throughput and local-annulus end-to-end parameter matrices outside the blocking CI path. The local-annulus cases use 0.0200 and 0.0225 solar masses with the same deterministic seed, alpha viscosity, pressure-bump profile, Stokes cap and endpoint. The runner logs planet count, tolerance score, captured gas, reference flow budget, masses and semimajor axes for direct comparison. This separation keeps expensive exploratory sweeps reproducible without making ordinary CI worker scheduling depend on several long-running formation runs.
