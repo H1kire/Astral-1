@@ -200,7 +200,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     const first = deriveTurbulentZonalFlowBumps(disk, "zonal-flow-regression");
     const repeated = deriveTurbulentZonalFlowBumps(disk, "zonal-flow-regression");
     const alternate = deriveTurbulentZonalFlowBumps(disk, "alternate-zonal-seed");
-    expect(first).toHaveLength(7);
+    expect(first).toHaveLength(9);
     expect(first).toEqual(repeated);
     expect(first.map(item => item.radiusM)).not.toEqual(alternate.map(item => item.radiusM));
     expect(first.every(item =>

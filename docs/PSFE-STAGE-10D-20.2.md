@@ -6,7 +6,7 @@ Thermal condensation fronts alone produced four bodies in the 0.0200 solar-mass 
 
 ## Changes
 
-- Added seven deterministic zonal-flow pressure structures for the 0.1–100 AU disk.
+- Added nine deterministic zonal-flow pressure structures for the 0.1–100 AU disk.
 - Radial locations are generated from logarithmically spaced bands with seed-dependent jitter, not copied from Solar System semimajor axes.
 - Widths follow the local gas scale height and finite-volume radial resolution.
 - Amplitudes are derived from alpha-viscosity with bounded stochastic variation.
