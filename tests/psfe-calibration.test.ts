@@ -133,7 +133,7 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
 // Long synchronous formation runs can starve Vitest's worker RPC channel.
 // Yield once between tests so task-update messages are serviced on CI.
 afterEach(async () => {
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
 });
 
 
