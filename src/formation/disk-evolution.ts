@@ -32,6 +32,7 @@ export interface DiskEvolutionSnapshot {
   photoevaporatedDustKg: number;
   stellarAccretionRateKgPerSecond: number;
   waterSnowLineRadiusM: number | null;
+  gasRadialFluxKgPerSecond: readonly number[];
   gasSurfaceDensityKgM2: readonly number[];
   dustSurfaceDensityKgM2: readonly number[];
   temperatureK: readonly number[];
@@ -256,6 +257,7 @@ export class ProtoplanetaryDiskEvolution {
       photoevaporatedDustKg: this.#windDust,
       stellarAccretionRateKgPerSecond: this.#accretionRate,
       waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
+      gasRadialFluxKgPerSecond: frozen(fields.gasFlux),
       gasSurfaceDensityKgM2: frozen(this.#gas),
       dustSurfaceDensityKgM2: frozen(this.#dust),
       temperatureK: frozen(fields.temperatureK),

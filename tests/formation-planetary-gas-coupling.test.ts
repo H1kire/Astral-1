@@ -113,6 +113,43 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(result.migrationSubstepCount).toBe(0);
   });
 
+  it("caps shared accretion with the measured finite-volume radial gas flux", () => {
+    const diskForReference = makeDisk();
+    const referenceEvolution = new ProtoplanetaryDiskEvolution(diskForReference, {
+      maximumTimeStepSeconds: 1e7
+    });
+    referenceEvolution.advance(1e7);
+    const referenceSnapshot = referenceEvolution.snapshot();
+    const radiusM = 5 * ASTRONOMICAL_UNIT;
+    const edges = diskForReference.summary.radialGrid;
+    const cell = edges.findIndex((edge, index) =>
+      index < edges.length - 1 && radiusM >= edge && radiusM < edges[index + 1]
+    );
+    const expectedRate = Math.max(0, 0.5 * (
+      referenceSnapshot.gasRadialFluxKgPerSecond[cell] +
+      referenceSnapshot.gasRadialFluxKgPerSecond[cell + 1]
+    ));
+
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      maximumTimeStepSeconds: 1e7
+    });
+    const fraction = 0.5;
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [{
+      id: "flux-limited-embryo",
+      semiMajorAxisM: radiusM,
+      coreMassKg: 5.9722e24,
+      kelvinHelmholtzTimescaleSeconds: 1e9
+    }], {
+      durationSeconds: 1e7,
+      couplingStepSeconds: 1e7,
+      gasSupplyMode: "shared-throughput",
+      globalFlowBudgetFraction: fraction
+    });
+    expect(result.peakInwardDiskFlowRateKgPerSecond).toBeCloseTo(expectedRate, 8);
+    expect(result.globalDiskFlowBudgetKg).toBeCloseTo(expectedRate * 1e7 * fraction, 5);
+  });
+
   it("shares a depleted annulus between planets without exceeding its inventory", () => {
     const disk = makeDisk();
     const evolution = new ProtoplanetaryDiskEvolution(disk, {

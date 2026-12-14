@@ -87,6 +87,7 @@ export interface DiskPlanetGasCouplingResult {
   capturedPebbleMassKg: number;
   dustMassConservationErrorKg: number;
   gasMassConservationErrorKg: number;
+  peakInwardDiskFlowRateKgPerSecond: number;
   migrationSubstepCount: number;
   migrationAngularMomentumChangeKgM2PerSecond: number;
   migrationResonanceCaptures: readonly ResonanceCapture[];
@@ -160,10 +161,12 @@ function localSupplyRate(
   );
   const scaleHeightM = soundSpeedMPerSecond / omegaPerSecond;
   const aspectRatio = scaleHeightM / body.semiMajorAxisM;
-  const viscosityM2PerSecond = disk.input.alphaViscosity *
-    soundSpeedMPerSecond * scaleHeightM;
-  const viscousSupplyKgPerSecond =
-    3 * Math.PI * viscosityM2PerSecond * gasSurfaceDensityKgM2;
+  const radialInwardFluxKgPerSecond = Math.max(0,
+    0.5 * (
+      snapshot.gasRadialFluxKgPerSecond[cell] +
+      snapshot.gasRadialFluxKgPerSecond[cell + 1]
+    )
+  );
 
   const planetMassKg = currentCoreMassKg + currentEnvelopeMassKg;
   const massRatio = planetMassKg / disk.input.stellarMassKg;
@@ -182,9 +185,10 @@ function localSupplyRate(
   const machida2DRateKgPerSecond = 0.14 * omegaPerSecond *
     gapSurfaceDensityKgM2 * scaleHeightM ** 2;
 
-  // A giant planet can accrete a fraction of the global viscous disk flux
-  // after opening a gap. Do not apply the local gap factor a second time here.
-  const diskSupplyLimitKgPerSecond = 0.8 * viscousSupplyKgPerSecond;
+  // Use the finite-volume inward mass flux through this annulus, not a
+  // reconstructed 3πνΣ estimate. This is the same flux that advances the
+  // disk cells and removes mass at the stellar boundary.
+  const diskSupplyLimitKgPerSecond = radialInwardFluxKgPerSecond;
   return {
     rateKgPerSecond: Math.min(
       machida3DRateKgPerSecond,
@@ -280,6 +284,7 @@ export function evolveDiskPlanetGasCoupling(
   let globalFlowRequestedMassKg = 0;
   let globalFlowRejectedDemandKg = 0;
   let globalFlowLimitedStepCount = 0;
+  let peakInwardDiskFlowRateKgPerSecond = 0;
   let migrationSubstepCount = 0;
   let migrationAngularMomentumChangeKgM2PerSecond = 0;
   const migrationResonanceCaptures: ResonanceCapture[] = [];
@@ -380,6 +385,10 @@ export function evolveDiskPlanetGasCoupling(
       sum + item.requestedMassKg, 0);
     const maximumSharedFlowRateKgPerSecond = supplies.reduce((maximum, item) =>
       Math.max(maximum, item.localDiskFlowLimitKgPerSecond), 0);
+    peakInwardDiskFlowRateKgPerSecond = Math.max(
+      peakInwardDiskFlowRateKgPerSecond,
+      maximumSharedFlowRateKgPerSecond
+    );
     const sharedFlowBudgetKg = maximumSharedFlowRateKgPerSecond * dt * globalFlowBudgetFraction;
     const sharedFlowScale = gasSupplyMode === "shared-throughput" && totalRequestedMassKg > 0
       ? Math.min(1, sharedFlowBudgetKg / totalRequestedMassKg)
@@ -486,6 +495,7 @@ export function evolveDiskPlanetGasCoupling(
     dustMassConservationErrorKg: diskEvolution.summary.dustMassConservationErrorKg,
     gasMassConservationErrorKg:
       diskEvolution.summary.gasMassConservationErrorKg,
+    peakInwardDiskFlowRateKgPerSecond,
     migrationSubstepCount,
     migrationAngularMomentumChangeKgM2PerSecond,
     migrationResonanceCaptures: Object.freeze(migrationResonanceCaptures),

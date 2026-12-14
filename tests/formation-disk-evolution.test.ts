@@ -16,10 +16,14 @@ describe("PSFE disk-lifetime dispersal", () => {
     const evolution = new ProtoplanetaryDiskEvolution(disk);
     evolution.advance(1e12);
     const before = evolution.snapshot();
+    expect(before.gasRadialFluxKgPerSecond).toHaveLength(disk.summary.radialGrid.length);
+    expect(before.gasRadialFluxKgPerSecond.every(Number.isFinite)).toBe(true);
+    expect(before.gasRadialFluxKgPerSecond.some(value => value > 0)).toBe(true);
     const after = evolution.disperseGas();
     expect(before.gasMassKg).toBeGreaterThan(0);
     expect(after.gasMassKg).toBe(0);
     expect(after.toomreQ.every(Number.isFinite)).toBe(true);
+    expect(after.gasRadialFluxKgPerSecond.every(Number.isFinite)).toBe(true);
     expect(after.photoevaporatedGasKg - before.photoevaporatedGasKg)
       .toBeCloseTo(before.gasMassKg, 4);
     expect(after.dustMassKg).toBeCloseTo(before.dustMassKg, 4);
