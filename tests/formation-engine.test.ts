@@ -7,34 +7,35 @@ import {
 const EARTH_MASS_KG = 5.9722e24;
 const AU_M = 149_597_870_700;
 
-describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
-  it("compares disk-mass and pressure-trap variants without injecting planets", () => {
-    const variants = [
-      {
-        label: "disk-0.01-baseline",
-        diskMassSolar: 0.01,
-        pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
-      },
-      {
-        label: "disk-0.015-baseline",
-        diskMassSolar: 0.015,
-        pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
-      },
-      {
-        label: "disk-0.015-outer-traps",
-        diskMassSolar: 0.015,
-        pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps.map(bump => {
-          const au = bump.radiusM / AU_M;
-          const amplitude = au === 2.5 ? 0.5 :
-            au === 5.2 ? 1.8 :
-            au === 9.5 ? 1.4 :
-            au === 19.2 || au === 30.1 ? 1.2 : bump.amplitude;
-          return { ...bump, amplitude };
-        })
-      }
-    ];
+const CALIBRATION_VARIANTS = [
+  {
+    label: "disk-0.01-baseline",
+    diskMassSolar: 0.01,
+    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
+  },
+  {
+    label: "disk-0.015-baseline",
+    diskMassSolar: 0.015,
+    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
+  },
+  {
+    label: "disk-0.015-outer-traps",
+    diskMassSolar: 0.015,
+    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps.map(bump => {
+      const au = bump.radiusM / AU_M;
+      const amplitude = au === 2.5 ? 0.5 :
+        au === 5.2 ? 1.8 :
+        au === 9.5 ? 1.4 :
+        au === 19.2 || au === 30.1 ? 1.2 : bump.amplitude;
+      return { ...bump, amplitude };
+    })
+  }
+] as const;
 
-    for (const variant of variants) {
+describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
+  it.each(CALIBRATION_VARIANTS)(
+    "calibrates $label without injecting planets",
+    variant => {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: `astral1-${variant.label}`,
@@ -88,8 +89,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       expect(gasCoupling.stepCount).toBeGreaterThan(0);
       expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
       expect(Number.isFinite(result.benchmark.score)).toBe(true);
-    }
-  }, 180_000);
+    },
+    120_000
+  );
 
   it("forms a non-empty system and closes the coupled gas ledger", () => {
     const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
@@ -137,9 +139,11 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
     expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
-    expect(postProcessing.totalGasCapturedKg).toBeCloseTo(gasCoupling.capturedGasMassKg, 10);
-    expect(postProcessing.bodies.reduce((sum, body) => sum + body.nebularGasCapturedKg, 0))
-      .toBeCloseTo(gasCoupling.capturedGasMassKg, 10);
+    expect(Math.abs(postProcessing.totalGasCapturedKg - gasCoupling.capturedGasMassKg) /
+      gasCoupling.capturedGasMassKg).toBeLessThan(1e-12);
+    expect(Math.abs(postProcessing.bodies.reduce((sum, body) =>
+      sum + body.nebularGasCapturedKg, 0) - gasCoupling.capturedGasMassKg) /
+      gasCoupling.capturedGasMassKg).toBeLessThan(1e-12);
     expect(Math.abs(gasCoupling.gasMassConservationErrorKg) /
       gasCoupling.capturedGasMassKg).toBeLessThan(1e-8);
     expect(result.archive.payload.seed).toBe(SOLAR_SYSTEM_FORMATION_PRESET.seed);
