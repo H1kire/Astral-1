@@ -275,7 +275,7 @@ export function evolveDiskPlanetGasCoupling(
   positive(options.durationSeconds, "durationSeconds");
   positive(options.couplingStepSeconds, "couplingStepSeconds");
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
-  const runawayAccretionExponent = options.runawayAccretionExponent ?? 2;
+  const runawayAccretionExponent = options.runawayAccretionExponent ?? 0;
   nonNegative(runawayAccretionExponent, "runawayAccretionExponent");
   const gasSupplyMode = options.gasSupplyMode ?? "local-annulus";
   if (gasSupplyMode !== "local-annulus" && gasSupplyMode !== "shared-throughput") {

@@ -68,6 +68,7 @@ export interface FormationEngineOptions {
   gasSupplyMode?: "local-annulus" | "shared-throughput";
   runawayAccretionExponent?: number;
   enableOrbitalMigration?: boolean;
+  migrationTrapStrengthScale?: number;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -95,7 +96,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.16",
+  modelVersion: "psfe-10d.17",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -200,6 +201,10 @@ export function runPlanetaryFormation(
     throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
   }
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  const migrationTrapStrengthScale = options.migrationTrapStrengthScale ?? 1;
+  if (!Number.isFinite(migrationTrapStrengthScale) || migrationTrapStrengthScale < 0 || migrationTrapStrengthScale > 2) {
+    throw new RangeError("migrationTrapStrengthScale must be in [0, 2].");
+  }
   const gasSupplyMode = options.gasSupplyMode ?? "local-annulus";
   if (gasSupplyMode !== "local-annulus" && gasSupplyMode !== "shared-throughput") {
     throw new RangeError("gasSupplyMode must be local-annulus or shared-throughput.");
@@ -315,14 +320,14 @@ export function runPlanetaryFormation(
         pebbleGrowthSnapshot: coupledGrowth,
         globalFlowBudgetFraction,
         gasSupplyMode,
-        runawayAccretionExponent: options.runawayAccretionExponent ?? 2,
+        runawayAccretionExponent: options.runawayAccretionExponent ?? 0,
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5,
         enableOrbitalMigration: options.enableOrbitalMigration ?? true,
-        migrationTraps: config.disk.pressureBumps.map(bump => ({
+        migrationTraps: migrationTrapStrengthScale === 0 ? [] : config.disk.pressureBumps.map(bump => ({
           radiusM: bump.radiusM,
           widthM: bump.widthM,
-          strength: Math.min(8, Math.max(4, bump.amplitude * 3))
+          strength: migrationTrapStrengthScale * Math.min(8, Math.max(4, bump.amplitude * 3))
         }))
       }
     )
