@@ -25,6 +25,8 @@ export interface PlanetaryPostProcessingInput {
   stellarAgeAtStartSeconds: number;
   endpointAgeSeconds: number;
   remainingDiskLifetimeSeconds: number;
+  /** H/He envelopes already captured by Stage 10C-2 from the live disk. */
+  preAccretedEnvelopeMassKgByBody?: ReadonlyMap<string, number>;
 }
 
 export interface PlanetaryPostProcessedBody {
@@ -174,11 +176,13 @@ export function postProcessFormedEmbryos(
     stellarMassKg: input.stellarMassKg,
     radialEdgesM: input.disk.summary.radialGrid,
     gasSurfaceDensityKgM2: input.gasSnapshot.gasSurfaceDensityKgM2,
-    bodies: input.embryos.map(body => ({
-      id: body.id,
-      massKg: body.massKg,
-      semiMajorAxisM: body.semiMajorAxisM
-    }))
+    bodies: input.preAccretedEnvelopeMassKgByBody
+      ? []
+      : input.embryos.map(body => ({
+        id: body.id,
+        massKg: body.massKg,
+        semiMajorAxisM: body.semiMajorAxisM
+      }))
   });
   const gasByBody = new Map(gasAllocation.allocations.map(item =>
     [item.bodyId, item.availableGasMassKg]
@@ -196,7 +200,8 @@ export function postProcessFormedEmbryos(
       solidComposition,
       surfaceTemperatureK: equilibriumTemperature
     });
-    const gasAvailableKg = gasByBody.get(body.id) ?? 0;
+    const gasAvailableKg = input.preAccretedEnvelopeMassKgByBody ? 0 : (gasByBody.get(body.id) ?? 0);
+    const preAccretedEnvelopeKg = input.preAccretedEnvelopeMassKgByBody?.get(body.id) ?? 0;
     const gasSupply = diskGasSupplyAt(input, body, gasAvailableKg, diskGasLifetimeSeconds);
     const volatileReservoirKg = body.massKg *
       (solidComposition.waterIce + solidComposition.carbonaceous);
@@ -208,7 +213,7 @@ export function postProcessFormedEmbryos(
       stellarLuminosityW: input.stellarLuminosityW,
       stellarAgeAtStartSeconds: input.stellarAgeAtStartSeconds,
       evolutionDurationSeconds,
-      initialAtmosphereMassKg: 0,
+      initialAtmosphereMassKg: preAccretedEnvelopeKg,
       initialAtmosphereComposition: {
         hydrogenHelium: 1,
         waterVapour: 0,
