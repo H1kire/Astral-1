@@ -63,6 +63,123 @@ export interface FormationEngineConfig {
   disk: FormationDiskPreset;
   scenario: FormationScenarioPreset;
 }
+export interface FormationDiskPresetFactoryOptions {
+  /** Initial disk-to-star mass ratio; explicitly supplied rather than guessed. */
+  diskMassFraction: number;
+  innerRadiusAu: number;
+  outerRadiusAu: number;
+  characteristicRadiusAu: number;
+  alphaViscosity?: number;
+  gasToDustRatio?: number;
+  dustStokesNumber?: number;
+  /** Photoevaporation rate expressed in solar masses per year. */
+  photoevaporationRateSolarMassPerYear?: number;
+  pressureBumps?: readonly { radiusM: number; widthM: number; amplitude: number }[];
+}
+
+/**
+ * Creates internally consistent main-sequence stellar properties using the
+ * same mass/metallicity relations as the stellar endpoint model.
+ * This supports a broad 0.08–150 solar-mass input range; it is a population
+ * approximation, not a replacement for tabulated stellar tracks.
+ */
+export function createFormationStarPreset(
+  massSolar: number,
+  metallicitySolar = 1,
+  id = "generated-star"
+): FormationStarPreset {
+  if (!id.trim()) throw new RangeError("Star preset ID must not be empty.");
+  if (!Number.isFinite(massSolar) || massSolar < 0.08 || massSolar > 150) {
+    throw new RangeError("massSolar must be in the stellar model range [0.08, 150].");
+  }
+  const initial = evolveStarToEndpoint({
+    id,
+    initialMassKg: massSolar * SOLAR_MASS_KG,
+    initialAgeSeconds: 0,
+    endpointAgeSeconds: 1,
+    metallicitySolar
+  });
+  const temperature = initial.initialEffectiveTemperatureK;
+  const spectralClass = temperature >= 30_000 ? "O"
+    : temperature >= 10_000 ? "B"
+      : temperature >= 7_500 ? "A"
+        : temperature >= 6_000 ? "F"
+          : temperature >= 5_200 ? "G"
+            : temperature >= 3_700 ? "K" : "M";
+  return Object.freeze({
+    id,
+    name: `${spectralClass}-type main-sequence star`,
+    massKg: massSolar * SOLAR_MASS_KG,
+    radiusM: initial.initialRadiusM,
+    luminosityW: initial.initialLuminosityW,
+    metallicitySolar
+  });
+}
+
+/**
+ * Builds a disk preset whose mass and metallicity are tied to the selected star.
+ * Radial geometry and disk mass fraction are explicit scenario inputs.
+ */
+export function createFormationDiskPreset(
+  star: FormationStarPreset,
+  options: FormationDiskPresetFactoryOptions
+): FormationDiskPreset {
+  if (!Number.isFinite(star.massKg) || star.massKg <= 0 ||
+      !Number.isFinite(star.metallicitySolar) || star.metallicitySolar <= 0) {
+    throw new RangeError("Star mass and metallicity must be finite and positive.");
+  }
+  if (!Number.isFinite(options.diskMassFraction) ||
+      options.diskMassFraction < 0.001 || options.diskMassFraction > 0.2) {
+    throw new RangeError("diskMassFraction must be between 0.001 and 0.2.");
+  }
+  const innerRadiusM = options.innerRadiusAu * ASTRONOMICAL_UNIT;
+  const outerRadiusM = options.outerRadiusAu * ASTRONOMICAL_UNIT;
+  const characteristicRadiusM = options.characteristicRadiusAu * ASTRONOMICAL_UNIT;
+  if (![innerRadiusM, outerRadiusM, characteristicRadiusM].every(Number.isFinite) ||
+      innerRadiusM <= 0 || outerRadiusM <= innerRadiusM ||
+      characteristicRadiusM < innerRadiusM || characteristicRadiusM > outerRadiusM) {
+    throw new RangeError("Disk AU radii must satisfy 0 < inner <= characteristic <= outer.");
+  }
+  const alphaViscosity = options.alphaViscosity ?? 1e-4;
+  const gasToDustRatio = options.gasToDustRatio ?? 100;
+  const photoevaporationRateSolarMassPerYear =
+    options.photoevaporationRateSolarMassPerYear ?? 1e-10;
+  if (!Number.isFinite(alphaViscosity) || alphaViscosity <= 0 || alphaViscosity > 1 ||
+      !Number.isFinite(gasToDustRatio) || gasToDustRatio <= 0 ||
+      !Number.isFinite(photoevaporationRateSolarMassPerYear) ||
+      photoevaporationRateSolarMassPerYear < 0) {
+    throw new RangeError("Disk viscosity, gas-to-dust ratio and photoevaporation rate are invalid.");
+  }
+  if (options.dustStokesNumber !== undefined &&
+      (!Number.isFinite(options.dustStokesNumber) ||
+       options.dustStokesNumber <= 0 || options.dustStokesNumber > 1)) {
+    throw new RangeError("dustStokesNumber must be in (0, 1].");
+  }
+  const pressureBumps = options.pressureBumps ?? [];
+  pressureBumps.forEach((bump, index) => {
+    if (!Number.isFinite(bump.radiusM) || bump.radiusM < innerRadiusM ||
+        bump.radiusM > outerRadiusM || !Number.isFinite(bump.widthM) ||
+        bump.widthM <= 0 || !Number.isFinite(bump.amplitude) ||
+        bump.amplitude < 0 || bump.amplitude > 1) {
+      throw new RangeError(`pressureBumps[${index}] is outside the disk or has invalid shape.`);
+    }
+  });
+  return Object.freeze({
+    id: `${star.id}-protoplanetary-disk`,
+    diskMassKg: star.massKg * options.diskMassFraction,
+    innerRadiusM,
+    outerRadiusM,
+    characteristicRadiusM,
+    metallicityDex: Math.log10(star.metallicitySolar),
+    alphaViscosity,
+    gasToDustRatio,
+    ...(options.dustStokesNumber === undefined ? {} : { dustStokesNumber: options.dustStokesNumber }),
+    photoevaporationRateKgPerSecond:
+      photoevaporationRateSolarMassPerYear * SOLAR_MASS_KG / YEAR_SECONDS,
+    pressureBumps: Object.freeze([...pressureBumps])
+  });
+}
+
 export interface FormationEngineOptions {
   maximumDiskSubsteps?: number;
   maximumMigrationSubsteps?: number;
@@ -103,7 +220,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.25",
+  modelVersion: "psfe-10d.27",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
