@@ -193,6 +193,8 @@ export interface FormationEngineOptions {
   migrationTrapStrengthScale?: number;
   minimumSeedSpacingMutualHillRadii?: number;
   minimumEmbryoSeedMassKg?: number;
+  /** Select radial SI peaks or every unstable annulus for population sensitivity studies. */
+  embryoCandidateMode?: "local-maxima" | "all-unstable-cells";
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -522,7 +524,7 @@ export function runPlanetaryFormation(
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
     // Streaming-unstable annuli can spawn multiple embryos; mutual-Hill spacing
     // prevents adjacent cells from being interpreted as arbitrarily dense seeds.
-    candidateMode: "all-unstable-cells",
+    candidateMode: options.embryoCandidateMode ?? "all-unstable-cells",
     targetSeedMassKg: 1e25,
     minimumSeedMassKg: minimumEmbryoSeedMassKg,
     maximumCellMassFraction: 0.2,
