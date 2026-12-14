@@ -34,6 +34,10 @@ export interface CoupledGasAccretionBodyResult {
   capturedGasMassKg: number;
   maximumEnvelopeMassKg: number;
   finalGapSupplyReductionFactor: number;
+  finalMachida3DRateKgPerSecond: number;
+  finalMachida2DRateKgPerSecond: number;
+  finalDiskSupplyLimitKgPerSecond: number;
+  finalAccretionRateKgPerSecond: number;
 }
 export interface DiskPlanetGasCouplingResult {
   elapsedTimeSeconds: number;
@@ -74,11 +78,25 @@ function localSupplyRate(
   snapshot: DiskEvolutionSnapshot,
   body: CoupledGasAccretionBody,
   currentEnvelopeMassKg: number
-): { rateKgPerSecond: number; gapReduction: number } {
+): {
+  rateKgPerSecond: number;
+  gapReduction: number;
+  machida3DRateKgPerSecond: number;
+  machida2DRateKgPerSecond: number;
+  diskSupplyLimitKgPerSecond: number;
+} {
   const cell = locateCell(disk.summary.radialGrid, body.semiMajorAxisM);
   const temperatureK = snapshot.temperatureK[cell];
   const gasSurfaceDensityKgM2 = snapshot.gasSurfaceDensityKgM2[cell];
-  if (gasSurfaceDensityKgM2 <= 0) return { rateKgPerSecond: 0, gapReduction: 0 };
+  if (gasSurfaceDensityKgM2 <= 0) {
+    return {
+      rateKgPerSecond: 0,
+      gapReduction: 0,
+      machida3DRateKgPerSecond: 0,
+      machida2DRateKgPerSecond: 0,
+      diskSupplyLimitKgPerSecond: 0
+    };
+  }
 
   const meanMolecularMassKg = disk.input.meanMolecularWeight * PROTON_MASS;
   const soundSpeedMPerSecond = Math.sqrt(BOLTZMANN * temperatureK / meanMolecularMassKg);
@@ -97,9 +115,31 @@ function localSupplyRate(
   const gapParameter = massRatio ** 2 /
     (disk.input.alphaViscosity * Math.max(aspectRatio, 1e-6) ** 5);
   const gapReduction = 1 / (1 + 0.04 * gapParameter);
+  const gapSurfaceDensityKgM2 = gasSurfaceDensityKgM2 * gapReduction;
+
+  // Machida et al. (2010) 3D/2D accretion branches, using the depleted
+  // surface density in the gap. The smaller branch is selected.
+  const hillRadiusM = body.semiMajorAxisM * Math.cbrt(massRatio / 3);
+  const hillToScaleHeight = hillRadiusM / scaleHeightM;
+  const machida3DRateKgPerSecond = 0.83 * omegaPerSecond *
+    gapSurfaceDensityKgM2 * scaleHeightM ** 2 *
+    hillToScaleHeight ** 4.5;
+  const machida2DRateKgPerSecond = 0.14 * omegaPerSecond *
+    gapSurfaceDensityKgM2 * scaleHeightM ** 2;
+
+  // A giant planet can accrete a fraction of the global viscous disk flux
+  // after opening a gap. Do not apply the local gap factor a second time here.
+  const diskSupplyLimitKgPerSecond = 0.8 * viscousSupplyKgPerSecond;
   return {
-    rateKgPerSecond: viscousSupplyKgPerSecond * gapReduction,
-    gapReduction
+    rateKgPerSecond: Math.min(
+      machida3DRateKgPerSecond,
+      machida2DRateKgPerSecond,
+      diskSupplyLimitKgPerSecond
+    ),
+    gapReduction,
+    machida3DRateKgPerSecond,
+    machida2DRateKgPerSecond,
+    diskSupplyLimitKgPerSecond
   };
 }
 
@@ -149,7 +189,11 @@ export function evolveDiskPlanetGasCoupling(
       envelopeMassKg: initialEnvelopeMassKg,
       capturedGasMassKg: 0,
       maximumEnvelopeMassKg: body.coreMassKg * maximumRatio,
-      gapReduction: 1
+      gapReduction: 1,
+      machida3DRateKgPerSecond: 0,
+      machida2DRateKgPerSecond: 0,
+      diskSupplyLimitKgPerSecond: 0,
+      accretionRateKgPerSecond: 0
     };
   });
 
@@ -172,6 +216,10 @@ export function evolveDiskPlanetGasCoupling(
         disk, snapshot, state.body, state.envelopeMassKg
       );
       state.gapReduction = supply.gapReduction;
+      state.machida3DRateKgPerSecond = supply.machida3DRateKgPerSecond;
+      state.machida2DRateKgPerSecond = supply.machida2DRateKgPerSecond;
+      state.diskSupplyLimitKgPerSecond = supply.diskSupplyLimitKgPerSecond;
+      state.accretionRateKgPerSecond = supply.rateKgPerSecond;
       const envelopeRoomKg = Math.max(0,
         state.maximumEnvelopeMassKg - state.envelopeMassKg);
       const khDemandKg = envelopeRoomKg *
@@ -214,12 +262,16 @@ export function evolveDiskPlanetGasCoupling(
       finalEnvelopeMassKg: state.envelopeMassKg,
       capturedGasMassKg: state.capturedGasMassKg,
       maximumEnvelopeMassKg: state.maximumEnvelopeMassKg,
-      finalGapSupplyReductionFactor: state.gapReduction
+      finalGapSupplyReductionFactor: state.gapReduction,
+      finalMachida3DRateKgPerSecond: state.machida3DRateKgPerSecond,
+      finalMachida2DRateKgPerSecond: state.machida2DRateKgPerSecond,
+      finalDiskSupplyLimitKgPerSecond: state.diskSupplyLimitKgPerSecond,
+      finalAccretionRateKgPerSecond: state.accretionRateKgPerSecond
     }))),
     finalDiskSnapshot,
     caveats: Object.freeze([
       "Disk transport and planetary gas capture are operator-split: the disk advances over each coupling interval before planetary sinks are applied.",
-      "Gas capture uses a Kelvin–Helmholtz relaxation demand and a local 3πνΣ supply estimate with a Kanagawa-style gap reduction; it is not radiation-hydrodynamic envelope evolution.",
+      "Gas capture is limited by Kelvin–Helmholtz demand, the minimum of the Machida et al. 3D/2D rates using Kanagawa-style gap-depleted surface density, and 80% of the local viscous disk mass flux; it is not radiation-hydrodynamic envelope evolution.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
       "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."
     ])
