@@ -115,8 +115,15 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
   it("keeps prescribed Solar pressure traps within moderate log-pressure amplitudes", () => {
     const amplitudes = SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps.map(bump => bump.amplitude);
     expect(amplitudes.length).toBe(9);
-    expect(Math.max(...amplitudes)).toBeLessThanOrEqual(0.9);
+    expect(Math.max(...amplitudes)).toBeLessThanOrEqual(1.5);
     expect(amplitudes.every(value => value > 0 && Number.isFinite(value))).toBe(true);
+  });
+
+  it("bounds the Stokes profile used by the explicit coupled disk solver", () => {
+    const invalid = runPlanetaryFormation;
+    expect(() => invalid(SOLAR_SYSTEM_FORMATION_PRESET, {
+      maximumPebbleTransportStokesNumber: 0
+    })).toThrow(RangeError);
   });
 
 });

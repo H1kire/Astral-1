@@ -63,6 +63,7 @@ export interface FormationEngineOptions {
   maximumDiskSubsteps?: number;
   maximumMigrationSubsteps?: number;
   maximumEncounterSubsteps?: number;
+  maximumPebbleTransportStokesNumber?: number;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -111,15 +112,15 @@ export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freez
     dustStokesNumber: 0.003,
     photoevaporationRateKgPerSecond: 1e-10 * SOLAR_MASS_KG / YEAR_SECONDS,
     pressureBumps: Object.freeze([
-      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 0.85 }),
-      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
-      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
-      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 0.5 }),
-      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 0.4 }),
-      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 0.6 }),
-      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 0.4 }),
-      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.3 }),
-      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.3 })
+      Object.freeze({ radiusM: 0.39 * ASTRONOMICAL_UNIT, widthM: 0.08 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
+      Object.freeze({ radiusM: 0.72 * ASTRONOMICAL_UNIT, widthM: 0.10 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
+      Object.freeze({ radiusM: 1.0 * ASTRONOMICAL_UNIT, widthM: 0.14 * ASTRONOMICAL_UNIT, amplitude: 1.5 }),
+      Object.freeze({ radiusM: 1.52 * ASTRONOMICAL_UNIT, widthM: 0.16 * ASTRONOMICAL_UNIT, amplitude: 1.2 }),
+      Object.freeze({ radiusM: 2.5 * ASTRONOMICAL_UNIT, widthM: 0.22 * ASTRONOMICAL_UNIT, amplitude: 0.9 }),
+      Object.freeze({ radiusM: 5.2 * ASTRONOMICAL_UNIT, widthM: 0.65 * ASTRONOMICAL_UNIT, amplitude: 1.2 }),
+      Object.freeze({ radiusM: 9.5 * ASTRONOMICAL_UNIT, widthM: 0.9 * ASTRONOMICAL_UNIT, amplitude: 1.0 }),
+      Object.freeze({ radiusM: 19.2 * ASTRONOMICAL_UNIT, widthM: 1.4 * ASTRONOMICAL_UNIT, amplitude: 0.8 }),
+      Object.freeze({ radiusM: 30.1 * ASTRONOMICAL_UNIT, widthM: 1.8 * ASTRONOMICAL_UNIT, amplitude: 0.7 })
     ])
   }),
   scenario: Object.freeze({
@@ -213,8 +214,20 @@ export function runPlanetaryFormation(
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
-  // Після росту зерен переносимо їхній фактичний Stokes-профіль у живу модель диска.
-  diskEvolution.setDustStokesNumberProfile(growth.particleStokesNumber);
+  const maximumPebbleTransportStokesNumber = options.maximumPebbleTransportStokesNumber ?? 0.01;
+  if (!Number.isFinite(maximumPebbleTransportStokesNumber) ||
+      maximumPebbleTransportStokesNumber <= 0 || maximumPebbleTransportStokesNumber > 1) {
+    throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
+  }
+  // Для transport/coupling використовуємо обмежений представницький Stokes,
+  // щоб один гігантський агрегат не змушував явний 1D solver робити мільйони кроків.
+  const coupledGrowth = {
+    ...growth,
+    particleStokesNumber: growth.particleStokesNumber.map(value =>
+      Math.min(value, maximumPebbleTransportStokesNumber)
+    )
+  };
+  diskEvolution.setDustStokesNumberProfile(coupledGrowth.particleStokesNumber);
   const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds, {
     // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
     minimumStokesNumber: 5e-5,
@@ -285,7 +298,7 @@ export function runPlanetaryFormation(
         durationSeconds: remainingDiskLifetime,
         couplingStepSeconds: 25_000 * YEAR_SECONDS,
         maximumCouplingSteps: 256,
-        pebbleGrowthSnapshot: growth,
+        pebbleGrowthSnapshot: coupledGrowth,
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5
       }

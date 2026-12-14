@@ -27,3 +27,8 @@ Pebbles are no longer a static local reservoir. Their radial drift and diffusion
 ## Verification
 
 Tests compare different Stokes profiles under identical disk initial conditions, check that the live dust profile changes accordingly, and verify dust mass-ledger closure and input validation. The full Solar calibration measures the resulting core and envelope distribution.
+
+
+## Bounded transport Stokes number
+
+The production engine exposes maximumPebbleTransportStokesNumber (default 0.01). The Stage 3 growth output is retained for the planetesimal-formation calculation, while the live coupled pebble transport and capture use the same capped per-annulus profile. This keeps the explicit finite-volume solver bounded on desktop-class CPUs and prevents an unrepresentative high-Stokes tail from controlling the global timestep. The cap is configurable up to 1 and is recorded in the formation-engine configuration/options.

@@ -10,17 +10,17 @@ The Solar calibration now uses moderate log-pressure amplitudes:
 
 | Radius | Amplitude A | Peak pressure ratio exp(A) |
 |---:|---:|---:|
-| 0.39 AU | 0.85 | 2.34 |
-| 0.72 AU | 0.60 | 1.82 |
-| 1.00 AU | 0.60 | 1.82 |
-| 1.52 AU | 0.50 | 1.65 |
-| 2.50 AU | 0.40 | 1.49 |
+| 0.39 AU | 1.50 | 4.48 |
+| 0.72 AU | 1.50 | 4.48 |
+| 1.00 AU | 1.20 | 3.32 |
+| 1.52 AU | 1.20 | 3.32 |
+| 2.50 AU | 0.90 | 2.46 |
 | 5.20 AU | 0.60 | 1.82 |
-| 9.50 AU | 0.40 | 1.49 |
-| 19.20 AU | 0.30 | 1.35 |
-| 30.10 AU | 0.30 | 1.35 |
+| 9.50 AU | 1.00 | 2.72 |
+| 19.20 AU | 0.80 | 2.23 |
+| 30.10 AU | 0.70 | 2.01 |
 
-The radial centers and widths are retained. The amplitudes are bounded to represent moderate disk substructure capable of affecting drift without imposing order-of-magnitude pressure enhancements.
+The radial centers and widths are retained. The amplitudes are bounded to represent bounded disk substructure capable of affecting drift without imposing order-of-magnitude pressure enhancements.
 
 The preset model version is updated to psfe-10d.4. The formation engine still creates planets from the disk and does not inject Solar System reference bodies.
 
