@@ -297,7 +297,7 @@ export function evaluateSolarSystemBenchmark(
     summary[item.parameter] = current;
   }
   return Object.freeze({
-    benchmarkId: "solar-system-major-planets-j2000-v1",
+    benchmarkId: "solar-system-major-planets-j2000-v2",
     referenceEpochAgeSeconds: SOLAR_SYSTEM_REFERENCE_AGE_SECONDS,
     evaluatedEpochAgeSeconds: system.endpointAgeSeconds,
     score,
