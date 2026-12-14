@@ -31,7 +31,8 @@ function body(
     orbital: {
       semiMajorAxisM: axisAu * AU, eccentricity: 0.01, inclinationRad: 0,
       periapsisM: axisAu * AU * 0.99, apoapsisM: axisAu * AU * 1.01,
-      orbitalPeriodSeconds: 1, specificOrbitalEnergyJPerKg: -1, angularMomentumM2PerSecond: 1
+      orbitalPeriodSeconds: 1, specificOrbitalEnergyJPerKg: -1, angularMomentumM2PerSecond: 1,
+      longitudeAscendingNodeRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0
     },
     classification,
     interior: null, atmosphere: null,
