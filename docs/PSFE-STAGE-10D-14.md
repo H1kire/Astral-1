@@ -20,3 +20,9 @@ The finite-volume radial flux is the transport term used by the disk PDE, so its
 ## Calibration
 
 The updated matrix reports the resulting planet count, benchmark score, captured gas mass, global budget and peak inward mass-flow rate. The measured results for this commit are recorded by the CI calibration run.
+
+## Calibration result
+
+The finite-volume flux calibration completed with five shared-throughput cases. At a 0.0200 solar-mass disk, a full measured-flow budget (fraction 1.0) forms eight bodies, captures 165.043 Earth masses of gas against a 244.684 Earth-mass integrated shared-flow budget, and scores 28.7911/100. The 0.5 case scores 26.1805 and captures 116.630 Earth masses; the 0.25 case scores 25.0650 and captures 61.854 Earth masses. The 0.0175 and 0.0225 solar-mass cases at fraction 0.25 form seven bodies and score 19.9194 and 23.2037 respectively.
+
+The measured-flow model improves the 0.0200 solar-mass shared-throughput score from 26.2865 in Stage 10D-13 to 28.7911. It also allows the two largest envelopes to reach approximately 116.7 and 57.3 Earth masses without exceeding the shared flow ledger. This is progress, not a claim that the generated architecture is already a faithful Solar System.

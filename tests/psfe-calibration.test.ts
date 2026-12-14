@@ -195,7 +195,7 @@ describe("PSFE offline Solar calibration matrices", () => {
     const traceResult = runPlanetaryFormation(traceConfig, { maximumPebbleTransportStokesNumber: 0.01, gasSupplyMode: "shared-throughput", globalFlowBudgetFraction: 0.25 });
     console.info("PSFE_10D14_SHARED_TRACE", JSON.stringify(formationStageTrace(traceResult)));
     console.info("PSFE_10D14_SHARED_FLOW_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(3);
+    expect(variants).toHaveLength(5);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
