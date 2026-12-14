@@ -450,6 +450,9 @@ export function evolveDiskPlanetGasCoupling(
     dustMassConservationErrorKg: diskEvolution.summary.dustMassConservationErrorKg,
     gasMassConservationErrorKg:
       diskEvolution.summary.gasMassConservationErrorKg,
+    migrationSubstepCount,
+    migrationAngularMomentumChangeKgM2PerSecond,
+    migrationHistory: Object.freeze(migrationHistory),
     bodies: Object.freeze(states.map(state => Object.freeze({
       id: state.body.id,
       initialCoreMassKg: state.initialCoreMassKg,
@@ -466,7 +469,14 @@ export function evolveDiskPlanetGasCoupling(
       finalMachida3DRateKgPerSecond: state.machida3DRateKgPerSecond,
       finalMachida2DRateKgPerSecond: state.machida2DRateKgPerSecond,
       finalDiskSupplyLimitKgPerSecond: state.diskSupplyLimitKgPerSecond,
-      finalAccretionRateKgPerSecond: state.accretionRateKgPerSecond
+      finalAccretionRateKgPerSecond: state.accretionRateKgPerSecond,
+      initialSemiMajorAxisM: state.initialSemiMajorAxisM,
+      finalSemiMajorAxisM: state.body.semiMajorAxisM,
+      netMigrationM: state.body.semiMajorAxisM - state.initialSemiMajorAxisM,
+      finalMigrationRegime: state.finalMigrationRegime,
+      finalMigrationRateMPerSecond: state.finalMigrationRateMPerSecond,
+      finalMigrationTimescaleSeconds: state.finalMigrationTimescaleSeconds,
+      finalLocalGasFraction: state.finalLocalGasFraction
     }))),
     finalDiskSnapshot,
     caveats: Object.freeze([
@@ -476,7 +486,9 @@ export function evolveDiskPlanetGasCoupling(
         : "Local-annulus mode lets each planet accrete from its current live annulus, limited by Kelvin–Helmholtz demand, Machida et al. 3D/2D rates and local viscous supply. The finite-volume disk and annulus allocator conserve actual gas mass, but radial flow redistribution through multiple planetary gaps is not solved.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
       "Pebble growth uses a fixed Stage 3 representative Stokes number and a bounded analytic isolation-mass fit; the model is not a simultaneous multi-fluid hydrodynamic solver.",
-      options.enableOrbitalMigration\n        ? "Orbital migration is operator-split once per coupling interval using the live local gas fraction and updated planet mass; resonant locking and hydrodynamic torque feedback are not yet coupled."\n        : "Orbital migration is disabled for this coupling run."
+      options.enableOrbitalMigration
+        ? "Orbital migration is operator-split once per coupling interval using the live local gas fraction and updated planet mass; resonant locking and hydrodynamic torque feedback are not yet coupled."
+        : "Orbital migration is disabled for this coupling run."
     ])
   });
 }

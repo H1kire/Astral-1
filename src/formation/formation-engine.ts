@@ -443,7 +443,16 @@ export function runPlanetaryFormation(
       selectedCellIndices: seeding.selectedCellIndices }),
     embryoAccretion: Object.freeze({ ...accretion }),
     pebbleAccretion: Object.freeze(pebbleAccretion ? { ...pebbleAccretion } : { skipped: true }),
-    migration: Object.freeze({ ...migration, coupledDiskMigration: gasCoupling ? {\n      substepCount: gasCoupling.migrationSubstepCount,\n      angularMomentumChangeKgM2PerSecond: gasCoupling.migrationAngularMomentumChangeKgM2PerSecond,\n      history: gasCoupling.migrationHistory,\n      bodies: gasCoupling.bodies.map(body => ({\n        id: body.id, initialSemiMajorAxisM: body.initialSemiMajorAxisM,\n        finalSemiMajorAxisM: body.finalSemiMajorAxisM, netMigrationM: body.netMigrationM,\n        finalLocalGasFraction: body.finalLocalGasFraction\n      }))\n    } : null }),
+    migration: Object.freeze({ ...migration, coupledDiskMigration: gasCoupling ? {
+      substepCount: gasCoupling.migrationSubstepCount,
+      angularMomentumChangeKgM2PerSecond: gasCoupling.migrationAngularMomentumChangeKgM2PerSecond,
+      history: gasCoupling.migrationHistory,
+      bodies: gasCoupling.bodies.map(body => ({
+        id: body.id, initialSemiMajorAxisM: body.initialSemiMajorAxisM,
+        finalSemiMajorAxisM: body.finalSemiMajorAxisM, netMigrationM: body.netMigrationM,
+        finalLocalGasFraction: body.finalLocalGasFraction
+      }))
+    } : null }),
     encounters: Object.freeze({ ...encounters }),
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
     planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),

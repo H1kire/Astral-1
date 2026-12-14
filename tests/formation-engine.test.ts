@@ -28,6 +28,8 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       globalFlowLimitedStepCount: number;
       gasSupplyMode: "local-annulus" | "shared-throughput";
       gasMassConservationErrorKg: number;
+      migrationSubstepCount: number;
+      migrationHistory: readonly { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[];
       bodies: readonly {
         id: string;
         coreMassKg: number;
@@ -35,6 +37,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         capturedGasMassKg: number;
         finalEnvelopeMassKg: number;
         finalGapSupplyReductionFactor: number;
+        initialSemiMajorAxisM: number;
+        finalSemiMajorAxisM: number;
+        netMigrationM: number;
       }[];
     };
     const pebbleAccretion = result.archive.payload.stageSnapshots.pebbleAccretion as unknown as {
@@ -100,12 +105,18 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         pebbleAccretedEarthMasses: body.pebbleAccretedMassKg / EARTH_MASS_KG,
         capturedGasEarthMasses: body.capturedGasMassKg / EARTH_MASS_KG,
         finalEnvelopeEarthMasses: body.finalEnvelopeMassKg / EARTH_MASS_KG,
-        gapSupplyFactor: body.finalGapSupplyReductionFactor
+        gapSupplyFactor: body.finalGapSupplyReductionFactor,
+        initialOrbitAU: body.initialSemiMajorAxisM / AU_M,
+        finalOrbitAU: body.finalSemiMajorAxisM / AU_M,
+        migrationAU: body.netMigrationM / AU_M
       }))
     }));
 
     expect(result.system.planets.length).toBeGreaterThan(0);
-    expect(gasCoupling.stepCount).toBeGreaterThan(0);\n    expect(gasCoupling.migrationSubstepCount).toBeGreaterThan(0);\n    expect(gasCoupling.migrationHistory.length).toBe(gasCoupling.stepCount);\n    expect(gasCoupling.bodies.some(body => body.netMigrationM !== 0)).toBe(true);
+    expect(gasCoupling.stepCount).toBeGreaterThan(0);
+    expect(gasCoupling.migrationSubstepCount).toBeGreaterThan(0);
+    expect(gasCoupling.migrationHistory.length).toBe(gasCoupling.stepCount);
+    expect(gasCoupling.bodies.some(body => body.netMigrationM !== 0)).toBe(true);
     expect(diskDispersal.gasMassKg).toBe(0);
     expect(diskDispersal.photoevaporatedGasKg).toBeGreaterThan(0);
     expect(diskDispersal.dustMassKg).toBeGreaterThan(0);

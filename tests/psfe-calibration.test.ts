@@ -93,6 +93,10 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
       }))
     },
     migration: {
+      coupledDisk: (stages.migration as unknown as { coupledDiskMigration?: {
+        substepCount: number;
+        bodies: readonly { id: string; initialSemiMajorAxisM: number; finalSemiMajorAxisM: number; netMigrationM: number; finalLocalGasFraction: number }[];
+      } }).coupledDiskMigration ?? null,
       startAxesAU: initialMigration?.semiMajorAxesM.map(value => Number((value / AU_M).toFixed(4))) ?? [],
       endAxesAU: finalMigration?.semiMajorAxesM.map(value => Number((value / AU_M).toFixed(4))) ?? [],
       gasFractionStart: initialMigration?.gasFraction ?? null,
