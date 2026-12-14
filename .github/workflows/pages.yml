@@ -2,6 +2,14 @@ name: Build and deploy GitHub Pages
 on:
   push:
     branches: ["тест"]
+    paths:
+      - "index.html"
+      - "styles.css"
+      - "src/main.ts"
+      - "src/physics.ts"
+      - "src/render-visibility.ts"
+      - "public/**"
+      - "vite.config.ts"
   workflow_dispatch:
 permissions:
   contents: read
