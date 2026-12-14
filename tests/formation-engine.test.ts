@@ -127,7 +127,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
   });
 
   it("compares higher disk masses with the same physical calibration", () => {
-    const variants = [0.02, 0.03].map(diskMassSolar => {
+    const variants = [0.02, 0.025, 0.03].map(diskMassSolar => {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: "astral1-10d4-disk-mass-sweep",
@@ -143,9 +143,10 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         diskMassSolar,
         planetCount: result.system.planets.length,
         score: result.benchmark.score,
-        massesEarth: result.system.planets.map(planet =>
-          planet.massKg / EARTH_MASS_KG
-        )
+        planets: result.system.planets.map(planet => ({
+          massEarth: planet.massKg / EARTH_MASS_KG,
+          semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M
+        }))
       };
     });
     console.info("PSFE_10D4_DISK_MASS_SWEEP", JSON.stringify(variants));
