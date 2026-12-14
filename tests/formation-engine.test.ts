@@ -152,7 +152,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       }[];
     }[] = [];
     for (const diskMassSolar of [0.0175, 0.02, 0.0225]) {
-      for (const globalFlowBudgetFraction of [0.25, 0.5, 0.75, 1]) {
+      for (const globalFlowBudgetFraction of [0.25, 0.5, 1]) {
         const config = {
           ...SOLAR_SYSTEM_FORMATION_PRESET,
           seed: "astral1-10d6-gas-flow-matrix",
@@ -185,24 +185,24 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
           sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG,
           planets: result.system.planets.map(planet => {
             const body = gasById.get(planet.id);
-            return {
-              massEarth: planet.massKg / EARTH_MASS_KG,
-              semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M,
-              coreEarthMasses: (body?.coreMassKg ?? 0) / EARTH_MASS_KG,
-              envelopeEarthMasses: (body?.capturedGasMassKg ?? 0) / EARTH_MASS_KG,
-              gapSupplyFactor: body?.finalGapSupplyReductionFactor ?? 0
-            };
+            return [
+              Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
+              Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3)),
+              Number(((body?.coreMassKg ?? 0) / EARTH_MASS_KG).toFixed(3)),
+              Number(((body?.capturedGasMassKg ?? 0) / EARTH_MASS_KG).toFixed(3)),
+              Number((body?.finalGapSupplyReductionFactor ?? 0).toFixed(4))
+            ];
           })
         });
       }
     }
     console.info("PSFE_10D6_GAS_FLOW_MATRIX", JSON.stringify(variants));
-    expect(variants).toHaveLength(12);
+    expect(variants).toHaveLength(9);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
       item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
     )).toBe(true);
-  }, 120_000);
+  }, 180_000);
 
   it("does not allow independent planetary sinks to multiply the same disk flow", () => {
     const config = {

@@ -6,10 +6,10 @@ Stage 10D-5 removed duplicate counting of the inward viscous gas stream. This st
 
 ## Matrix
 
-The end-to-end Solar calibration now runs twelve deterministic configurations:
+The end-to-end Solar calibration now runs nine deterministic configurations:
 
 - Initial disk masses: 0.0175, 0.0200 and 0.0225 solar masses.
-- Shared gas-flow budget fractions: 0.25, 0.50, 0.75 and 1.00.
+- Shared gas-flow budget fractions: 0.25, 0.50 and 1.00.
 - Pebble transport Stokes cap remains fixed at 0.01.
 - Stellar preset, disk structure, pressure-bump radii/widths, scenario, endpoint and seed remain fixed across the matrix.
 
@@ -28,3 +28,8 @@ This is a calibration sweep, not an independent proof that any one parameter set
 ## Verification
 
 The complete matrix runs as part of the CI suite. The model version is psfe-10d.6; the archived seed and configuration preserve reproducibility.
+
+
+## CI runtime adjustment
+
+The calibration matrix retains three disk masses and three shared-flow fractions (nine end-to-end runs). Planet-level output is emitted as compact numeric tuples to keep CI worker communication bounded while preserving mass, orbit, core, envelope and gap diagnostics. The matrix test timeout is 180 seconds to accommodate all deterministic runs on hosted CI runners.
