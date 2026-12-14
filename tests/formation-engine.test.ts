@@ -26,6 +26,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       globalDiskFlowBudgetKg: number;
       globalFlowRejectedDemandKg: number;
       globalFlowLimitedStepCount: number;
+      gasSupplyMode: "local-annulus" | "shared-throughput";
       gasMassConservationErrorKg: number;
       bodies: readonly {
         id: string;
@@ -74,6 +75,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       globalGasFlowBudgetEarthMasses: gasCoupling.globalDiskFlowBudgetKg / EARTH_MASS_KG,
       rejectedDuplicateFlowDemandEarthMasses: gasCoupling.globalFlowRejectedDemandKg / EARTH_MASS_KG,
       globalFlowLimitedStepCount: gasCoupling.globalFlowLimitedStepCount,
+      gasSupplyMode: gasCoupling.gasSupplyMode,
       capturedPebbleEarthMasses: pebbleAccretion.totalAccretedPebbleMassKg / EARTH_MASS_KG,
       pebbleLedgerRelativeError: Math.abs(pebbleAccretion.massConservationErrorKg) /
         Math.max(pebbleAccretion.initialPebbleMassKg, 1),
@@ -161,6 +163,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         };
         const result = runPlanetaryFormation(config, {
           maximumPebbleTransportStokesNumber: 0.01,
+          gasSupplyMode: "shared-throughput",
           globalFlowBudgetFraction
         });
         const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
@@ -207,7 +210,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       seed: "astral1-global-flow-budget-regression",
       disk: { ...SOLAR_SYSTEM_FORMATION_PRESET.disk, diskMassKg: 0.015 * SOLAR_MASS_KG }
     };
-    const result = runPlanetaryFormation(config);
+    const result = runPlanetaryFormation(config, { gasSupplyMode: "shared-throughput" });
     const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
       capturedGasMassKg: number;
       globalDiskFlowBudgetKg: number;

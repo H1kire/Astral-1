@@ -65,6 +65,7 @@ export interface FormationEngineOptions {
   maximumEncounterSubsteps?: number;
   maximumPebbleTransportStokesNumber?: number;
   globalFlowBudgetFraction?: number;
+  gasSupplyMode?: "local-annulus" | "shared-throughput";
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -92,7 +93,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.7",
+  modelVersion: "psfe-10d.8",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -197,6 +198,10 @@ export function runPlanetaryFormation(
     throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
   }
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  const gasSupplyMode = options.gasSupplyMode ?? "local-annulus";
+  if (gasSupplyMode !== "local-annulus" && gasSupplyMode !== "shared-throughput") {
+    throw new RangeError("gasSupplyMode must be local-annulus or shared-throughput.");
+  }
   if (!Number.isFinite(globalFlowBudgetFraction) || globalFlowBudgetFraction <= 0 || globalFlowBudgetFraction > 1) {
     throw new RangeError("globalFlowBudgetFraction must be in (0, 1].");
   }
@@ -305,6 +310,7 @@ export function runPlanetaryFormation(
         maximumCouplingSteps: 256,
         pebbleGrowthSnapshot: coupledGrowth,
         globalFlowBudgetFraction,
+        gasSupplyMode,
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5
       }

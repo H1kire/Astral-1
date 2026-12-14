@@ -166,7 +166,7 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
       { id: "inner", semiMajorAxisM: 3 * ASTRONOMICAL_UNIT,
         coreMassKg: 10 * 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e4,
         maximumEnvelopeToCoreMassRatio: 100 }
-    ], { durationSeconds: 2e7, couplingStepSeconds: 1e7, globalFlowBudgetFraction: 0.01 });
+    ], { durationSeconds: 2e7, couplingStepSeconds: 1e7, globalFlowBudgetFraction: 0.01, gasSupplyMode: "shared-throughput" });
     expect(result.globalFlowRequestedMassKg).toBeGreaterThan(0);
     expect(result.globalDiskFlowBudgetKg).toBeGreaterThan(0);
     expect(result.globalFlowLimitedStepCount).toBeGreaterThan(0);
@@ -176,6 +176,31 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     );
     expect(Math.abs(result.gasMassConservationErrorKg) /
       result.initialDiskGasMassKg).toBeLessThan(1e-10);
+    const localDisk = new ProtoplanetaryDisk({
+      stellarMassKg: 1.98847e30, stellarLuminosityW: 3.828e26, stellarRadiusM: 6.957e8,
+      diskMassKg: 0.02 * 1.98847e30,
+      innerRadiusM: 0.1 * ASTRONOMICAL_UNIT, outerRadiusM: 80 * ASTRONOMICAL_UNIT,
+      characteristicRadiusM: 25 * ASTRONOMICAL_UNIT, alphaViscosity: 1e-2,
+      dustStokesNumber: 1e-3
+    });
+    const localEvolution = new ProtoplanetaryDiskEvolution(localDisk, {
+      maximumTimeStepSeconds: 1e7
+    });
+    const localResult = evolveDiskPlanetGasCoupling(localDisk, localEvolution, [
+      { id: "outer", semiMajorAxisM: 15 * ASTRONOMICAL_UNIT, coreMassKg: 10 * 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e4, maximumEnvelopeToCoreMassRatio: 100 },
+      { id: "middle", semiMajorAxisM: 8 * ASTRONOMICAL_UNIT, coreMassKg: 10 * 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e4, maximumEnvelopeToCoreMassRatio: 100 },
+      { id: "inner", semiMajorAxisM: 3 * ASTRONOMICAL_UNIT, coreMassKg: 10 * 5.9722e24,
+        kelvinHelmholtzTimescaleSeconds: 1e4, maximumEnvelopeToCoreMassRatio: 100 }
+    ], { durationSeconds: 2e7, couplingStepSeconds: 1e7, globalFlowBudgetFraction: 0.01 });
+    expect(localResult.gasSupplyMode).toBe("local-annulus");
+    expect(localResult.globalFlowLimitedStepCount).toBe(0);
+    expect(localResult.globalFlowRejectedDemandKg).toBe(0);
+    expect(localResult.capturedGasMassKg).toBeGreaterThan(result.globalDiskFlowBudgetKg);
+    expect(Math.abs(localResult.gasMassConservationErrorKg) /
+      localResult.initialDiskGasMassKg).toBeLessThan(1e-10);
+
   });
 
 });

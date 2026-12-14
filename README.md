@@ -63,6 +63,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [PSFE Stage 10D-5 — shared global gas-flow budget](docs/PSFE-STAGE-10D-5.md)
 - [PSFE Stage 10D-6 — disk-mass and gas-flow calibration matrix](docs/PSFE-STAGE-10D-6.md)
 - [PSFE Stage 10D-7 — viscous alpha calibration](docs/PSFE-STAGE-10D-7.md)
+- [PSFE Stage 10D-8 — selectable local and shared gas supply](docs/PSFE-STAGE-10D-8.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.

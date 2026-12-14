@@ -28,6 +28,7 @@ export interface DiskPlanetGasCouplingOptions {
   couplingStepSeconds: number;
   maximumCouplingSteps?: number;
   globalFlowBudgetFraction?: number;
+  gasSupplyMode?: "local-annulus" | "shared-throughput";
   pebbleGrowthSnapshot?: DustGrowthSnapshot;
   pebbleFeedingZoneHillRadii?: number;
   minimumPebbleStokesNumber?: number;
@@ -60,6 +61,7 @@ export interface DiskPlanetGasCouplingResult {
   globalFlowRequestedMassKg: number;
   globalFlowRejectedDemandKg: number;
   globalFlowLimitedStepCount: number;
+  gasSupplyMode: "local-annulus" | "shared-throughput";
   initialDiskDustMassKg: number;
   finalDiskDustMassKg: number;
   capturedPebbleMassKg: number;
@@ -177,6 +179,10 @@ export function evolveDiskPlanetGasCoupling(
   positive(options.durationSeconds, "durationSeconds");
   positive(options.couplingStepSeconds, "couplingStepSeconds");
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  const gasSupplyMode = options.gasSupplyMode ?? "local-annulus";
+  if (gasSupplyMode !== "local-annulus" && gasSupplyMode !== "shared-throughput") {
+    throw new RangeError("gasSupplyMode must be local-annulus or shared-throughput.");
+  }
   positive(globalFlowBudgetFraction, "globalFlowBudgetFraction");
   if (globalFlowBudgetFraction > 1) throw new RangeError("globalFlowBudgetFraction must be in (0, 1].");
   const maximumSteps = options.maximumCouplingSteps ?? DEFAULT_MAXIMUM_STEPS;
@@ -327,7 +333,7 @@ export function evolveDiskPlanetGasCoupling(
     const maximumSharedFlowRateKgPerSecond = supplies.reduce((maximum, item) =>
       Math.max(maximum, item.localDiskFlowLimitKgPerSecond), 0);
     const sharedFlowBudgetKg = maximumSharedFlowRateKgPerSecond * dt * globalFlowBudgetFraction;
-    const sharedFlowScale = totalRequestedMassKg > 0
+    const sharedFlowScale = gasSupplyMode === "shared-throughput" && totalRequestedMassKg > 0
       ? Math.min(1, sharedFlowBudgetKg / totalRequestedMassKg)
       : 1;
     globalDiskFlowBudgetKg += sharedFlowBudgetKg;
@@ -368,6 +374,7 @@ export function evolveDiskPlanetGasCoupling(
     globalFlowRequestedMassKg,
     globalFlowRejectedDemandKg,
     globalFlowLimitedStepCount,
+    gasSupplyMode,
     initialDiskDustMassKg,
     finalDiskDustMassKg: finalDiskSnapshot.dustMassKg,
     capturedPebbleMassKg,
@@ -395,7 +402,9 @@ export function evolveDiskPlanetGasCoupling(
     finalDiskSnapshot,
     caveats: Object.freeze([
       "The disk advances once per coupling interval; pebble and gas sinks are then applied from the same live snapshot, with pebble growth updating the core before that interval's envelope demand is evaluated.",
-      "Gas capture is limited by Kelvin–Helmholtz demand, the minimum of the Machida et al. 3D/2D rates using Kanagawa-style gap-depleted surface density, and a shared system-wide viscous-flow budget. The same inward disk flow is not independently counted once per planet.",
+      gasSupplyMode === "shared-throughput"
+        ? "Shared-throughput mode scales all planetary gas requests to one conservative system-wide viscous-flow reference budget; it is a limiter, not a hydrodynamic sink-boundary solution."
+        : "Local-annulus mode lets each planet accrete from its current live annulus, limited by Kelvin–Helmholtz demand, Machida et al. 3D/2D rates and local viscous supply. The finite-volume disk and annulus allocator conserve actual gas mass, but radial flow redistribution through multiple planetary gaps is not solved.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
       "Pebble growth uses a fixed Stage 3 representative Stokes number and a bounded analytic isolation-mass fit; the model is not a simultaneous multi-fluid hydrodynamic solver.",
       "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."

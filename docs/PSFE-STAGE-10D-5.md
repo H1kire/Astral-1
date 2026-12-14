@@ -8,7 +8,7 @@ The Solar calibration exposed this: the 0.015-solar-mass disk produced about 298
 
 ## Change
 
-Every coupling interval now computes all planetary gas demands together and constructs one shared flow budget:
+Shared-throughput mode computes all planetary gas demands together and constructs one shared flow budget. It is now an explicit conservative option; the default engine mode is local-annulus:
 
 - Each body's local demand remains limited by Kelvin–Helmholtz contraction, the lower Machida 3D/2D rate and its local viscous supply.
 - The shared system budget is the maximum local viscous-flow allowance among the active planetary orbits, multiplied by the interval duration and configurable `globalFlowBudgetFraction` (default 1.0). The local allowance already includes the 0.8 viscous-flow fraction.
@@ -31,6 +31,10 @@ Tests verify:
 
 The new Solar benchmark must be rerun after this change. No improvement is assumed in advance. The benchmark remains an engineering tolerance score rather than a percentage of scientific truth.
 
+## Default local-annulus mode
+
+The default local-annulus mode does not apply the system-wide throughput scaler. Each planet draws gas from its live annulus, subject to local Kelvin–Helmholtz/Machida/viscous demand, while the finite-volume disk and annulus allocator enforce the actual gas inventory and close the global mass ledger. This allows separate local reservoirs to feed multiple planets concurrently. The radial flow response to planetary gaps is still approximate; this mode is not a full hydrodynamic sink-boundary solver.
+
 ## Model boundary
 
-This is not a 1D viscous gas-flow solver with planetary sink boundary conditions. The shared budget is a conservative throughput limiter layered over the existing finite-volume disk and local gas-accretion closures. A later refinement should couple planet gaps directly into the radial gas-flux equation.
+The shared-throughput option is retained for conservative comparisons and stress tests. Neither mode resolves radial gap-flow redistribution, overlapping gaps or circumplanetary recycling with full hydrodynamics.
