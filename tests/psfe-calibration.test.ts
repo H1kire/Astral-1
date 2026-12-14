@@ -197,8 +197,8 @@ describe("PSFE offline Solar calibration matrices", () => {
     }
     const traceConfig = { ...SOLAR_SYSTEM_FORMATION_PRESET, seed: "astral1-10d6-gas-flow-matrix", disk: { ...SOLAR_SYSTEM_FORMATION_PRESET.disk, diskMassKg: 0.02 * SOLAR_MASS_KG } };
     const traceResult = runPlanetaryFormation(traceConfig, { maximumPebbleTransportStokesNumber: 0.01, gasSupplyMode: "shared-throughput", globalFlowBudgetFraction: 0.25 });
-    console.info("PSFE_10D15_SHARED_TRACE", JSON.stringify(formationStageTrace(traceResult)));
-    console.info("PSFE_10D15_SHARED_FLOW_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D16_SHARED_TRACE", JSON.stringify(formationStageTrace(traceResult)));
+    console.info("PSFE_10D16_SHARED_FLOW_MATRIX", JSON.stringify(variants));
     expect(variants).toHaveLength(5);
     expect(variants.every(item => Number.isFinite(item.score) &&
       item.planetCount > 0 &&
@@ -206,6 +206,65 @@ describe("PSFE offline Solar calibration matrices", () => {
     )).toBe(true);
   }, 90_000);
 
+
+  it("isolates envelope self-gravity and migration sensitivity at the reference disk mass", () => {
+    const variants: {
+      runawayExponent: number;
+      migrationEnabled: boolean;
+      planetCount: number;
+      score: number;
+      capturedGasEarthMasses: number;
+      maximumInwardMigrationFactor: number;
+      releasedResonanceLockCount: number;
+      planets: readonly (readonly [number, number])[];
+    }[] = [];
+    for (const scenario of [
+      { runawayExponent: 0, migrationEnabled: true },
+      { runawayExponent: 1, migrationEnabled: true },
+      { runawayExponent: 2, migrationEnabled: true },
+      { runawayExponent: 1, migrationEnabled: false }
+    ]) {
+      const result = runPlanetaryFormation({
+        ...SOLAR_SYSTEM_FORMATION_PRESET,
+        seed: "astral1-10d16-kh-migration-sensitivity",
+        disk: {
+          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+          diskMassKg: 0.02 * SOLAR_MASS_KG
+        }
+      }, {
+        maximumPebbleTransportStokesNumber: 0.01,
+        gasSupplyMode: "shared-throughput",
+        globalFlowBudgetFraction: 1,
+        runawayAccretionExponent: scenario.runawayExponent,
+        enableOrbitalMigration: scenario.migrationEnabled
+      });
+      const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+        capturedGasMassKg: number;
+        releasedResonanceLockCount: number;
+        bodies: readonly {
+          initialSemiMajorAxisM: number;
+          finalSemiMajorAxisM: number;
+        }[];
+      };
+      variants.push({
+        ...scenario,
+        planetCount: result.system.planets.length,
+        score: result.benchmark.score,
+        capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
+        maximumInwardMigrationFactor: Math.max(...gas.bodies.map(body =>
+          body.initialSemiMajorAxisM / Math.max(body.finalSemiMajorAxisM, 1)
+        )),
+        releasedResonanceLockCount: gas.releasedResonanceLockCount,
+        planets: result.system.planets.map(planet => [
+          Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
+          Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3))
+        ])
+      });
+    }
+    console.info("PSFE_10D16_KH_MIGRATION_SENSITIVITY", JSON.stringify(variants));
+    expect(variants).toHaveLength(4);
+    expect(variants.every(item => Number.isFinite(item.score) && item.planetCount > 0)).toBe(true);
+  }, 180_000);
 
   it("calibrates local-annulus gas capture across higher Solar disk masses", () => {
     const variants: {
@@ -253,8 +312,8 @@ describe("PSFE offline Solar calibration matrices", () => {
       expect(Math.abs(gas.gasMassConservationErrorKg) /
         gas.initialDiskGasMassKg).toBeLessThan(1e-10);
     }
-    console.info("PSFE_10D15_LOCAL_TRACE_MATRIX", JSON.stringify(variants));
-    console.info("PSFE_10D15_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D16_LOCAL_TRACE_MATRIX", JSON.stringify(variants));
+    console.info("PSFE_10D16_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
     expect(variants).toHaveLength(2);
     expect(variants.every(item => Number.isFinite(item.score) && item.planetCount > 0)).toBe(true);
   }, 90_000);

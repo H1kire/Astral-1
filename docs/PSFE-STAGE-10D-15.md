@@ -19,3 +19,9 @@ The new law should spend more of the measured shared disk throughput on cores th
 ## Calibration findings from the first 10D-15 run
 
 The first 10D-15 calibration exposed a real edge case in the coupled migration: a previously captured resonance pair can lose radial ordering between coupling intervals. The next interval then attempted to restore an obsolete lock and raised a RangeError. The shared-throughput matrix completed, with its best score at 26.05/100 (0.0200 solar masses, flow fraction 0.25); the full-flow case scored 25.86/100 and overfed two envelopes to about 94 Earth masses each. This is a regression from Stage 10D-14's 28.79/100 best case, so no claim of a score improvement is made. The local-annulus calibration exposed the stale-lock error. Stage 10D-15.1 releases a resonance lock when its bodies have reversed radial order, rather than applying an unphysical constraint to a crossed pair.
+
+## Stage 10D-16 calibration design
+
+The runaway envelope exponent is now an explicit model parameter, and the formation engine can disable gas-era orbital migration for controlled comparisons. A four-case calibration matrix compares exponents 0, 1 and 2 with migration enabled, plus an exponent-1 migration-disabled control. Each case uses the same 0.0200-solar-mass disk and full measured shared-flow budget. The output includes planet count, benchmark score, captured gas, maximum inward migration factor and resonance releases. This isolates whether the score loss is primarily caused by the envelope-growth closure or by coupled migration rather than changing several physical assumptions at once.
+
+The stale-resonance release operation is now a pure, regression-tested function: a lock survives only while both bodies exist and retain the required radial order.

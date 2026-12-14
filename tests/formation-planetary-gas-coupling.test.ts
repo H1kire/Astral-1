@@ -5,6 +5,7 @@ import {
   calculateKelvinHelmholtzTimescaleSeconds,
   calculateRunawayAccretionFactor,
   MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS,
+  retainRadiallyOrderedResonances,
   evolveDiskPlanetGasCoupling
 } from "../src/formation/planetary-gas-coupling";
 import { evolveDustGrowth } from "../src/formation/dust-growth";
@@ -18,18 +19,19 @@ const makeDisk = () => new ProtoplanetaryDisk({
 });
 
 describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
-  it("reports released resonance locks when orbital ordering is lost", () => {
-    const disk = makeDisk();
-    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });
-    const result = evolveDiskPlanetGasCoupling(disk, evolution, [
-      { id: "inner", semiMajorAxisM: 2 * ASTRONOMICAL_UNIT, coreMassKg: 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e15 },
-      { id: "outer", semiMajorAxisM: 5 * ASTRONOMICAL_UNIT, coreMassKg: 5.9722e24, kelvinHelmholtzTimescaleSeconds: 1e15 }
-    ], {
-      durationSeconds: 1e7,
-      couplingStepSeconds: 1e7,
-      enableOrbitalMigration: false
-    });
-    expect(result.releasedResonanceLockCount).toBe(0);
+  it("releases stale resonance locks when the named bodies cross", () => {
+    const locks = [
+      { innerBodyId: "a", outerBodyId: "b", periodRatio: 2 },
+      { innerBodyId: "c", outerBodyId: "d", periodRatio: 1.5 }
+    ];
+    const result = retainRadiallyOrderedResonances(locks, [
+      { id: "a", semiMajorAxisM: 3 * ASTRONOMICAL_UNIT },
+      { id: "b", semiMajorAxisM: 2 * ASTRONOMICAL_UNIT },
+      { id: "c", semiMajorAxisM: 4 * ASTRONOMICAL_UNIT },
+      { id: "d", semiMajorAxisM: 8 * ASTRONOMICAL_UNIT }
+    ]);
+    expect(result.resonances).toEqual([locks[1]]);
+    expect(result.releasedCount).toBe(1);
   });
 
   it("accelerates Kelvin–Helmholtz contraction as the envelope approaches runaway", () => {
@@ -38,6 +40,8 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(calculateRunawayAccretionFactor(0, coreMassKg)).toBe(1);
     expect(calculateRunawayAccretionFactor(coreMassKg, coreMassKg)).toBeCloseTo(0.25, 12);
     expect(calculateRunawayAccretionFactor(9 * coreMassKg, coreMassKg)).toBeCloseTo(0.01, 12);
+    expect(calculateRunawayAccretionFactor(9 * coreMassKg, coreMassKg, 1)).toBeCloseTo(0.1, 12);
+    expect(calculateRunawayAccretionFactor(9 * coreMassKg, coreMassKg, 0)).toBe(1);
     const noEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, 0);
     const equalEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, coreMassKg);
     const massiveEnvelope = calculateKelvinHelmholtzTimescaleSeconds(baseTimescale, coreMassKg, coreMassKg, 9 * coreMassKg);

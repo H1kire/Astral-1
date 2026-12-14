@@ -66,6 +66,8 @@ export interface FormationEngineOptions {
   maximumPebbleTransportStokesNumber?: number;
   globalFlowBudgetFraction?: number;
   gasSupplyMode?: "local-annulus" | "shared-throughput";
+  runawayAccretionExponent?: number;
+  enableOrbitalMigration?: boolean;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -93,7 +95,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.15",
+  modelVersion: "psfe-10d.16",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -313,9 +315,10 @@ export function runPlanetaryFormation(
         pebbleGrowthSnapshot: coupledGrowth,
         globalFlowBudgetFraction,
         gasSupplyMode,
+        runawayAccretionExponent: options.runawayAccretionExponent ?? 2,
         pebbleFeedingZoneHillRadii: 2.5,
         minimumPebbleStokesNumber: 1e-5,
-        enableOrbitalMigration: true,
+        enableOrbitalMigration: options.enableOrbitalMigration ?? true,
         migrationTraps: config.disk.pressureBumps.map(bump => ({
           radiusM: bump.radiusM,
           widthM: bump.widthM,

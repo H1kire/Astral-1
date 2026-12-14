@@ -38,6 +38,7 @@ export interface DiskPlanetGasCouplingOptions {
   maximumCouplingSteps?: number;
   globalFlowBudgetFraction?: number;
   gasSupplyMode?: "local-annulus" | "shared-throughput";
+  runawayAccretionExponent?: number;
   pebbleGrowthSnapshot?: DustGrowthSnapshot;
   pebbleFeedingZoneHillRadii?: number;
   minimumPebbleStokesNumber?: number;
@@ -106,6 +107,25 @@ export interface DiskPlanetGasCouplingResult {
   caveats: readonly string[];
 }
 
+export function retainRadiallyOrderedResonances(
+  resonances: readonly ActiveMigrationResonance[],
+  bodies: readonly { id: string; semiMajorAxisM: number }[]
+): { resonances: readonly ActiveMigrationResonance[]; releasedCount: number } {
+  const axes = new Map(bodies.map(body => [body.id, body.semiMajorAxisM] as const));
+  const retained: ActiveMigrationResonance[] = [];
+  let releasedCount = 0;
+  for (const resonance of resonances) {
+    const innerAxis = axes.get(resonance.innerBodyId);
+    const outerAxis = axes.get(resonance.outerBodyId);
+    if (innerAxis !== undefined && outerAxis !== undefined && innerAxis < outerAxis) {
+      retained.push(resonance);
+    } else {
+      releasedCount += 1;
+    }
+  }
+  return { resonances: Object.freeze(retained), releasedCount };
+}
+
 const DEFAULT_MAXIMUM_STEPS = 20_000;
 
 /** Shared envelope ceiling used by disk capture and post-disk atmosphere evolution. */
@@ -120,24 +140,27 @@ export const MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS =
  */
 export function calculateRunawayAccretionFactor(
   envelopeMassKg: number,
-  coreMassKg: number
+  coreMassKg: number,
+  exponent = 2
 ): number {
   positive(coreMassKg, "coreMassKg");
   nonNegative(envelopeMassKg, "envelopeMassKg");
-  return 1 / Math.pow(1 + envelopeMassKg / coreMassKg, 2);
+  nonNegative(exponent, "exponent");
+  return 1 / Math.pow(1 + envelopeMassKg / coreMassKg, exponent);
 }
 
 export function calculateKelvinHelmholtzTimescaleSeconds(
   baseTimescaleSeconds: number,
   initialCoreMassKg: number,
   currentCoreMassKg: number,
-  envelopeMassKg: number
+  envelopeMassKg: number,
+  runawayExponent = 2
 ): number {
   positive(baseTimescaleSeconds, "baseTimescaleSeconds");
   positive(initialCoreMassKg, "initialCoreMassKg");
   positive(currentCoreMassKg, "currentCoreMassKg");
   const coreGrowthFactor = Math.pow(initialCoreMassKg / currentCoreMassKg, 3);
-  const runawayFactor = calculateRunawayAccretionFactor(envelopeMassKg, currentCoreMassKg);
+  const runawayFactor = calculateRunawayAccretionFactor(envelopeMassKg, currentCoreMassKg, runawayExponent);
   return Math.max(
     MINIMUM_KELVIN_HELMHOLTZ_TIMESCALE_SECONDS,
     baseTimescaleSeconds * coreGrowthFactor * runawayFactor
@@ -252,6 +275,8 @@ export function evolveDiskPlanetGasCoupling(
   positive(options.durationSeconds, "durationSeconds");
   positive(options.couplingStepSeconds, "couplingStepSeconds");
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
+  const runawayAccretionExponent = options.runawayAccretionExponent ?? 2;
+  nonNegative(runawayAccretionExponent, "runawayAccretionExponent");
   const gasSupplyMode = options.gasSupplyMode ?? "local-annulus";
   if (gasSupplyMode !== "local-annulus" && gasSupplyMode !== "shared-throughput") {
     throw new RangeError("gasSupplyMode must be local-annulus or shared-throughput.");
@@ -404,12 +429,14 @@ export function evolveDiskPlanetGasCoupling(
         state.body.kelvinHelmholtzTimescaleSeconds,
         state.initialCoreMassKg,
         state.coreMassKg,
-        state.envelopeMassKg
+        state.envelopeMassKg,
+        runawayAccretionExponent
       );
       state.finalKelvinHelmholtzTimescaleSeconds = dynamicKhTimescaleSeconds;
       state.finalRunawayAccretionFactor = calculateRunawayAccretionFactor(
         state.envelopeMassKg,
-        state.coreMassKg
+        state.coreMassKg,
+        runawayAccretionExponent
       );
       const khDemandKg = envelopeRoomKg *
         (1 - Math.exp(-dt / dynamicKhTimescaleSeconds));
@@ -476,17 +503,15 @@ export function evolveDiskPlanetGasCoupling(
       // radially ordered. A close encounter or strong differential migration
       // can reverse an orbit pair between coupling intervals; in that case
       // release the old lock instead of passing stale geometry into the solver.
-      const currentAxes = new Map(states.map(state =>
-        [state.body.id, state.body.semiMajorAxisM] as const
-      ));
-      const orderedResonances = activeMigrationResonances.filter(resonance => {
-        const innerAxis = currentAxes.get(resonance.innerBodyId);
-        const outerAxis = currentAxes.get(resonance.outerBodyId);
-        const remainsOrdered = innerAxis !== undefined &&
-          outerAxis !== undefined && innerAxis < outerAxis;
-        if (!remainsOrdered) releasedResonanceLockCount += 1;
-        return remainsOrdered;
-      });
+      const orderedResonanceResult = retainRadiallyOrderedResonances(
+        activeMigrationResonances,
+        states.map(state => ({
+          id: state.body.id,
+          semiMajorAxisM: state.body.semiMajorAxisM
+        }))
+      );
+      releasedResonanceLockCount += orderedResonanceResult.releasedCount;
+      const orderedResonances = orderedResonanceResult.resonances;
       const migrated = evolveOrbitalMigration(disk, states.map(state => ({
         id: state.body.id,
         massKg: state.coreMassKg + state.envelopeMassKg,
