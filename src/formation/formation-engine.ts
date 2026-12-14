@@ -83,6 +83,7 @@ export interface FormationDiskPresetFactoryOptions {
  * This supports a broad 0.08–150 solar-mass input range; it is a population
  * approximation, not a replacement for tabulated stellar tracks.
  */
+/** Stage 10D-27: shared stellar relations keep disk forcing and endpoint evolution consistent. */
 export function createFormationStarPreset(
   massSolar: number,
   metallicitySolar = 1,
