@@ -23,6 +23,8 @@ export interface DiskEvolutionSnapshot {
   elapsedTimeSeconds: number;
   gasMassKg: number;
   planetAccretedGasKg: number;
+  planetesimalDustTransferredKg: number;
+  planetAccretedDustKg: number;
   dustMassKg: number;
   accretedGasKg: number;
   accretedDustKg: number;
@@ -41,6 +43,8 @@ export interface DiskEvolutionSummary {
   elapsedTimeSeconds: number;
   initialGasMassKg: number;
   planetAccretedGasKg: number;
+  planetesimalDustTransferredKg: number;
+  planetAccretedDustKg: number;
   initialDustMassKg: number;
   gasMassKg: number;
   dustMassKg: number;
@@ -70,6 +74,23 @@ export interface DiskGasAccretionResult {
   totalRequestedMassKg: number;
   totalAccretedMassKg: number;
   allocations: readonly DiskGasAccretionAllocation[];
+}
+
+export interface DiskDustAccretionRequest {
+  id: string;
+  cellIndex: number;
+  requestedMassKg: number;
+}
+export interface DiskDustAccretionAllocation {
+  id: string;
+  cellIndex: number;
+  requestedMassKg: number;
+  accretedMassKg: number;
+}
+export interface DiskDustAccretionResult {
+  totalRequestedMassKg: number;
+  totalAccretedMassKg: number;
+  allocations: readonly DiskDustAccretionAllocation[];
 }
 
 interface Cell {
@@ -133,6 +154,8 @@ export class ProtoplanetaryDiskEvolution {
   #windGas = 0;
   #windDust = 0;
   #planetAccretedGas = 0;
+  #planetesimalDustTransferred = 0;
+  #planetAccretedDust = 0;
   #accretionRate: number;
 
   constructor(disk: ProtoplanetaryDisk, options: DiskEvolutionOptions = {}) {
@@ -198,13 +221,15 @@ export class ProtoplanetaryDiskEvolution {
       initialGasMassKg: this.#initialGasMassKg,
       initialDustMassKg: this.#initialDustMassKg,
       planetAccretedGasKg: this.#planetAccretedGas,
+      planetesimalDustTransferredKg: this.#planetesimalDustTransferred,
+      planetAccretedDustKg: this.#planetAccretedDust,
       gasMassKg, dustMassKg,
       accretedGasKg: this.#accretedGas,
       accretedDustKg: this.#accretedDust,
       photoevaporatedGasKg: this.#windGas,
       photoevaporatedDustKg: this.#windDust,
       gasMassConservationErrorKg: this.#initialGasMassKg - gasMassKg - this.#accretedGas - this.#windGas - this.#planetAccretedGas,
-      dustMassConservationErrorKg: this.#initialDustMassKg - dustMassKg - this.#accretedDust - this.#windDust,
+      dustMassConservationErrorKg: this.#initialDustMassKg - dustMassKg - this.#accretedDust - this.#windDust - this.#planetesimalDustTransferred - this.#planetAccretedDust,
       stellarAccretionRateKgPerSecond: this.#accretionRate,
       waterSnowLineRadiusM: this.findSnowLine(fields.temperatureK),
       radialCellCount: this.#cells.length,
@@ -218,6 +243,8 @@ export class ProtoplanetaryDiskEvolution {
       elapsedTimeSeconds: this.#elapsed,
       gasMassKg: this.massOf(this.#gas),
       planetAccretedGasKg: this.#planetAccretedGas,
+      planetesimalDustTransferredKg: this.#planetesimalDustTransferred,
+      planetAccretedDustKg: this.#planetAccretedDust,
       dustMassKg: this.massOf(this.#dust),
       accretedGasKg: this.#accretedGas,
       accretedDustKg: this.#accretedDust,
@@ -310,6 +337,83 @@ export class ProtoplanetaryDiskEvolution {
       totalAccretedMassKg += acceptedMassKg;
     }
     this.#planetAccretedGas += totalAccretedMassKg;
+    return Object.freeze({
+      totalRequestedMassKg,
+      totalAccretedMassKg,
+      allocations: Object.freeze(allocations)
+    });
+  }
+
+  /**
+   * Removes dust/pebbles from live annuli and transfers that mass to formed
+   * planetary embryos. Requests in each annulus share its finite inventory.
+   */
+  accreteDustAtCells(
+    requests: readonly DiskDustAccretionRequest[]
+  ): DiskDustAccretionResult {
+    return this.removeDustAtCells(requests, "planetary-accretion");
+  }
+
+  /**
+   * Transfers dust into the Stage 3 planetesimal reservoir without duplicating
+   * it in the live gas/dust disk.
+   */
+  transferDustToPlanetesimalsAtCells(
+    requests: readonly DiskDustAccretionRequest[]
+  ): DiskDustAccretionResult {
+    return this.removeDustAtCells(requests, "planetesimals");
+  }
+
+  private removeDustAtCells(
+    requests: readonly DiskDustAccretionRequest[],
+    destination: "planetary-accretion" | "planetesimals"
+  ): DiskDustAccretionResult {
+    const ids = new Set<string>();
+    const grouped = new Map<number, { request: DiskDustAccretionRequest; index: number }[]>();
+    const allocations: DiskDustAccretionAllocation[] = requests.map((request, requestIndex) => {
+      if (!request.id.trim() || ids.has(request.id)) {
+        throw new RangeError("Dust transfer request IDs must be non-empty and unique.");
+      }
+      ids.add(request.id);
+      if (!Number.isInteger(request.cellIndex) ||
+          request.cellIndex < 0 || request.cellIndex >= this.#cells.length) {
+        throw new RangeError("Dust transfer cellIndex must identify a modeled annulus.");
+      }
+      nonNegative(request.requestedMassKg, "requested dust mass");
+      const group = grouped.get(request.cellIndex) ?? [];
+      group.push({ request, index: requestIndex });
+      grouped.set(request.cellIndex, group);
+      return {
+        id: request.id,
+        cellIndex: request.cellIndex,
+        requestedMassKg: request.requestedMassKg,
+        accretedMassKg: 0
+      };
+    });
+
+    let totalRequestedMassKg = 0;
+    let totalAccretedMassKg = 0;
+    for (const [cellIndex, group] of grouped) {
+      const cell = this.#cells[cellIndex];
+      const availableMassKg = this.#dust[cellIndex] * cell.areaM2;
+      const requestedMassKg = group.reduce((sum, item) => sum + item.request.requestedMassKg, 0);
+      const acceptedMassKg = Math.min(availableMassKg, requestedMassKg);
+      const acceptedFraction = requestedMassKg > 0 ? acceptedMassKg / requestedMassKg : 0;
+      this.#dust[cellIndex] = (availableMassKg - acceptedMassKg) / cell.areaM2;
+      for (const item of group) {
+        allocations[item.index] = Object.freeze({
+          ...allocations[item.index],
+          accretedMassKg: item.request.requestedMassKg * acceptedFraction
+        });
+      }
+      totalRequestedMassKg += requestedMassKg;
+      totalAccretedMassKg += acceptedMassKg;
+    }
+    if (destination === "planetary-accretion") {
+      this.#planetAccretedDust += totalAccretedMassKg;
+    } else {
+      this.#planetesimalDustTransferred += totalAccretedMassKg;
+    }
     return Object.freeze({
       totalRequestedMassKg,
       totalAccretedMassKg,

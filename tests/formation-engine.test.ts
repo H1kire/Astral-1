@@ -32,6 +32,14 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
         finalGapSupplyReductionFactor: number;
       }[];
     };
+    const pebbleAccretion = result.archive.payload.stageSnapshots.pebbleAccretion as unknown as {
+      initialPebbleMassKg: number;
+      remainingPebbleMassKg: number;
+      totalAccretedPebbleMassKg: number;
+      massConservationErrorKg: number;
+      diskDustMassConservationErrorKg: number;
+      bodies: readonly { id: string; initialMassKg: number; massKg: number; pebbleAccretedMassKg: number; pebbleIsolationMassKg: number }[];
+    };
     const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
       bodies: readonly {
         id: string;
@@ -58,9 +66,19 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       benchmarkScore: result.benchmark.score,
       benchmarkPassed: result.benchmark.passed,
       capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
+      capturedPebbleEarthMasses: pebbleAccretion.totalAccretedPebbleMassKg / EARTH_MASS_KG,
+      pebbleLedgerRelativeError: Math.abs(pebbleAccretion.massConservationErrorKg) /
+        Math.max(pebbleAccretion.initialPebbleMassKg, 1),
       gasLedgerRelativeError: Math.abs(gasCoupling.gasMassConservationErrorKg) /
         Math.max(gasCoupling.capturedGasMassKg, 1),
       planets: formedPlanets,
+      pebbleByBody: pebbleAccretion.bodies.map(body => ({
+        id: body.id,
+        initialCoreEarthMasses: body.initialMassKg / EARTH_MASS_KG,
+        finalCoreEarthMasses: body.massKg / EARTH_MASS_KG,
+        capturedPebbleEarthMasses: body.pebbleAccretedMassKg / EARTH_MASS_KG,
+        pebbleIsolationEarthMasses: body.pebbleIsolationMassKg / EARTH_MASS_KG
+      })),
       gasByBody: gasCoupling.bodies.map(body => ({
         id: body.id,
         coreEarthMasses: body.coreMassKg / EARTH_MASS_KG,
@@ -72,6 +90,12 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
 
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
+    expect(pebbleAccretion.stepCount).toBeGreaterThan(0);
+    expect(pebbleAccretion.totalAccretedPebbleMassKg).toBeGreaterThan(0);
+    expect(Math.abs(pebbleAccretion.massConservationErrorKg) /
+      pebbleAccretion.initialPebbleMassKg).toBeLessThan(1e-10);
+    expect(Math.abs(pebbleAccretion.diskDustMassConservationErrorKg) /
+      pebbleAccretion.initialPebbleMassKg).toBeLessThan(1e-10);
     expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
     expect(Math.abs(postProcessing.totalGasCapturedKg - gasCoupling.capturedGasMassKg) /
       gasCoupling.capturedGasMassKg).toBeLessThan(1e-12);

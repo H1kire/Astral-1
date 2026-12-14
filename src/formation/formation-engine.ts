@@ -16,6 +16,7 @@ import { createFormationArchive, type FormationArchive } from "./formation-archi
 import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling } from "./planetary-gas-coupling";
+import { evolvePebbleAccretion } from "./pebble-accretion";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -72,6 +73,7 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   planetesimalFormation: Readonly<Record<string, unknown>>;
   embryoSeeding: Readonly<Record<string, unknown>>;
   embryoAccretion: Readonly<Record<string, unknown>>;
+  pebbleAccretion: Readonly<Record<string, unknown>>;
   migration: Readonly<Record<string, unknown>>;
   encounters: Readonly<Record<string, unknown>>;
   stellarEvolution: Readonly<Record<string, unknown>>;
@@ -218,6 +220,24 @@ export function runPlanetaryFormation(
     midplaneMetallicityThreshold: 0.015,
     minimumPressureGradient: -5
   });
+  // Переносимо утворені планетезималі з живого пилового резервуара диска,
+  // щоб одна й та сама тверда маса не залишалася одночасно пилом і планетезималями.
+  const radialEdges = disk.summary.radialGrid;
+  const planetesimalDustTransfer = diskEvolution.transferDustToPlanetesimalsAtCells(
+    planetesimals.planetesimalSurfaceDensityKgM2.flatMap((surfaceDensity, index) => {
+      const requestedMassKg = surfaceDensity *
+        Math.PI * (radialEdges[index + 1] ** 2 - radialEdges[index] ** 2);
+      return requestedMassKg > 0 ? [{
+        id: `planetesimal-cell-${index}`,
+        cellIndex: index,
+        requestedMassKg
+      }] : [];
+    })
+  );
+  if (Math.abs(planetesimalDustTransfer.totalAccretedMassKg - planetesimals.formedMassKg) /
+      Math.max(planetesimals.formedMassKg, 1) > 1e-10) {
+    throw new RangeError("Live dust-to-planetesimal transfer does not match the Stage 3 solid-mass ledger.");
+  }
   const remainingDiskLifetime = Math.max(0, scenario.diskLifetimeSeconds - scenario.solidGrowthDurationSeconds);
   const seeding = seedEmbryosFromPlanetesimals(disk, planetesimals, {
     // Один первинний зародок на локальний максимум; додаткові тіла потребують окремої моделі росту всередині кільця.
@@ -240,12 +260,25 @@ export function runPlanetaryFormation(
     seeding.seeds,
     scenario.embryoAccretionDurationSeconds
   );
+  // Pebble accretion consumes the remaining live dust while the gas disk is
+  // still present; its solid-mass sink is recorded by DiskEvolution.
+  const pebbleAccretion = remainingDiskLifetime > 0
+    ? evolvePebbleAccretion(
+      disk,
+      diskEvolution,
+      growth,
+      accretion.embryos,
+      remainingDiskLifetime,
+      { maximumSubsteps: 256 }
+    )
+    : null;
+  const solidEmbryos = pebbleAccretion?.bodies ?? accretion.embryos;
   // Після формування твердих зародків газовий диск і оболонки еволюціонують спільно.
   const gasCoupling = remainingDiskLifetime > 0
     ? evolveDiskPlanetGasCoupling(
       disk,
       diskEvolution,
-      accretion.embryos.map(body => ({
+      solidEmbryos.map(body => ({
         id: body.id,
         semiMajorAxisM: body.semiMajorAxisM,
         coreMassKg: body.massKg,
@@ -270,7 +303,7 @@ export function runPlanetaryFormation(
     disk,
     gasSnapshot: diskDispersal,
     preAccretedEnvelopeMassKgByBody,
-    embryos: accretion.embryos,
+    embryos: solidEmbryos,
     stellarMassKg: star.massKg,
     stellarLuminosityW: star.luminosityW,
     stellarAgeAtStartSeconds: scenario.solidGrowthDurationSeconds,
@@ -278,7 +311,7 @@ export function runPlanetaryFormation(
     remainingDiskLifetimeSeconds: remainingDiskLifetime
   });
   const postProcessedById = new Map(planetaryPostProcessing.bodies.map(body => [body.id, body]));
-  const migrationSource = accretion.embryos.map(body => {
+  const migrationSource = solidEmbryos.map(body => {
     const physical = postProcessedById.get(body.id);
     if (!physical) throw new RangeError(`Missing planetary post-processing result for ${body.id}.`);
     return {
@@ -359,6 +392,7 @@ export function runPlanetaryFormation(
     embryoSeeding: Object.freeze({ seeds: seeding.seeds, seededMassKg: seeding.seededMassKg,
       selectedCellIndices: seeding.selectedCellIndices }),
     embryoAccretion: Object.freeze({ ...accretion }),
+    pebbleAccretion: Object.freeze(pebbleAccretion ? { ...pebbleAccretion } : { skipped: true }),
     migration: Object.freeze({ ...migration }),
     encounters: Object.freeze({ ...encounters }),
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
@@ -376,6 +410,7 @@ export function runPlanetaryFormation(
     ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
     "Stage 8 satellite systems, rings and statistical small-body reservoirs are not yet connected to this global orchestration pass.",
     ...(gasCoupling ? [] : ["Time-resolved planetary gas coupling was skipped because no disk lifetime remained after solid growth."]),
+    ...(pebbleAccretion ? [] : ["Pebble accretion was skipped because no disk lifetime remained after solid growth."]),
     "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
     "The seed controls reproducible orbital phases and is archived; stage-level disk solvers remain deterministic and do not yet sample a stochastic ensemble."
   ]);
