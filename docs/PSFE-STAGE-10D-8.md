@@ -32,3 +32,8 @@ Local-annulus mode is a better representation of distinct local gas inventories 
 ## Reproducibility
 
 Model version: psfe-10d.8. The selected gas supply mode is part of the formation options and the archived gas-coupling result.
+
+
+## Local-annulus calibration
+
+The CI suite now runs two additional end-to-end local-annulus cases at 0.0200 and 0.0225 solar masses. Both use the same deterministic seed, alpha viscosity, pressure-bump profile, Stokes cap and endpoint. The resulting planet count, tolerance score, captured gas, reference flow budget, masses and semimajor axes are logged for direct comparison with the shared-throughput matrix.

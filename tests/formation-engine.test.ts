@@ -226,4 +226,55 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
 
 
 
+  it("calibrates local-annulus gas capture across higher Solar disk masses", () => {
+    const variants: {
+      diskMassSolar: number;
+      planetCount: number;
+      score: number;
+      capturedGasEarthMasses: number;
+      referenceFlowEarthMasses: number;
+      planets: readonly (readonly [number, number])[];
+    }[] = [];
+    for (const diskMassSolar of [0.02, 0.0225]) {
+      const config = {
+        ...SOLAR_SYSTEM_FORMATION_PRESET,
+        seed: "astral1-10d8-local-annulus-mass-sweep",
+        disk: {
+          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+          diskMassKg: diskMassSolar * SOLAR_MASS_KG
+        }
+      };
+      const result = runPlanetaryFormation(config, {
+        maximumPebbleTransportStokesNumber: 0.01,
+        gasSupplyMode: "local-annulus"
+      });
+      const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+        gasSupplyMode: "local-annulus" | "shared-throughput";
+        capturedGasMassKg: number;
+        globalDiskFlowBudgetKg: number;
+        globalFlowLimitedStepCount: number;
+        gasMassConservationErrorKg: number;
+        initialDiskGasMassKg: number;
+      };
+      variants.push({
+        diskMassSolar,
+        planetCount: result.system.planets.length,
+        score: result.benchmark.score,
+        capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
+        referenceFlowEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG,
+        planets: result.system.planets.map(planet => [
+          Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
+          Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3))
+        ])
+      });
+      expect(gas.gasSupplyMode).toBe("local-annulus");
+      expect(gas.globalFlowLimitedStepCount).toBe(0);
+      expect(Math.abs(gas.gasMassConservationErrorKg) /
+        gas.initialDiskGasMassKg).toBeLessThan(1e-10);
+    }
+    console.info("PSFE_10D8_LOCAL_ANNULUS_MATRIX", JSON.stringify(variants));
+    expect(variants).toHaveLength(2);
+    expect(variants.every(item => Number.isFinite(item.score) && item.planetCount > 0)).toBe(true);
+  }, 90_000);
+
 });
