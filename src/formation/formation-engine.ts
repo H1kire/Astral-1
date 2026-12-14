@@ -312,7 +312,13 @@ export function runPlanetaryFormation(
         globalFlowBudgetFraction,
         gasSupplyMode,
         pebbleFeedingZoneHillRadii: 2.5,
-        minimumPebbleStokesNumber: 1e-5
+        minimumPebbleStokesNumber: 1e-5,
+        enableOrbitalMigration: true,
+        migrationTraps: config.disk.pressureBumps.map(bump => ({
+          radiusM: bump.radiusM,
+          widthM: bump.widthM,
+          strength: Math.min(8, Math.max(0.5, bump.amplitude * 0.75))
+        }))
       }
     )
     : null;
