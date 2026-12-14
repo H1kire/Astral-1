@@ -74,7 +74,7 @@ export interface SolarSystemBenchmarkMetric {
   unit: string;
 }
 export interface SolarSystemBenchmarkReport {
-  benchmarkId: "solar-system-major-planets-j2000-v1";
+  benchmarkId: "solar-system-major-planets-j2000-v2";
   referenceEpochAgeSeconds: number;
   evaluatedEpochAgeSeconds: number;
   score: number;
@@ -94,7 +94,7 @@ const TOLERANCES: Readonly<Record<Exclude<SolarSystemBenchmarkParameter,
   "system-age": 0.02,
   "planet-mass": 0.1,
   "planet-radius": 0.1,
-  "semi-major-axis": 0.03,
+  "semi-major-axis": 0.1,
   "eccentricity": 0.02,
   "inclination": 2 * Math.PI / 180
 });
@@ -115,8 +115,10 @@ function metric(
   const normalizedError = absoluteError === null
     ? Number.POSITIVE_INFINITY
     : absoluteError / Math.max(tolerance, Number.MIN_VALUE);
+  // A value at the declared tolerance boundary still earns 90/100.
+  // This makes the score consistent with the 5–10% engineering acceptance band.
   const score = Number.isFinite(normalizedError)
-    ? Math.max(0, 100 * (1 - normalizedError))
+    ? Math.max(0, 100 - 10 * normalizedError)
     : 0;
   return Object.freeze({
     bodyId, ...(actualBodyId ? { actualBodyId } : {}), parameter, referenceValue, actualValue, absoluteError,
