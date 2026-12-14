@@ -45,6 +45,45 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
       result.capturedGasMassKg).toBeLessThan(1e-12);
   });
 
+  it("migrates embryos on the live disk clock and feeds their updated orbits into later steps", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });
+    const initialAxis = 5 * ASTRONOMICAL_UNIT;
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [{
+      id: "migrating-embryo",
+      semiMajorAxisM: initialAxis,
+      coreMassKg: 5.9722e24,
+      kelvinHelmholtzTimescaleSeconds: 1e8
+    }], {
+      durationSeconds: 2e7,
+      couplingStepSeconds: 1e7,
+      enableOrbitalMigration: true
+    });
+    expect(result.migrationSubstepCount).toBeGreaterThan(0);
+    expect(result.migrationHistory).toHaveLength(2);
+    expect(result.bodies[0].finalSemiMajorAxisM).toBeLessThan(initialAxis);
+    expect(result.bodies[0].netMigrationM).toBeLessThan(0);
+    expect(result.migrationHistory[1].semiMajorAxesM[0])
+      .toBe(result.bodies[0].finalSemiMajorAxisM);
+    expect(result.migrationHistory.every(frame =>
+      frame.localGasFractions[0] > 0 && frame.localGasFractions[0] <= 1
+    )).toBe(true);
+  });
+
+  it("keeps orbital migration disabled when the coupling option is off", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumTimeStepSeconds: 1e7 });
+    const initialAxis = 5 * ASTRONOMICAL_UNIT;
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [{
+      id: "stationary-embryo",
+      semiMajorAxisM: initialAxis,
+      coreMassKg: 5.9722e24,
+      kelvinHelmholtzTimescaleSeconds: 1e8
+    }], { durationSeconds: 2e7, couplingStepSeconds: 1e7 });
+    expect(result.bodies[0].finalSemiMajorAxisM).toBe(initialAxis);
+    expect(result.migrationSubstepCount).toBe(0);
+  });
+
   it("shares a depleted annulus between planets without exceeding its inventory", () => {
     const disk = makeDisk();
     const evolution = new ProtoplanetaryDiskEvolution(disk, {

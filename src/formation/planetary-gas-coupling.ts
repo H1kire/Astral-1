@@ -14,6 +14,7 @@ import {
 } from "./disk-evolution";
 import type { DustGrowthSnapshot } from "./dust-growth";
 import { createPebbleAccretionRequests } from "./pebble-accretion";
+import { evolveOrbitalMigration, type MigrationTrap, type MigrationRegime } from "./migration-engine";
 
 export interface CoupledGasAccretionBody {
   id: string;
@@ -32,6 +33,8 @@ export interface DiskPlanetGasCouplingOptions {
   pebbleGrowthSnapshot?: DustGrowthSnapshot;
   pebbleFeedingZoneHillRadii?: number;
   minimumPebbleStokesNumber?: number;
+  enableOrbitalMigration?: boolean;
+  migrationTraps?: readonly MigrationTrap[];
 }
 export interface CoupledGasAccretionBodyResult {
   id: string;
@@ -50,6 +53,13 @@ export interface CoupledGasAccretionBodyResult {
   finalMachida2DRateKgPerSecond: number;
   finalDiskSupplyLimitKgPerSecond: number;
   finalAccretionRateKgPerSecond: number;
+  initialSemiMajorAxisM: number;
+  finalSemiMajorAxisM: number;
+  netMigrationM: number;
+  finalMigrationRegime: MigrationRegime;
+  finalMigrationRateMPerSecond: number;
+  finalMigrationTimescaleSeconds: number;
+  finalLocalGasFraction: number;
 }
 export interface DiskPlanetGasCouplingResult {
   elapsedTimeSeconds: number;
@@ -67,6 +77,9 @@ export interface DiskPlanetGasCouplingResult {
   capturedPebbleMassKg: number;
   dustMassConservationErrorKg: number;
   gasMassConservationErrorKg: number;
+  migrationSubstepCount: number;
+  migrationAngularMomentumChangeKgM2PerSecond: number;
+  migrationHistory: readonly { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[];
   bodies: readonly CoupledGasAccretionBodyResult[];
   finalDiskSnapshot: DiskEvolutionSnapshot;
   caveats: readonly string[];
@@ -217,6 +230,11 @@ export function evolveDiskPlanetGasCoupling(
     locateCell(disk.summary.radialGrid, body.semiMajorAxisM);
     return {
       body,
+      initialSemiMajorAxisM: body.semiMajorAxisM,
+      finalMigrationRegime: "type-I" as MigrationRegime,
+      finalMigrationRateMPerSecond: 0,
+      finalMigrationTimescaleSeconds: Number.MAX_VALUE,
+      finalLocalGasFraction: 1,
       initialEnvelopeMassKg,
       initialCoreMassKg: body.coreMassKg,
       coreMassKg: body.coreMassKg,
@@ -245,6 +263,9 @@ export function evolveDiskPlanetGasCoupling(
   let globalFlowRequestedMassKg = 0;
   let globalFlowRejectedDemandKg = 0;
   let globalFlowLimitedStepCount = 0;
+  let migrationSubstepCount = 0;
+  let migrationAngularMomentumChangeKgM2PerSecond = 0;
+  const migrationHistory: { elapsedTimeSeconds: number; semiMajorAxesM: readonly number[]; localGasFractions: readonly number[] }[] = [];
   while (elapsedTimeSeconds < options.durationSeconds -
     Math.max(1e-9, options.durationSeconds * 1e-14)) {
     if (stepCount >= maximumSteps) {
@@ -359,6 +380,51 @@ export function evolveDiskPlanetGasCoupling(
       state.envelopeMassKg += accepted;
       state.capturedGasMassKg += accepted;
     }
+
+    // Operator-split migration is advanced on the same live disk clock as
+    // pebble and envelope accretion. Each body samples the remaining gas in
+    // its current annulus; an empty annulus therefore produces zero gas torque.
+    if (options.enableOrbitalMigration) {
+      snapshot = diskEvolution.snapshot();
+      const localGasFractions: number[] = [];
+      for (const state of states) {
+        const cell = locateCell(disk.summary.radialGrid, state.body.semiMajorAxisM);
+        const liveSigma = snapshot.gasSurfaceDensityKgM2[cell];
+        const referenceSigma = disk.surfaceDensityAt(state.body.semiMajorAxisM).gasKgM2;
+        const localGasFraction = referenceSigma > 0
+          ? Math.max(0, Math.min(1, liveSigma / referenceSigma))
+          : 0;
+        localGasFractions.push(localGasFraction);
+        const migrated = evolveOrbitalMigration(disk, [{
+          id: state.body.id,
+          massKg: state.coreMassKg + state.envelopeMassKg,
+          semiMajorAxisM: state.body.semiMajorAxisM,
+          eccentricity: 0,
+          inclinationRad: 0
+        }], dt, {
+          initialGasFraction: localGasFraction,
+          maximumTimeStepSeconds: Math.max(1, dt / 4),
+          maximumSubsteps: 4,
+          migrationTraps: options.migrationTraps ?? [],
+          enableResonanceCapture: false
+        });
+        const migratedBody = migrated.bodies[0];
+        state.body.semiMajorAxisM = migratedBody.semiMajorAxisM;
+        state.finalMigrationRegime = migratedBody.migrationRegime;
+        state.finalMigrationRateMPerSecond = migratedBody.migrationRateMPerSecond;
+        state.finalMigrationTimescaleSeconds = migratedBody.migrationTimescaleSeconds;
+        state.finalLocalGasFraction = localGasFraction;
+        migrationSubstepCount += migrated.substepCount;
+        migrationAngularMomentumChangeKgM2PerSecond +=
+          migrated.finalOrbitalAngularMomentumKgM2PerSecond -
+          migrated.initialOrbitalAngularMomentumKgM2PerSecond;
+      }
+      migrationHistory.push(Object.freeze({
+        elapsedTimeSeconds: elapsedTimeSeconds + dt,
+        semiMajorAxesM: Object.freeze(states.map(state => state.body.semiMajorAxisM)),
+        localGasFractions: Object.freeze(localGasFractions)
+      }));
+    }
     elapsedTimeSeconds += dt;
     stepCount += 1;
   }
@@ -410,7 +476,7 @@ export function evolveDiskPlanetGasCoupling(
         : "Local-annulus mode lets each planet accrete from its current live annulus, limited by Kelvin–Helmholtz demand, Machida et al. 3D/2D rates and local viscous supply. The finite-volume disk and annulus allocator conserve actual gas mass, but radial flow redistribution through multiple planetary gaps is not solved.",
       "Planets sharing an annulus compete proportionally for its finite gas inventory; radial gap-flow redistribution and circumplanetary recycling are not resolved.",
       "Pebble growth uses a fixed Stage 3 representative Stokes number and a bounded analytic isolation-mass fit; the model is not a simultaneous multi-fluid hydrodynamic solver.",
-      "This kernel evolves H/He envelope mass only. Atmospheric escape, volatile chemistry, interior evolution and orbital migration remain separate stages."
+      options.enableOrbitalMigration\n        ? "Orbital migration is operator-split once per coupling interval using the live local gas fraction and updated planet mass; resonant locking and hydrodynamic torque feedback are not yet coupled."\n        : "Orbital migration is disabled for this coupling run."
     ])
   });
 }

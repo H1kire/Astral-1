@@ -105,7 +105,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     }));
 
     expect(result.system.planets.length).toBeGreaterThan(0);
-    expect(gasCoupling.stepCount).toBeGreaterThan(0);
+    expect(gasCoupling.stepCount).toBeGreaterThan(0);\n    expect(gasCoupling.migrationSubstepCount).toBeGreaterThan(0);\n    expect(gasCoupling.migrationHistory.length).toBe(gasCoupling.stepCount);\n    expect(gasCoupling.bodies.some(body => body.netMigrationM !== 0)).toBe(true);
     expect(diskDispersal.gasMassKg).toBe(0);
     expect(diskDispersal.photoevaporatedGasKg).toBeGreaterThan(0);
     expect(diskDispersal.dustMassKg).toBeGreaterThan(0);

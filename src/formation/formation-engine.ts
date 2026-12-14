@@ -93,7 +93,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.11",
+  modelVersion: "psfe-10d.12",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -442,7 +442,7 @@ export function runPlanetaryFormation(
       selectedCellIndices: seeding.selectedCellIndices }),
     embryoAccretion: Object.freeze({ ...accretion }),
     pebbleAccretion: Object.freeze(pebbleAccretion ? { ...pebbleAccretion } : { skipped: true }),
-    migration: Object.freeze({ ...migration }),
+    migration: Object.freeze({ ...migration, coupledDiskMigration: gasCoupling ? {\n      substepCount: gasCoupling.migrationSubstepCount,\n      angularMomentumChangeKgM2PerSecond: gasCoupling.migrationAngularMomentumChangeKgM2PerSecond,\n      history: gasCoupling.migrationHistory,\n      bodies: gasCoupling.bodies.map(body => ({\n        id: body.id, initialSemiMajorAxisM: body.initialSemiMajorAxisM,\n        finalSemiMajorAxisM: body.finalSemiMajorAxisM, netMigrationM: body.netMigrationM,\n        finalLocalGasFraction: body.finalLocalGasFraction\n      }))\n    } : null }),
     encounters: Object.freeze({ ...encounters }),
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
     planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),
