@@ -90,9 +90,6 @@ function accretionRateKgPerSecond(
   pressureGradient: number,
   disk: ProtoplanetaryDisk
 ): { rateKgPerSecond: number; isolationMassKg: number; hillRadiusM: number } {
-  if (pebbleSurfaceDensityKgM2 <= 0) {
-    return { rateKgPerSecond: 0, isolationMassKg: 0, hillRadiusM: 0 };
-  }
   const soundSpeed = Math.sqrt(BOLTZMANN * temperatureK /
     (disk.input.meanMolecularWeight * PROTON_MASS));
   const omega = Math.sqrt(DISK_G * disk.input.stellarMassKg / semiMajorAxisM ** 3);
@@ -103,7 +100,7 @@ function accretionRateKgPerSecond(
   );
   const hillRadiusM = semiMajorAxisM *
     Math.cbrt(bodyMassKg / (3 * disk.input.stellarMassKg));
-  if (bodyMassKg >= isolationMassKg || stokesNumber <= 0) {
+  if (pebbleSurfaceDensityKgM2 <= 0 || bodyMassKg >= isolationMassKg || stokesNumber <= 0) {
     return { rateKgPerSecond: 0, isolationMassKg, hillRadiusM };
   }
   const pebbleScaleHeight = scaleHeight * Math.sqrt(
@@ -175,8 +172,7 @@ export function evolvePebbleAccretion(
 
   const initialSnapshot = diskEvolution.snapshot();
   const initialPebbleMassKg = initialSnapshot.dustMassKg;
-  const stepCount = Math.min(maximumSubsteps, Math.max(1, Math.ceil(durationSeconds /
-    (durationSeconds / maximumSubsteps))));
+  const stepCount = maximumSubsteps;
   const dt = durationSeconds / stepCount;
 
   for (let step = 0; step < stepCount; step += 1) {

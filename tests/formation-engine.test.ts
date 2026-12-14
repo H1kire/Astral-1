@@ -33,6 +33,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       }[];
     };
     const pebbleAccretion = result.archive.payload.stageSnapshots.pebbleAccretion as unknown as {
+      stepCount: number;
       initialPebbleMassKg: number;
       remainingPebbleMassKg: number;
       totalAccretedPebbleMassKg: number;
