@@ -10,6 +10,8 @@ const SOLAR_MASS_KG = 1.98847e30;
 
 function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
   const stages = result.archive.payload.stageSnapshots as unknown as {
+    diskInitial: { gasMassKg: number; dustMassKg: number };
+    diskDispersal: { gasMassKg: number; dustMassKg: number };
     embryoSeeding: {
       seeds: readonly { id: string; semiMajorAxisM: number; massKg: number }[];
       seededMassKg: number;
@@ -30,6 +32,8 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
     };
     gasCoupling: {
       gasSupplyMode: string;
+      initialDiskGasMassKg: number;
+      finalDiskGasMassKg: number;
       capturedGasMassKg: number;
       bodies: readonly {
         id: string; initialCoreMassKg: number; coreMassKg: number;
@@ -52,6 +56,13 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
   const initialMigration = migration.history[0];
   const finalMigration = migration.history[migration.history.length - 1];
   return {
+    diskGasLedger: {
+      initialGasEarth: Number((stages.diskInitial.gasMassKg / EARTH_MASS_KG).toFixed(3)),
+      finalGasEarth: Number((stages.diskDispersal.gasMassKg / EARTH_MASS_KG).toFixed(3)),
+      remainingFraction: Number((stages.diskDispersal.gasMassKg / stages.diskInitial.gasMassKg).toFixed(6)),
+      coupledInitialGasEarth: Number((stages.gasCoupling.initialDiskGasMassKg / EARTH_MASS_KG).toFixed(3)),
+      coupledFinalGasEarth: Number((stages.gasCoupling.finalDiskGasMassKg / EARTH_MASS_KG).toFixed(3))
+    },
     seeds: stages.embryoSeeding.seeds.map(body => ({
       id: body.id, axisAU: Number((body.semiMajorAxisM / AU_M).toFixed(4)),
       massEarth: Number((body.massKg / EARTH_MASS_KG).toFixed(4))
