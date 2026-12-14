@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
@@ -129,6 +129,13 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
     }))
   };
 }
+
+// Long synchronous formation runs can starve Vitest's worker RPC channel.
+// Yield once between tests so task-update messages are serviced on CI.
+afterEach(async () => {
+  await new Promise<void>(resolve => setImmediate(resolve));
+});
+
 
 describe("PSFE offline Solar calibration matrices", () => {
   const sharedFlowCases = [

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
@@ -9,6 +9,13 @@ const SOLAR_MASS_KG = 1.98847e30;
 const AU_M = 149_597_870_700;
 
 const spacingCases = [4, 8, 12, 16] as const;
+
+// Long synchronous formation runs can starve Vitest's worker RPC channel.
+// Yield once between tests so task-update messages are serviced on CI.
+afterEach(async () => {
+  await new Promise<void>(resolve => setImmediate(resolve));
+});
+
 
 describe("PSFE multi-embryo mutual-Hill spacing sensitivity", () => {
   for (const spacing of spacingCases) {

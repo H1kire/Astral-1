@@ -20,3 +20,7 @@ The 10D-20.3 all-unstable-cell experiment created 24 embryos but retained 23 pla
 - Final body count cannot exceed initial seed count.
 - Gas mass conservation and shared-throughput limits must close.
 - The calibration matrix reports the spacing/body-count relationship without forcing an eight-body result or selecting a spacing solely by benchmark score.
+
+## Calibration runner follow-up
+
+The first 10D-22 run completed all 12 tests, including all four spacing cases, but Vitest then reported two worker RPC `onTaskUpdate` timeouts. The affected test files contain long synchronous full-formation scenarios. Add an explicit event-loop yield after each test so the worker can flush task updates between scenarios. This changes no simulation inputs or physics results.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   deriveCondensationFrontPressureBumps,
   deriveTurbulentZonalFlowBumps,
@@ -9,6 +9,13 @@ import { ProtoplanetaryDisk } from "../src/formation/disk-model";
 
 const EARTH_MASS_KG = 5.9722e24;
 const SOLAR_MASS_KG = 1.98847e30;
+
+// Long synchronous formation runs can starve Vitest's worker RPC channel.
+// Yield once between tests so task-update messages are serviced on CI.
+afterEach(async () => {
+  await new Promise<void>(resolve => setImmediate(resolve));
+});
+
 
 describe("PSFE migration without hand-placed Solar System traps", () => {
   it("forms a system from the smooth disk without pre-seeded planetary orbit traps", () => {
