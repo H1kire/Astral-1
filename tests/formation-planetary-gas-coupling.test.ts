@@ -31,6 +31,12 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
     expect(result.capturedGasMassKg).toBeGreaterThan(0);
     expect(result.bodies[0].finalEnvelopeMassKg)
       .toBe(result.bodies[0].capturedGasMassKg);
+    expect(result.bodies[0].finalAccretionRateKgPerSecond)
+      .toBeLessThanOrEqual(result.bodies[0].finalDiskSupplyLimitKgPerSecond);
+    expect(result.bodies[0].finalAccretionRateKgPerSecond)
+      .toBeLessThanOrEqual(result.bodies[0].finalMachida3DRateKgPerSecond);
+    expect(result.bodies[0].finalAccretionRateKgPerSecond)
+      .toBeLessThanOrEqual(result.bodies[0].finalMachida2DRateKgPerSecond);
     expect(result.finalDiskGasMassKg).toBeLessThan(result.initialDiskGasMassKg);
     expect(Math.abs(result.gasMassConservationErrorKg) /
       result.initialDiskGasMassKg).toBeLessThan(1e-12);
