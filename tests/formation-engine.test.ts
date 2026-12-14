@@ -44,7 +44,8 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       const post = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
         bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
           gasEnvelopeMassFraction: number; semiMajorAxisM: number;
-          atmosphere: { gasCapturedKg: number } }[];
+          atmosphere: { gasCapturedKg: number };
+          gapSupplyReductionFactor: number }[];
       };
       console.info("PSFE_DISK_TRAP_SWEEP", JSON.stringify({
         label: variant.label,
@@ -52,13 +53,15 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
         planetCount: result.system.planets.length,
         benchmarkScore: result.benchmark.score,
         benchmarkPassed: result.benchmark.passed,
+        gasCoupling: result.archive.payload.stageSnapshots.gasCoupling,
         bodies: post.bodies.map(body => ({
           id: body.id,
           semiMajorAxisAU: body.semiMajorAxisM / 149_597_870_700,
           solidCoreEarthMasses: body.initialSolidMassKg / 5.9722e24,
           finalEarthMasses: body.finalMassKg / 5.9722e24,
           envelopeFraction: body.gasEnvelopeMassFraction,
-          capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24
+          capturedGasEarthMasses: body.atmosphere.gasCapturedKg / 5.9722e24,
+          gapSupplyReductionFactor: body.gapSupplyReductionFactor
         }))
       }));
       expect(result.system.planets.length).toBeGreaterThan(0);
@@ -71,6 +74,10 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
     const snapshots = result.archive.payload.stageSnapshots as unknown as {
       dustGrowth: { particleStokesNumber: readonly number[]; pressureGradient: readonly number[]; dustSurfaceDensityKgM2: readonly number[]; gasSurfaceDensityKgM2: readonly number[] };
       planetesimalFormation: { planetesimalSurfaceDensityKgM2: readonly number[] };
+    };
+    const gasCoupling = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+      stepCount: number; capturedGasMassKg: number; gasMassConservationErrorKg: number;
+      bodies: readonly { id: string; capturedGasMassKg: number; finalEnvelopeMassKg: number }[];
     };
     const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
       bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
@@ -101,6 +108,9 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       seededMassKg: result.archive.payload.stageSnapshots.embryoSeeding.seededMassKg,
       gasBudget: postProcessing.gasAllocation,
       gasCapturedTotalKg: postProcessing.totalGasCapturedKg,
+      coupledGasCapturedKg: gasCoupling.capturedGasMassKg,
+      gasCouplingSteps: gasCoupling.stepCount,
+      gasLedgerErrorKg: gasCoupling.gasMassConservationErrorKg,
       gasByBody: postProcessing.bodies.map(body => ({
         id: body.id,
         solidCoreEarthMasses: body.initialSolidMassKg / 5.9722e24,
@@ -118,6 +128,10 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
       metricFailures: result.benchmark.metrics.filter(metric => !metric.passed).map(metric => ({ bodyId: metric.bodyId, parameter: metric.parameter, score: metric.score }))
     }));
     expect(result.system.planets.length).toBeGreaterThan(0);
+    expect(gasCoupling.stepCount).toBeGreaterThan(0);
+    expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
+    expect(Math.abs(gasCoupling.gasMassConservationErrorKg) / gasCoupling.capturedGasMassKg)
+      .toBeLessThan(1e-8);
     expect(result.archive.payload.seed).toBe(SOLAR_SYSTEM_FORMATION_PRESET.seed);
     expect(result.archive.payload.stageSnapshots.planetesimalFormation).toBeDefined();
     expect(result.benchmark.evaluatedEpochAgeSeconds)
