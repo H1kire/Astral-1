@@ -140,4 +140,33 @@ describe("PSFE stage 10C-2 time-resolved disk/planet gas coupling", () => {
       durationSeconds: 2, couplingStepSeconds: 1, maximumCouplingSteps: 1
     })).toThrow(RangeError);
   });
+
+  it("accretes pebbles and gas concurrently on one disk clock", () => {
+    const disk = makeDisk();
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      maximumTimeStepSeconds: 1e7
+    });
+    const growth = evolveDustGrowth(disk, evolution.snapshot(), 1e7);
+    const result = evolveDiskPlanetGasCoupling(disk, evolution, [{
+      id: "coupled-embryo",
+      semiMajorAxisM: 5 * ASTRONOMICAL_UNIT,
+      coreMassKg: 1e25,
+      kelvinHelmholtzTimescaleSeconds: 1e8,
+      maximumEnvelopeToCoreMassRatio: 10
+    }], {
+      durationSeconds: 2e7,
+      couplingStepSeconds: 1e7,
+      pebbleGrowthSnapshot: growth
+    });
+    expect(result.stepCount).toBe(2);
+    expect(result.capturedPebbleMassKg).toBeGreaterThan(0);
+    expect(result.capturedGasMassKg).toBeGreaterThan(0);
+    expect(result.bodies[0].coreMassKg).toBeGreaterThan(1e25);
+    expect(result.bodies[0].pebbleAccretedMassKg).toBeGreaterThan(0);
+    expect(Math.abs(result.dustMassConservationErrorKg) /
+      result.initialDiskDustMassKg).toBeLessThan(1e-10);
+    expect(Math.abs(result.gasMassConservationErrorKg) /
+      result.initialDiskGasMassKg).toBeLessThan(1e-10);
+  });
+
 });
