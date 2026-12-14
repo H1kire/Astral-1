@@ -37,6 +37,8 @@ export interface DiskEvolutionSnapshot {
   temperatureK: readonly number[];
   toomreQ: readonly number[];
   pressureGradient: readonly number[];
+  dustStokesNumber: readonly number[];
+  dustRadialVelocityMPerSecond: readonly number[];
   gravitationallyUnstableCellCount: number;
 }
 export interface DiskEvolutionSummary {
@@ -148,6 +150,7 @@ export class ProtoplanetaryDiskEvolution {
   readonly #initialDustMassKg: number;
   #gas: number[];
   #dust: number[];
+  #dustStokesNumberProfile: number[];
   #elapsed = 0;
   #accretedGas = 0;
   #accretedDust = 0;
@@ -207,6 +210,7 @@ export class ProtoplanetaryDiskEvolution {
     // with the same integrated gas and dust masses as the continuous Stage 1 disk.
     this.#gas = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "gasKgM2"));
     this.#dust = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "dustKgM2"));
+    this.#dustStokesNumberProfile = this.#cells.map(() => disk.input.dustStokesNumber);
     this.#initialGasMassKg = this.massOf(this.#gas);
     this.#initialDustMassKg = this.massOf(this.#dust);
     this.#accretionRate = disk.input.accretionRateKgPerSecond;
@@ -257,8 +261,27 @@ export class ProtoplanetaryDiskEvolution {
       temperatureK: frozen(fields.temperatureK),
       toomreQ: frozen(fields.toomreQ),
       pressureGradient: frozen(fields.pressureGradient),
+      dustStokesNumber: frozen(this.#dustStokesNumberProfile),
+      dustRadialVelocityMPerSecond: frozen(fields.dustVelocity),
       gravitationallyUnstableCellCount: fields.toomreQ.filter(value => value < 1).length
     });
+  }
+
+  /**
+   * Replaces the representative Stokes number per annulus after Stage 3 particle
+   * growth. Subsequent disk steps use this profile for pebble drift and diffusion.
+   */
+  setDustStokesNumberProfile(stokesNumbers: readonly number[]): void {
+    if (stokesNumbers.length !== this.#cells.length) {
+      throw new RangeError("Dust Stokes profile must match the disk radial grid.");
+    }
+    const next = stokesNumbers.map((value, index) => {
+      if (!Number.isFinite(value) || value <= 0 || value > 1) {
+        throw new RangeError(`Dust Stokes profile[${index}] must be in (0, 1].`);
+      }
+      return value;
+    });
+    this.#dustStokesNumberProfile = next;
   }
 
   advance(durationSeconds: number): DiskEvolutionSnapshot {
@@ -496,7 +519,7 @@ export class ProtoplanetaryDiskEvolution {
       const radius = this.#cells[i].centreM;
       const meanFlux = 0.5 * (gasFlux[i] + gasFlux[i + 1]);
       gasVelocity[i] = this.#gas[i] > 0 ? -meanFlux / (2 * Math.PI * radius * this.#gas[i]) : 0;
-      const st = input.dustStokesNumber;
+      const st = this.#dustStokesNumberProfile[i];
       const vK = Math.sqrt(DISK_G * input.stellarMassKg / radius);
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
       dustVelocity[i] = gasVelocity[i] / (1 + st * st) - 2 * eta * vK * st / (1 + st * st);

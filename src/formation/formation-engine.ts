@@ -213,6 +213,8 @@ export function runPlanetaryFormation(
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
+  // Після росту зерен переносимо їхній фактичний Stokes-профіль у живу модель диска.
+  diskEvolution.setDustStokesNumberProfile(growth.particleStokesNumber);
   const planetesimals = formPlanetesimals(disk, growth, scenario.solidGrowthDurationSeconds, {
     // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
     minimumStokesNumber: 5e-5,

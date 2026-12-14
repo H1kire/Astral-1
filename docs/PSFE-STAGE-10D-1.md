@@ -41,7 +41,7 @@ Stage 10D-2 replaces the sequential operator split with a shared disk clock. Peb
 
 - The model uses one representative Stokes number per annulus, not a full particle-size distribution.
 - Pebble accretion uses an analytic 3D Hill-regime prescription, not resolved particle trajectories.
-- The Stage 2 dust profile supplies the live reservoir, but radial pebble drift is not re-integrated during this accretion pass.
+- The Stage 3 representative Stokes profile is now applied to the live disk transport during the remaining gas-disk lifetime, so radial pebble drift and diffusion continue while embryos accrete.
 - The isolation-mass expression is a calibrated fit, not a universal hard boundary for every disk.
 - Pebble and gas sinks are applied sequentially inside each bounded interval, not as a simultaneous multi-fluid hydrodynamic solve.
 - Embryo migration during the pebble pass is not integrated.

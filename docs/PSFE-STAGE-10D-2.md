@@ -36,7 +36,7 @@ The end-to-end Solar calibration records both pebble and gas growth by embryo, p
 
 ## Approximation boundaries
 
-- Pebble accretion uses a representative Stokes number from Stage 3, not a full evolving particle-size distribution.
+- Pebble accretion and drift use the representative per-annulus Stokes profile from Stage 3, not a full evolving particle-size distribution.
 - The pebble-isolation mass uses a bounded empirical fit with the smooth background disk pressure gradient.
 - Pebble and gas sinks are evaluated sequentially within each timestep, though they share the same interval and disk clock.
 - The disk is not solved with multi-fluid hydrodynamics; gap streams, pebble backreaction, circumplanetary disks and envelope recycling remain unresolved.

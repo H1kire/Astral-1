@@ -58,6 +58,7 @@ PSFE is a separate, deterministic, renderer-independent physical model. Its outp
 - [PSFE Stage 10C-4 — hydrodynamically informed envelope accretion limits](docs/PSFE-STAGE-10C-4.md)
 - [PSFE Stage 10D-1 — conservative pebble accretion and isolation](docs/PSFE-STAGE-10D-1.md)
 - [PSFE Stage 10D-2 — concurrent pebble and gas growth](docs/PSFE-STAGE-10D-2.md)
+- [PSFE Stage 10D-3 — grown-pebble radial drift](docs/PSFE-STAGE-10D-3.md)
 
 ## Copyright and usage
 Copyright © 2026 H1kire. All rights reserved.
