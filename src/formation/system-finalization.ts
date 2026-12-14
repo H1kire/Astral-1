@@ -63,6 +63,9 @@ export interface FinalOrbitalElements {
   orbitalPeriodSeconds: number;
   specificOrbitalEnergyJPerKg: number;
   angularMomentumM2PerSecond: number;
+  longitudeAscendingNodeRad: number;
+  argumentOfPeriapsisRad: number;
+  meanAnomalyRad: number;
 }
 
 export interface FinalPlanetRecord {
@@ -154,6 +157,11 @@ function cross(a: Vector3, b: Vector3): Vector3 {
   };
 }
 
+function wrapAngle(angle: number): number {
+  const full = 2 * Math.PI;
+  return ((angle % full) + full) % full;
+}
+
 function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): FinalOrbitalElements | null {
   const relativePosition = subtract(body.positionM, star.positionM);
   const relativeVelocity = subtract(body.velocityMPerSecond, star.velocityMPerSecond);
@@ -169,6 +177,11 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
   if (angularMomentumMagnitude <= 0) {
     throw new RangeError(`Body "${body.id}" has zero specific orbital angular momentum.`);
   }
+  const angularMomentumUnit = {
+    x: angularMomentum.x / angularMomentumMagnitude,
+    y: angularMomentum.y / angularMomentumMagnitude,
+    z: angularMomentum.z / angularMomentumMagnitude
+  };
   const velocityCrossAngularMomentum = cross(relativeVelocity, angularMomentum);
   const eccentricityVector = {
     x: velocityCrossAngularMomentum.x / mu - relativePosition.x / radius,
@@ -179,10 +192,51 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
   if (!Number.isFinite(eccentricity) || eccentricity >= 1) {
     throw new RangeError(`Body "${body.id}" has a non-elliptic final orbit.`);
   }
+
+  // Astral-1 uses XZ as its reference orbital plane and +Y as its normal.
+  // The ascending-node direction is +Y × h; for a coplanar orbit Ω is undefined
+  // and is set to zero while periapsis/phase retain the in-plane orientation.
+  const nodeVector = { x: angularMomentum.z, y: 0, z: -angularMomentum.x };
+  const nodeMagnitude = magnitude(nodeVector);
+  const nodeDefined = nodeMagnitude > angularMomentumMagnitude * 1e-12;
+  const nodeUnit = nodeDefined
+    ? { x: nodeVector.x / nodeMagnitude, y: 0, z: nodeVector.z / nodeMagnitude }
+    : { x: 1, y: 0, z: 0 };
+  const longitudeAscendingNodeRad = nodeDefined
+    ? wrapAngle(Math.atan2(-nodeUnit.z, nodeUnit.x))
+    : 0;
+
+  const argumentOfPeriapsisRad = eccentricity > 1e-10
+    ? nodeDefined
+      ? wrapAngle(Math.atan2(
+          dot(cross(nodeUnit, eccentricityVector), angularMomentumUnit),
+          dot(nodeUnit, eccentricityVector)
+        ))
+      : wrapAngle(Math.atan2(eccentricityVector.z, eccentricityVector.x))
+    : 0;
+
+  const trueAnomalyRad = eccentricity > 1e-10
+    ? Math.atan2(
+        dot(cross(eccentricityVector, relativePosition), angularMomentumUnit),
+        dot(eccentricityVector, relativePosition)
+      )
+    : nodeDefined
+      ? Math.atan2(
+          dot(cross(nodeUnit, relativePosition), angularMomentumUnit),
+          dot(nodeUnit, relativePosition)
+        )
+      : Math.atan2(relativePosition.z, relativePosition.x);
+  const eccentricAnomalyRad = Math.atan2(
+    Math.sqrt(Math.max(0, 1 - eccentricity * eccentricity)) * Math.sin(trueAnomalyRad),
+    eccentricity + Math.cos(trueAnomalyRad)
+  );
+  const meanAnomalyRad = wrapAngle(
+    eccentricAnomalyRad - eccentricity * Math.sin(eccentricAnomalyRad)
+  );
+
   return Object.freeze({
     semiMajorAxisM,
     eccentricity,
-    // Match Astral-1's XZ orbital plane, whose normal is the Y axis.
     inclinationRad: Math.acos(Math.max(-1, Math.min(1,
       -angularMomentum.y / angularMomentumMagnitude
     ))),
@@ -190,10 +244,12 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
     apoapsisM: semiMajorAxisM * (1 + eccentricity),
     orbitalPeriodSeconds: 2 * Math.PI * Math.sqrt(semiMajorAxisM ** 3 / mu),
     specificOrbitalEnergyJPerKg: energy,
-    angularMomentumM2PerSecond: angularMomentumMagnitude
+    angularMomentumM2PerSecond: angularMomentumMagnitude,
+    longitudeAscendingNodeRad,
+    argumentOfPeriapsisRad,
+    meanAnomalyRad
   });
 }
-
 function applyStellarEndpoint(
   input: FinalSystemInput
 ): { starState: EncounterStarResult; bodies: readonly EncounterBodyResult[]; stellarMassLostKg: number } {
