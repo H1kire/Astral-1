@@ -15,7 +15,7 @@ Connect the Stage 10C-2 disk/planet gas-coupling kernel to the complete headless
 
 ## Accounting
 
-The coupled disk ledger records gas remaining in the disk, stellar accretion, photoevaporation and gas transferred to planetary envelopes. Post-processing does not allocate a second copy of nebular gas when pre-accreted envelopes are supplied. Atmospheric escape can subsequently remove part of those envelopes and records that loss separately.
+The coupled disk ledger records gas remaining in the disk, stellar accretion, photoevaporation and gas transferred to planetary envelopes. Post-processing does not allocate a second copy of nebular gas when pre-accreted envelopes are supplied. Atmospheric escape can subsequently remove part of those envelopes and records that loss separately. The post-processing gas-capture total includes the envelope mass supplied by the coupling kernel, rather than only gas newly captured during the later atmospheric integration.
 
 ## Calibration outputs
 
