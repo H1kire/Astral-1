@@ -41,6 +41,11 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
         }
       };
       const result = runPlanetaryFormation(config);
+      const gasCoupling = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+        stepCount: number;
+        capturedGasMassKg: number;
+        gasMassConservationErrorKg: number;
+      };
       const post = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
         bodies: readonly { id: string; initialSolidMassKg: number; finalMassKg: number;
           gasEnvelopeMassFraction: number; semiMajorAxisM: number; nebularGasCapturedKg: number;
@@ -53,7 +58,11 @@ describe("PSFE stage 10B — end-to-end disk-to-system run", () => {
         planetCount: result.system.planets.length,
         benchmarkScore: result.benchmark.score,
         benchmarkPassed: result.benchmark.passed,
-        gasCoupling: result.archive.payload.stageSnapshots.gasCoupling,
+        gasCoupling: {
+          stepCount: gasCoupling.stepCount,
+          capturedGasMassKg: gasCoupling.capturedGasMassKg,
+          gasMassConservationErrorKg: gasCoupling.gasMassConservationErrorKg
+        },
         bodies: post.bodies.map(body => ({
           id: body.id,
           semiMajorAxisAU: body.semiMajorAxisM / 149_597_870_700,
