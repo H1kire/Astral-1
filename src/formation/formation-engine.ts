@@ -579,6 +579,7 @@ export function runPlanetaryFormation(
     stellarEvolution
   });
   const benchmark = evaluateSolarSystemBenchmark(finalSystem);
+  // Stage 10D-25 reports Earth-like candidates and broad architecture without altering the physical result.
   const architecture = evaluateFormationArchitecture(finalSystem);
   const history: FormationEngineHistory = Object.freeze({
     diskInitial: Object.freeze({ ...disk.summary }),
