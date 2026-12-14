@@ -204,7 +204,7 @@ function deriveOrbit(body: EncounterBodyResult, star: EncounterStarResult): Fina
     ? { x: nodeVector.x / nodeMagnitude, y: 0, z: nodeVector.z / nodeMagnitude }
     : { x: 1, y: 0, z: 0 };
   const longitudeAscendingNodeRad = nodeDefined
-    ? wrapAngle(Math.atan2(-nodeUnit.z, nodeUnit.x))
+    ? wrapAngle(Math.atan2(nodeUnit.z, nodeUnit.x))
     : 0;
 
   const argumentOfPeriapsisRad = eccentricity > 1e-10
