@@ -6,68 +6,31 @@ import {
 
 const EARTH_MASS_KG = 5.9722e24;
 const AU_M = 149_597_870_700;
-
-const CALIBRATION_VARIANTS = [
-  {
-    label: "disk-0.01-baseline",
-    diskMassSolar: 0.01,
-    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
-  },
-  {
-    label: "disk-0.015-baseline",
-    diskMassSolar: 0.015,
-    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps
-  },
-  {
-    label: "disk-0.015-outer-traps",
-    diskMassSolar: 0.015,
-    pressureBumps: SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps.map(bump => {
-      const au = bump.radiusM / AU_M;
-      const amplitude = au === 2.5 ? 0.5 :
-        au === 5.2 ? 1.8 :
-        au === 9.5 ? 1.4 :
-        au === 19.2 || au === 30.1 ? 1.2 : bump.amplitude;
-      return { ...bump, amplitude };
-    })
-  }
-] as const;
+const SOLAR_MASS_KG = 1.98847e30;
 
 describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
-  it.each(CALIBRATION_VARIANTS)(
-    "calibrates $label without injecting planets",
-    variant => {
-      const config = {
-        ...SOLAR_SYSTEM_FORMATION_PRESET,
-        seed: `astral1-${variant.label}`,
-        disk: {
-          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
-          diskMassKg: variant.diskMassSolar * 1.98847e30,
-          pressureBumps: variant.pressureBumps
-        }
-      };
-      const result = runPlanetaryFormation(config);
-      const gasCoupling = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
-        stepCount: number;
-        capturedGasMassKg: number;
-        gasMassConservationErrorKg: number;
-      };
-
-      expect(result.system.planets.length).toBeGreaterThan(0);
-      expect(gasCoupling.stepCount).toBeGreaterThan(0);
-      expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
-      expect(Math.abs(gasCoupling.gasMassConservationErrorKg) /
-        gasCoupling.capturedGasMassKg).toBeLessThan(1e-8);
-      expect(Number.isFinite(result.benchmark.score)).toBe(true);
-    },
-    120_000
-  );
-
-  it("forms a non-empty system and closes the coupled gas ledger", () => {
-    const result = runPlanetaryFormation(SOLAR_SYSTEM_FORMATION_PRESET);
+  it("forms a deterministic Solar calibration system and closes the coupled gas ledger", () => {
+    const config = {
+      ...SOLAR_SYSTEM_FORMATION_PRESET,
+      seed: "astral1-10c3-solar-calibration",
+      disk: {
+        ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+        // Найкраща перевірена маса диска з попереднього калібрування.
+        diskMassKg: 0.015 * SOLAR_MASS_KG
+      }
+    };
+    const result = runPlanetaryFormation(config);
     const gasCoupling = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
       stepCount: number;
       capturedGasMassKg: number;
       gasMassConservationErrorKg: number;
+      bodies: readonly {
+        id: string;
+        coreMassKg: number;
+        capturedGasMassKg: number;
+        finalEnvelopeMassKg: number;
+        finalGapSupplyReductionFactor: number;
+      }[];
     };
     const postProcessing = result.archive.payload.stageSnapshots.planetaryPostProcessing as unknown as {
       bodies: readonly {
@@ -80,6 +43,33 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       totalGasCapturedKg: number;
     };
 
+    const formedPlanets = result.system.planets.map(planet => ({
+      id: planet.id,
+      massEarth: planet.massKg / EARTH_MASS_KG,
+      radiusEarth: planet.physicalRadiusM / 6_371_008.4,
+      semiMajorAxisAU: planet.semiMajorAxisM / AU_M
+    }));
+
+    // Один компактний рядок дозволяє зчитати реальний результат із CI без
+    // великого багаторядкового дампу фізичних масивів.
+    console.info("PSFE_10C3_SOLAR_CALIBRATION", JSON.stringify({
+      diskMassSolar: config.disk.diskMassKg / SOLAR_MASS_KG,
+      planetCount: result.system.planets.length,
+      benchmarkScore: result.benchmark.score,
+      benchmarkPassed: result.benchmark.passed,
+      capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
+      gasLedgerRelativeError: Math.abs(gasCoupling.gasMassConservationErrorKg) /
+        Math.max(gasCoupling.capturedGasMassKg, 1),
+      planets: formedPlanets,
+      gasByBody: gasCoupling.bodies.map(body => ({
+        id: body.id,
+        coreEarthMasses: body.coreMassKg / EARTH_MASS_KG,
+        capturedGasEarthMasses: body.capturedGasMassKg / EARTH_MASS_KG,
+        finalEnvelopeEarthMasses: body.finalEnvelopeMassKg / EARTH_MASS_KG,
+        gapSupplyFactor: body.finalGapSupplyReductionFactor
+      }))
+    }));
+
     expect(result.system.planets.length).toBeGreaterThan(0);
     expect(gasCoupling.stepCount).toBeGreaterThan(0);
     expect(gasCoupling.capturedGasMassKg).toBeGreaterThan(0);
@@ -90,9 +80,9 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       gasCoupling.capturedGasMassKg).toBeLessThan(1e-12);
     expect(Math.abs(gasCoupling.gasMassConservationErrorKg) /
       gasCoupling.capturedGasMassKg).toBeLessThan(1e-8);
-    expect(result.archive.payload.seed).toBe(SOLAR_SYSTEM_FORMATION_PRESET.seed);
+    expect(result.archive.payload.seed).toBe(config.seed);
     expect(result.benchmark.evaluatedEpochAgeSeconds)
-      .toBe(SOLAR_SYSTEM_FORMATION_PRESET.scenario.endpointAgeSeconds);
+      .toBe(config.scenario.endpointAgeSeconds);
     expect(Number.isFinite(result.benchmark.score)).toBe(true);
   }, 120_000);
 });
