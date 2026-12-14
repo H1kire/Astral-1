@@ -218,7 +218,9 @@ export function runPlanetaryFormation(
     // Менший поріг Stokes перевіряє формування твердих тіл у внутрішній частині диска.
     minimumStokesNumber: 5e-5,
     midplaneMetallicityThreshold: 0.015,
-    minimumPressureGradient: -5
+    minimumPressureGradient: -5,
+    // Потік пеблів має залишатися доступним для росту зародків після першої хвилі SI.
+    conversionTimescaleSeconds: 1e6 * YEAR_SECONDS
   });
   // Переносимо утворені планетезималі з живого пилового резервуара диска,
   // щоб одна й та сама тверда маса не залишалася одночасно пилом і планетезималями.

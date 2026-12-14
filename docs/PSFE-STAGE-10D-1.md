@@ -6,7 +6,7 @@ Connect the remaining live dust/pebble reservoir to embryo growth. This is inten
 
 ## Solid-mass accounting
 
-Stage 3 converts eligible dust into planetesimals. Stage 10D-1 now transfers that converted mass out of the live disk dust array into the planetesimal reservoir. The disk ledger distinguishes:
+Stage 3 converts eligible dust into planetesimals using a one-million-year conversion timescale in the Solar calibration scenario, leaving a live pebble reservoir for subsequent embryo growth. Stage 10D-1 transfers the converted mass out of the live disk dust array into the planetesimal reservoir. The disk ledger distinguishes:
 - dust accreted by the star;
 - dust removed by photoevaporation;
 - dust transferred into planetesimals;
@@ -25,7 +25,7 @@ For each embryo and bounded interval:
 - let embryos sharing annuli compete for the finite dust inventory;
 - stop pebble growth at a Bitsch-style pebble-isolation mass.
 
-The isolation-mass fit uses the local aspect ratio, alpha viscosity and pressure gradient. Alpha and the pressure-gradient correction are bounded to keep the fit within a controlled numerical domain.
+The isolation-mass fit uses the local aspect ratio, alpha viscosity and the smooth unperturbed disk pressure gradient. Synthetic pressure-trap slopes are deliberately excluded from the isolation-mass fit: they shape pebble concentration, but are not treated as the background pressure gradient used to calibrate the empirical fit. Alpha and the pressure-gradient correction are bounded to keep the fit within a controlled numerical domain.
 
 ## Coupling order
 

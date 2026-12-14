@@ -15,6 +15,28 @@ const makeDisk = () => new ProtoplanetaryDisk({
   characteristicRadiusM: 25 * ASTRONOMICAL_UNIT,
   alphaViscosity: 1e-3,
   dustStokesNumber: 1e-2
+  it("uses the smooth disk pressure gradient for isolation mass, not a synthetic trap slope", () => {
+    const disk = makeDisk();
+    const smoothEvolution = new ProtoplanetaryDiskEvolution(disk);
+    const trappedEvolution = new ProtoplanetaryDiskEvolution(disk, {
+      pressureBumps: [{
+        radiusM: 5 * ASTRONOMICAL_UNIT,
+        widthM: 0.15 * ASTRONOMICAL_UNIT,
+        amplitude: 4.5
+      }]
+    });
+    const growth = evolveDustGrowth(disk, smoothEvolution.snapshot(), 1e7);
+    const trappedGrowth = evolveDustGrowth(disk, trappedEvolution.snapshot(), 1e7);
+    const smooth = evolvePebbleAccretion(
+      disk, smoothEvolution, growth, [makeEmbryo()], 1e8, { maximumSubsteps: 8 }
+    );
+    const trapped = evolvePebbleAccretion(
+      disk, trappedEvolution, trappedGrowth, [makeEmbryo()], 1e8, { maximumSubsteps: 8 }
+    );
+    expect(trapped.bodies[0].pebbleIsolationMassKg)
+      .toBeCloseTo(smooth.bodies[0].pebbleIsolationMassKg, 8);
+  });
+
 });
 const makeEmbryo = (massKg = 1e25): FormedEmbryo => ({
   id: "embryo-pebble",

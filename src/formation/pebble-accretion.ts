@@ -49,6 +49,7 @@ interface MutableBody {
   pebbleIsolationMassKg: number;
   stokesNumber: number;
   accretionRateKgPerSecond: number;
+  unperturbedPressureGradient: number;
 }
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
@@ -87,7 +88,7 @@ function accretionRateKgPerSecond(
   stokesNumber: number,
   pebbleSurfaceDensityKgM2: number,
   temperatureK: number,
-  pressureGradient: number,
+  unperturbedPressureGradient: number,
   disk: ProtoplanetaryDisk
 ): { rateKgPerSecond: number; isolationMassKg: number; hillRadiusM: number } {
   const soundSpeed = Math.sqrt(BOLTZMANN * temperatureK /
@@ -96,7 +97,7 @@ function accretionRateKgPerSecond(
   const scaleHeight = soundSpeed / omega;
   const aspectRatio = scaleHeight / semiMajorAxisM;
   const isolationMassKg = pebbleIsolationMassKg(
-    aspectRatio, disk.input.alphaViscosity, pressureGradient
+    aspectRatio, disk.input.alphaViscosity, unperturbedPressureGradient
   );
   const hillRadiusM = semiMajorAxisM *
     Math.cbrt(bodyMassKg / (3 * disk.input.stellarMassKg));
@@ -166,7 +167,8 @@ export function evolvePebbleAccretion(
       pebbleAccretedMassKg: 0,
       pebbleIsolationMassKg: 0,
       stokesNumber: 0,
-      accretionRateKgPerSecond: 0
+      accretionRateKgPerSecond: 0,
+      unperturbedPressureGradient: disk.stateAt(body.semiMajorAxisM).pressureGradient
     };
   });
 
@@ -191,7 +193,7 @@ export function evolvePebbleAccretion(
         stokesNumber,
         snapshot.dustSurfaceDensityKgM2[cellIndex],
         snapshot.temperatureK[cellIndex],
-        snapshot.pressureGradient[cellIndex],
+        state.unperturbedPressureGradient,
         disk
       );
       state.pebbleIsolationMassKg = local.isolationMassKg;
