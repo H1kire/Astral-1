@@ -190,6 +190,11 @@ export function runPlanetaryFormation(
   options: FormationEngineOptions = {}
 ): FormationEngineResult {
   validateConfig(config);
+  const maximumPebbleTransportStokesNumber = options.maximumPebbleTransportStokesNumber ?? 0.01;
+  if (!Number.isFinite(maximumPebbleTransportStokesNumber) ||
+      maximumPebbleTransportStokesNumber <= 0 || maximumPebbleTransportStokesNumber > 1) {
+    throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
+  }
   const star = config.star;
   const scenario = config.scenario;
   const disk = new ProtoplanetaryDisk({
@@ -214,11 +219,6 @@ export function runPlanetaryFormation(
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
   const growth = evolveDustGrowth(disk, diskState, scenario.solidGrowthDurationSeconds);
-  const maximumPebbleTransportStokesNumber = options.maximumPebbleTransportStokesNumber ?? 0.01;
-  if (!Number.isFinite(maximumPebbleTransportStokesNumber) ||
-      maximumPebbleTransportStokesNumber <= 0 || maximumPebbleTransportStokesNumber > 1) {
-    throw new RangeError("maximumPebbleTransportStokesNumber must be in (0, 1].");
-  }
   // Для transport/coupling використовуємо обмежений представницький Stokes,
   // щоб один гігантський агрегат не змушував явний 1D solver робити мільйони кроків.
   const coupledGrowth = {
