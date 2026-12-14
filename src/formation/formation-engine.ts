@@ -73,6 +73,7 @@ export interface FormationEngineOptions {
   enableOrbitalMigration?: boolean;
   migrationTrapStrengthScale?: number;
   minimumSeedSpacingMutualHillRadii?: number;
+  minimumEmbryoSeedMassKg?: number;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
@@ -100,7 +101,7 @@ export interface FormationEngineResult {
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.22",
+  modelVersion: "psfe-10d.23",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -310,6 +311,10 @@ export function runPlanetaryFormation(
   }
   const globalFlowBudgetFraction = options.globalFlowBudgetFraction ?? 1;
   const migrationTrapStrengthScale = options.migrationTrapStrengthScale ?? 1;
+  const minimumEmbryoSeedMassKg = options.minimumEmbryoSeedMassKg ?? 1e23;
+  if (!Number.isFinite(minimumEmbryoSeedMassKg) || minimumEmbryoSeedMassKg <= 0) {
+    throw new RangeError("minimumEmbryoSeedMassKg must be finite and positive.");
+  }
   const minimumSeedSpacingMutualHillRadii =
     options.minimumSeedSpacingMutualHillRadii ?? 8;
   if (!Number.isFinite(minimumSeedSpacingMutualHillRadii) ||
@@ -399,7 +404,7 @@ export function runPlanetaryFormation(
     // prevents adjacent cells from being interpreted as arbitrarily dense seeds.
     candidateMode: "all-unstable-cells",
     targetSeedMassKg: 1e25,
-    minimumSeedMassKg: 1e23,
+    minimumSeedMassKg: minimumEmbryoSeedMassKg,
     maximumCellMassFraction: 0.2,
     minimumPeakContrast: 1.02,
     minimumSpacingMutualHillRadii: minimumSeedSpacingMutualHillRadii,

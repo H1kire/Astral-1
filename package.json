@@ -8,8 +8,8 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "check": "tsc --noEmit && vitest run --exclude tests/psfe-calibration.test.ts --exclude tests/psfe-migration-sensitivity.test.ts --exclude tests/psfe-seeding-spacing-sensitivity.test.ts && vite build",
-    "calibrate": "vitest run --pool=forks --maxWorkers=1 --minWorkers=1 tests/psfe-calibration.test.ts tests/psfe-migration-sensitivity.test.ts tests/psfe-seeding-spacing-sensitivity.test.ts"
+    "check": "tsc --noEmit && vitest run --exclude tests/psfe-calibration.test.ts --exclude tests/psfe-migration-sensitivity.test.ts --exclude tests/psfe-seeding-spacing-sensitivity.test.ts --exclude tests/psfe-seed-mass-floor-sensitivity.test.ts && vite build",
+    "calibrate": "vitest run --pool=forks --maxWorkers=1 --minWorkers=1 tests/psfe-calibration.test.ts tests/psfe-migration-sensitivity.test.ts tests/psfe-seeding-spacing-sensitivity.test.ts tests/psfe-seed-mass-floor-sensitivity.test.ts"
   },
   "dependencies": {
     "three": "^0.180.0"
