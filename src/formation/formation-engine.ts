@@ -19,6 +19,7 @@ import { createFormationArchive, type FormationArchive } from "./formation-archi
 import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling, MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
+import { evaluateFormationArchitecture, type FormationArchitectureReport } from "./system-architecture";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -96,12 +97,13 @@ export interface FormationEngineResult {
   benchmark: SolarSystemBenchmarkReport;
   archive: FormationArchive<FormationEngineHistory>;
   diagnostics: readonly string[];
+  architecture: FormationArchitectureReport;
 }
 
 /** Початкові умови для контрольного сценарію Сонячної системи, а не готові планети. */
 export const SOLAR_SYSTEM_FORMATION_PRESET: FormationEngineConfig = Object.freeze({
   seed: "astral1-solar-calibration-v1",
-  modelVersion: "psfe-10d.24",
+  modelVersion: "psfe-10d.25",
   star: Object.freeze({
     id: "solar-g2v",
     name: "Sun-like G2V",
@@ -577,6 +579,7 @@ export function runPlanetaryFormation(
     stellarEvolution
   });
   const benchmark = evaluateSolarSystemBenchmark(finalSystem);
+  const architecture = evaluateFormationArchitecture(finalSystem);
   const history: FormationEngineHistory = Object.freeze({
     diskInitial: Object.freeze({ ...disk.summary }),
     diskEvolution: Object.freeze({ ...diskState }),
@@ -624,6 +627,7 @@ export function runPlanetaryFormation(
     system: finalSystem,
     benchmark,
     archive,
-    diagnostics
+    diagnostics,
+    architecture
   });
 }
