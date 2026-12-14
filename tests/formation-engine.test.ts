@@ -135,32 +135,73 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     })).toThrow(RangeError);
   });
 
-  it("compares higher disk masses with the same physical calibration", () => {
-    const variants = [0.02, 0.025, 0.03].map(diskMassSolar => {
-      const config = {
-        ...SOLAR_SYSTEM_FORMATION_PRESET,
-        seed: "astral1-10d4-disk-mass-sweep",
-        disk: {
-          ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
-          diskMassKg: diskMassSolar * SOLAR_MASS_KG
-        }
-      };
-      const result = runPlanetaryFormation(config, {
-        maximumPebbleTransportStokesNumber: 0.01
-      });
-      return {
-        diskMassSolar,
-        planetCount: result.system.planets.length,
-        score: result.benchmark.score,
-        planets: result.system.planets.map(planet => ({
-          massEarth: planet.massKg / EARTH_MASS_KG,
-          semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M
-        }))
-      };
-    });
-    console.info("PSFE_10D4_DISK_MASS_SWEEP", JSON.stringify(variants));
+  it("calibrates disk mass and shared gas-flow fraction as a coupled matrix", () => {
+    const variants: {
+      diskMassSolar: number;
+      globalFlowBudgetFraction: number;
+      planetCount: number;
+      score: number;
+      capturedGasEarthMasses: number;
+      sharedFlowBudgetEarthMasses: number;
+      planets: readonly {
+        massEarth: number;
+        semiMajorAxisAU: number;
+        coreEarthMasses: number;
+        envelopeEarthMasses: number;
+        gapSupplyFactor: number;
+      }[];
+    }[] = [];
+    for (const diskMassSolar of [0.0175, 0.02, 0.0225]) {
+      for (const globalFlowBudgetFraction of [0.25, 0.5, 0.75, 1]) {
+        const config = {
+          ...SOLAR_SYSTEM_FORMATION_PRESET,
+          seed: "astral1-10d6-gas-flow-matrix",
+          disk: {
+            ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+            diskMassKg: diskMassSolar * SOLAR_MASS_KG
+          }
+        };
+        const result = runPlanetaryFormation(config, {
+          maximumPebbleTransportStokesNumber: 0.01,
+          globalFlowBudgetFraction
+        });
+        const gas = result.archive.payload.stageSnapshots.gasCoupling as unknown as {
+          capturedGasMassKg: number;
+          globalDiskFlowBudgetKg: number;
+          bodies: readonly {
+            id: string;
+            coreMassKg: number;
+            capturedGasMassKg: number;
+            finalGapSupplyReductionFactor: number;
+          }[];
+        };
+        const gasById = new Map(gas.bodies.map(body => [body.id, body]));
+        variants.push({
+          diskMassSolar,
+          globalFlowBudgetFraction,
+          planetCount: result.system.planets.length,
+          score: result.benchmark.score,
+          capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
+          sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG,
+          planets: result.system.planets.map(planet => {
+            const body = gasById.get(planet.id);
+            return {
+              massEarth: planet.massKg / EARTH_MASS_KG,
+              semiMajorAxisAU: planet.orbital.semiMajorAxisM / AU_M,
+              coreEarthMasses: (body?.coreMassKg ?? 0) / EARTH_MASS_KG,
+              envelopeEarthMasses: (body?.capturedGasMassKg ?? 0) / EARTH_MASS_KG,
+              gapSupplyFactor: body?.finalGapSupplyReductionFactor ?? 0
+            };
+          })
+        });
+      }
+    }
+    console.info("PSFE_10D6_GAS_FLOW_MATRIX", JSON.stringify(variants));
+    expect(variants).toHaveLength(12);
     expect(variants.every(item => Number.isFinite(item.score) &&
-      item.planetCount > 0)).toBe(true);
+      item.planetCount > 0 &&
+      item.capturedGasEarthMasses <= item.sharedFlowBudgetEarthMasses * (1 + 1e-12)
+    )).toBe(true);
   }, 120_000);
 
   it("does not allow independent planetary sinks to multiply the same disk flow", () => {
