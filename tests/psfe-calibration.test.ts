@@ -30,7 +30,13 @@ function formationStageTrace(result: ReturnType<typeof runPlanetaryFormation>) {
         pebbleAccretedMassKg: number; pebbleIsolationMassKg: number;
       }[];
     };
-    gasCoupling: { migrationSubstepCount: gas.migrationSubstepCount, migrationHistory: gas.migrationHistory,
+    gasCoupling: {
+      migrationSubstepCount: number;
+      migrationHistory: readonly {
+        elapsedTimeSeconds: number;
+        semiMajorAxesM: readonly number[];
+        localGasFractions: readonly number[];
+      }[];
       gasSupplyMode: string;
       initialDiskGasMassKg: number;
       finalDiskGasMassKg: number;
