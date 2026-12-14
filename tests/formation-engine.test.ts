@@ -232,7 +232,7 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
       residualDiskGasEarthMasses: number;
       planets: readonly (readonly [number, number, number, number])[];
     }[] = [];
-    for (const alphaViscosity of [1e-4, 2e-4]) {
+    for (const alphaViscosity of [2e-4]) {
       const config = {
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: "astral1-10d7-viscosity-sweep",

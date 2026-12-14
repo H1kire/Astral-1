@@ -8,7 +8,7 @@ A low alpha can imply a long viscous transport timescale. The engine therefore m
 
 ## Controlled sweep
 
-Two bounded end-to-end runs use the same:
+One bounded end-to-end run at alpha 2e-4 is compared with the alpha 1e-4 baseline already covered by the disk-mass/gas-flow calibration test. Both use the same:
 
 - 0.02-solar-mass initial disk.
 - Stellar preset, metallicity, disk radii and characteristic radius.
@@ -16,7 +16,7 @@ Two bounded end-to-end runs use the same:
 - Formation scenario, endpoint age, and deterministic seed.
 - Pebble Stokes cap 0.01 and shared gas-flow fraction 1.0.
 
-Only alpha viscosity changes: 1e-4 and 2e-4. Higher-alpha exploratory runs showed strong giant-envelope growth and loss of planets from the final system, so they are not included in the blocking CI sweep.
+Only alpha viscosity changes from the established baseline 1e-4 to 2e-4. Higher-alpha exploratory runs showed strong giant-envelope growth and loss of planets from the final system, so they are not included in the blocking CI sweep.
 
 ## Recorded diagnostics
 
@@ -37,9 +37,9 @@ The benchmark score remains an engineering tolerance score, not a scientific tru
 
 ## Verification
 
-The two-case sweep is a separate bounded CI test. Model version is psfe-10d.7.
+The single-case alpha 2e-4 sweep is a separate bounded CI test. Model version is psfe-10d.7.
 
 
 ## Runtime boundary
 
-The blocking sweep deliberately stays at two alpha values. Larger alpha values were explored, but their longer full-disk integrations caused the Vitest worker to exceed its task-update window. Expensive exploratory grids should be moved to a dedicated offline calibration runner rather than making every CI job run for minutes.
+The blocking sweep runs only one additional alpha value; the alpha 1e-4 baseline is already measured in the disk-mass/gas-flow matrix. Larger alpha values were explored, but their longer full-disk integrations caused intermittent Vitest worker task-update timeouts. Expensive exploratory grids should be moved to a dedicated offline calibration runner rather than making every CI job run for minutes.
