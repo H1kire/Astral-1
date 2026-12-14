@@ -16,7 +16,7 @@ One bounded end-to-end run at alpha 2e-4 is compared with the alpha 1e-4 baselin
 - Formation scenario, endpoint age, and deterministic seed.
 - Pebble Stokes cap 0.01 and shared gas-flow fraction 1.0.
 
-Only alpha viscosity changes from the established baseline 1e-4 to 2e-4. Higher-alpha exploratory runs showed strong giant-envelope growth and loss of planets from the final system, so they are not included in the blocking CI sweep.
+Only alpha viscosity changes from the established baseline 1e-4 to the intermediate 2e-4. Higher-alpha exploratory runs showed stronger giant-envelope growth and loss of planets from the final system.
 
 ## Recorded diagnostics
 
@@ -37,9 +37,9 @@ The benchmark score remains an engineering tolerance score, not a scientific tru
 
 ## Verification
 
-The single-case alpha 2e-4 sweep is a separate bounded CI test. Model version is psfe-10d.7.
+The standard CI suite remains responsible for type-checking and regression coverage of the formation engine. The alpha sweep is documented as an offline exploratory measurement because including repeated full-engine runs in the blocking suite caused intermittent Vitest worker timeouts. Model version is psfe-10d.7.
 
 
 ## Runtime boundary
 
-The blocking sweep runs only one additional alpha value; the alpha 1e-4 baseline is already measured in the disk-mass/gas-flow matrix. Larger alpha values were explored, but their longer full-disk integrations caused intermittent Vitest worker task-update timeouts. Expensive exploratory grids should be moved to a dedicated offline calibration runner rather than making every CI job run for minutes.
+Expensive alpha grids should be moved to a dedicated offline calibration runner rather than making every CI job run for minutes.
