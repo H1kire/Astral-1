@@ -52,6 +52,57 @@ describe("PSFE stage 10 — Solar System calibration", () => {
     expect(report.metrics.every(metric => metric.passed)).toBe(true);
   });
 
+  it("accepts physically useful five-to-ten-percent mass and orbit deviations", () => {
+    const reference = makeReferenceSystem();
+    const relaxed = {
+      ...reference,
+      planets: reference.planets.map(planet => planet.id === "earth"
+        ? {
+            ...planet,
+            massKg: planet.massKg * 1.05,
+            orbital: {
+              ...planet.orbital,
+              semiMajorAxisM: planet.orbital.semiMajorAxisM * 1.095
+            }
+          }
+        : planet)
+    };
+    const report = evaluateSolarSystemBenchmark(relaxed);
+    expect(report.passed).toBe(true);
+    expect(report.score).toBeGreaterThanOrEqual(90);
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "planet-mass"
+    )?.passed).toBe(true);
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "semi-major-axis"
+    )?.passed).toBe(true);
+  });
+
+  it("rejects deviations that exceed the declared ten-percent mass or orbit band", () => {
+    const reference = makeReferenceSystem();
+    const outsideTolerance = {
+      ...reference,
+      planets: reference.planets.map(planet => planet.id === "earth"
+        ? {
+            ...planet,
+            massKg: planet.massKg * 1.105,
+            orbital: {
+              ...planet.orbital,
+              semiMajorAxisM: planet.orbital.semiMajorAxisM * 1.105
+            }
+          }
+        : planet)
+    };
+    const report = evaluateSolarSystemBenchmark(outsideTolerance);
+    expect(report.passed).toBe(false);
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "planet-mass"
+    )?.passed).toBe(false);
+    expect(report.metrics.find(item =>
+      item.bodyId === "earth" && item.parameter === "semi-major-axis"
+    )?.passed).toBe(false);
+  });
+
   it("detects missing planets and deviations in physical and orbital parameters", () => {
     const system = makeReferenceSystem();
     const altered = {
