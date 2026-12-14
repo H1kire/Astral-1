@@ -24,3 +24,5 @@ Regression tests verify inward migration in a live gas disk, updated orbital rad
 ## Calibration correction
 
 The first coupled run exposed inward drift that overwhelmed the configured pressure maxima. The live-disk trap mapping now uses a restoring strength floor of 4 (bounded at 8), so the prescribed pressure maxima can counter the inward Type-I torque instead of merely perturbing it. The shared-throughput regression explicitly uses a 1% flow fraction so it tests the global budget invariant independently of the changed orbital trajectories.
+
+The calibration trace identified a specific remaining migration failure: a gap-opening giant could cross a pressure maximum because the Type-II trap response was attenuated to 25% of the Type-I restoring response. The Type-II trap response is now 75%, and a dedicated regression verifies that a massive gap-opening body can be halted by a nearby pressure maximum. This is a targeted correction to the migration regime transition, not a manual orbit assignment.

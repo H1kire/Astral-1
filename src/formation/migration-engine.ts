@@ -186,7 +186,7 @@ function migrationProperties(
     const timescale = viscousTime * planetInertiaFactor;
     const baseRate = -radius / timescale;
     const migrationRateMPerSecond = applyMigrationTraps(
-      radius, baseRate, timescale, migrationTraps, 0.25
+      radius, baseRate, timescale, migrationTraps, 0.75
     );
     return {
       migrationRegime: "type-II",

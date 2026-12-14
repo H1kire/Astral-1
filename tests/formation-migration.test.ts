@@ -54,6 +54,22 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(result.bodies[0].semiMajorAxisM).toBeGreaterThan(0.9 * ASTRONOMICAL_UNIT);
   });
 
+  it("allows a pressure maximum to halt inward Type-II migration", () => {
+    const disk = makeDisk();
+    const initial = body("trapped-giant", 4.8, 300);
+    const result = evolveOrbitalMigration(disk, [initial], 1e11, {
+      maximumTimeStepSeconds: 1e9,
+      migrationTraps: [{
+        radiusM: 5 * ASTRONOMICAL_UNIT,
+        widthM: 0.5 * ASTRONOMICAL_UNIT,
+        strength: 5
+      }]
+    });
+    expect(result.bodies[0].migrationRegime).toBe("type-II");
+    expect(result.bodies[0].semiMajorAxisM).toBeGreaterThan(initial.semiMajorAxisM);
+    expect(result.bodies[0].semiMajorAxisM).toBeLessThan(5.1 * ASTRONOMICAL_UNIT);
+  });
+
   it("opens a gap and selects Type-II migration for a sufficiently massive planet", () => {
     const disk = makeDisk();
     const giant = body("giant", 5, 300);
