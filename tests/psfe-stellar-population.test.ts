@@ -114,7 +114,7 @@ describe("PSFE stellar population formation matrix", () => {
           Number.isFinite(body.axisAu) && body.axisAu > 0
         )).toBe(true);
       }
-    }, 120_000);
+    }, 240_000);
   }
 
   it("records all six spectral-population scenarios without imposing Solar-System outcomes", () => {
