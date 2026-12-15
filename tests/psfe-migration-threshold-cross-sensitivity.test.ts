@@ -39,7 +39,7 @@ describe("PSFE seed threshold × migration cross-calibration", () => {
           runawayAccretionExponent: 0,
           maximumEncounterSubsteps: 100_000,
           minimumSeedSpacingMutualHillRadii: 8,
-          minimumEmbryoSeedMassKg,
+          minimumEmbryoSeedMassKg: minimumSeedMassKg,
           enableOrbitalMigration: mode.enableOrbitalMigration
         });
 
