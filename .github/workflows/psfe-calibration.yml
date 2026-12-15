@@ -9,6 +9,7 @@ on:
       - "tests/psfe-migration-sensitivity.test.ts"
       - "tests/psfe-seeding-mode-sensitivity.test.ts"
       - "tests/psfe-stellar-population.test.ts"
+      - "tests/psfe-solar-architecture-sensitivity.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
@@ -20,7 +21,7 @@ jobs:
   calibrate:
     name: Run Solar formation calibration matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
