@@ -16,6 +16,7 @@ on:
       - "tests/psfe-visual-target.test.ts"
       - "tests/psfe-visual-ensemble.test.ts"
       - "tests/psfe-m-star-ensemble.test.ts"
+      - "tests/psfe-15-star-ensemble.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
