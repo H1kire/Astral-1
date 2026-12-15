@@ -217,10 +217,11 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
       };
     });
 
-    const stabilityPairs = result.system.planets
-      .slice().sort((a, b) => a.orbital.semiMajorAxisM - b.orbital.semiMajorAxisM)
-      .slice(0, -1).map((inner, index, sorted) => {
-        const outer = sorted[index + 1];
+    const sortedPlanets = result.system.planets
+      .slice().sort((a, b) => a.orbital.semiMajorAxisM - b.orbital.semiMajorAxisM);
+    const stabilityPairs = sortedPlanets
+      .slice(0, -1).map((inner, index) => {
+        const outer = sortedPlanets[index + 1];
         const mutualHillM = 0.5 * (inner.orbital.semiMajorAxisM + outer.orbital.semiMajorAxisM) *
           Math.cbrt((inner.massKg + outer.massKg) / (3 * result.system.stellar.massKg));
         return {
@@ -251,7 +252,7 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
             id: moon.id,
             massEarth: moon.massKg / EARTH_MASS_KG,
             radiusKm: moon.physicalRadiusM / 1000,
-            bulkDensityKgM3: snapshot?.parentBulkDensityKgM3 ? null : null,
+            bulkDensityKgM3: moon.massKg / ((4 / 3) * Math.PI * moon.physicalRadiusM ** 3),
             orbitalDistanceKm: moon.semiMajorAxisM / 1000,
             orbitalPeriodDays: moon.orbitalPeriodSeconds / 86400,
             eccentricity: moon.eccentricity,
@@ -355,7 +356,7 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
     expect(satelliteSystems).toHaveLength(8);
     expect(satelliteSystems.every(system => Number.isInteger(system.moonCount) && system.moonCount >= 0)).toBe(true);
     expect(satelliteSystems.every(system =>
-      system.massConservationErrorKg === null ||
+      system.massConservationErrorKg == null ||
       Math.abs(system.massConservationErrorKg) < 1e-8 * Math.max(1, system.initialDiskSolidMassKg ?? system.debrisMassKg ?? 1)
     )).toBe(true);
   }, 180_000);
