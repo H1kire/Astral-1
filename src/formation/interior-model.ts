@@ -80,6 +80,11 @@ const DEFAULTS = {
   maximumCompressionIterations: 12
 } as const;
 
+// The linearized rho(P) relation is only valid for modest compression.
+// Limiting its fractional increment prevents the central-shell discretization
+// from feeding an unphysical positive-feedback density runaway.
+const MAXIMUM_LINEAR_COMPRESSION_FRACTION = 2;
+
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(`${name} must be finite and positive.`);
@@ -138,9 +143,9 @@ function buildShells(
 
 /**
  * Builds a three-reservoir differentiated interior and a bounded radial profile.
- * Pressure compression uses a linearized bulk-modulus equation of state:
- * rho(P) = rho0 * (1 + P/K). This is a calibrated first-order approximation,
- * not a high-pressure mineral-physics equation of state.
+ * Pressure compression uses a capped linearized bulk-modulus relation:
+ * rho(P) = rho0 * (1 + min(P/K, 2)). This first-order closure is intentionally
+ * bounded; it is not a high-pressure mineral-physics equation of state.
  */
 export function modelPlanetaryInterior(input: InteriorModelInput): InteriorModelSnapshot {
   if (!input.id.trim()) throw new RangeError("id must not be empty.");
@@ -209,7 +214,11 @@ export function modelPlanetaryInterior(input: InteriorModelInput): InteriorModel
       const layerShells = shells.filter(shell => shell.layer.kind === layer.kind);
       const meanPressure = layerShells.reduce((sum, shell) => sum + shell.pressurePa, 0) /
         layerShells.length;
-      const nextDensity = layer.referenceDensityKgM3 * (1 + meanPressure / layer.bulkModulusPa);
+      const compressionFraction = Math.min(
+        meanPressure / layer.bulkModulusPa,
+        MAXIMUM_LINEAR_COMPRESSION_FRACTION
+      );
+      const nextDensity = layer.referenceDensityKgM3 * (1 + compressionFraction);
       const previousDensity = densities.get(layer.kind)!;
       maximumRelativeChange = Math.max(maximumRelativeChange,
         Math.abs(nextDensity - previousDensity) / previousDensity);
@@ -258,7 +267,7 @@ export function modelPlanetaryInterior(input: InteriorModelInput): InteriorModel
   const caveats = [
     "Spherical hydrostatic structure; rotation, tides, nonsphericity and lateral mantle convection are omitted.",
     "Three bulk reservoirs are used: iron, silicates, and a combined water/carbonaceous volatile-rich layer.",
-    "Pressure compression uses a linearized bulk-modulus equation of state, not mineral-specific high-pressure phase transitions.",
+    "Pressure compression uses a capped linearized bulk-modulus closure; high-pressure phase transitions and mineral-specific equations of state are not resolved.",
     "Temperature is a prescribed mean radial geothermal gradient; this is not a time-dependent thermal-convection solver.",
     "The gas envelope is accounted for in the mass budget but its radial structure is modeled separately by Stage 7B."
   ];
