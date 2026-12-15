@@ -91,7 +91,7 @@ describe("PSFE fine embryo seed-mass floor calibration", () => {
       }
 
       const measurement = {
-        minimumSeedMassKg,
+        minimumSeedMassKg: minimumEmbryoSeedMassKg,
         minimumSeedMassEarth: minimumEmbryoSeedMassKg / EARTH_MASS_KG,
         unstableCells: stages.planetesimalFormation.streamingUnstableCellCount,
         seedCount: stages.embryoSeeding.seeds.length,
