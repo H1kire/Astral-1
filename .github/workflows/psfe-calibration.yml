@@ -15,6 +15,7 @@ on:
       - "tests/psfe-migration-threshold-cross-sensitivity.test.ts"
       - "tests/psfe-visual-target.test.ts"
       - "tests/psfe-visual-ensemble.test.ts"
+      - "tests/psfe-m-star-ensemble.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
