@@ -48,6 +48,23 @@ describe("PSFE stage 7A differentiated interiors", () => {
     )).toBe(true);
   });
 
+  it("keeps multi-Earth-mass solid interiors within a finite planetary density range", () => {
+    for (const massEarth of [5, 20]) {
+      const result = modelPlanetaryInterior({
+        ...earthLike,
+        id: `solid-${massEarth}-earth-masses`,
+        totalMassKg: massEarth * 5.9722e24
+      });
+      expect(Number.isFinite(result.physicalRadiusM)).toBe(true);
+      expect(result.physicalRadiusM).toBeGreaterThan(0.5 * 6_371_008.4);
+      expect(result.bulkDensityKgM3).toBeGreaterThan(1_000);
+      expect(result.bulkDensityKgM3).toBeLessThan(25_000);
+      expect(result.radialProfile.every(sample =>
+        Number.isFinite(sample.densityKgM3) && sample.densityKgM3 > 0
+      )).toBe(true);
+    }
+  });
+
   it("handles iron-free and volatile-free bodies without inventing absent layers", () => {
     const result = modelPlanetaryInterior({
       ...earthLike,
