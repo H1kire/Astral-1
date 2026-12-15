@@ -59,7 +59,7 @@ describe("PSFE 10D.35 visual-system robustness ensemble", () => {
       // This is a robustness measurement, not a tuned acceptance gate:
       // alternate initial conditions are allowed to produce different architectures.
       expect(result.system.planets.length).toBeGreaterThan(0);
-      expect(Number.isFinite(report.visualSimilarityScore)).toBe(true);
+      expect(Number.isFinite(report.solarAnalog.visualSimilarityScore)).toBe(true);
       expect(report.visualTarget.passed).toBe(
         result.system.planets.length === 8 &&
         report.earthLikeVisualCandidates.length === 1 &&
