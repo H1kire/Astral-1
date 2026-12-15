@@ -21,6 +21,14 @@ export interface EarthLikeCandidate {
   confidence: "candidate" | "weak-candidate";
 }
 
+export interface EarthLikeVisualCandidate {
+  bodyId: string;
+  massEarth: number;
+  radiusEarth: number;
+  semiMajorAxisAu: number;
+  bulkDensityKgM3: number;
+}
+
 export interface FormationVisualBody {
   id: string;
   radialOrder: number;
@@ -41,6 +49,16 @@ export interface FormationArchitectureReport {
   terrestrialCount: number;
   giantCount: number;
   earthLikeCandidates: readonly EarthLikeCandidate[];
+  /** Earth-sized rocky bodies for visual presets; intentionally independent of habitability temperature. */
+  earthLikeVisualCandidates: readonly EarthLikeVisualCandidate[];
+  visualTarget: {
+    totalPlanetCountExactlyEight: boolean;
+    exactlyOneEarthLikeVisual: boolean;
+    exactlyFourGiantPlanets: boolean;
+    hasGiantPresetDiversity: boolean;
+    giantPresetCounts: Readonly<Record<"gas-giant" | "ice-giant" | "mini-neptune", number>>;
+    passed: boolean;
+  };
   visualBodies: readonly FormationVisualBody[];
   solarAnalog: {
     hasAtLeastEightMajorPlanets: boolean;
@@ -95,6 +113,24 @@ function earthLikeCandidate(body: FinalPlanetRecord): EarthLikeCandidate | null 
   });
 }
 
+function earthLikeVisualCandidate(body: FinalPlanetRecord): EarthLikeVisualCandidate | null {
+  const massEarth = body.massKg / EARTH_MASS_KG;
+  const radiusEarth = body.physicalRadiusM / EARTH_RADIUS_M;
+  const kind = classOf(body);
+  if (massEarth < 0.5 || massEarth > 2) return null;
+  if (radiusEarth < 0.75 || radiusEarth > 1.25) return null;
+  if (kind !== "rocky" && kind !== "mercury-like") return null;
+  if ((body.classification?.gasEnvelopeMassFraction ?? 1) > 0.01) return null;
+  if (body.bulkDensityKgM3 < 3_000 || body.bulkDensityKgM3 > 8_000) return null;
+  return Object.freeze({
+    bodyId: body.id,
+    massEarth,
+    radiusEarth,
+    semiMajorAxisAu: body.orbital.semiMajorAxisM / AU_M,
+    bulkDensityKgM3: body.bulkDensityKgM3
+  });
+}
+
 /**
  * Builds an observational report for both Solar-like calibration and general
  * exoplanet-system generation. "Earth-like" means a bulk rocky candidate in a
@@ -111,6 +147,23 @@ export function evaluateFormationArchitecture(
   const giants = major.filter(isGiant);
   const candidates = ordered.map(earthLikeCandidate)
     .filter((value): value is EarthLikeCandidate => value !== null);
+  const visualCandidates = ordered.map(earthLikeVisualCandidate)
+    .filter((value): value is EarthLikeVisualCandidate => value !== null);
+  const giantPresetCounts = {
+    "gas-giant": major.filter(body => classOf(body) === "gas-giant").length,
+    "ice-giant": major.filter(body => classOf(body) === "ice-giant").length,
+    "mini-neptune": major.filter(body => classOf(body) === "mini-neptune").length
+  };
+  const presentGiantPresetCount = Object.values(giantPresetCounts).filter(count => count > 0).length;
+  const visualTarget = {
+    totalPlanetCountExactlyEight: ordered.length === 8,
+    exactlyOneEarthLikeVisual: visualCandidates.length === 1,
+    exactlyFourGiantPlanets: giants.length === 4,
+    hasGiantPresetDiversity: presentGiantPresetCount >= 3,
+    giantPresetCounts,
+    passed: ordered.length === 8 && visualCandidates.length === 1 &&
+      giants.length === 4 && presentGiantPresetCount >= 3
+  };
   const innerTerrestrialCount = terrestrial.filter(body =>
     body.orbital.semiMajorAxisM < 2 * AU_M
   ).length;
@@ -180,6 +233,8 @@ export function evaluateFormationArchitecture(
     terrestrialCount: terrestrial.length,
     giantCount: giants.length,
     earthLikeCandidates: Object.freeze(candidates),
+    earthLikeVisualCandidates: Object.freeze(visualCandidates),
+    visualTarget: Object.freeze(visualTarget),
     visualBodies: Object.freeze(visualBodies),
     solarAnalog: Object.freeze({
       hasAtLeastEightMajorPlanets,

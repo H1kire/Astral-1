@@ -88,6 +88,32 @@ describe("PSFE system architecture report", () => {
     expect(report.earthLikeCandidates).toHaveLength(0);
   });
 
+
+  it("passes the visual target with one Earth-sized rocky world and four diverse giant presets", () => {
+    const report = evaluateFormationArchitecture(system([
+      body("inner-rock-1", 0.3, "rocky", 0.2, 700),
+      body("inner-rock-2", 0.7, "rocky", 0.4, 400),
+      body("earth-visual", 1.2, "rocky", 1.03, 65),
+      body("mini-neptune-1", 2.5, "mini-neptune", 12, 180),
+      body("ice-giant", 5, "ice-giant", 18, 120),
+      body("gas-giant-1", 9, "gas-giant", 100, 90),
+      body("mini-neptune-2", 15, "mini-neptune", 9, 65),
+      body("outer-rock", 24, "rocky", 0.3, 45)
+    ]));
+    expect(report.earthLikeCandidates).toHaveLength(0);
+    expect(report.earthLikeVisualCandidates).toHaveLength(1);
+    expect(report.visualTarget).toMatchObject({
+      totalPlanetCountExactlyEight: true,
+      exactlyOneEarthLikeVisual: true,
+      exactlyFourGiantPlanets: true,
+      hasGiantPresetDiversity: true,
+      passed: true
+    });
+    expect(report.visualTarget.giantPresetCounts).toEqual({
+      "gas-giant": 1, "ice-giant": 1, "mini-neptune": 2
+    });
+  });
+
   it("keeps the report descriptive for compact and giant-rich exoplanet systems", () => {
     const compact = evaluateFormationArchitecture(system([
       body("hot-rock", 0.05, "rocky", 1, 900),

@@ -13,6 +13,7 @@ on:
       - "tests/psfe-seed-mass-floor-fine-sensitivity.test.ts"
       - "tests/psfe-solar-analog-ensemble.test.ts"
       - "tests/psfe-migration-threshold-cross-sensitivity.test.ts"
+      - "tests/psfe-visual-target.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
