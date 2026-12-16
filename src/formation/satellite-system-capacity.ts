@@ -6,8 +6,6 @@
  * orbital zones if every remaining circumstellar solid in each planet's
  * feeding zone were captured and converted into satellites.
  */
-import { DISK_G } from "./disk-model";
-
 export interface SatelliteCapacityPlanetInput {
   id: string;
   massKg: number;
