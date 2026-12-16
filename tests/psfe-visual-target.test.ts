@@ -428,7 +428,8 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       stabilityPairs,
       outerPairNBodyDiagnostic,
       satelliteSystems,
-      satellitePopulationInterpretation: "The four circumplanetary-disk peaks are an explicit synthetic diagnostic profile, not a prediction of the complete moon population. Small irregular satellites and unresolved moonlets are not counted.",
+      satelliteCapacityUpperBound: stages.satelliteSystemCapacity,
+      satellitePopulationInterpretation: "satelliteSystems above remain a synthetic sidecar; satelliteCapacityUpperBound is a system-wide optimistic supply-and-orbit packing ceiling, not a prediction of formed or surviving moons.",
       massBudget: {
         totalSolidMassKg: post.totalSolidMassKg,
         totalFinalMassKg: post.totalFinalMassKg,
