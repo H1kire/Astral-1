@@ -26,10 +26,12 @@ export function evolveCircumplanetaryDisk(i:CircumplanetaryDiskEvolutionInput):C
   const requested=[i.planetAccretionRateKgPerSecond,i.photoevaporationRateKgPerSecond,i.tidalStrippingRateKgPerSecond,i.transferToOtherDiskRateKgPerSecond].map(x=>x*i.durationSeconds);
   const total=requested.reduce((a,b)=>a+b,0),scale=total>i.initialDiskMassKg&&total>0?i.initialDiskMassKg/total:1;
   const [planet,photo,tidal,transfer]=requested.map(x=>x*scale);
-  const returned=(tidal+transfer)*i.returnToCircumstellarDiskFraction;
-  const lost=photo+(tidal+transfer-returned);
+  // Transfer is an internal hand-off to another circumplanetary disk, not a loss
+  // to the stellar disk. Only the stripped fraction can return to the circumstellar reservoir.
+  const returned=tidal*i.returnToCircumstellarDiskFraction;
+  const lost=photo+(tidal-returned);
   const final=Math.max(0,i.initialDiskMassKg-planet-photo-tidal-transfer);
-  const error=i.initialDiskMassKg-(final+planet+lost+returned);
+  const error=i.initialDiskMassKg-(final+planet+transfer+lost+returned);
   return Object.freeze({id:i.id,initialMassKg:i.initialDiskMassKg,durationSeconds:i.durationSeconds,requestedPlanetAccretionKg:requested[0],requestedPhotoevaporationKg:requested[1],requestedTidalStrippingKg:requested[2],requestedTransferKg:requested[3],actualPlanetAccretionKg:planet,actualPhotoevaporationKg:photo,actualTidalStrippingKg:tidal,actualTransferKg:transfer,returnedToCircumstellarDiskKg:returned,lostFromSystemKg:lost,finalDiskMassKg:final,massConservationErrorKg:error,state:final>0?"surviving":"depleted",caveats:Object.freeze([
     "This is a conservative, rate-integrated reservoir model; it does not solve 2D/3D gas hydrodynamics or tidal spiral waves.",
     "Rates are supplied by upstream environment/encounter models and proportionally limited when the requested removal exceeds available disk mass.",
