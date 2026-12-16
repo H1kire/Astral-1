@@ -28,6 +28,8 @@ describe("global planetary interaction pipeline", () => {
     expect(result.eventCount).toBe(2);
     expect(result.circumplanetaryAccretion[0].finalDiskMassKg).toBeGreaterThan(1e20);
     expect(result.survivingDiskCount).toBe(1);
-    expect(Math.abs(result.circumplanetaryEvolution[0].massConservationErrorKg)).toBeLessThan(1e-5);
+    // Floating-point summation at ~1e20 kg has an ULP far above 1e-5 kg.
+    // Validate conservation relative to the reservoir scale, not with an impossible absolute tolerance.
+    expect(Math.abs(result.circumplanetaryEvolution[0].massConservationErrorKg) / 1e20).toBeLessThan(1e-12);
   });
 });
