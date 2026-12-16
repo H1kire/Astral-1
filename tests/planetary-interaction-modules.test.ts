@@ -13,7 +13,12 @@ describe("PSFE planetary interaction modules",()=>{
     expect(r.remnantMassKg+r.debrisMassKg).toBeCloseTo(r.totalMassBeforeKg,5);
     expect(r.modelFidelity).toBe("REDUCED_ORDER_NOT_SPH");
   });
-  it("passes a calculated impact outcome into the debris satellite solver without forcing a moon",()=>{\n    const r=simulateGiantImpactAndSatellite({id:"impact-pipeline",target:{massKg:5.97e24,radiusM:6.37e6},impactor:{massKg:7.3e22,radiusM:1.7e6},relativeSpeedMps:12000,impactParameterFraction:0.45,disruptionSpecificEnergyJPerKg:2e6,parentSemiMajorAxisM:1.5e11,stellarMassKg:1.989e30,debrisBulkDensityKgM3:3000});\n    expect(r.satelliteFormation.initialDebrisMassKg).toBe(r.impact.debrisMassKg);\n    expect(r.satelliteFormation.satellite===null || r.satelliteFormation.satellite.massKg>0).toBe(true);\n  });\n  it("does not capture a conservative hyperbolic asteroid flyby",()=>{
+  it("passes a calculated impact outcome into the debris satellite solver without forcing a moon",()=>{
+    const r=simulateGiantImpactAndSatellite({id:"impact-pipeline",target:{massKg:5.97e24,radiusM:6.37e6},impactor:{massKg:7.3e22,radiusM:1.7e6},relativeSpeedMps:12000,impactParameterFraction:0.45,disruptionSpecificEnergyJPerKg:2e6,parentSemiMajorAxisM:1.5e11,stellarMassKg:1.989e30,debrisBulkDensityKgM3:3000});
+    expect(r.satelliteFormation.initialDebrisMassKg).toBe(r.impact.debrisMassKg);
+    expect(r.satelliteFormation.satellite===null || r.satelliteFormation.satellite.massKg>0).toBe(true);
+  });
+  it("does not capture a conservative hyperbolic asteroid flyby",()=>{
     const r=evaluateGravitationalCapture({id:"flyby",primaryMassKg:5.97e24,primaryRadiusM:6.37e6,stellarMassKg:1.989e30,primarySemiMajorAxisM:1.5e11,incomingMassKg:1e18,incomingRadiusM:1e5,velocityAtInfinityMps:1000,impactParameterM:1e8,dissipatedSpecificEnergyJPerKg:0});
     expect(r.captured).toBe(false);expect(r.outcome).toBe("unbound-flyby");
   });
