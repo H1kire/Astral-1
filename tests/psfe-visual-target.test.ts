@@ -124,7 +124,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       globalFlowBudgetFraction: 0.25,
       runawayAccretionExponent: 0,
       maximumEncounterSubsteps: 100_000,
-      minimumSeedSpacingMutualHillRadii: 16,
+      minimumSeedSpacingMutualHillRadii: 8,
       minimumEmbryoSeedMassKg: 5e23,
       enableOrbitalMigration: true
     });
@@ -445,7 +445,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       architecture: result.architecture
     };
 
-    console.info("PSFE_10D44_REFERENCE_SEED_FULL_DOSSIER", JSON.stringify(dossier));
+    console.info("PSFE_10D46_REFERENCE_SEED_FULL_DOSSIER", JSON.stringify(dossier));
 
     expect(result.config.seed).toBe("astral1-10d32-solar-analog-ensemble-03");
     expect(result.system.planets).toHaveLength(8);
