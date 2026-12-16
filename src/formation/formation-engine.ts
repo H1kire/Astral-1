@@ -218,6 +218,8 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   stellarEvolution: Readonly<Record<string, unknown>>;
   planetaryPostProcessing: Readonly<Record<string, unknown>>;
   gasCoupling: Readonly<Record<string, unknown>>;
+  /** Results from explicit collision, capture and circumplanetary-disk event inputs. */
+  planetaryInteractions: PlanetaryInteractionPipelineResult;
 }
 export interface FormationEngineResult {
   config: FormationEngineConfig;
@@ -736,7 +738,8 @@ export function runPlanetaryFormation(
     encounters: Object.freeze({ ...encounters }),
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
     planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),
-    gasCoupling: Object.freeze(gasCoupling ? { ...gasCoupling } : { skipped: true })
+    gasCoupling: Object.freeze(gasCoupling ? { ...gasCoupling } : { skipped: true }),
+    planetaryInteractions
   });
   const archive = createFormationArchive({
     seed: config.seed,
