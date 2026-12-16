@@ -48,6 +48,10 @@ describe("PSFE stage 6B direct encounter dynamics", () => {
     expect(result.remainingBodies[0].id).toBe("a+b");
     expect(result.remainingBodies[0].massKg).toBeCloseTo(2 * first.massKg, 8);
     expect(result.events[0].type).toBe("collision-merger");
+    expect(result.events[0].impact).toBeDefined();
+    expect(result.events[0].impact?.relativeSpeedMps).toBeGreaterThan(0);
+    expect(result.events[0].impact?.targetMassKg).toBeGreaterThan(0);
+    expect(result.events[0].impact?.disruptionSpecificEnergyJPerKg).toBeGreaterThan(0);
     expect(Math.hypot(
       result.remainingBodies[0].spinAngularMomentumKgM2PerSecond.x,
       result.remainingBodies[0].spinAngularMomentumKgM2PerSecond.y,
