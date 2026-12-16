@@ -635,9 +635,9 @@ export function runPlanetaryFormation(
     stellarMassKg: star.massKg,
     radialEdgesM: disk.summary.radialGrid,
     gasSnapshot: gasCoupling?.finalDiskSnapshot ?? diskState,
-    planets: solidEmbryos.map(body => ({
+    planets: planetaryPostProcessing.bodies.map(body => ({
       id: body.id,
-      massKg: body.massKg,
+      massKg: body.finalMassKg,
       radiusM: body.physicalRadiusM,
       semiMajorAxisM: body.semiMajorAxisM,
       eccentricity: body.eccentricity
