@@ -20,6 +20,11 @@ import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from ".
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling, MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evaluateFormationArchitecture, type FormationArchitectureReport } from "./system-architecture";
+import {
+  runPlanetaryInteractionPipeline,
+  type PlanetaryInteractionInputs,
+  type PlanetaryInteractionPipelineResult
+} from "./planetary-interaction-pipeline";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const SOLAR_MASS_KG = 1.98847e30;
@@ -699,6 +704,8 @@ export function runPlanetaryFormation(
     })),
     stellarEvolution
   });
+  const planetaryInteractions: PlanetaryInteractionPipelineResult =
+    runPlanetaryInteractionPipeline(options.planetaryInteractions ?? {});
   const benchmark = evaluateSolarSystemBenchmark(finalSystem);
   // Stage 10D-25 reports Earth-like candidates and broad architecture without altering the physical result.
   const architecture = evaluateFormationArchitecture(finalSystem);
@@ -738,7 +745,9 @@ export function runPlanetaryFormation(
   });
   const diagnostics = Object.freeze([
     ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
-    "Stage 8 satellite systems, rings and statistical small-body reservoirs are not yet connected to this global orchestration pass.",
+    ...(planetaryInteractions.eventCount > 0
+      ? []
+      : ["No collision/capture/disk-interaction event records were supplied; interaction modules ran in empty-event mode and did not invent satellites."]),
     ...(gasCoupling ? [] : ["Time-resolved planetary gas coupling was skipped because no disk lifetime remained after solid growth."]),
     ...(pebbleAccretion ? [] : ["Pebble accretion was skipped because no disk lifetime remained after solid growth."]),
     "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
