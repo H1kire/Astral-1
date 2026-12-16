@@ -40,7 +40,7 @@ export interface EncounterEvent {
     impactorRadiusM: number;
     relativeSpeedMps: number;
     impactParameterFraction: number;
-    parentSemiMajorAxisM: number;
+    parentSemiMajorAxisM: number | null;
     stellarMassKg: number;
     disruptionSpecificEnergyJPerKg: number;
   };
@@ -402,7 +402,7 @@ export function resolveGravitationalEncounters(
                 targetMassKg: target.massKg, targetRadiusM: target.radiusM,
                 impactorMassKg: impactor.massKg, impactorRadiusM: impactor.radiusM,
                 relativeSpeedMps, impactParameterFraction,
-                parentSemiMajorAxisM: mergedOrbit.semiMajorAxisM ?? Math.min(first.radiusM, second.radiusM),
+                parentSemiMajorAxisM: mergedOrbit.semiMajorAxisM,
                 stellarMassKg: active[0].massKg,
                 disruptionSpecificEnergyJPerKg
               })
