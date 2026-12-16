@@ -19,7 +19,6 @@ export interface SatelliteDiskInput {
   evolutionDurationSeconds: number;
   satelliteAccretionEfficiency?: number;
   minimumSatelliteMassKg?: number;
-  maximumSatelliteCount?: number;
   mutualHillSpacingFactor?: number;
   /** Optional exponential inward migration timescale for newly formed moons. */
   migrationTimescaleSeconds?: number;
@@ -62,7 +61,6 @@ export interface SatelliteFormationSnapshot {
 const DEFAULTS = {
   satelliteAccretionEfficiency: 0.35,
   minimumSatelliteMassKg: 1e16,
-  maximumSatelliteCount: 16,
   mutualHillSpacingFactor: 5
 } as const;
 
@@ -129,17 +127,12 @@ export function formSatellitesFromCircumplanetaryDisk(
     satelliteAccretionEfficiency:
       input.satelliteAccretionEfficiency ?? DEFAULTS.satelliteAccretionEfficiency,
     minimumSatelliteMassKg: input.minimumSatelliteMassKg ?? DEFAULTS.minimumSatelliteMassKg,
-    maximumSatelliteCount: input.maximumSatelliteCount ?? DEFAULTS.maximumSatelliteCount,
     mutualHillSpacingFactor: input.mutualHillSpacingFactor ?? DEFAULTS.mutualHillSpacingFactor,
     migrationTimescaleSeconds: input.migrationTimescaleSeconds
   };
   fraction(settings.satelliteAccretionEfficiency, "satelliteAccretionEfficiency");
   positive(settings.minimumSatelliteMassKg, "minimumSatelliteMassKg");
-  positive(settings.maximumSatelliteCount, "maximumSatelliteCount");
   positive(settings.mutualHillSpacingFactor, "mutualHillSpacingFactor");
-  if (!Number.isInteger(settings.maximumSatelliteCount) || settings.maximumSatelliteCount > 128) {
-    throw new RangeError("maximumSatelliteCount must be an integer from 1 to 128.");
-  }
   if (settings.migrationTimescaleSeconds !== undefined) {
     positive(settings.migrationTimescaleSeconds, "migrationTimescaleSeconds");
   }
@@ -197,7 +190,6 @@ export function formSatellitesFromCircumplanetaryDisk(
   const selected: typeof rankedCandidates = [];
   let rejectedByHillSpacingCount = 0;
   for (const candidate of rankedCandidates) {
-    if (selected.length >= settings.maximumSatelliteCount) break;
     const overlaps = selected.some(existing => {
       const mutualHillM = 0.5 * (candidate.semiMajorAxisM + existing.semiMajorAxisM) *
         Math.cbrt((candidate.massKg + existing.massKg) / (3 * input.parentMassKg));
@@ -273,7 +265,7 @@ export function formSatellitesFromCircumplanetaryDisk(
     satellites: Object.freeze(satellites),
     caveats: Object.freeze([
       "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.",
-      "Candidate moons are seeded at local annular solid-mass maxima and accrete a configurable fraction of that annulus; this is a deterministic oligarchic proxy, not a resolved moonlet collision cascade.",
+      "Every resolved local annular solid-mass maximum is considered; there is no configured satellite-count ceiling. Mutual-Hill spacing, the Roche limit, available annular mass and migration determine which candidates survive. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.",
       "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.",
       "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.",
       "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages."
