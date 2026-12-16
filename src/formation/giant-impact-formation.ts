@@ -5,6 +5,7 @@
  * documented closure model and is intentionally exposed in the result.
  */
 import { DISK_G } from "./disk-model";
+import { formSatelliteFromImpactDebris, type ImpactDebrisSnapshot } from "./impact-satellite-formation";
 
 export interface GiantImpactBody {
   massKg: number;
@@ -86,4 +87,32 @@ export function simulateGiantImpact(input:GiantImpactInput):GiantImpactOutcome {
       "This module does not guarantee a satellite. The downstream debris solver may return zero satellites."
     ])
   });
+}
+
+/**
+ * Runs the collision calculation and passes its calculated ejecta directly to
+ * the existing debris-to-satellite solver. A null satellite is a valid result.
+ */
+export interface GiantImpactSatelliteResult {
+  impact: GiantImpactOutcome;
+  satelliteFormation: ImpactDebrisSnapshot;
+}
+export function simulateGiantImpactAndSatellite(input:GiantImpactInput):GiantImpactSatelliteResult {
+  const impact=simulateGiantImpact(input);
+  const combinedVolumeM3=(4/3)*Math.PI*(input.target.radiusM**3+input.impactor.radiusM**3);
+  const remnantRadiusM=Math.cbrt(3*combinedVolumeM3*impact.remnantMassKg/
+    (4*Math.PI*impact.totalMassBeforeKg));
+  const satelliteFormation=formSatelliteFromImpactDebris({
+    id:input.id,
+    parentMassKg:impact.remnantMassKg,
+    parentRadiusM:remnantRadiusM,
+    parentSemiMajorAxisM:input.parentSemiMajorAxisM,
+    stellarMassKg:input.stellarMassKg,
+    satelliteBulkDensityKgM3:input.debrisBulkDensityKgM3,
+    debrisMassKg:impact.debrisMassKg,
+    boundDebrisFraction:impact.boundDebrisFraction,
+    specificAngularMomentumM2PerSecond:Math.max(impact.specificAngularMomentumM2PerSecond,1e-12),
+    specificOrbitalEnergyJPerKg:impact.specificOrbitalEnergyJPerKg
+  });
+  return Object.freeze({impact,satelliteFormation});
 }
