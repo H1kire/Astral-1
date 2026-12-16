@@ -9,6 +9,7 @@ import { resolveGravitationalEncounters } from "../src/formation/encounter-dynam
 
 const SOLAR_MASS_KG = 1.98847e30;
 const EARTH_MASS_KG = 5.9722e24;
+const EARTH_RADIUS_M = 6_371_000;
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 
 function hashSeed(seed: string): number {
@@ -90,6 +91,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       bodies?: Array<{ id: string; initialSemiMajorAxisM: number; finalSemiMajorAxisM: number; netMigrationM: number }>;
     };
     const gasMigrationById = new Map((gasCoupling.bodies ?? []).map(body => [body.id, body]));
+    const finalById = new Map(result.system.planets.map(body => [body.id, body]));
     const snowLineM = diskInitial.waterSnowLineRadiusM ?? null;
 
     const planets = post.bodies.map((body, index) => {
