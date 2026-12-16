@@ -628,6 +628,20 @@ export function runPlanetaryFormation(
     }))
   } : null;
   const diskDispersal = diskEvolution.disperseGas();
+  const preAccretedEnvelopeMassKgByBody = new Map(
+    (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])
+  );
+  const planetaryPostProcessing = postProcessFormedEmbryos({
+    disk,
+    gasSnapshot: diskDispersal,
+    preAccretedEnvelopeMassKgByBody,
+    embryos: solidEmbryos,
+    stellarMassKg: star.massKg,
+    stellarLuminosityW: star.luminosityW,
+    stellarAgeAtStartSeconds: scenario.solidGrowthDurationSeconds,
+    endpointAgeSeconds: scenario.endpointAgeSeconds,
+    remainingDiskLifetimeSeconds: remainingDiskLifetime
+  });
   // Stage 10D.49: form circumplanetary disks from the live disk snapshot.
   // The gas-coupling snapshot is pre-dispersal and already excludes material
   // accreted by planets and planetesimals; this prevents double counting.
@@ -646,20 +660,6 @@ export function runPlanetaryFormation(
       1,
       gasCoupling?.elapsedTimeSeconds ?? scenario.solidGrowthDurationSeconds
     )
-  });
-  const preAccretedEnvelopeMassKgByBody = new Map(
-    (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])
-  );
-  const planetaryPostProcessing = postProcessFormedEmbryos({
-    disk,
-    gasSnapshot: diskDispersal,
-    preAccretedEnvelopeMassKgByBody,
-    embryos: solidEmbryos,
-    stellarMassKg: star.massKg,
-    stellarLuminosityW: star.luminosityW,
-    stellarAgeAtStartSeconds: scenario.solidGrowthDurationSeconds,
-    endpointAgeSeconds: scenario.endpointAgeSeconds,
-    remainingDiskLifetimeSeconds: remainingDiskLifetime
   });
   const postProcessedById = new Map(planetaryPostProcessing.bodies.map(body => [body.id, body]));
   const migrationSource = solidEmbryos.map(body => {
