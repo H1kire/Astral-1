@@ -233,11 +233,30 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
         };
       });
 
+    // Select the single rocky body closest to Earth in mass/radius for the
+    // conditional impact-moon diagnostic. This deliberately does not imply
+    // an Earth-like climate or a resolved giant-impact history.
+    const earthLikeMoonCandidate = post.bodies
+      .filter(body =>
+        body.finalMassKg >= 0.5 * EARTH_MASS_KG &&
+        body.finalMassKg <= 2 * EARTH_MASS_KG &&
+        body.physicalRadiusM >= 0.7 * EARTH_RADIUS_M &&
+        body.physicalRadiusM <= 1.5 * EARTH_RADIUS_M
+      )
+      .sort((a, b) => {
+        const score = (massKg: number, radiusM: number) =>
+          Math.abs(Math.log(massKg / EARTH_MASS_KG)) +
+          Math.abs(Math.log(radiusM / EARTH_RADIUS_M));
+        return score(a.finalMassKg, a.physicalRadiusM) -
+          score(b.finalMassKg, b.physicalRadiusM);
+      })[0];
+
     const satelliteSystems = post.bodies.map(body => {
       const final = finalById.get(body.id);
       const axisM = final?.orbital.semiMajorAxisM ?? body.semiMajorAxisM;
       const classification = body.classification.classification.toLowerCase();
       const giantLike = classification.includes("giant") || classification.includes("neptune");
+      const isEarthLikeMoonCandidate = body.id === earthLikeMoonCandidate?.id;
       if (giantLike) {
         const snapshot = buildCircumplanetaryDisk(
           body.id, body.finalMassKg, body.physicalRadiusM, axisM,
@@ -269,7 +288,7 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
           caveats: snapshot?.caveats ?? ["No stable circumplanetary satellite region in this parameterized setup."]
         };
       }
-      if (classification.includes("earth-like") || classification.includes("terrestrial")) {
+      if (isEarthLikeMoonCandidate || classification.includes("earth-like") || classification.includes("terrestrial")) {
         const snapshot = buildImpactScenario(
           body.id, body.finalMassKg, body.physicalRadiusM, axisM, result.system.stellar.massKg
         );
@@ -282,6 +301,7 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
             id: snapshot.satellite.id,
             massEarth: snapshot.satellite.massKg / EARTH_MASS_KG,
             radiusKm: snapshot.satellite.physicalRadiusM / 1000,
+            bulkDensityKgM3: snapshot.satellite.massKg / ((4 / 3) * Math.PI * snapshot.satellite.physicalRadiusM ** 3),
             orbitalDistanceKm: snapshot.satellite.semiMajorAxisM / 1000,
             orbitalPeriodDays: snapshot.satellite.orbitalPeriodSeconds / 86400,
             origin: snapshot.satellite.origin,
@@ -355,6 +375,9 @@ describe("PSFE 10D.44 integrated reference-seed physical dossier", () => {
     expect(post.massConservationErrorKg).toBeLessThan(1e12);
     expect(satelliteSystems).toHaveLength(8);
     expect(satelliteSystems.every(system => Number.isInteger(system.moonCount) && system.moonCount >= 0)).toBe(true);
+    expect(satelliteSystems.filter(system =>
+      system.formationChannel === "CONDITIONAL_GIANT_IMPACT_DEBRIS_SCENARIO"
+    )).toHaveLength(1);
     expect(satelliteSystems.every(system =>
       system.massConservationErrorKg == null ||
       Math.abs(system.massConservationErrorKg) < 1e-8 * Math.max(1, system.initialDiskSolidMassKg ?? system.debrisMassKg ?? 1)
