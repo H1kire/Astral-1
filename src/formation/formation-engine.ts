@@ -201,6 +201,8 @@ export interface FormationEngineOptions {
   minimumEmbryoSeedMassKg?: number;
   /** Select radial SI peaks or every unstable annulus for population sensitivity studies. */
   embryoCandidateMode?: "local-maxima" | "all-unstable-cells";
+  /** Explicit event records from collision/encounter solvers; no events are fabricated by default. */
+  planetaryInteractions?: PlanetaryInteractionInputs;
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
