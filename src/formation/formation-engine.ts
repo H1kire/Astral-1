@@ -20,6 +20,7 @@ import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from ".
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling, MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evaluateFormationArchitecture, type FormationArchitectureReport } from "./system-architecture";
+import { estimateSatelliteSystemCapacity } from "./satellite-system-capacity";
 import {
   runPlanetaryInteractionPipeline,
   type PlanetaryInteractionInputs,
@@ -218,6 +219,8 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   stellarEvolution: Readonly<Record<string, unknown>>;
   planetaryPostProcessing: Readonly<Record<string, unknown>>;
   gasCoupling: Readonly<Record<string, unknown>>;
+  /** Optimistic system-wide satellite capacity; not a formed-moon prediction. */
+  satelliteSystemCapacity: ReturnType<typeof estimateSatelliteSystemCapacity>;
   /** Results from explicit collision, capture and circumplanetary-disk event inputs. */
   planetaryInteractions: PlanetaryInteractionPipelineResult;
 }
@@ -778,6 +781,7 @@ export function runPlanetaryFormation(
     stellarEvolution: Object.freeze({ ...stellarEvolution }),
     planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),
     gasCoupling: Object.freeze(gasCoupling ? { ...gasCoupling } : { skipped: true }),
+    satelliteSystemCapacity,
     planetaryInteractions
   });
   const archive = createFormationArchive({
