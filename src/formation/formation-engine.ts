@@ -708,8 +708,29 @@ export function runPlanetaryFormation(
     })),
     stellarEvolution
   });
+  // Feed only collision events actually detected by the direct encounter integrator
+  // into the impact/debris solver. No collision means no synthetic impact record.
+  const encounterImpactInputs = encounters.events.flatMap(event => {
+    if (!event.impact) return [];
+    const impact = event.impact;
+    return [{
+      id: `encounter-impact-${event.elapsedTimeSeconds}-${impact.targetId}-${impact.impactorId}`,
+      target: { massKg: impact.targetMassKg, radiusM: impact.targetRadiusM },
+      impactor: { massKg: impact.impactorMassKg, radiusM: impact.impactorRadiusM },
+      relativeSpeedMps: impact.relativeSpeedMps,
+      impactParameterFraction: impact.impactParameterFraction,
+      disruptionSpecificEnergyJPerKg: impact.disruptionSpecificEnergyJPerKg,
+      parentSemiMajorAxisM: impact.parentSemiMajorAxisM,
+      stellarMassKg: impact.stellarMassKg,
+      debrisBulkDensityKgM3: 3000
+    }];
+  });
+  const suppliedInteractions = options.planetaryInteractions ?? {};
   const planetaryInteractions: PlanetaryInteractionPipelineResult =
-    runPlanetaryInteractionPipeline(options.planetaryInteractions ?? {});
+    runPlanetaryInteractionPipeline({
+      ...suppliedInteractions,
+      giantImpacts: [...encounterImpactInputs, ...(suppliedInteractions.giantImpacts ?? [])]
+    });
   const benchmark = evaluateSolarSystemBenchmark(finalSystem);
   // Stage 10D-25 reports Earth-like candidates and broad architecture without altering the physical result.
   const architecture = evaluateFormationArchitecture(finalSystem);
