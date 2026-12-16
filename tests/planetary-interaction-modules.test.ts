@@ -34,6 +34,8 @@ describe("PSFE planetary interaction modules",()=>{
   it("limits disk depletion to available mass and closes its mass ledger",()=>{
     const r=evolveCircumplanetaryDisk({id:"disk-loss",initialDiskMassKg:1e20,durationSeconds:1e8,planetAccretionRateKgPerSecond:500,photoevaporationRateKgPerSecond:300,tidalStrippingRateKgPerSecond:200,transferToOtherDiskRateKgPerSecond:100,returnToCircumstellarDiskFraction:0.25});
     expect(r.finalDiskMassKg).toBeGreaterThanOrEqual(0);
+    expect(r.returnedToCircumstellarDiskKg).toBeCloseTo(r.actualTidalStrippingKg * 0.25, 5);
+    expect(r.actualTransferKg).toBeGreaterThan(0);
     expect(Math.abs(r.massConservationErrorKg)/1e20).toBeLessThan(1e-12);
   });
 });
