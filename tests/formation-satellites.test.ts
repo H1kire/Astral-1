@@ -41,11 +41,15 @@ describe("PSFE stage 8A circumplanetary satellite formation", () => {
     expect(result.remainingDiskSolidMassKg).toBeGreaterThanOrEqual(0);
   });
 
-  it("is deterministic and respects the maximum moon count and mutual-Hill spacing", () => {
-    const first = formSatellitesFromCircumplanetaryDisk({ ...base, maximumSatelliteCount: 2 });
-    const second = formSatellitesFromCircumplanetaryDisk({ ...base, maximumSatelliteCount: 2 });
+  it("is deterministic and has no artificial satellite-count ceiling while enforcing mutual-Hill spacing", () => {
+    const edges = Array.from({ length: 25 }, (_, index) => 1.5e8 * Math.pow(1.075, index));
+    const density = Array.from({ length: 24 }, (_, index) => index % 2 === 0 ? 100 : 1000);
+    const input = { ...base, radialEdgesM: edges, solidSurfaceDensityKgM2: density, mutualHillSpacingFactor: 2 };
+    const first = formSatellitesFromCircumplanetaryDisk(input);
+    const second = formSatellitesFromCircumplanetaryDisk(input);
     expect(first).toEqual(second);
-    expect(first.satellites.length).toBeLessThanOrEqual(2);
+    expect(first.candidateAnnulusCount).toBeGreaterThan(4);
+    expect(first.satellites.length).toBeGreaterThan(4);
     for (let i = 1; i < first.satellites.length; i += 1) {
       const a = first.satellites[i - 1], b = first.satellites[i];
       const mutualHill = 0.5 * (a.semiMajorAxisM + b.semiMajorAxisM) *
@@ -65,15 +69,12 @@ describe("PSFE stage 8A circumplanetary satellite formation", () => {
     expect(result.remainingDiskSolidMassKg).toBeGreaterThanOrEqual(0);
   });
 
-  it("rejects malformed radial grids, negative density and unbounded options", () => {
+  it("rejects malformed radial grids and negative density", () => {
     expect(() => formSatellitesFromCircumplanetaryDisk({
       ...base, radialEdgesM: [1e8, 2e8, 1.5e8]
     })).toThrow(RangeError);
     expect(() => formSatellitesFromCircumplanetaryDisk({
       ...base, solidSurfaceDensityKgM2: [1000, -1, 1000, 5000, 1000]
-    })).toThrow(RangeError);
-    expect(() => formSatellitesFromCircumplanetaryDisk({
-      ...base, maximumSatelliteCount: 1000
     })).toThrow(RangeError);
     expect(() => formSatellitesFromCircumplanetaryDisk({
       ...base, diskLifetimeSeconds: base.evolutionDurationSeconds * 2
