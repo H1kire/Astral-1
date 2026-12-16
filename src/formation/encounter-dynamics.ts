@@ -30,6 +30,20 @@ export interface EncounterEvent {
   resultingBodyId?: string;
   separationM?: number;
   relativeSpeedMPerSecond?: number;
+  /** Physical pre-merger state exported for the downstream impact/debris solver. */
+  impact?: {
+    targetId: string;
+    impactorId: string;
+    targetMassKg: number;
+    targetRadiusM: number;
+    impactorMassKg: number;
+    impactorRadiusM: number;
+    relativeSpeedMps: number;
+    impactParameterFraction: number;
+    parentSemiMajorAxisM: number;
+    stellarMassKg: number;
+    disruptionSpecificEnergyJPerKg: number;
+  };
 }
 
 export interface EncounterBodyResult {
@@ -360,10 +374,38 @@ export function resolveGravitationalEncounters(
             active.splice(j, 1);
             active.splice(i, 1, merged);
             mergerCount += 1;
+            const target = first.massKg >= second.massKg ? first : second;
+            const impactor = target === first ? second : first;
+            const relativePosition = subtract(second.position, first.position);
+            const relativeVelocity = subtract(second.velocity, first.velocity);
+            const relativeSpeedMps = magnitude(relativeVelocity);
+            const impactParameterFraction = relativeSpeedMps > 0 && separation > 0
+              ? Math.min(1, magnitude(cross(relativePosition, relativeVelocity)) /
+                (separation * relativeSpeedMps))
+              : 0;
+            const combinedRadiusM = Math.cbrt(first.radiusM ** 3 + second.radiusM ** 3);
+            const mergedOrbit = relativeOrbit({
+              id: mergedId, massKg: mergedMass, radiusM: combinedRadiusM,
+              position: mergedState.position, velocity: mergedState.velocity,
+              spinAngularMomentum: mergedSpin
+            }, active[0]);
+            // Gravity-regime binding-energy proxy, not a material-calibrated Q*_RD law.
+            const disruptionSpecificEnergyJPerKg =
+              0.5 * DISK_G * mergedMass / combinedRadiusM;
             events.push(Object.freeze({
               type: "collision-merger", elapsedTimeSeconds: time,
               bodyIds: Object.freeze([first.id, second.id]),
-              resultingBodyId: mergedId, separationM: separation
+              resultingBodyId: mergedId, separationM: separation,
+              relativeSpeedMPerSecond: relativeSpeedMps,
+              impact: Object.freeze({
+                targetId: target.id, impactorId: impactor.id,
+                targetMassKg: target.massKg, targetRadiusM: target.radiusM,
+                impactorMassKg: impactor.massKg, impactorRadiusM: impactor.radiusM,
+                relativeSpeedMps, impactParameterFraction,
+                parentSemiMajorAxisM: mergedOrbit.semiMajorAxisM ?? Math.min(first.radiusM, second.radiusM),
+                stellarMassKg: active[0].massKg,
+                disruptionSpecificEnergyJPerKg
+              })
             }));
           }
           changed = true;
