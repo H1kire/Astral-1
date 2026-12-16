@@ -711,7 +711,7 @@ export function runPlanetaryFormation(
   // Feed only collision events actually detected by the direct encounter integrator
   // into the impact/debris solver. No collision means no synthetic impact record.
   const encounterImpactInputs = encounters.events.flatMap(event => {
-    if (!event.impact) return [];
+    if (!event.impact || event.impact.parentSemiMajorAxisM === null) return [];
     const impact = event.impact;
     return [{
       id: `encounter-impact-${event.elapsedTimeSeconds}-${impact.targetId}-${impact.impactorId}`,
