@@ -733,7 +733,7 @@ export function runPlanetaryFormation(
       ...suppliedInteractions,
       giantImpacts: [...encounterImpactInputs, ...(suppliedInteractions.giantImpacts ?? [])]
     });
-  const benchmark = evaluateSolarSystemBenchmark(finalSystem);
+  // Stage 10D.48: system-wide optimistic satellite-capacity diagnostic.\n  // It uses only residual solids after planetesimal/pebble accretion; no captured\n  // moon mass is fabricated and the result is explicitly an upper bound.\n  const satelliteSystemCapacity = estimateSatelliteSystemCapacity({\n    stellarMassKg: finalSystem.stellar.massKg,\n    satelliteBulkDensityKgM3: 3000,\n    radialEdgesM: disk.summary.radialGrid,\n    residualDustSurfaceDensityKgM2: diskDispersal.dustSurfaceDensityKgM2,\n    planets: finalSystem.planets.map(planet => ({\n      id: planet.id,\n      massKg: planet.massKg,\n      radiusM: planet.physicalRadiusM,\n      semiMajorAxisM: planet.orbital.semiMajorAxisM,\n      eccentricity: planet.orbital.eccentricity\n    }))\n  });\n  const benchmark = evaluateSolarSystemBenchmark(finalSystem);
   // Stage 10D-25 reports Earth-like candidates and broad architecture without altering the physical result.
   const architecture = evaluateFormationArchitecture(finalSystem);
   const history: FormationEngineHistory = Object.freeze({
