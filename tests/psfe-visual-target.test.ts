@@ -75,7 +75,6 @@ function buildCircumplanetaryDisk(
     evolutionDurationSeconds: 1e6 * YEAR_SECONDS,
     satelliteAccretionEfficiency: 0.35,
     minimumSatelliteMassKg: 1e16,
-    maximumSatelliteCount: 12,
     mutualHillSpacingFactor: 5
   });
 }
