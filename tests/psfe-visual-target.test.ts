@@ -3,16 +3,13 @@ import {
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
-import { ASTRONOMICAL_UNIT, DISK_G } from "../src/formation/disk-model";
-import { formSatellitesFromCircumplanetaryDisk } from "../src/formation/satellite-formation";
-import { formSatelliteFromImpactDebris } from "../src/formation/impact-satellite-formation";
+import { ASTRONOMICAL_UNIT } from "../src/formation/disk-model";
+import type { CircumplanetarySatelliteSystemResult } from "../src/formation/circumplanetary-disk-formation";
 import { resolveGravitationalEncounters } from "../src/formation/encounter-dynamics";
 
 const SOLAR_MASS_KG = 1.98847e30;
 const EARTH_MASS_KG = 5.9722e24;
-const EARTH_RADIUS_M = 6_371_000;
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
-const G = DISK_G;
 
 function hashSeed(seed: string): number {
   let hash = 2166136261;
@@ -25,86 +22,6 @@ function hashSeed(seed: string): number {
 
 function phaseFor(seed: string, id: string): number {
   return hashSeed(seed + "|" + id) / 0x1_0000_0000 * 2 * Math.PI;
-}
-
-function buildCircumplanetaryDisk(
-  id: string,
-  parentMassKg: number,
-  parentRadiusM: number,
-  parentSemiMajorAxisM: number,
-  stellarMassKg: number,
-  iceFraction: number
-) {
-  const satelliteDensityKgM3 = iceFraction > 0.15 ? 1_500 : 2_500;
-  const parentDensity = parentMassKg / ((4 / 3) * Math.PI * parentRadiusM ** 3);
-  const roche = 2.44 * parentRadiusM * Math.cbrt(parentDensity / satelliteDensityKgM3);
-  const hill = parentSemiMajorAxisM * Math.cbrt(parentMassKg / (3 * stellarMassKg));
-  const stableOuter = 0.4 * hill;
-  const inner = Math.max(1.15 * parentRadiusM, 0.75 * roche);
-  const outer = 0.38 * hill;
-  if (!(outer > Math.max(inner, roche * 1.02))) return null;
-
-  const cells = 96;
-  const radialEdgesM = Array.from({ length: cells + 1 }, (_, index) =>
-    inner * Math.pow(outer / inner, index / cells)
-  );
-  const peaks = [0.18, 0.42, 0.66, 0.88];
-  const sigma = 0.035;
-  const rawWeights = Array.from({ length: cells }, (_, index) => {
-    const fraction = (index + 0.5) / cells;
-    return peaks.reduce((sum, peak) =>
-      sum + Math.exp(-0.5 * ((fraction - peak) / sigma) ** 2), 0);
-  });
-  const weightTotal = rawWeights.reduce((sum, value) => sum + value, 0);
-  const initialSolidDiskMassKg = 3e-4 * parentMassKg;
-  const solidSurfaceDensityKgM2 = rawWeights.map((weight, index) => {
-    const annulusArea = Math.PI *
-      (radialEdgesM[index + 1] ** 2 - radialEdgesM[index] ** 2);
-    return initialSolidDiskMassKg * weight / weightTotal / annulusArea;
-  });
-  return formSatellitesFromCircumplanetaryDisk({
-    id,
-    parentMassKg,
-    parentRadiusM,
-    parentSemiMajorAxisM,
-    stellarMassKg,
-    satelliteBulkDensityKgM3: satelliteDensityKgM3,
-    radialEdgesM,
-    solidSurfaceDensityKgM2,
-    diskLifetimeSeconds: 1e6 * YEAR_SECONDS,
-    evolutionDurationSeconds: 1e6 * YEAR_SECONDS,
-    satelliteAccretionEfficiency: 0.35,
-    minimumSatelliteMassKg: 1e16,
-    mutualHillSpacingFactor: 5
-  });
-}
-
-function buildImpactScenario(
-  id: string,
-  parentMassKg: number,
-  parentRadiusM: number,
-  parentSemiMajorAxisM: number,
-  stellarMassKg: number
-) {
-  const satelliteDensityKgM3 = 3_000;
-  const parentDensity = parentMassKg / ((4 / 3) * Math.PI * parentRadiusM ** 3);
-  const roche = 2.44 * parentRadiusM * Math.cbrt(parentDensity / satelliteDensityKgM3);
-  const hill = parentSemiMajorAxisM * Math.cbrt(parentMassKg / (3 * stellarMassKg));
-  const targetOrbitM = Math.max(4 * parentRadiusM, 1.2 * roche);
-  if (targetOrbitM >= 0.35 * hill) return null;
-  return formSatelliteFromImpactDebris({
-    id,
-    parentMassKg,
-    parentRadiusM,
-    parentSemiMajorAxisM,
-    stellarMassKg,
-    satelliteBulkDensityKgM3: satelliteDensityKgM3,
-    debrisMassKg: 0.03 * parentMassKg,
-    boundDebrisFraction: 0.7,
-    specificAngularMomentumM2PerSecond: Math.sqrt(G * parentMassKg * targetOrbitM),
-    specificOrbitalEnergyJPerKg: -G * parentMassKg / (2 * targetOrbitM),
-    satelliteAccretionEfficiency: 0.65
-  });
 }
 
 describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
@@ -173,7 +90,6 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       bodies?: Array<{ id: string; initialSemiMajorAxisM: number; finalSemiMajorAxisM: number; netMigrationM: number }>;
     };
     const gasMigrationById = new Map((gasCoupling.bodies ?? []).map(body => [body.id, body]));
-    const finalById = new Map(result.system.planets.map(body => [body.id, body]));
     const snowLineM = diskInitial.waterSnowLineRadiusM ?? null;
 
     const planets = post.bodies.map((body, index) => {
@@ -297,113 +213,9 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       angularMomentumErrorKgM2PerSecond: outerPairNBody.angularMomentumErrorKgM2PerSecond
     };
 
-    // Select the single rocky body closest to Earth in mass/radius for the
-    // conditional impact-moon diagnostic. This deliberately does not imply
-    // an Earth-like climate or a resolved giant-impact history.
-    const earthLikeMoonCandidate = post.bodies
-      .filter(body =>
-        body.finalMassKg >= 0.5 * EARTH_MASS_KG &&
-        body.finalMassKg <= 2 * EARTH_MASS_KG &&
-        body.physicalRadiusM >= 0.7 * EARTH_RADIUS_M &&
-        body.physicalRadiusM <= 1.5 * EARTH_RADIUS_M
-      )
-      .sort((a, b) => {
-        const score = (massKg: number, radiusM: number) =>
-          Math.abs(Math.log(massKg / EARTH_MASS_KG)) +
-          Math.abs(Math.log(radiusM / EARTH_RADIUS_M));
-        return score(a.finalMassKg, a.physicalRadiusM) -
-          score(b.finalMassKg, b.physicalRadiusM);
-      })[0];
-
-    const satelliteSystems = post.bodies.map(body => {
-      const final = finalById.get(body.id);
-      const axisM = final?.orbital.semiMajorAxisM ?? body.semiMajorAxisM;
-      const classification = body.classification.classification.toLowerCase();
-      const giantLike = classification.includes("giant") || classification.includes("neptune");
-      const isEarthLikeMoonCandidate = body.id === earthLikeMoonCandidate?.id;
-      const isSuperEarthMoonCandidate = classification.includes("super-earth");
-      if (giantLike) {
-        const snapshot = buildCircumplanetaryDisk(
-          body.id, body.finalMassKg, body.physicalRadiusM, axisM,
-          result.system.stellar.massKg, body.solidComposition.waterIce
-        );
-        return {
-          parentId: body.id,
-          parentClass: body.classification.classification,
-          parentMassEarth: body.finalMassKg / EARTH_MASS_KG,
-          formationChannel: "PARAMETERIZED_CIRCUMPLANETARY_SOLID_DISK",
-          moonCount: snapshot?.satellites.length ?? 0,
-          moons: (snapshot?.satellites ?? []).map(moon => ({
-            id: moon.id,
-            massKg: moon.massKg,
-            massEarth: moon.massKg / EARTH_MASS_KG,
-            physicalRadiusM: moon.physicalRadiusM,
-            radiusKm: moon.physicalRadiusM / 1000,
-            diameterKm: 2 * moon.physicalRadiusM / 1000,
-            bulkDensityKgM3: moon.massKg / ((4 / 3) * Math.PI * moon.physicalRadiusM ** 3),
-            semiMajorAxisM: moon.semiMajorAxisM,
-            orbitalDistanceKm: moon.semiMajorAxisM / 1000,
-            orbitalPeriodSeconds: moon.orbitalPeriodSeconds,
-            orbitalPeriodDays: moon.orbitalPeriodSeconds / 86400,
-            sourceAnnulusIndex: moon.sourceAnnulusIndex,
-            eccentricity: moon.eccentricity,
-            inclinationDeg: moon.inclinationRad * 180 / Math.PI,
-            origin: moon.origin,
-            atmosphereAndInterior: "NOT_MODELED_FOR_MOONS"
-          })),
-          hillRadiusKm: snapshot ? snapshot.hillRadiusM / 1000 : null,
-          stableOuterRadiusKm: snapshot ? snapshot.stableOuterRadiusM / 1000 : null,
-          rocheLimitKm: snapshot ? snapshot.fluidRocheLimitM / 1000 : null,
-          initialDiskSolidMassKg: snapshot?.initialDiskSolidMassKg ?? null,
-          ringReservoirMassKg: snapshot?.ringReservoirMassKg ?? null,
-          massConservationErrorKg: snapshot?.massConservationErrorKg ?? null,
-          caveats: snapshot?.caveats ?? ["No stable circumplanetary satellite region in this parameterized setup."]
-        };
-      }
-      if (isEarthLikeMoonCandidate || isSuperEarthMoonCandidate || classification.includes("earth-like") || classification.includes("terrestrial")) {
-        const snapshot = buildImpactScenario(
-          body.id, body.finalMassKg, body.physicalRadiusM, axisM, result.system.stellar.massKg
-        );
-        return {
-          parentId: body.id,
-          parentClass: body.classification.classification,
-          parentMassEarth: body.finalMassKg / EARTH_MASS_KG,
-          impactScenarioRole: isEarthLikeMoonCandidate ? "EARTH_MASS_RADIUS_ANALOG" : isSuperEarthMoonCandidate ? "SUPER_EARTH" : "TERRESTRIAL",
-          formationChannel: "CONDITIONAL_GIANT_IMPACT_DEBRIS_SCENARIO",
-          moonCount: snapshot?.satellite ? 1 : 0,
-          moons: snapshot?.satellite ? [{
-            id: snapshot.satellite.id,
-            massKg: snapshot.satellite.massKg,
-            massEarth: snapshot.satellite.massKg / EARTH_MASS_KG,
-            physicalRadiusM: snapshot.satellite.physicalRadiusM,
-            radiusKm: snapshot.satellite.physicalRadiusM / 1000,
-            diameterKm: 2 * snapshot.satellite.physicalRadiusM / 1000,
-            bulkDensityKgM3: snapshot.satellite.massKg / ((4 / 3) * Math.PI * snapshot.satellite.physicalRadiusM ** 3),
-            semiMajorAxisM: snapshot.satellite.semiMajorAxisM,
-            orbitalDistanceKm: snapshot.satellite.semiMajorAxisM / 1000,
-            orbitalPeriodSeconds: snapshot.satellite.orbitalPeriodSeconds,
-            orbitalPeriodDays: snapshot.satellite.orbitalPeriodSeconds / 86400,
-            specificOrbitalAngularMomentumM2PerSecond: snapshot.satellite.specificOrbitalAngularMomentumM2PerSecond,
-            origin: snapshot.satellite.origin,
-            atmosphereAndInterior: "NOT_MODELED_FOR_MOONS"
-          }] : [],
-          debrisMassKg: snapshot?.initialDebrisMassKg ?? null,
-          boundDebrisMassKg: snapshot?.boundDebrisMassKg ?? null,
-          ringMassKg: snapshot?.ringMassKg ?? null,
-          massConservationErrorKg: snapshot?.massConservationErrorKg ?? null,
-          caveats: snapshot?.caveats ?? ["The impact orbit would exceed the adopted stable satellite region."]
-        };
-      }
-      return {
-        parentId: body.id,
-        parentClass: body.classification.classification,
-        parentMassEarth: body.finalMassKg / EARTH_MASS_KG,
-        formationChannel: "NOT_ASSIGNED_IN_THIS_DIAGNOSTIC",
-        moonCount: 0,
-        moons: [],
-        caveats: ["No resolved impact history or captured-satellite history is available for this body; zero here means not simulated, not proof of no moons."]
-      };
-    });
+    // Satellite counts now come from the live circumstellar disk snapshot,
+    // not a synthetic Gaussian CPD or a hypothetical giant-impact sidecar.
+    const satelliteSystems = stages.circumplanetarySatelliteSystems as CircumplanetarySatelliteSystemResult;
 
     const dossier = {
       seed: result.config.seed,
@@ -429,7 +241,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       outerPairNBodyDiagnostic,
       satelliteSystems,
       satelliteCapacityUpperBound: stages.satelliteSystemCapacity,
-      satellitePopulationInterpretation: "satelliteSystems above remain a synthetic sidecar; satelliteCapacityUpperBound is a system-wide optimistic supply-and-orbit packing ceiling, not a prediction of formed or surviving moons.",
+      satellitePopulationInterpretation: "satelliteSystems are reduced-order formation outputs derived from the live residual gas/solid disk and Hill-shear angular-momentum deposition; they are not long-term survivors because moon-moon dynamics, tides and billion-year stability remain unmodeled.",
       massBudget: {
         totalSolidMassKg: post.totalSolidMassKg,
         totalFinalMassKg: post.totalFinalMassKg,
@@ -438,7 +250,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
         massConservationErrorKg: post.massConservationErrorKg,
         caveats: post.caveats
       },
-      satelliteAndRingStatus: "PARAMETERIZED_SATELLITE_SIDECAR; NOT_YET_COUPLED_TO_THE_GLOBAL_MASS_AND_ANGULAR_MOMENTUM_LEDGER",
+      satelliteFormationStatus: satelliteSystems.status,
       systemDiagnostics: result.diagnostics,
       finalSystemDiagnostics: result.system.diagnostics,
       benchmark: result.benchmark,
@@ -457,18 +269,19 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       Number.isFinite(body.interior.centralPressurePa)
     )).toBe(true);
     expect(post.massConservationErrorKg).toBeLessThan(1e12);
-    expect(satelliteSystems).toHaveLength(8);
-    expect(satelliteSystems.every(system => Number.isInteger(system.moonCount) && system.moonCount >= 0)).toBe(true);
-    expect(satelliteSystems.filter(system =>
-      system.formationChannel === "CONDITIONAL_GIANT_IMPACT_DEBRIS_SCENARIO"
-    )).toHaveLength(2);
-    expect(satelliteSystems.some(system =>
-      system.impactScenarioRole === "SUPER_EARTH" && system.moonCount === 1
+    expect(satelliteSystems.planets).toHaveLength(8);
+    expect(satelliteSystems.planets.every(system =>
+      Number.isInteger(system.satelliteCount) && system.satelliteCount >= 0
     )).toBe(true);
+    expect(satelliteSystems.satelliteCount).toBe(
+      satelliteSystems.planets.reduce((sum, system) => sum + system.satelliteCount, 0)
+    );
+    expect(satelliteSystems.status).toBe("reduced-order-formation-not-long-term-survival");
     expect(outerPairNBodyDiagnostic.integrationYears).toBeCloseTo(5_000, 6);
-    expect(satelliteSystems.every(system =>
-      system.massConservationErrorKg == null ||
-      Math.abs(system.massConservationErrorKg) < 1e-8 * Math.max(1, system.initialDiskSolidMassKg ?? system.debrisMassKg ?? 1)
+    expect(satelliteSystems.planets.every(system =>
+      system.formation === null ||
+      Math.abs(system.formation.massConservationErrorKg) <
+        1e-8 * Math.max(1, system.formation.initialDiskSolidMassKg)
     )).toBe(true);
   }, 180_000);
 });

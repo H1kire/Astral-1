@@ -21,6 +21,7 @@ import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling, MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evaluateFormationArchitecture, type FormationArchitectureReport } from "./system-architecture";
 import { estimateSatelliteSystemCapacity } from "./satellite-system-capacity";
+import { formCircumplanetarySatelliteSystems } from "./circumplanetary-disk-formation";
 import {
   runPlanetaryInteractionPipeline,
   type PlanetaryInteractionInputs,
@@ -221,6 +222,8 @@ export interface FormationEngineHistory extends Record<string, unknown> {
   gasCoupling: Readonly<Record<string, unknown>>;
   /** Optimistic system-wide satellite capacity; not a formed-moon prediction. */
   satelliteSystemCapacity: ReturnType<typeof estimateSatelliteSystemCapacity>;
+  /** Reduced-order satellites formed from the live circumstellar disk reservoir. */
+  circumplanetarySatelliteSystems: ReturnType<typeof formCircumplanetarySatelliteSystems>;
   /** Results from explicit collision, capture and circumplanetary-disk event inputs. */
   planetaryInteractions: PlanetaryInteractionPipelineResult;
 }
@@ -625,6 +628,25 @@ export function runPlanetaryFormation(
     }))
   } : null;
   const diskDispersal = diskEvolution.disperseGas();
+  // Stage 10D.49: form circumplanetary disks from the live disk snapshot.
+  // The gas-coupling snapshot is pre-dispersal and already excludes material
+  // accreted by planets and planetesimals; this prevents double counting.
+  const circumplanetarySatelliteSystems = formCircumplanetarySatelliteSystems({
+    stellarMassKg: star.massKg,
+    radialEdgesM: disk.summary.radialGrid,
+    gasSnapshot: gasCoupling?.finalDiskSnapshot ?? diskState,
+    planets: solidEmbryos.map(body => ({
+      id: body.id,
+      massKg: body.massKg,
+      radiusM: body.physicalRadiusM,
+      semiMajorAxisM: body.semiMajorAxisM,
+      eccentricity: body.eccentricity
+    })),
+    diskLifetimeSeconds: Math.max(
+      1,
+      gasCoupling?.elapsedTimeSeconds ?? scenario.solidGrowthDurationSeconds
+    )
+  });
   const preAccretedEnvelopeMassKgByBody = new Map(
     (gasCoupling?.bodies ?? []).map(body => [body.id, body.finalEnvelopeMassKg])
   );
@@ -782,6 +804,7 @@ export function runPlanetaryFormation(
     planetaryPostProcessing: Object.freeze({ ...planetaryPostProcessing }),
     gasCoupling: Object.freeze(gasCoupling ? { ...gasCoupling } : { skipped: true }),
     satelliteSystemCapacity,
+    circumplanetarySatelliteSystems,
     planetaryInteractions
   });
   const archive = createFormationArchive({
@@ -798,6 +821,7 @@ export function runPlanetaryFormation(
       : ["No collision/capture/disk-interaction event records were supplied; interaction modules ran in empty-event mode and did not invent satellites."]),
     ...(gasCoupling ? [] : ["Time-resolved planetary gas coupling was skipped because no disk lifetime remained after solid growth."]),
     ...(pebbleAccretion ? [] : ["Pebble accretion was skipped because no disk lifetime remained after solid growth."]),
+    "Circumplanetary satellite counts are reduced-order formation outputs; long-term moon-moon dynamics, tidal evolution and billion-year survival are not yet modeled.",
     "The direct encounter solver covers only the configured short integration interval; it does not integrate the complete 4.567-billion-year history.",
     "The seed controls reproducible orbital phases and is archived; stage-level disk solvers remain deterministic and do not yet sample a stochastic ensemble."
   ]);
