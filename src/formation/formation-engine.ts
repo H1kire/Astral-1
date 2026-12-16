@@ -711,8 +711,10 @@ export function runPlanetaryFormation(
   // Feed only collision events actually detected by the direct encounter integrator
   // into the impact/debris solver. No collision means no synthetic impact record.
   const encounterImpactInputs = encounters.events.flatMap(event => {
-    if (!event.impact || event.impact.parentSemiMajorAxisM === null) return [];
+    if (!event.impact) return [];
     const impact = event.impact;
+    const parentSemiMajorAxisM = impact.parentSemiMajorAxisM;
+    if (parentSemiMajorAxisM === null) return [];
     return [{
       id: `encounter-impact-${event.elapsedTimeSeconds}-${impact.targetId}-${impact.impactorId}`,
       target: { massKg: impact.targetMassKg, radiusM: impact.targetRadiusM },
@@ -720,7 +722,7 @@ export function runPlanetaryFormation(
       relativeSpeedMps: impact.relativeSpeedMps,
       impactParameterFraction: impact.impactParameterFraction,
       disruptionSpecificEnergyJPerKg: impact.disruptionSpecificEnergyJPerKg,
-      parentSemiMajorAxisM: impact.parentSemiMajorAxisM,
+      parentSemiMajorAxisM,
       stellarMassKg: impact.stellarMassKg,
       debrisBulkDensityKgM3: 3000
     }];
