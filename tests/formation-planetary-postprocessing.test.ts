@@ -47,6 +47,17 @@ describe("PSFE stage 10C — planetary physical post-processing", () => {
     expect(result.bodies[0].gasAvailableKg).toBeGreaterThan(0);
     expect(result.bodies[0].finalMassKg).toBeGreaterThan(0);
     expect(result.bodies[0].interior.physicalRadiusM).toBeGreaterThan(0);
+    expect(result.bodies[0].structure.totalMassKg).toBe(result.bodies[0].finalMassKg);
+    expect(Math.abs(result.bodies[0].structure.massConservationErrorKg) / result.bodies[0].finalMassKg).toBeLessThan(1e-10);
+    expect(result.bodies[0].structure.layers.some(layer => layer.id === "iron-core")).toBe(true);
+    expect(result.bodies[0].structure.layers.some(layer => layer.id === "silicate-mantle")).toBe(true);
+    if (result.bodies[0].atmosphere.atmosphericMassKg > 0) {
+      expect(result.bodies[0].structure.geometry).toBe("unresolved");
+      expect(result.bodies[0].structure.equivalentRadiusM).toBeNull();
+      expect(result.bodies[0].structure.layers.some(layer => layer.id === "atmosphere")).toBe(true);
+    } else {
+      expect(result.bodies[0].structure.geometry).toBe("spherical");
+    }
     expect(result.bodies[0].atmosphere.massConservationErrorKg /
       result.bodies[0].finalMassKg).toBeLessThan(1e-10);
     expect(result.bodies[0].classification.id).toBe("embryo-test");

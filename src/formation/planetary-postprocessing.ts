@@ -13,6 +13,7 @@ import { MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evolvePlanetaryThermalState, type PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
 import { classifyPlanet, type PlanetClassificationResult, type SolidCompositionFractions } from "./planet-classification";
 import { createBodyMaterialInventory, type BodyMaterialInventory } from "./material-inventory";
+import { buildCelestialBodyStructure, type CelestialBodyStructureSnapshot, type CelestialStructureLayerInput } from "./celestial-body-structure";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const EARTH_MASS_KG = 5.9722e24;
@@ -48,6 +49,7 @@ export interface PlanetaryPostProcessedBody {
   gapSupplyReductionFactor: number;
   solidComposition: SolidCompositionFractions;
   materialInventory: BodyMaterialInventory;
+  structure: CelestialBodyStructureSnapshot;
   classification: PlanetClassificationResult;
   interior: InteriorModelSnapshot;
   atmosphere: AtmosphereEvolutionSnapshot;
@@ -153,6 +155,72 @@ function estimateBulkDensityKgM3(
   if (massEarth >= 10 && envelopeFraction >= 0.05) return 1500;
   if (massEarth >= 2 && envelopeFraction >= 0.01) return 2200;
   return 2600;
+}
+
+/**
+ * Converts resolved Stage 7A/7B outputs into the shared universal structure.
+ * The gas envelope has no resolved EOS/radial profile yet, so any body with
+ * atmosphere is marked unresolved geometrically rather than assigned fake shells.
+ */
+function buildPlanetStructure(
+  bodyId: string,
+  interior: InteriorModelSnapshot,
+  atmosphere: AtmosphereEvolutionSnapshot,
+  solidComposition: SolidCompositionFractions
+): CelestialBodyStructureSnapshot {
+  const layers: CelestialStructureLayerInput[] = interior.layers.map(layer => {
+    const samples = interior.radialProfile.filter(sample => sample.layer === layer.kind);
+    const meanTemperatureK = samples.length > 0
+      ? samples.reduce((sum, sample) => sum + sample.temperatureK, 0) / samples.length
+      : undefined;
+    const meanPressurePa = samples.length > 0
+      ? samples.reduce((sum, sample) => sum + sample.pressurePa, 0) / samples.length
+      : undefined;
+    let composition: { materialId: string; massFraction: number }[];
+    if (layer.kind === "iron-core") {
+      composition = [{ materialId: "iron", massFraction: 1 }];
+    } else if (layer.kind === "silicate-mantle") {
+      composition = [{ materialId: "silicates", massFraction: 1 }];
+    } else {
+      const volatileMassFraction = solidComposition.waterIce + solidComposition.carbonaceous;
+      composition = [
+        { materialId: "water-ice", massFraction: solidComposition.waterIce / volatileMassFraction },
+        { materialId: "carbonaceous", massFraction: solidComposition.carbonaceous / volatileMassFraction }
+      ];
+    }
+    return {
+      id: layer.kind,
+      massKg: layer.massKg,
+      phase: layer.kind === "volatile-rich-layer" ? "mixed" as const : "solid" as const,
+      bulkDensityKgM3: layer.meanDensityKgM3,
+      ...(meanTemperatureK === undefined ? {} : { temperatureK: meanTemperatureK }),
+      ...(meanPressurePa === undefined ? {} : { pressurePa: meanPressurePa }),
+      composition
+    };
+  });
+  const atmosphericMassKg = atmosphere.atmosphericMassKg;
+  if (atmosphericMassKg > 0) {
+    const species = atmosphere.speciesMassKg;
+    layers.push({
+      id: "atmosphere",
+      massKg: atmosphericMassKg,
+      phase: "gas",
+      temperatureK: atmosphere.equilibriumTemperatureK,
+      composition: [
+        { materialId: "hydrogen-helium", massFraction: species.hydrogenHeliumKg / atmosphericMassKg },
+        { materialId: "water-vapour", massFraction: species.waterVapourKg / atmosphericMassKg },
+        { materialId: "carbon-dioxide", massFraction: species.carbonDioxideKg / atmosphericMassKg },
+        { materialId: "nitrogen", massFraction: species.nitrogenKg / atmosphericMassKg }
+      ]
+    });
+  }
+  return buildCelestialBodyStructure({
+    bodyId,
+    bodyKind: "planet",
+    geometry: atmosphericMassKg > 0 ? "unresolved" : "spherical",
+    totalMassKg: atmosphere.finalPlanetMassKg,
+    layers
+  });
 }
 
 /**
@@ -276,6 +344,7 @@ export function postProcessFormedEmbryos(
       solidComposition,
       surfaceTemperatureK: atmosphere.equilibriumTemperatureK
     });
+    const structure = buildPlanetStructure(body.id, interior, atmosphere, solidComposition);
     const bulkDensityKgM3 = estimateBulkDensityKgM3(
       finalMassKg, envelopeFraction, interior.bulkDensityKgM3
     );
@@ -319,6 +388,7 @@ export function postProcessFormedEmbryos(
       gapSupplyReductionFactor: gasSupply.gapSupplyReductionFactor,
       solidComposition,
       materialInventory,
+      structure,
       classification,
       interior,
       atmosphere,
@@ -326,7 +396,8 @@ export function postProcessFormedEmbryos(
       caveats: Object.freeze([
         "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.",
         "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.",
-        "The envelope bulk radius uses a first-order mass-dependent density closure; a dedicated H/He hydrostatic equation-of-state solver is still required."
+        "The envelope bulk radius uses a first-order mass-dependent density closure; a dedicated H/He hydrostatic equation-of-state solver is still required.",
+        "The universal structure ledger is mass-closed; atmospheric bodies retain unresolved geometry until a gas-envelope equation of state is available."
       ])
     });
   });
