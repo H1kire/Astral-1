@@ -12,6 +12,7 @@ import { evolvePlanetaryAtmosphere, type AtmosphereEvolutionSnapshot } from "./a
 import { MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evolvePlanetaryThermalState, type PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
 import { classifyPlanet, type PlanetClassificationResult, type SolidCompositionFractions } from "./planet-classification";
+import { createBodyMaterialInventory, type BodyMaterialInventory } from "./material-inventory";
 
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
 const EARTH_MASS_KG = 5.9722e24;
@@ -46,6 +47,7 @@ export interface PlanetaryPostProcessedBody {
   gasAccretionRateLimitKgPerSecond: number;
   gapSupplyReductionFactor: number;
   solidComposition: SolidCompositionFractions;
+  materialInventory: BodyMaterialInventory;
   classification: PlanetClassificationResult;
   interior: InteriorModelSnapshot;
   atmosphere: AtmosphereEvolutionSnapshot;
@@ -237,6 +239,34 @@ export function postProcessFormedEmbryos(
       integrationSteps: 1024
     });
     const finalMassKg = atmosphere.finalPlanetMassKg;
+    const materialInventory = createBodyMaterialInventory({
+      bodyId: body.id,
+      totalMassKg: finalMassKg,
+      reservoirs: [
+        {
+          id: "solid-interior",
+          kind: "solid-interior",
+          massKg: atmosphere.solidMassKg,
+          components: [
+            { id: "iron", massKg: atmosphere.solidMassKg * solidComposition.iron, phase: "solid" },
+            { id: "silicates", massKg: atmosphere.solidMassKg * solidComposition.silicates, phase: "solid" },
+            { id: "water-ice", massKg: atmosphere.solidMassKg * solidComposition.waterIce, phase: "mixed" },
+            { id: "carbonaceous", massKg: atmosphere.solidMassKg * solidComposition.carbonaceous, phase: "solid" }
+          ]
+        },
+        {
+          id: "atmosphere",
+          kind: "atmosphere",
+          massKg: atmosphere.atmosphericMassKg,
+          components: [
+            { id: "hydrogen-helium", massKg: atmosphere.speciesMassKg.hydrogenHeliumKg, phase: "gas" },
+            { id: "water-vapour", massKg: atmosphere.speciesMassKg.waterVapourKg, phase: "gas" },
+            { id: "carbon-dioxide", massKg: atmosphere.speciesMassKg.carbonDioxideKg, phase: "gas" },
+            { id: "nitrogen", massKg: atmosphere.speciesMassKg.nitrogenKg, phase: "gas" }
+          ]
+        }
+      ]
+    });
     const envelopeFraction = atmosphere.atmosphericMassKg / finalMassKg;
     const interior = modelPlanetaryInterior({
       id: body.id,
@@ -287,6 +317,7 @@ export function postProcessFormedEmbryos(
       gasAccretionRateLimitKgPerSecond: gasSupply.rateLimitKgPerSecond,
       gapSupplyReductionFactor: gasSupply.gapSupplyReductionFactor,
       solidComposition,
+      materialInventory,
       classification,
       interior,
       atmosphere,

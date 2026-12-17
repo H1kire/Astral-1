@@ -36,6 +36,8 @@ export interface CircumplanetarySatelliteSystemInput {
   planets: readonly CircumplanetaryParent[];
   diskLifetimeSeconds: number;
   minimumSatelliteMassKg?: number;
+  /** Externally calibrated fraction of geometrically intercepted solids permanently captured by gas drag. Defaults to zero until a CPD flow/trajectory model supplies it. */
+  solidCaptureEfficiency?: number;
 }
 
 export interface CircumplanetarySatelliteSystem {
@@ -142,6 +144,10 @@ export function formCircumplanetarySatelliteSystems(
   positive(input.diskLifetimeSeconds, "diskLifetimeSeconds");
   const meanMolecularWeight = input.meanMolecularWeight ?? 2.34;
   const feedingZoneHillRadii = input.feedingZoneHillRadii ?? 2.5;
+  const solidCaptureEfficiency = input.solidCaptureEfficiency ?? 0;
+  if (!Number.isFinite(solidCaptureEfficiency) || solidCaptureEfficiency < 0 || solidCaptureEfficiency > 1) {
+    throw new RangeError("solidCaptureEfficiency must be between 0 and 1.");
+  }
   positive(meanMolecularWeight, "meanMolecularWeight");
   positive(feedingZoneHillRadii, "feedingZoneHillRadii");
   const edges = input.radialEdgesM;
@@ -212,8 +218,10 @@ export function formCircumplanetarySatelliteSystems(
     );
     const scaleHeight = soundSpeed / orbitalFrequency;
     const geometryFraction = Math.min(1, parent.hillRadiusM / (SQRT_TWO_PI * scaleHeight));
-    const stokesNumber = Math.max(1e-5, Math.min(1, stokes[cell]));
-    const dragFraction = 1 - Math.exp(-Math.min(50, 1 / stokesNumber));
+    // Stokes number alone cannot determine permanent capture: the CPD gas velocity field,
+    // vertical flow, particle size/density and encounter trajectories are not resolved here.
+    // Do not turn tight gas coupling into an automatic 100% capture probability.
+    const dragFraction = solidCaptureEfficiency;
     const capturedGasMassKg = parent.gasMassKg * geometryFraction;
     const capturedSolidMassKg = parent.solidMassKg * geometryFraction * dragFraction;
     const satelliteDensity = parent.satelliteBulkDensityKgM3 ??
@@ -293,7 +301,7 @@ export function formCircumplanetarySatelliteSystems(
       satellites: formation.satellites,
       formation,
       assumptions: Object.freeze([
-        "Capture uses a reduced-order Hill-cross-section and aerodynamic-drag closure; particle trajectories and gas hydrodynamics are not integrated.",
+        "Hill-cross-section geometry is estimated, but permanent solid capture uses only the externally calibrated solidCaptureEfficiency input; the default is zero.",
         "Circularization radii are derived from Hill-shear specific angular momentum, not from prescribed radial peaks.",
         "Satellite embryos use the existing annular oligarchic proxy; mutual collisions, resonances, tides and long-term survival are not yet integrated."
       ])

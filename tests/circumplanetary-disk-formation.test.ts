@@ -45,6 +45,7 @@ describe("circumplanetary satellite formation from live disk profiles", () => {
       radialEdgesM: edges,
       gasSnapshot: makeSnapshot(edges, 1_000, 10),
       diskLifetimeSeconds: 1e6 * YEAR,
+      solidCaptureEfficiency: 0.5,
       planets: [{
         id: "jupiter",
         massKg: JUPITER_MASS,
@@ -61,6 +62,28 @@ describe("circumplanetary satellite formation from live disk profiles", () => {
       .toBeLessThanOrEqual(result.planets[0].capturedSolidMassKg);
     expect(result.satelliteCount).toBe(result.planets[0].satelliteCount);
     expect(result.planets[0].formation?.massConservationErrorKg ?? 0).toBeCloseTo(0, 5);
+  });
+
+  it("does not infer permanent solid capture from Stokes number alone", () => {
+    const edges = Array.from({ length: 81 }, (_, index) =>
+      0.5 * AU + index / 80 * AU
+    );
+    const result = formCircumplanetarySatelliteSystems({
+      stellarMassKg: SOLAR_MASS,
+      radialEdgesM: edges,
+      gasSnapshot: makeSnapshot(edges, 1_000, 10),
+      diskLifetimeSeconds: 1e6 * YEAR,
+      planets: [{
+        id: "super-earth",
+        massKg: 1.42 * 5.9722e24,
+        radiusM: 1.44 * 6_371_000,
+        semiMajorAxisM: AU,
+        eccentricity: 0
+      }]
+    });
+    expect(result.planets[0].aerodynamicCaptureFraction).toBe(0);
+    expect(result.planets[0].capturedSolidMassKg).toBe(0);
+    expect(result.planets[0].satelliteCount).toBe(0);
   });
 
   it("shares overlapping feeding-zone annuli instead of double counting the same solids", () => {
