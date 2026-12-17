@@ -82,7 +82,7 @@ export interface FinalPlanetRecord {
   interior: InteriorModelSnapshot | null;
   atmosphere: AtmosphereEvolutionSnapshot | null;
   thermal: PlanetaryThermalEvolutionSnapshot | null;
-  structure: CelestialBodyStructureSnapshot | null;
+  structure?: CelestialBodyStructureSnapshot | null;
   metadataMassMismatch: readonly string[];
 }
 
