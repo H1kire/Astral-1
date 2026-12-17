@@ -6,6 +6,7 @@ import {
   PSFE_DEFAULT_ENDPOINT_AGE_SECONDS
 } from "../src/formation/system-finalization";
 import { evolveStarToEndpoint } from "../src/formation/stellar-evolution";
+import { buildCelestialBodyStructure } from "../src/formation/celestial-body-structure";
 
 const STAR_MASS = 1.98847e30;
 const makeDynamics = () => resolveGravitationalEncounters(STAR_MASS, [
@@ -56,6 +57,33 @@ describe("PSFE stage 9A final system assembly", () => {
     expect(result.planets[0].orbital.orbitalPeriodSeconds).toBeGreaterThan(0);
     expect(result.planets[0].orbital.inclinationRad).toBeCloseTo(0.01, 5);
     expect(result.planets.every(body => body.bulkDensityKgM3 > 0)).toBe(true);
+  });
+
+  it("preserves the universal body structure in the finalized physical system", () => {
+    const dynamics = makeDynamics();
+    const structure = buildCelestialBodyStructure({
+      bodyId: "terra",
+      bodyKind: "planet",
+      geometry: "spherical",
+      totalMassKg: 5.9722e24,
+      layers: [{
+        id: "bulk-solid",
+        massKg: 5.9722e24,
+        phase: "solid",
+        bulkDensityKgM3: 5514,
+        composition: [{ materialId: "silicates-and-iron", massFraction: 1 }]
+      }]
+    });
+    const result = finalizePlanetarySystem({
+      id: "structured-system",
+      endpointAgeSeconds: PSFE_DEFAULT_ENDPOINT_AGE_SECONDS,
+      stellar: star(),
+      dynamics,
+      bodyPhysics: [{ id: "terra", structure }]
+    });
+    const terra = result.planets.find(body => body.id === "terra");
+    expect(terra?.structure).toEqual(structure);
+    expect(result.planets.find(body => body.id === "mars")?.structure).toBeNull();
   });
 
   it("closes the mass ledger across star, bound planets, unbound and ejected bodies", () => {

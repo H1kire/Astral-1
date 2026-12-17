@@ -16,6 +16,7 @@ import type { AtmosphereEvolutionSnapshot } from "./atmosphere-evolution";
 import type { PlanetaryThermalEvolutionSnapshot } from "./planetary-thermal-evolution";
 import type { SmallBodyReservoirSnapshot } from "./small-body-reservoir";
 import type { StellarEvolutionSnapshot } from "./stellar-evolution";
+import type { CelestialBodyStructureSnapshot } from "./celestial-body-structure";
 
 export type StellarEvolutionState =
   | "main-sequence"
@@ -42,6 +43,7 @@ export interface FinalBodyPhysicsInput {
   interior?: InteriorModelSnapshot;
   atmosphere?: AtmosphereEvolutionSnapshot;
   thermal?: PlanetaryThermalEvolutionSnapshot;
+  structure?: CelestialBodyStructureSnapshot;
 }
 
 export interface FinalSystemInput {
@@ -80,6 +82,7 @@ export interface FinalPlanetRecord {
   interior: InteriorModelSnapshot | null;
   atmosphere: AtmosphereEvolutionSnapshot | null;
   thermal: PlanetaryThermalEvolutionSnapshot | null;
+  structure: CelestialBodyStructureSnapshot | null;
   metadataMassMismatch: readonly string[];
 }
 
@@ -371,9 +374,9 @@ function applyStellarEndpoint(
 function attachPhysics(
   body: EncounterBodyResult,
   source: FinalBodyPhysicsInput | undefined
-): Pick<FinalPlanetRecord, "classification" | "interior" | "atmosphere" | "thermal" | "metadataMassMismatch"> {
+): Pick<FinalPlanetRecord, "classification" | "interior" | "atmosphere" | "thermal" | "structure" | "metadataMassMismatch"> {
   if (!source) return {
-    classification: null, interior: null, atmosphere: null, thermal: null,
+    classification: null, interior: null, atmosphere: null, thermal: null, structure: null,
     metadataMassMismatch: Object.freeze([])
   };
   if (source.id !== body.id) throw new RangeError("Body-physics metadata key must match its body ID.");
@@ -393,6 +396,7 @@ function attachPhysics(
     interior: source.interior ?? null,
     atmosphere: source.atmosphere ?? null,
     thermal: source.thermal ?? null,
+    structure: source.structure ?? null,
     metadataMassMismatch: Object.freeze(mismatch)
   };
 }

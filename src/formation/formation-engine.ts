@@ -729,7 +729,8 @@ export function runPlanetaryFormation(
       classification: body.classification,
       interior: body.interior,
       atmosphere: body.atmosphere,
-      thermal: body.thermal
+      thermal: body.thermal,
+      structure: body.structure
     })),
     stellarEvolution
   });
