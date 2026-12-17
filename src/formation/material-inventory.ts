@@ -93,7 +93,7 @@ export function createBodyMaterialInventory(
         throw new RangeError(reservoir.id + " component IDs must be non-empty and unique.");
       }
       componentIds.add(component.id);
-      positive(component.massKg, reservoir.id + "." + component.id + ".massKg");
+      nonNegative(component.massKg, reservoir.id + "." + component.id + ".massKg");
       componentTotal += component.massKg;
       componentMassesKg[component.id] = (componentMassesKg[component.id] ?? 0) + component.massKg;
       return Object.freeze({ ...component });

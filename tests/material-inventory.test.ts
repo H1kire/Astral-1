@@ -37,6 +37,25 @@ describe("conserved celestial-body material inventories", () => {
     expect(inventory.componentMassesKg["hydrogen-helium"]).toBe(10);
   });
 
+  it("accepts zero-abundance components without inventing material", () => {
+    const inventory = createBodyMaterialInventory({
+      bodyId: "dry-planet",
+      totalMassKg: 100,
+      reservoirs: [{
+        id: "solid-interior",
+        kind: "solid-interior",
+        massKg: 100,
+        components: [
+          { id: "iron", massKg: 30, phase: "solid" },
+          { id: "silicates", massKg: 70, phase: "solid" },
+          { id: "water-ice", massKg: 0, phase: "mixed" }
+        ]
+      }]
+    });
+    expect(inventory.massConservationErrorKg).toBe(0);
+    expect(inventory.componentMassesKg["water-ice"]).toBe(0);
+  });
+
   it("rejects a reservoir whose components do not sum to its mass", () => {
     expect(() => createBodyMaterialInventory({
       bodyId: "planet-2",

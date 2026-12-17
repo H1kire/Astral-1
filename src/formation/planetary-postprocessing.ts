@@ -239,33 +239,34 @@ export function postProcessFormedEmbryos(
       integrationSteps: 1024
     });
     const finalMassKg = atmosphere.finalPlanetMassKg;
+    const materialReservoirs = [
+      ...(atmosphere.solidMassKg > 0 ? [{
+        id: "solid-interior",
+        kind: "solid-interior" as const,
+        massKg: atmosphere.solidMassKg,
+        components: [
+          { id: "iron", massKg: atmosphere.solidMassKg * solidComposition.iron, phase: "solid" as const },
+          { id: "silicates", massKg: atmosphere.solidMassKg * solidComposition.silicates, phase: "solid" as const },
+          { id: "water-ice", massKg: atmosphere.solidMassKg * solidComposition.waterIce, phase: "mixed" as const },
+          { id: "carbonaceous", massKg: atmosphere.solidMassKg * solidComposition.carbonaceous, phase: "solid" as const }
+        ]
+      }] : []),
+      ...(atmosphere.atmosphericMassKg > 0 ? [{
+        id: "atmosphere",
+        kind: "atmosphere" as const,
+        massKg: atmosphere.atmosphericMassKg,
+        components: [
+          { id: "hydrogen-helium", massKg: atmosphere.speciesMassKg.hydrogenHeliumKg, phase: "gas" as const },
+          { id: "water-vapour", massKg: atmosphere.speciesMassKg.waterVapourKg, phase: "gas" as const },
+          { id: "carbon-dioxide", massKg: atmosphere.speciesMassKg.carbonDioxideKg, phase: "gas" as const },
+          { id: "nitrogen", massKg: atmosphere.speciesMassKg.nitrogenKg, phase: "gas" as const }
+        ]
+      }] : [])
+    ];
     const materialInventory = createBodyMaterialInventory({
       bodyId: body.id,
       totalMassKg: finalMassKg,
-      reservoirs: [
-        {
-          id: "solid-interior",
-          kind: "solid-interior",
-          massKg: atmosphere.solidMassKg,
-          components: [
-            { id: "iron", massKg: atmosphere.solidMassKg * solidComposition.iron, phase: "solid" },
-            { id: "silicates", massKg: atmosphere.solidMassKg * solidComposition.silicates, phase: "solid" },
-            { id: "water-ice", massKg: atmosphere.solidMassKg * solidComposition.waterIce, phase: "mixed" },
-            { id: "carbonaceous", massKg: atmosphere.solidMassKg * solidComposition.carbonaceous, phase: "solid" }
-          ]
-        },
-        {
-          id: "atmosphere",
-          kind: "atmosphere",
-          massKg: atmosphere.atmosphericMassKg,
-          components: [
-            { id: "hydrogen-helium", massKg: atmosphere.speciesMassKg.hydrogenHeliumKg, phase: "gas" },
-            { id: "water-vapour", massKg: atmosphere.speciesMassKg.waterVapourKg, phase: "gas" },
-            { id: "carbon-dioxide", massKg: atmosphere.speciesMassKg.carbonDioxideKg, phase: "gas" },
-            { id: "nitrogen", massKg: atmosphere.speciesMassKg.nitrogenKg, phase: "gas" }
-          ]
-        }
-      ]
+      reservoirs: materialReservoirs
     });
     const envelopeFraction = atmosphere.atmosphericMassKg / finalMassKg;
     const interior = modelPlanetaryInterior({
