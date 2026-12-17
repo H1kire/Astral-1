@@ -81,6 +81,17 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
           initialInteriorTemperatureK: number; finalInteriorTemperatureK: number;
           equilibriumTemperatureK: number; finalSurfaceHeatFluxWm2: number; caveats: readonly string[];
         };
+        structure: {
+          bodyId: string; bodyKind: string; geometry: string;
+          totalMassKg: number; accountedMassKg: number; massConservationErrorKg: number;
+          volumeM3: number | null; equivalentRadiusM: number | null;
+          layers: readonly {
+            id: string; massKg: number; phase: string;
+            innerRadiusM: number | null; outerRadiusM: number | null; volumeM3: number | null;
+            composition: readonly { materialId: string; massFraction: number }[];
+          }[];
+          caveats: readonly string[];
+        };
         caveats: readonly string[];
       }>;
       totalSolidMassKg: number; totalFinalMassKg: number; totalGasCapturedKg: number;
@@ -144,6 +155,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
           caveats: body.atmosphere.caveats
         },
         thermal: body.thermal,
+        structure: body.structure,
         caveats: [...body.classification.caveats, ...body.caveats]
       };
     });
@@ -271,6 +283,18 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       Number.isFinite(body.interior.centralPressurePa)
     )).toBe(true);
     expect(post.massConservationErrorKg).toBeLessThan(1e12);
+    expect(planets).toHaveLength(8);
+    expect(planets.every(planet =>
+      planet.structure.bodyId === planet.id &&
+      planet.structure.layers.length > 0 &&
+      Math.abs(planet.structure.massConservationErrorKg) <=
+        1e-9 * planet.structure.totalMassKg &&
+      Math.abs(planet.structure.accountedMassKg - planet.structure.totalMassKg) <=
+        1e-9 * planet.structure.totalMassKg
+    )).toBe(true);
+    expect(planets.every(planet =>
+      finalById.get(planet.id)?.structure?.bodyId === planet.structure.bodyId
+    )).toBe(true);
     expect(satelliteSystems.planets).toHaveLength(8);
     expect(satelliteSystems.planets.every(system =>
       Number.isInteger(system.satelliteCount) && system.satelliteCount >= 0
