@@ -3,6 +3,7 @@ on:
   push:
     branches: ["тест"]
     paths:
+      - ".github/workflows/pages.yml"
       - "index.html"
       - "styles.css"
       - "src/main.ts"
