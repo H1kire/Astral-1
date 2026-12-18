@@ -492,7 +492,10 @@ export function evolveDiskPlanetGasCoupling(
     if (options.enableOrbitalMigration) {
       snapshot = diskEvolution.snapshot();
       const localGasFractionAtRadius = (radiusM: number): number => {
-        const cell = locateCell(disk.summary.radialGrid, radiusM);
+        const radialGrid = disk.summary.radialGrid;
+        // За межами диска немає газового резервуара й, відповідно, немає газового torque.
+        if (radiusM < radialGrid[0] || radiusM > radialGrid[radialGrid.length - 1]) return 0;
+        const cell = locateCell(radialGrid, radiusM);
         const liveSigma = snapshot.gasSurfaceDensityKgM2[cell];
         const referenceSigma = disk.surfaceDensityAt(radiusM).gasKgM2;
         return referenceSigma > 0
