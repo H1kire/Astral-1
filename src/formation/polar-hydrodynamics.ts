@@ -208,8 +208,12 @@ export class PolarProtoplanetaryHydro {
         const p = this.primitive(this.#state[this.index(i, j)]);
         const speed = Math.abs(p.vr) + p.sound;
         const azimuthSpeed = Math.abs(p.vp) + p.sound;
+        const orbitalFrequency = Math.sqrt(DISK_G * this.config.stellarMassKg / (r * r * r));
+        // Explicit source-term stability: resolve stellar acceleration as well
+        // as acoustic/advection waves. The gravity timescale is not optional.
+        const gravityLimit = 0.05 / orbitalFrequency;
         limit = Math.min(limit, this.config.cfl * dr / Math.max(speed, 1e-30),
-          this.config.cfl * r * dphi / Math.max(azimuthSpeed, 1e-30));
+          this.config.cfl * r * dphi / Math.max(azimuthSpeed, 1e-30), gravityLimit);
       }
     }
     return limit;
