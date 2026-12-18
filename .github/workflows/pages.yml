@@ -8,6 +8,10 @@ on:
       - "src/main.ts"
       - "src/physics.ts"
       - "src/render-visibility.ts"
+      - "src/formation/**"
+      - "rust/**"
+      - "package.json"
+      - "package-lock.json"
       - "public/**"
       - "vite.config.ts"
   workflow_dispatch:
@@ -25,8 +29,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: 'latest'
+      - run: wasm-pack build rust/psfe-core --target web --release --features wasm --out-dir ../../src/formation/wasm/pkg --out-name psfe_core
       - run: npm install --no-audit --no-fund
       - run: npm run check
+      - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
