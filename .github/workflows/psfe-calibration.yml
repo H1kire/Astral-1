@@ -5,6 +5,10 @@ on:
     paths:
       - ".github/workflows/psfe-calibration.yml"
       - "src/formation/**"
+      - "python/psfe_compute/**"
+      - "tests/python/**"
+      - "pyproject.toml"
+      - "setup.py"
       - "tests/psfe-calibration.test.ts"
       - "tests/psfe-migration-sensitivity.test.ts"
       - "tests/psfe-seeding-mode-sensitivity.test.ts"
@@ -29,7 +33,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e ".[test]"
       - run: npm install --no-audit --no-fund
+      - name: Run Python numerical backend checks
+        run: python -m pytest tests/python
       - name: Run PSFE physical validation
         run: set -o pipefail; npm run calibrate 2>&1 | tee psfe-calibration.log
       - name: Upload physical validation report
