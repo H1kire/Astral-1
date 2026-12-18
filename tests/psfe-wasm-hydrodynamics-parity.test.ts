@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import init, { initSync, run_polar_hydrodynamics_json } from "../src/formation/wasm/pkg/psfe_core.js";
-import wasmDataUrl from "../src/formation/wasm/pkg/psfe_core_bg.wasm?inline";
+// @ts-expect-error -- Node built-ins are used only by this Vitest test, not by the browser app.
+import { readFileSync } from "node:fs";
+import { initSync, run_polar_hydrodynamics_json } from "../src/formation/wasm/pkg/psfe_core.js";
 import {
   PolarProtoplanetaryHydro,
   type PolarHydroConfig,
@@ -48,12 +49,8 @@ const initial: PolarHydroInitialState = {
 
 describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
   beforeAll(async () => {
-    const wasmBytes = await fetch(wasmDataUrl).then(response => {
-      if (!response.ok) throw new Error(`Could not load PSFE WASM test module: ${response.status}`);
-      return response.arrayBuffer();
-    });
+    const wasmBytes = readFileSync(new URL("../src/formation/wasm/pkg/psfe_core_bg.wasm", import.meta.url));
     initSync(wasmBytes);
-    await init();
   });
 
   it("matches gas/dust mass, energy diagnostics and radial profiles", () => {
