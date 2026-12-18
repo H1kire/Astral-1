@@ -255,6 +255,7 @@ export class PolarProtoplanetaryHydro {
         const geometricRadial = (p.rho * p.vp * p.vp + p.pressure) / r;
         const gravity = DISK_G * this.config.stellarMassKg / (r * r);
         updated[1] += dt * (geometricRadial - p.rho * gravity);
+        updated[2] -= dt * p.rho * p.vr * p.vp / r;
         updated[3] -= dt * p.rho * p.vr * gravity;
         if (!updated.every(Number.isFinite) || updated[0] <= 0 ||
             updated[3] - 0.5 * (updated[1] ** 2 + updated[2] ** 2) / updated[0] <= 0) {
@@ -266,9 +267,9 @@ export class PolarProtoplanetaryHydro {
     // Boundary mass fluxes are recorded with outward-positive signs.
     let inner = 0, outer = 0;
     for (let j = 0; j < np; j++) {
-      const length = this.radialEdgesM[0] * 2 * Math.PI / np;
-      inner += radialFlux[j][0] * length * dt;
-      outer += radialFlux[nr * np + j][0] * this.radialEdgesM[nr] / this.radialEdgesM[0] * length * dt;
+      const dphi = 2 * Math.PI / np;
+      inner -= radialFlux[j][0] * this.radialEdgesM[0] * dphi * dt;
+      outer += radialFlux[nr * np + j][0] * this.radialEdgesM[nr] * dphi * dt;
     }
     this.#innerLoss += inner;
     this.#outerLoss += outer;
