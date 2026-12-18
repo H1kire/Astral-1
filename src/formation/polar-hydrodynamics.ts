@@ -482,7 +482,8 @@ export class PolarProtoplanetaryHydro {
           const sound2 = 0.5 * (left.pressure / left.rho + right.pressure / right.rho);
           const omega = Math.sqrt(DISK_G * this.config.stellarMassKg / (rFace ** 3));
           const nu = alpha * sound2 / omega;
-          const tauRphi = sigma * nu * rFace * gradient;
+          // Outward angular-momentum flux is -2πr²τ_rφ; Keplerian shear has dΩ/dr < 0.
+          const tauRphi = -sigma * nu * rFace * gradient;
           torque[i * np + j] = rFace * rFace * tauRphi * dphi;
         }
       }
