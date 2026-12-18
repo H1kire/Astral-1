@@ -576,7 +576,9 @@ export class ProtoplanetaryDiskEvolution {
       dustDiffusivity[i] = viscosity[i] / (1 + st * st);
     }
     // Rebuild conservative face fluxes from the back-reacted gas velocity.
-    gasFlux[0] = -2 * Math.PI * this.#edges[0] * this.#gas[0] * gasVelocity[0];
+    // The stellar inner boundary is absorbing: never inject mass from the star
+    // back into the disk when the drag closure produces outward radial motion.
+    gasFlux[0] = Math.max(0, -2 * Math.PI * this.#edges[0] * this.#gas[0] * gasVelocity[0]);
     for (let edge = 1; edge < n; edge += 1) {
       const radius = this.#edges[edge];
       const massVelocity = 0.5 * (
@@ -638,6 +640,30 @@ export class ProtoplanetaryDiskEvolution {
       (this.#gas[0] > 0 ? this.#dust[0] / this.#gas[0] : 0);
     dustFlux[n] = 0;
 
+    // Positivity-preserving conservative flux limiter. Scale only outgoing
+    // face fluxes when a timestep would remove more mass than a donor annulus
+    // contains. This prevents clipping from silently destroying gas or dust.
+    const limitOutgoing = (flux: number[], surfaceDensity: readonly number[]): void => {
+      const outgoing = new Array<number>(n).fill(0);
+      for (let i = 0; i < n; i += 1) {
+        outgoing[i] += Math.max(0, flux[i]);
+        outgoing[i] += Math.max(0, -flux[i + 1]);
+      }
+      const factors = outgoing.map((rate, i) => rate > 0
+        ? Math.min(1, surfaceDensity[i] * this.#cells[i].areaM2 / (dt * rate))
+        : 1);
+      if (flux[0] < 0) flux[0] = 0;
+      else flux[0] *= factors[0];
+      for (let edge = 1; edge < n; edge += 1) {
+        flux[edge] *= flux[edge] >= 0 ? factors[edge] : factors[edge - 1];
+      }
+      if (flux[n] > 0) flux[n] = 0;
+      else flux[n] *= factors[n - 1];
+    };
+    const gasFlux = [...fields.gasFlux];
+    limitOutgoing(gasFlux, this.#gas);
+    limitOutgoing(dustFlux, this.#dust);
+
     const weights = this.windWeights(), weightSum = total(weights);
     const nextGas = new Array<number>(n), nextDust = new Array<number>(n);
     let accretedGas = 0, accretedDust = 0, windGas = 0, windDust = 0;
@@ -645,7 +671,7 @@ export class ProtoplanetaryDiskEvolution {
       const cell = this.#cells[i];
       const gasMass = this.#gas[i] * cell.areaM2;
       const dustMass = this.#dust[i] * cell.areaM2;
-      const gasTransport = (fields.gasFlux[i + 1] - fields.gasFlux[i]) * dt;
+      const gasTransport = (gasFlux[i + 1] - gasFlux[i]) * dt;
       const dustTransport = (dustFlux[i + 1] - dustFlux[i]) * dt;
       const requestedWind = weightSum > 0
         ? this.options.photoevaporationRateKgPerSecond * weights[i] / weightSum * dt : 0;
@@ -658,8 +684,8 @@ export class ProtoplanetaryDiskEvolution {
       windGas += windLossGas;
       windDust += windLossDust;
     }
-    accretedGas = Math.max(0, fields.gasFlux[0] * dt);
-    accretedDust = Math.max(0, dustFlux[0] * dt);
+    accretedGas = gasFlux[0] * dt;
+    accretedDust = dustFlux[0] * dt;
     this.#gas = nextGas;
     this.#dust = nextDust;
     this.#accretedGas += accretedGas;
