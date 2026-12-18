@@ -1,4 +1,4 @@
-name: PSFE calibration
+name: PSFE physical formation validation
 on:
   push:
     branches: ["тест"]
@@ -9,14 +9,9 @@ on:
       - "tests/psfe-migration-sensitivity.test.ts"
       - "tests/psfe-seeding-mode-sensitivity.test.ts"
       - "tests/psfe-stellar-population.test.ts"
-      - "tests/psfe-solar-architecture-sensitivity.test.ts"
       - "tests/psfe-seed-mass-floor-fine-sensitivity.test.ts"
-      - "tests/psfe-solar-analog-ensemble.test.ts"
       - "tests/psfe-migration-threshold-cross-sensitivity.test.ts"
-      - "tests/psfe-visual-target.test.ts"
-      - "tests/psfe-visual-ensemble.test.ts"
-      - "tests/psfe-m-star-ensemble.test.ts"
-      - "tests/psfe-15-star-ensemble.test.ts"
+      - "tests/psfe-k0p7-physical-dossier.test.ts"
       - "package.json"
   workflow_dispatch:
 permissions:
@@ -26,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   calibrate:
-    name: Run Solar formation calibration matrix
+    name: Run physical formation validation
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -35,13 +30,13 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - name: Run PSFE calibration
+      - name: Run PSFE physical validation
         run: set -o pipefail; npm run calibrate 2>&1 | tee psfe-calibration.log
-      - name: Upload calibration report
+      - name: Upload physical validation report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: psfe-calibration-${{ github.sha }}
+          name: psfe-physical-validation-${{ github.sha }}
           path: psfe-calibration.log
           if-no-files-found: warn
           retention-days: 30

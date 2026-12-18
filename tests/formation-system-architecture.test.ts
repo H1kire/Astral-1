@@ -1,22 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
-  EARTH_MASS_KG,
-  type PlanetClassificationResult
-} from "../src/formation/planet-classification";
+import { EARTH_MASS_KG, type PlanetClassificationResult } from "../src/formation/planet-classification";
 import type { FinalPlanetRecord, FinalizedPlanetarySystem } from "../src/formation/system-finalization";
 import { evaluateFormationArchitecture } from "../src/formation/system-architecture";
 
 const AU = 149_597_870_700;
 const EARTH_RADIUS = 6_371_008.4;
 
-function body(
-  id: string,
-  axisAu: number,
-  kind: string,
-  massEarth: number,
-  temperatureK: number,
-  overrides: Partial<FinalPlanetRecord> = {}
-): FinalPlanetRecord {
+function body(id: string, axisAu: number, kind: string, massEarth: number, temperatureK: number): FinalPlanetRecord {
   const classification = {
     id, classification: kind, massEarth, massJupiter: massEarth / 317.8,
     bulkDensityKgM3: 5_500, gasEnvelopeMassFraction: kind === "gas-giant" ? 0.8 : 0,
@@ -24,8 +14,8 @@ function body(
     confidence: "high", rationale: [], caveats: []
   } as unknown as PlanetClassificationResult;
   return {
-    id, massKg: massEarth * EARTH_MASS_KG, physicalRadiusM: EARTH_RADIUS * Math.cbrt(massEarth),
-    bulkDensityKgM3: 5_500,
+    id, massKg: massEarth * EARTH_MASS_KG,
+    physicalRadiusM: EARTH_RADIUS * Math.cbrt(massEarth), bulkDensityKgM3: 5_500,
     barycentricPositionM: { x: axisAu * AU, y: 0, z: 0 },
     barycentricVelocityMPerSecond: { x: 0, y: 0, z: 0 },
     orbital: {
@@ -34,11 +24,9 @@ function body(
       orbitalPeriodSeconds: 1, specificOrbitalEnergyJPerKg: -1, angularMomentumM2PerSecond: 1,
       longitudeAscendingNodeRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0
     },
-    classification,
-    interior: null, atmosphere: null,
+    classification, interior: null, atmosphere: null,
     thermal: { equilibriumTemperatureK: temperatureK } as FinalPlanetRecord["thermal"],
-    metadataMassMismatch: [],
-    ...overrides
+    metadataMassMismatch: []
   };
 }
 
@@ -54,30 +42,23 @@ function system(planets: readonly FinalPlanetRecord[]): FinalizedPlanetarySystem
   } as unknown as FinalizedPlanetarySystem;
 }
 
-describe("PSFE system architecture report", () => {
+describe("PSFE descriptive system architecture", () => {
   it("recognizes a rocky temperate Earth-mass candidate", () => {
-    const report = evaluateFormationArchitecture(system([
-      body("terra", 1, "rocky", 1, 288)
-    ]));
+    const report = evaluateFormationArchitecture(system([body("terra", 1, "rocky", 1, 288)]));
     expect(report.earthLikeCandidates).toHaveLength(1);
-
   });
 
-  it("recognizes a visually eight-planet-like architecture without exact orbital matching", () => {
-    const planets = [
-      body("inner-1", 0.4, "rocky", 0.5, 250),
-      body("inner-2", 0.8, "rocky", 1, 288),
-      body("inner-3", 1.4, "rocky", 0.7, 220),
-      body("inner-4", 1.8, "rocky", 0.8, 200),
-      body("outer-1", 5, "gas-giant", 100, 120),
-      body("outer-2", 8, "gas-giant", 80, 90),
-      body("outer-3", 14, "ice-giant", 15, 60),
-      body("outer-4", 22, "ice-giant", 18, 50)
-    ];
-    const report = evaluateFormationArchitecture(system(planets));
-    expect(report.majorPlanetCount).toBe(8);
-    expect(report.visualBodies).toHaveLength(8);
-    expect(report.visualBodies.map(item => item.radialOrder)).toEqual([0,1,2,3,4,5,6,7]);
+  it("sorts bodies by orbital radius and reports their physical classes", () => {
+    const report = evaluateFormationArchitecture(system([
+      body("outer-giant", 8, "gas-giant", 80, 90),
+      body("inner-rock", 0.4, "rocky", 0.5, 250),
+      body("middle-ice", 3, "ice-giant", 15, 120)
+    ]));
+    expect(report.majorPlanetCount).toBe(3);
+    expect(report.giantCount).toBe(2);
+    expect(report.visualBodies.map(item => item.id)).toEqual(["inner-rock", "middle-ice", "outer-giant"]);
+    expect(report.visualBodies.map(item => item.radialOrder)).toEqual([0, 1, 2]);
+    expect(report.architectureLabel).toBe("giant-rich");
   });
 
   it("does not relabel super-Earths or hot rocky planets as Earth-like", () => {
@@ -88,40 +69,14 @@ describe("PSFE system architecture report", () => {
     expect(report.earthLikeCandidates).toHaveLength(0);
   });
 
-
-  it("passes the visual target with one Earth-sized rocky world and four diverse giant presets", () => {
+  it("describes compact systems without imposing a planet-count target", () => {
     const report = evaluateFormationArchitecture(system([
-      body("inner-rock-1", 0.3, "rocky", 0.2, 700),
-      body("inner-rock-2", 0.7, "rocky", 0.4, 400),
-      body("earth-visual", 1.2, "rocky", 1.03, 65),
-      body("mini-neptune-1", 2.5, "mini-neptune", 12, 180),
-      body("ice-giant", 5, "ice-giant", 18, 120),
-      body("gas-giant-1", 9, "gas-giant", 100, 90),
-      body("mini-neptune-2", 15, "mini-neptune", 9, 65),
-      body("outer-rock", 24, "rocky", 0.3, 45)
-    ]));
-    expect(report.earthLikeCandidates).toHaveLength(0);
-    expect(report.earthLikeVisualCandidates).toHaveLength(1);
-    expect(report.visualTarget).toMatchObject({
-      totalPlanetCountExactlyEight: true,
-      exactlyOneEarthLikeVisual: true,
-      exactlyFourGiantPlanets: true,
-      hasGiantPresetDiversity: true,
-      passed: true
-    });
-    expect(report.visualTarget.giantPresetCounts).toEqual({
-      "gas-giant": 1, "ice-giant": 1, "mini-neptune": 2
-    });
-  });
-
-  it("keeps the report descriptive for compact and giant-rich exoplanet systems", () => {
-    const compact = evaluateFormationArchitecture(system([
       body("hot-rock", 0.05, "rocky", 1, 900),
       body("mini-neptune", 0.2, "mini-neptune", 8, 500),
       body("outer-giant", 2, "gas-giant", 100, 100)
     ]));
-    expect(compact.majorPlanetCount).toBe(3);
-    expect(compact.architectureLabel).toBe("giant-rich");
-    expect(compact.majorPlanetCount).toBe(3);
+    expect(report.majorPlanetCount).toBe(3);
+    expect(report.architectureLabel).toBe("giant-rich");
+    expect("visualTarget" in report).toBe(false);
   });
 });
