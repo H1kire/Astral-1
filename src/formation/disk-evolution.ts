@@ -598,7 +598,10 @@ export class ProtoplanetaryDiskEvolution {
       const diffusion = Math.max(fields.viscosity[i], fields.dustDiffusivity[i]);
       if (diffusion > 0) limit = Math.min(limit, this.options.stabilityFactor * cell.widthM ** 2 / diffusion);
       const speed = Math.max(Math.abs(fields.gasVelocity[i]), Math.abs(fields.dustVelocity[i]));
-      if (speed > 0) limit = Math.min(limit, 0.35 * cell.widthM / speed);
+      // First-order upwind transport with the positivity-preserving face limiter
+      // remains monotone below CFL=1; 0.8 avoids excessive subcycling while
+      // retaining a safety margin for the coupled gas/dust advection.
+      if (speed > 0) limit = Math.min(limit, 0.8 * cell.widthM / speed);
     }
     const rate = this.options.photoevaporationRateKgPerSecond;
     if (rate > 0) {

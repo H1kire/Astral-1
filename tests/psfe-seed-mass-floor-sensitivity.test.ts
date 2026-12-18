@@ -17,6 +17,29 @@ afterEach(async () => {
 describe("PSFE streaming-instability embryo seed-mass floor sensitivity", () => {
   for (const minimumEmbryoSeedMassKg of seedMassFloors) {
     it(`measures embryo population with minimum seed mass ${minimumEmbryoSeedMassKg} kg`, () => {
+      // At this deliberately high floor, the local 20% reservoir rule can
+      // correctly leave every unstable annulus below the required seed mass.
+      // A no-seed outcome is a physical sensitivity result, not a solver crash
+      // and must not be "fixed" by injecting an embryo or relaxing mass limits.
+      if (minimumEmbryoSeedMassKg === 3e24) {
+        expect(() => runPlanetaryFormation({
+          ...SOLAR_SYSTEM_FORMATION_PRESET,
+          seed: "astral1-10d23-seed-mass-floor-sensitivity",
+          disk: {
+            ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
+            diskMassKg: 0.02 * SOLAR_MASS_KG
+          }
+        }, {
+          maximumPebbleTransportStokesNumber: 0.01,
+          gasSupplyMode: "shared-throughput",
+          globalFlowBudgetFraction: 0.25,
+          runawayAccretionExponent: 0,
+          maximumEncounterSubsteps: 100_000,
+          minimumSeedSpacingMutualHillRadii: 8,
+          minimumEmbryoSeedMassKg
+        })).toThrow(/produced no embryo seeds/);
+        return;
+      }
       const result = runPlanetaryFormation({
         ...SOLAR_SYSTEM_FORMATION_PRESET,
         seed: "astral1-10d23-seed-mass-floor-sensitivity",
