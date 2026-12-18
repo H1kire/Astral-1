@@ -132,6 +132,12 @@ function nonNegative(value: number, name: string): void {
 function total(values: readonly number[]): number {
   return values.reduce((sum, value) => sum + value, 0);
 }
+function boundedDustToGasRatio(dustSurfaceDensity: number, gasSurfaceDensity: number): number {
+  if (!(dustSurfaceDensity > 0) || !(gasSurfaceDensity > 0)) return 0;
+  // У пиловій домінації NSH-рівняння мають скінченну границю; обмеження
+  // запобігає переповненню epsilon та невизначеним операціям Infinity/Infinity.
+  return Math.min(1e100, dustSurfaceDensity / gasSurfaceDensity);
+}
 function frozen(values: readonly number[]): readonly number[] {
   return Object.freeze([...values]);
 }
@@ -567,7 +573,7 @@ export class ProtoplanetaryDiskEvolution {
       const st = this.#dustStokesNumberProfile[i];
       const vK = Math.sqrt(DISK_G * input.stellarMassKg / radius);
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
-      const epsilon = this.#gas[i] > 0 ? this.#dust[i] / this.#gas[i] : 0;
+      const epsilon = boundedDustToGasRatio(this.#dust[i], this.#gas[i]);
       const denominator = (1 + epsilon) ** 2 + st * st;
       gasVelocity[i] = ((1 + epsilon + st * st) * viscousGasVelocity +
         2 * epsilon * st * eta * vK) / denominator;
@@ -631,8 +637,8 @@ export class ProtoplanetaryDiskEvolution {
       const velocity = 0.5 * (fields.dustVelocity[left] + fields.dustVelocity[right]);
       const upstreamDust = velocity < 0 ? this.#dust[right] : this.#dust[left];
       const advectiveInward = -2 * Math.PI * radius * velocity * upstreamDust;
-      const ratioLeft = this.#gas[left] > 0 ? this.#dust[left] / this.#gas[left] : 0;
-      const ratioRight = this.#gas[right] > 0 ? this.#dust[right] / this.#gas[right] : 0;
+      const ratioLeft = boundedDustToGasRatio(this.#dust[left], this.#gas[left]);
+      const ratioRight = boundedDustToGasRatio(this.#dust[right], this.#gas[right]);
       const gradient = (ratioRight - ratioLeft) /
         (this.#cells[right].centreM - this.#cells[left].centreM);
       const diffusivity = 0.5 * (fields.dustDiffusivity[left] + fields.dustDiffusivity[right]);
@@ -640,7 +646,7 @@ export class ProtoplanetaryDiskEvolution {
       dustFlux[edge] = advectiveInward + 2 * Math.PI * radius * diffusivity * gasSigma * gradient;
     }
     dustFlux[0] = Math.max(0, fields.gasFlux[0]) *
-      (this.#gas[0] > 0 ? this.#dust[0] / this.#gas[0] : 0);
+      boundedDustToGasRatio(this.#dust[0], this.#gas[0]);
     dustFlux[n] = 0;
 
     // Positivity-preserving conservative flux limiter. Scale only outgoing
@@ -680,7 +686,7 @@ export class ProtoplanetaryDiskEvolution {
         ? this.options.photoevaporationRateKgPerSecond * weights[i] / weightSum * dt : 0;
       const availableGas = Math.max(0, gasMass + gasTransport);
       const windLossGas = Math.min(availableGas, requestedWind);
-      const dustGasRatio = gasMass > 0 ? dustMass / gasMass : 0;
+      const dustGasRatio = boundedDustToGasRatio(dustMass, gasMass);
       const windLossDust = Math.min(Math.max(0, dustMass + dustTransport), windLossGas * dustGasRatio);
       nextGas[i] = Math.max(0, gasMass + gasTransport - windLossGas) / cell.areaM2;
       nextDust[i] = Math.max(0, dustMass + dustTransport - windLossDust) / cell.areaM2;
