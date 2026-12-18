@@ -458,10 +458,19 @@ export function evolveOrbitalMigration(
         const inner = bodies.find(body => body.id === resonance.innerBodyId)!;
         const outer = bodies.find(body => body.id === resonance.outerBodyId)!;
         const projection = projectResonantPair(inner, outer, resonance.periodRatio, stellarMassKg);
-        if (projection.innerA >= disk.input.innerRadiusM) {
+        if (projection.innerA >= disk.input.innerRadiusM &&
+            projection.outerA <= disk.input.outerRadiusM) {
           inner.semiMajorAxisM = projection.innerA;
           outer.semiMajorAxisM = projection.outerA;
           projectionError += projection.angularMomentumError;
+        } else {
+          // Не дозволяємо резонансній проєкції винести планету за межі диска.
+          // Такий lock втрачає фізичну підтримку диском і має бути відпущений.
+          const lockIndex = activeResonances.indexOf(resonance);
+          if (lockIndex >= 0) {
+            activeResonances.splice(lockIndex, 1);
+            releasedResonanceLockCount += 1;
+          }
         }
       }
     }
