@@ -544,16 +544,36 @@ export class ProtoplanetaryDiskEvolution {
     }
     gasFlux[n] = 0;
 
+    // Nakagawa-Sekiya-Hayashi single-size two-fluid equilibrium closure.
+    // Dust drag feeds back on gas radial motion; the eps -> 0 limit recovers
+    // the passive-dust drift law used by the previous model.
     for (let i = 0; i < n; i += 1) {
       const radius = this.#cells[i].centreM;
       const meanFlux = 0.5 * (gasFlux[i] + gasFlux[i + 1]);
-      gasVelocity[i] = this.#gas[i] > 0 ? -meanFlux / (2 * Math.PI * radius * this.#gas[i]) : 0;
+      const viscousGasVelocity = this.#gas[i] > 0
+        ? -meanFlux / (2 * Math.PI * radius * this.#gas[i]) : 0;
       const st = this.#dustStokesNumberProfile[i];
       const vK = Math.sqrt(DISK_G * input.stellarMassKg / radius);
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
-      dustVelocity[i] = gasVelocity[i] / (1 + st * st) - 2 * eta * vK * st / (1 + st * st);
+      const epsilon = this.#gas[i] > 0 ? this.#dust[i] / this.#gas[i] : 0;
+      const denominator = (1 + epsilon) ** 2 + st * st;
+      gasVelocity[i] = ((1 + epsilon + st * st) * viscousGasVelocity +
+        2 * epsilon * st * eta * vK) / denominator;
+      dustVelocity[i] = ((1 + epsilon) * viscousGasVelocity -
+        2 * st * eta * vK) / denominator;
       dustDiffusivity[i] = viscosity[i] / (1 + st * st);
     }
+    // Rebuild conservative face fluxes from the back-reacted gas velocity.
+    gasFlux[0] = -2 * Math.PI * this.#edges[0] * this.#gas[0] * gasVelocity[0];
+    for (let edge = 1; edge < n; edge += 1) {
+      const radius = this.#edges[edge];
+      const massVelocity = 0.5 * (
+        this.#gas[edge - 1] * gasVelocity[edge - 1] +
+        this.#gas[edge] * gasVelocity[edge]
+      );
+      gasFlux[edge] = -2 * Math.PI * radius * massVelocity;
+    }
+    gasFlux[n] = 0;
     return { temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux, gasVelocity, dustVelocity, dustDiffusivity, toomreQ };
   }
 

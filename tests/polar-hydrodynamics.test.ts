@@ -69,4 +69,64 @@ describe("2-D polar protoplanetary hydrodynamics", () => {
     });
     expect(solver.advance(0.01).elapsedTimeSeconds).toBeCloseTo(0.01, 10);
   });
+  it("evolves a separate dust fluid and closes its radial boundary mass ledger", () => {
+    const solver = new PolarProtoplanetaryHydro({ ...base, stellarMassKg: 1e20, dustStokesNumber: 0.1 }, {
+      surfaceDensityKgM2: 10, temperatureK: 100,
+      dustSurfaceDensityProfileKgM2: Array(8).fill(2),
+      dustRadialVelocityProfileMPerSecond: Array(8).fill(0),
+      dustAzimuthalVelocityProfileMPerSecond: Array(8).fill(0)
+    });
+    const before = solver.diagnostics.initialDustMassKg;
+    const after = solver.advance(10);
+    expect(after.dustMassKg).toBeGreaterThan(0);
+    expect(Math.abs(after.dustMassConservationErrorKg)).toBeLessThan(before * 1e-9);
+    expect(after.maximumDustToGasRatio).toBeGreaterThan(0);
+  });
+
+  it("accounts for viscous shear heating and radiative relaxation", () => {
+    const radii = Array.from({ length: 8 }, (_, i) =>
+      1e10 * Math.pow(2, (i + 0.5) / 8));
+    const keplerian = radii.map(radius => Math.sqrt(6.6743e-11 * 1e20 / radius));
+    const solver = new PolarProtoplanetaryHydro({
+      ...base, stellarMassKg: 1e20, alphaViscosity: 1e-3,
+      coolingTimeOrbits: 10, irradiationTemperatureK: 50
+    }, {
+      surfaceDensityKgM2: 10, temperatureK: 500,
+      azimuthalVelocityProfileMPerSecond: keplerian,
+      dustSurfaceDensityProfileKgM2: Array(8).fill(0.1)
+    });
+    const result = solver.advance(100);
+    expect(result.viscousHeatingEnergyJ).toBeGreaterThan(0);
+    expect(result.radiatedEnergyJ).toBeGreaterThan(0);
+    expect(Number.isFinite(result.dragDissipationEnergyJ)).toBe(true);
+  });
+
+  it("transfers drag momentum back to gas and thermalizes lost mixture kinetic energy", () => {
+    const solver = new PolarProtoplanetaryHydro({
+      ...base, stellarMassKg: 1e20, dustStokesNumber: 0.2
+    }, {
+      surfaceDensityKgM2: 10, temperatureK: 100,
+      radialVelocityMPerSecond: 0,
+      azimuthalVelocityMPerSecond: 100,
+      dustSurfaceDensityProfileKgM2: Array(8).fill(5),
+      dustRadialVelocityProfileMPerSecond: Array(8).fill(20),
+      dustAzimuthalVelocityProfileMPerSecond: Array(8).fill(0)
+    });
+    const result = solver.advance(10);
+    expect(result.dragDissipationEnergyJ).toBeGreaterThan(0);
+    expect(result.dustMassKg).toBeGreaterThan(0);
+    expect(Math.abs(result.dustMassConservationErrorKg)).toBeLessThan(result.initialDustMassKg * 1e-8);
+  });
+
+  it("rejects dust profiles with invalid dimensions or negative surface density", () => {
+    expect(() => new PolarProtoplanetaryHydro({ ...base, radialCells: 4 }, {
+      surfaceDensityKgM2: 1, temperatureK: 100,
+      dustSurfaceDensityProfileKgM2: [1, 2]
+    })).toThrow(/match radialCells/);
+    expect(() => new PolarProtoplanetaryHydro({ ...base, radialCells: 4 }, {
+      surfaceDensityKgM2: 1, temperatureK: 100,
+      dustSurfaceDensityProfileKgM2: [1, 2, -1, 4]
+    })).toThrow(/invalid value/);
+  });
+
 });

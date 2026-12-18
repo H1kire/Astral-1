@@ -20,6 +20,14 @@ export interface PolarHydroConfig {
   densityFloorKgM2?: number;
   pressureFloorPa?: number;
   maximumTimeStepSeconds?: number;
+  /** Shakura-Sunyaev alpha; angular-momentum transport uses the thin-disk shear stress. */
+  alphaViscosity?: number;
+  /** Cooling time in local inverse orbital frequencies: t_cool = beta / Omega. */
+  coolingTimeOrbits?: number;
+  irradiationTemperatureK?: number;
+  irradiationTemperatureProfileK?: readonly number[];
+  dustStokesNumber?: number;
+  gasToDustRatio?: number;
 }
 export interface PolarHydroInitialState {
   surfaceDensityKgM2: number;
@@ -31,6 +39,9 @@ export interface PolarHydroInitialState {
   temperatureProfileK?: readonly number[];
   radialVelocityProfileMPerSecond?: readonly number[];
   azimuthalVelocityProfileMPerSecond?: readonly number[];
+  dustSurfaceDensityProfileKgM2?: readonly number[];
+  dustRadialVelocityProfileMPerSecond?: readonly number[];
+  dustAzimuthalVelocityProfileMPerSecond?: readonly number[];
 }
 export interface PolarHydroDiagnostics {
   elapsedTimeSeconds: number;
@@ -45,8 +56,18 @@ export interface PolarHydroDiagnostics {
   maximumMachNumber: number;
   radialCells: number;
   azimuthalCells: number;
+  dustMassKg: number;
+  initialDustMassKg: number;
+  dustMassConservationErrorKg: number;
+  innerDustBoundaryMassLossKg: number;
+  outerDustBoundaryMassLossKg: number;
+  maximumDustToGasRatio: number;
+  viscousHeatingEnergyJ: number;
+  radiatedEnergyJ: number;
+  dragDissipationEnergyJ: number;
 }
 type State = [number, number, number, number];
+type DustState = [number, number, number];
 interface Primitive { rho: number; vr: number; vp: number; pressure: number; energy: number; sound: number; }
 const KB = 1.380649e-23;
 const MP = 1.67262192369e-27;
@@ -72,6 +93,13 @@ export class PolarProtoplanetaryHydro {
   #innerLoss = 0;
   #outerLoss = 0;
   readonly #meanMolecularWeight: number;
+  #dustState: DustState[];
+  #initialDustMass = 0;
+  #innerDustLoss = 0;
+  #outerDustLoss = 0;
+  #viscousHeatingEnergy = 0;
+  #radiatedEnergy = 0;
+  #dragDissipationEnergy = 0;
 
   constructor(config: PolarHydroConfig, initial: PolarHydroInitialState) {
     finitePositive(config.radialCells, "radialCells");
@@ -87,6 +115,21 @@ export class PolarProtoplanetaryHydro {
     const densityFloor = config.densityFloorKgM2 ?? 1e-12;
     const pressureFloor = config.pressureFloorPa ?? 1e-12;
     const maxDt = config.maximumTimeStepSeconds ?? Number.MAX_VALUE;
+    const alpha = config.alphaViscosity ?? 0;
+    const coolingBeta = config.coolingTimeOrbits ?? 1;
+    const irradiationTemperature = config.irradiationTemperatureK ?? 10;
+    const stokes = config.dustStokesNumber ?? 0.01;
+    const gasToDustRatio = config.gasToDustRatio ?? 100;
+    const irradiationProfile = config.irradiationTemperatureProfileK ?? [];
+    if (irradiationProfile.length !== 0 && irradiationProfile.length !== config.radialCells) {
+      throw new RangeError("irradiationTemperatureProfileK must match radialCells.");
+    }
+    irradiationProfile.forEach((value, index) => finitePositive(value, `irradiationTemperatureProfileK[${index}]`));
+    if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new RangeError("alphaViscosity must be in [0, 1].");
+    finitePositive(coolingBeta, "coolingTimeOrbits");
+    finitePositive(irradiationTemperature, "irradiationTemperatureK");
+    if (!Number.isFinite(stokes) || stokes <= 0 || stokes > 1) throw new RangeError("dustStokesNumber must be in (0, 1].");
+    finitePositive(gasToDustRatio, "gasToDustRatio");
     if (!(gamma > 1 && gamma <= 2)) throw new RangeError("adiabaticIndex must be in (1, 2].");
     if (!(cfl > 0 && cfl <= 0.45)) throw new RangeError("cfl must be in (0, 0.45].");
     finitePositive(densityFloor, "densityFloorKgM2");
@@ -97,10 +140,11 @@ export class PolarProtoplanetaryHydro {
     const mu = initial.meanMolecularWeight ?? 2.34;
     finitePositive(mu, "meanMolecularWeight");
     this.#meanMolecularWeight = mu;
-    for (const [name, profile] of [[ "surfaceDensityProfileKgM2", initial.surfaceDensityProfileKgM2 ], [ "temperatureProfileK", initial.temperatureProfileK ], [ "radialVelocityProfileMPerSecond", initial.radialVelocityProfileMPerSecond ], [ "azimuthalVelocityProfileMPerSecond", initial.azimuthalVelocityProfileMPerSecond ]] as const) {
+    for (const [name, profile] of [[ "surfaceDensityProfileKgM2", initial.surfaceDensityProfileKgM2 ], [ "temperatureProfileK", initial.temperatureProfileK ], [ "radialVelocityProfileMPerSecond", initial.radialVelocityProfileMPerSecond ], [ "azimuthalVelocityProfileMPerSecond", initial.azimuthalVelocityProfileMPerSecond ], [ "dustSurfaceDensityProfileKgM2", initial.dustSurfaceDensityProfileKgM2 ], [ "dustRadialVelocityProfileMPerSecond", initial.dustRadialVelocityProfileMPerSecond ], [ "dustAzimuthalVelocityProfileMPerSecond", initial.dustAzimuthalVelocityProfileMPerSecond ]] as const) {
       if (profile && profile.length !== config.radialCells) throw new RangeError(String(name) + " must match radialCells.");
       if (profile) profile.forEach((value, index) => {
-        if (!Number.isFinite(value) || ((name === "surfaceDensityProfileKgM2" || name === "temperatureProfileK") && value <= 0)) throw new RangeError(String(name) + "[" + index + "] has an invalid value.");
+        if (!Number.isFinite(value) || ((name === "surfaceDensityProfileKgM2" || name === "temperatureProfileK") && value <= 0) ||
+            (name === "dustSurfaceDensityProfileKgM2" && value < 0)) throw new RangeError(String(name) + "[" + index + "] has an invalid value.");
       });
     }
     this.config = Object.freeze({
@@ -108,7 +152,11 @@ export class PolarProtoplanetaryHydro {
       innerRadiusM: config.innerRadiusM, outerRadiusM: config.outerRadiusM,
       stellarMassKg: config.stellarMassKg, adiabaticIndex: gamma, cfl,
       densityFloorKgM2: densityFloor, pressureFloorPa: pressureFloor,
-      maximumTimeStepSeconds: maxDt
+      maximumTimeStepSeconds: maxDt, alphaViscosity: alpha,
+      coolingTimeOrbits: coolingBeta, irradiationTemperatureK: irradiationTemperature,
+      dustStokesNumber: stokes, gasToDustRatio,
+      irradiationTemperatureProfileK: Object.freeze(irradiationProfile.length
+        ? [...irradiationProfile] : Array.from({ length: config.radialCells }, () => irradiationTemperature))
     });
     const nr = this.config.radialCells, np = this.config.azimuthalCells;
     const radialEdges = Array.from({ length: nr + 1 }, (_, i) =>
@@ -120,6 +168,7 @@ export class PolarProtoplanetaryHydro {
     this.azimuthalCentresRad = Object.freeze(phiEdges.slice(0, -1).map((p, i) => 0.5 * (p + phiEdges[i + 1])));
     this.#areas = new Float64Array(nr * np);
     this.#state = new Array<State>(nr * np);
+    this.#dustState = new Array<DustState>(nr * np);
     const vr = initial.radialVelocityMPerSecond ?? 0;
     const vp = initial.azimuthalVelocityMPerSecond ?? 0;
 
@@ -136,9 +185,20 @@ export class PolarProtoplanetaryHydro {
         const kinetic = 0.5 * sigma * (cellVr * cellVr + cellVp * cellVp);
         const internal = pressure / (gamma - 1);
         this.#state[k] = [sigma, sigma * cellVr, sigma * cellVp, internal + kinetic];
+        const dustSigma = initial.dustSurfaceDensityProfileKgM2?.[i] ?? sigma / gasToDustRatio;
+        if (!Number.isFinite(dustSigma) || dustSigma < 0) {
+          throw new RangeError("dustSurfaceDensityProfileKgM2 must contain finite non-negative values.");
+        }
+        const dustVr = initial.dustRadialVelocityProfileMPerSecond?.[i] ?? cellVr;
+        const dustVp = initial.dustAzimuthalVelocityProfileMPerSecond?.[i] ?? cellVp;
+        if (!Number.isFinite(dustVr) || !Number.isFinite(dustVp)) {
+          throw new RangeError("Dust velocity profiles must contain finite values.");
+        }
+        this.#dustState[k] = [dustSigma, dustSigma * dustVr, dustSigma * dustVp];
       }
     }
     this.#initialMass = this.mass();
+    this.#initialDustMass = this.dustMass();
   }
 
   get diagnostics(): PolarHydroDiagnostics {
@@ -157,7 +217,13 @@ export class PolarProtoplanetaryHydro {
       massConservationErrorKg: this.#initialMass - gasMassKg - this.#innerLoss - this.#outerLoss,
       totalEnergyJ: energy, minimumSurfaceDensityKgM2: minRho, minimumPressurePa: minP,
       maximumMachNumber: maxMach, radialCells: this.config.radialCells,
-      azimuthalCells: this.config.azimuthalCells
+      azimuthalCells: this.config.azimuthalCells,
+      dustMassKg: this.dustMass(), initialDustMassKg: this.#initialDustMass,
+      dustMassConservationErrorKg: this.#initialDustMass - this.dustMass() - this.#innerDustLoss - this.#outerDustLoss,
+      innerDustBoundaryMassLossKg: this.#innerDustLoss, outerDustBoundaryMassLossKg: this.#outerDustLoss,
+      maximumDustToGasRatio: this.maximumDustToGasRatio(),
+      viscousHeatingEnergyJ: this.#viscousHeatingEnergy,
+      radiatedEnergyJ: this.#radiatedEnergy, dragDissipationEnergyJ: this.#dragDissipationEnergy
     });
   }
 
@@ -168,6 +234,16 @@ export class PolarProtoplanetaryHydro {
     return Object.freeze({ surfaceDensityKgM2: p.rho, radialVelocityMPerSecond: p.vr,
       azimuthalVelocityMPerSecond: p.vp, pressurePa: p.pressure,
       temperatureK: p.pressure / p.rho * (this.#meanMolecularWeight * MP) / KB });
+  }
+
+  radialAverageDustSurfaceDensityKgM2(): readonly number[] {
+    const result: number[] = [];
+    for (let i = 0; i < this.config.radialCells; i++) {
+      let weighted = 0;
+      for (let j = 0; j < this.config.azimuthalCells; j++) weighted += this.#dustState[this.index(i, j)][0];
+      result.push(weighted / this.config.azimuthalCells);
+    }
+    return Object.freeze(result);
   }
 
   radialAverageSurfaceDensityKgM2(): readonly number[] {
@@ -196,6 +272,18 @@ export class PolarProtoplanetaryHydro {
   }
 
   private index(i: number, j: number): number { return i * this.config.azimuthalCells + j; }
+  private dustMass(): number {
+    let sum = 0;
+    for (let k = 0; k < this.#dustState.length; k++) sum += this.#dustState[k][0] * this.#areas[k];
+    return sum;
+  }
+  private maximumDustToGasRatio(): number {
+    let maximum = 0;
+    for (let k = 0; k < this.#state.length; k++) {
+      maximum = Math.max(maximum, this.#dustState[k][0] / Math.max(this.#state[k][0], this.config.densityFloorKgM2));
+    }
+    return maximum;
+  }
   private mass(): number {
     let sum = 0;
     for (let k = 0; k < this.#state.length; k++) sum += this.#state[k][0] * this.#areas[k];
@@ -238,30 +326,66 @@ export class PolarProtoplanetaryHydro {
         // Explicit source-term stability: resolve stellar acceleration as well
         // as acoustic/advection waves. The gravity timescale is not optional.
         const gravityLimit = 0.05 / orbitalFrequency;
+        const dust = this.#dustState[this.index(i, j)];
+        const dustVr = dust[0] > 0 ? dust[1] / dust[0] : 0;
+        const dustVp = dust[0] > 0 ? dust[2] / dust[0] : 0;
+        const nu = this.config.alphaViscosity * p.pressure / p.rho /
+          Math.max(orbitalFrequency, 1e-30);
+        const viscousLimit = nu > 0 ? 0.2 * dr * dr / nu : Number.MAX_VALUE;
+        const stoppingTime = this.config.dustStokesNumber / orbitalFrequency;
+        const dragLimit = stoppingTime * 0.5;
         limit = Math.min(limit, this.config.cfl * dr / Math.max(speed, 1e-30),
-          this.config.cfl * r * dphi / Math.max(azimuthSpeed, 1e-30), gravityLimit);
+          this.config.cfl * r * dphi / Math.max(azimuthSpeed, 1e-30),
+          this.config.cfl * dr / Math.max(Math.abs(dustVr), 1e-30),
+          this.config.cfl * r * dphi / Math.max(Math.abs(dustVp), 1e-30),
+          gravityLimit, viscousLimit, dragLimit);
       }
     }
     return limit;
+  }
+
+  private dustNumericalFlux(left: DustState, right: DustState, direction: "r" | "phi"): DustState {
+    const primitive = (u: DustState) => ({
+      rho: Math.max(0, u[0]),
+      vr: u[0] > 0 ? u[1] / u[0] : 0,
+      vp: u[0] > 0 ? u[2] / u[0] : 0
+    });
+    const l = primitive(left), r = primitive(right);
+    const vl = direction === "r" ? l.vr : l.vp;
+    const vr = direction === "r" ? r.vr : r.vp;
+    const flux = (u: DustState, p: typeof l): DustState => direction === "r"
+      ? [u[0] * p.vr, u[0] * p.vr * p.vr, u[0] * p.vr * p.vp]
+      : [u[0] * p.vp, u[0] * p.vr * p.vp, u[0] * p.vp * p.vp];
+    const fl = flux(left, l), fr = flux(right, r), speed = Math.max(Math.abs(vl), Math.abs(vr));
+    return [0, 1, 2].map(q => 0.5 * (fl[q] + fr[q]) - 0.5 * speed * (right[q] - left[q])) as DustState;
   }
 
   private step(dt: number): void {
     const nr = this.config.radialCells, np = this.config.azimuthalCells;
     const radialFlux = new Array<State>((nr + 1) * np);
     const azimuthFlux = new Array<State>(nr * np);
+    const dustRadialFlux = new Array<DustState>((nr + 1) * np);
+    const dustAzimuthFlux = new Array<DustState>(nr * np);
     // Transmissive radial boundaries: copy the edge state into the ghost face.
     for (let j = 0; j < np; j++) {
       radialFlux[j] = this.numericalFlux(this.#state[this.index(0, j)], this.#state[this.index(0, j)], "r");
       for (let i = 1; i < nr; i++) radialFlux[i * np + j] =
         this.numericalFlux(this.#state[this.index(i - 1, j)], this.#state[this.index(i, j)], "r");
       radialFlux[nr * np + j] = this.numericalFlux(this.#state[this.index(nr - 1, j)], this.#state[this.index(nr - 1, j)], "r");
+      dustRadialFlux[j] = this.dustNumericalFlux(this.#dustState[this.index(0, j)], this.#dustState[this.index(0, j)], "r");
+      for (let i = 1; i < nr; i++) dustRadialFlux[i * np + j] =
+        this.dustNumericalFlux(this.#dustState[this.index(i - 1, j)], this.#dustState[this.index(i, j)], "r");
+      dustRadialFlux[nr * np + j] = this.dustNumericalFlux(this.#dustState[this.index(nr - 1, j)], this.#dustState[this.index(nr - 1, j)], "r");
     }
     for (let i = 0; i < nr; i++) for (let j = 0; j < np; j++) {
       const next = (j + 1) % np;
       azimuthFlux[this.index(i, j)] = this.numericalFlux(
         this.#state[this.index(i, j)], this.#state[this.index(i, next)], "phi");
+      dustAzimuthFlux[this.index(i, j)] = this.dustNumericalFlux(
+        this.#dustState[this.index(i, j)], this.#dustState[this.index(i, next)], "phi");
     }
     const nextState = new Array<State>(this.#state.length);
+    const nextDustState = new Array<DustState>(this.#dustState.length);
     for (let i = 0; i < nr; i++) {
       const dr = this.radialEdgesM[i + 1] - this.radialEdgesM[i];
       const r = this.radialCentresM[i];
@@ -292,6 +416,27 @@ export class PolarProtoplanetaryHydro {
           throw new RangeError(`Hydrodynamic state became non-physical at cell (${i}, ${j}); reduce the timestep or refine the mesh.`);
         }
         nextState[k] = updated;
+
+        const dust = this.#dustState[k];
+        const dustLeft = dustRadialFlux[i * np + j], dustRight = dustRadialFlux[(i + 1) * np + j];
+        const dustLower = dustAzimuthFlux[this.index(i, (j + np - 1) % np)];
+        const dustUpper = dustAzimuthFlux[this.index(i, j)];
+        const dustUpdated: DustState = [0, 0, 0];
+        for (let q = 0; q < 3; q++) {
+          dustUpdated[q] = dust[q] - dt / area *
+            (dustRight[q] * radialFaceOuter - dustLeft[q] * radialFaceInner +
+             (dustUpper[q] - dustLower[q]) * azimuthFace);
+        }
+        const dustSigma = Math.max(0, dust[0]);
+        const dustVr = dustSigma > 0 ? dust[1] / dustSigma : 0;
+        const dustVp = dustSigma > 0 ? dust[2] / dustSigma : 0;
+        dustUpdated[1] += dt * (dustSigma * dustVp * dustVp / r - dustSigma * gravity);
+        dustUpdated[2] -= dt * dustSigma * dustVr * dustVp / r;
+        if (!dustUpdated.every(Number.isFinite) || dustUpdated[0] < -1e-12) {
+          throw new RangeError(`Dust hydrodynamic state became non-physical at cell (${i}, ${j}).`);
+        }
+        nextDustState[k] = dustUpdated[0] > 1e-30
+          ? [dustUpdated[0], dustUpdated[1], dustUpdated[2]] : [0, 0, 0];
       }
     }
     // Boundary mass fluxes are recorded with outward-positive signs.
@@ -303,6 +448,121 @@ export class PolarProtoplanetaryHydro {
     }
     this.#innerLoss += inner;
     this.#outerLoss += outer;
+    let innerDust = 0, outerDust = 0;
+    for (let j = 0; j < np; j++) {
+      const dphi = 2 * Math.PI / np;
+      innerDust -= dustRadialFlux[j][0] * this.radialEdgesM[0] * dphi * dt;
+      outerDust += dustRadialFlux[nr * np + j][0] * this.radialEdgesM[nr] * dphi * dt;
+    }
+    this.#innerDustLoss += innerDust;
+    this.#outerDustLoss += outerDust;
     this.#state = nextState;
+    this.#dustState = nextDustState;
+    this.applyViscosityAndThermalSources(dt);
+    this.applyDustGasDrag(dt);
+  }
+
+  /** Conservative thin-disk alpha shear torque, viscous dissipation and beta cooling. */
+  private applyViscosityAndThermalSources(dt: number): void {
+    const alpha = this.config.alphaViscosity;
+    const nr = this.config.radialCells, np = this.config.azimuthalCells;
+    const dphi = 2 * Math.PI / np;
+    const torque = new Float64Array((nr + 1) * np);
+    if (alpha > 0) {
+      for (let j = 0; j < np; j++) {
+        for (let i = 1; i < nr; i++) {
+          const left = this.primitive(this.#state[this.index(i - 1, j)]);
+          const right = this.primitive(this.#state[this.index(i, j)]);
+          const rFace = this.radialEdgesM[i];
+          const omegaLeft = left.vp / this.radialCentresM[i - 1];
+          const omegaRight = right.vp / this.radialCentresM[i];
+          const gradient = (omegaRight - omegaLeft) /
+            (this.radialCentresM[i] - this.radialCentresM[i - 1]);
+          const sigma = 0.5 * (left.rho + right.rho);
+          const sound2 = 0.5 * (left.pressure / left.rho + right.pressure / right.rho);
+          const omega = Math.sqrt(DISK_G * this.config.stellarMassKg / (rFace ** 3));
+          const nu = alpha * sound2 / omega;
+          const tauRphi = sigma * nu * rFace * gradient;
+          torque[i * np + j] = rFace * rFace * tauRphi * dphi;
+        }
+      }
+    }
+    for (let i = 0; i < nr; i++) {
+      const r = this.radialCentresM[i];
+      const omega = Math.sqrt(DISK_G * this.config.stellarMassKg / (r ** 3));
+      const coolingTime = this.config.coolingTimeOrbits / omega;
+      for (let j = 0; j < np; j++) {
+        const k = this.index(i, j), u = this.#state[k], p = this.primitive(u);
+        const area = this.#areas[k];
+        const innerTorque = torque[i * np + j], outerTorque = torque[(i + 1) * np + j];
+        u[2] += dt * (innerTorque - outerTorque) / (area * r);
+        if (alpha > 0) {
+          const leftOmega = i > 0
+            ? this.primitive(this.#state[this.index(i - 1, j)]).vp / this.radialCentresM[i - 1]
+            : p.vp / r;
+          const rightOmega = i + 1 < nr
+            ? this.primitive(this.#state[this.index(i + 1, j)]).vp / this.radialCentresM[i + 1]
+            : p.vp / r;
+          const leftR = i > 0 ? this.radialCentresM[i - 1] : r;
+          const rightR = i + 1 < nr ? this.radialCentresM[i + 1] : r;
+          const shear = r * (rightOmega - leftOmega) / Math.max(rightR - leftR, 1);
+          const nu = alpha * p.pressure / p.rho / omega;
+          const heating = p.rho * nu * shear * shear;
+          u[3] += dt * heating;
+          this.#viscousHeatingEnergy += dt * heating * area;
+        }
+        const kinetic = 0.5 * (u[1] * u[1] + u[2] * u[2]) / u[0];
+        const internal = Math.max(this.config.pressureFloorPa / (this.config.adiabaticIndex - 1), u[3] - kinetic);
+        const equilibriumPressure = p.rho * KB * this.config.irradiationTemperatureProfileK[i] /
+          (this.#meanMolecularWeight * MP);
+        const equilibriumInternal = equilibriumPressure / (this.config.adiabaticIndex - 1);
+        const relaxedInternal = equilibriumInternal + (internal - equilibriumInternal) *
+          Math.exp(-dt / coolingTime);
+        const energyChange = relaxedInternal - internal;
+        u[3] += energyChange;
+        this.#radiatedEnergy -= energyChange * area;
+        if (!u.every(Number.isFinite) || u[3] <= kinetic) {
+          throw new RangeError(`Viscous/radiative source produced a non-physical gas state at (${i}, ${j}).`);
+        }
+      }
+    }
+  }
+
+  /** Exact local drag relaxation; equal-and-opposite momentum exchange conserves mixture momentum. */
+  private applyDustGasDrag(dt: number): void {
+    const np = this.config.azimuthalCells;
+    for (let i = 0; i < this.config.radialCells; i++) {
+      const r = this.radialCentresM[i];
+      const omega = Math.sqrt(DISK_G * this.config.stellarMassKg / (r ** 3));
+      const stoppingTime = this.config.dustStokesNumber / omega;
+      for (let j = 0; j < np; j++) {
+        const k = this.index(i, j), gas = this.#state[k], dust = this.#dustState[k];
+        const sigmaG = gas[0], sigmaD = dust[0];
+        if (sigmaG <= 0 || sigmaD <= 0) continue;
+        const eps = sigmaD / sigmaG;
+        const vgR = gas[1] / sigmaG, vgP = gas[2] / sigmaG;
+        const vdR = dust[1] / sigmaD, vdP = dust[2] / sigmaD;
+        const baryR = (vgR + eps * vdR) / (1 + eps);
+        const baryP = (vgP + eps * vdP) / (1 + eps);
+        const decay = Math.exp(-dt * (1 + eps) / stoppingTime);
+        const relR = (vdR - vgR) * decay;
+        const relP = (vdP - vgP) * decay;
+        const nextVgR = baryR - eps * relR / (1 + eps);
+        const nextVgP = baryP - eps * relP / (1 + eps);
+        const nextVdR = baryR + relR / (1 + eps);
+        const nextVdP = baryP + relP / (1 + eps);
+        const beforeK = 0.5 * sigmaG * (vgR * vgR + vgP * vgP) +
+          0.5 * sigmaD * (vdR * vdR + vdP * vdP);
+        const afterK = 0.5 * sigmaG * (nextVgR * nextVgR + nextVgP * nextVgP) +
+          0.5 * sigmaD * (nextVdR * nextVdR + nextVdP * nextVdP);
+        const dissipated = Math.max(0, beforeK - afterK);
+        gas[1] = sigmaG * nextVgR;
+        gas[2] = sigmaG * nextVgP;
+        gas[3] += dissipated;
+        dust[1] = sigmaD * nextVdR;
+        dust[2] = sigmaD * nextVdP;
+        this.#dragDissipationEnergy += dissipated * this.#areas[k];
+      }
+    }
   }
 }

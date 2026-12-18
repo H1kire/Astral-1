@@ -512,22 +512,31 @@ export function runPlanetaryFormation(
     radialCells: 128, azimuthalCells: hydroAzimuthalCells,
     innerRadiusM: config.disk.innerRadiusM, outerRadiusM: config.disk.outerRadiusM,
     stellarMassKg: star.massKg, cfl: hydroCfl,
-    maximumTimeStepSeconds: hydroDurationSeconds
+    maximumTimeStepSeconds: hydroDurationSeconds,
+    alphaViscosity: disk.input.alphaViscosity,
+    coolingTimeOrbits: 1,
+    irradiationTemperatureProfileK: hydroInitial.map(state => state.irradiationTemperatureK),
+    dustStokesNumber: config.disk.dustStokesNumber ?? disk.input.dustStokesNumber,
+    gasToDustRatio: config.disk.gasToDustRatio
   }, {
     surfaceDensityKgM2: disk.surfaceDensityAt(hydroRadii[0]).gasKgM2,
     temperatureK: hydroInitial[0].temperatureK,
     meanMolecularWeight: disk.input.meanMolecularWeight,
     surfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).gasKgM2),
     temperatureProfileK: hydroInitial.map(state => state.temperatureK),
-    azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
+    azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond),
+    dustSurfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).dustKgM2),
+    dustAzimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
   });
   const hydroDiagnostics = hydro.advance(hydroDurationSeconds);
   const hydroRadialGasProfile = hydro.radialAverageSurfaceDensityKgM2();
+  const hydroRadialDustProfile = hydro.radialAverageDustSurfaceDensityKgM2();
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
     pressureBumps: physicalPressureBumps, stabilityFactor: 0.35,
     maximumSubsteps: options.maximumDiskSubsteps ?? 200_000,
-    initialGasSurfaceDensityKgM2: hydroRadialGasProfile
+    initialGasSurfaceDensityKgM2: hydroRadialGasProfile,
+    initialDustSurfaceDensityKgM2: hydroRadialDustProfile
   });
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
@@ -811,12 +820,13 @@ export function runPlanetaryFormation(
   const history: FormationEngineHistory = Object.freeze({
     diskInitial: Object.freeze({ ...disk.summary }),
     hydrodynamics: Object.freeze({
-      solver: "2-D vertically-integrated polar Euler",
+      solver: "2-D polar gas Euler + pressureless dust fluid; alpha shear, beta cooling and implicit drag",
       radialCells: 128, azimuthalCells: hydroAzimuthalCells,
       integrationDurationSeconds: hydroDurationSeconds,
       innerEdgeOrbits: hydroInnerEdgeOrbits,
       diagnostics: hydroDiagnostics,
-      radialGasSurfaceDensityKgM2: hydroRadialGasProfile
+      radialGasSurfaceDensityKgM2: hydroRadialGasProfile,
+      radialDustSurfaceDensityKgM2: hydroRadialDustProfile
     }),
     diskEvolution: Object.freeze({ ...diskState }),
     diskDispersal: Object.freeze({ ...diskDispersal }),

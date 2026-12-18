@@ -31,4 +31,25 @@ describe("PSFE disk-lifetime dispersal", () => {
       .toBeLessThan(evolution.summary.initialGasMassKg * 1e-12);
     expect(evolution.disperseGas()).toEqual(after);
   });
+  it("feeds dust drag back into the gas radial accretion flow", () => {
+    const makeDisk = (gasToDustRatio: number) => new ProtoplanetaryDisk({
+      stellarMassKg: 1.98847e30,
+      stellarLuminosityW: 3.828e26,
+      stellarRadiusM: 6.957e8,
+      diskMassKg: 0.02 * 1.98847e30,
+      innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
+      outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+      characteristicRadiusM: 30 * ASTRONOMICAL_UNIT,
+      gasToDustRatio,
+      dustStokesNumber: 0.1
+    });
+    const dustPoor = new ProtoplanetaryDiskEvolution(makeDisk(100)).snapshot();
+    const dustRich = new ProtoplanetaryDiskEvolution(makeDisk(1)).snapshot();
+    const difference = dustPoor.gasRadialFluxKgPerSecond.reduce(
+      (sum, value, index) => sum + Math.abs(value - dustRich.gasRadialFluxKgPerSecond[index]), 0
+    );
+    expect(difference).toBeGreaterThan(0);
+    expect(dustRich.dustRadialVelocityMPerSecond.some(Number.isFinite)).toBe(true);
+  });
+
 });
