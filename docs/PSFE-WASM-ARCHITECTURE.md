@@ -22,13 +22,13 @@ or a remote compute server.
 - **Web Workers**: run WASM work away from the UI thread. Parallel workers are
   introduced only where data dependencies and transfer costs justify them.
 
-## Python migration status
+## Python removal status
 
-Python/NumPy/Numba/Cython is no longer the target production runtime. The existing
-Python implementation is frozen as a temporary numerical reference for regression
-comparisons while Rust ports are validated. It is not required by players and must
-not be launched by GitHub Pages. Remove the Python bridge and reference package
-only after equivalent Rust/WASM coverage and physical regression checks exist.
+Python, NumPy, Numba and Cython have been removed from the repository and CI.
+They are not runtime dependencies and are not used as a reference backend.
+Numerical regression coverage must be maintained with native Rust tests,
+Rust/WASM integration tests and cross-checks against the retained TypeScript
+reference implementation until the Rust implementation is validated.
 
 ## First Rust slice: stellar-cluster initial conditions
 
