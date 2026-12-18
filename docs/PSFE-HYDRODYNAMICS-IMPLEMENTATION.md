@@ -30,6 +30,4 @@ until coupling and benchmark validation are complete.
 - Positivity of density and internal energy; invalid states fail loudly.
 - CFL-limited explicit integration and periodic azimuthal fluxes.
 - Global mass ledger includes inner and outer boundary fluxes.
-- Tests cover construction, positivity, mass closure, invalid inputs and time
-  integration. A production adoption gate additionally requires Keplerian
-  equilibrium, shock-tube, viscous-spreading and grid-refinement benchmarks.
+- Tests cover construction, positivity, mass closure, invalid inputs, radial-profile import and time integration. The production pipeline now consumes the 2-D gas profile. Full validation still requires Keplerian-equilibrium, shock-tube, viscous-spreading, radiative-cooling and grid-refinement benchmarks.

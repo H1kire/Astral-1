@@ -18,6 +18,7 @@ export interface DiskEvolutionOptions {
   maximumTimeStepSeconds?: number;
   stabilityFactor?: number;
   maximumSubsteps?: number;
+  initialGasSurfaceDensityKgM2?: readonly number[];
 }
 export interface DiskEvolutionSnapshot {
   elapsedTimeSeconds: number;
@@ -209,7 +210,18 @@ export class ProtoplanetaryDiskEvolution {
     }));
     // Store annulus-averaged surface density so the finite-volume mesh starts
     // with the same integrated gas and dust masses as the continuous Stage 1 disk.
-    this.#gas = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "gasKgM2"));
+    if (options.initialGasSurfaceDensityKgM2 &&
+        options.initialGasSurfaceDensityKgM2.length !== this.#cells.length) {
+      throw new RangeError("initialGasSurfaceDensityKgM2 must match the radial disk grid.");
+    }
+    this.#gas = options.initialGasSurfaceDensityKgM2
+      ? options.initialGasSurfaceDensityKgM2.map((value, index) => {
+          if (!Number.isFinite(value) || value <= 0) {
+            throw new RangeError(`initialGasSurfaceDensityKgM2[${index}] must be finite and positive.`);
+          }
+          return value;
+        })
+      : this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "gasKgM2"));
     this.#dust = this.#cells.map(cell => this.annulusAverage(cell.innerM, cell.outerM, "dustKgM2"));
     this.#dustStokesNumberProfile = this.#cells.map(() => disk.input.dustStokesNumber);
     this.#initialGasMassKg = this.massOf(this.#gas);

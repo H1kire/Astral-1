@@ -30,6 +30,29 @@ describe("2-D polar protoplanetary hydrodynamics", () => {
     expect(Math.abs(solver.diagnostics.massConservationErrorKg)).toBeLessThan(before * 1e-10);
   });
 
+  it("initializes radial profiles and preserves the configured molecular weight", () => {
+    const solver = new PolarProtoplanetaryHydro({ ...base, radialCells: 4 }, {
+      surfaceDensityKgM2: 1, temperatureK: 100, meanMolecularWeight: 28,
+      surfaceDensityProfileKgM2: [2, 3, 4, 5],
+      temperatureProfileK: [100, 200, 300, 400],
+      azimuthalVelocityProfileMPerSecond: [10, 20, 30, 40]
+    });
+    expect(solver.radialAverageSurfaceDensityKgM2()).toEqual([2, 3, 4, 5]);
+    expect(solver.cell(2, 0).temperatureK).toBeCloseTo(300, 8);
+    expect(solver.cell(3, 4).azimuthalVelocityMPerSecond).toBeCloseTo(40, 8);
+  });
+
+  it("rejects radial profiles with the wrong length or invalid density", () => {
+    expect(() => new PolarProtoplanetaryHydro({ ...base, radialCells: 4 }, {
+      surfaceDensityKgM2: 1, temperatureK: 100,
+      surfaceDensityProfileKgM2: [1, 2]
+    })).toThrow(/match radialCells/);
+    expect(() => new PolarProtoplanetaryHydro({ ...base, radialCells: 4 }, {
+      surfaceDensityKgM2: 1, temperatureK: 100,
+      surfaceDensityProfileKgM2: [1, 2, 0, 4]
+    })).toThrow(/invalid value/);
+  });
+
   it("rejects invalid mesh and thermodynamic inputs", () => {
     expect(() => new PolarProtoplanetaryHydro({ ...base, radialCells: 2 }, {
       surfaceDensityKgM2: 1, temperatureK: 100

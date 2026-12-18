@@ -2,7 +2,8 @@
  * PSFE — Stage 10B: deterministic end-to-end formation orchestrator.
  * Усі розрахунки виконуються поза рендерером; одиниці SI.
  */
-import { ProtoplanetaryDisk, ASTRONOMICAL_UNIT } from "./disk-model";
+import { ProtoplanetaryDisk, ASTRONOMICAL_UNIT, DISK_G } from "./disk-model";
+import { PolarProtoplanetaryHydro } from "./polar-hydrodynamics";
 import {
   ProtoplanetaryDiskEvolution,
   type PressureBump
@@ -204,9 +205,11 @@ export interface FormationEngineOptions {
   embryoCandidateMode?: "local-maxima" | "all-unstable-cells";
   /** Explicit event records from collision/encounter solvers; no events are fabricated by default. */
   planetaryInteractions?: PlanetaryInteractionInputs;
+  hydrodynamics?: { azimuthalCells?: number; innerEdgeOrbits?: number; cfl?: number };
 }
 export interface FormationEngineHistory extends Record<string, unknown> {
   diskInitial: Readonly<Record<string, unknown>>;
+  hydrodynamics: Readonly<Record<string, unknown>>;
   diskEvolution: Readonly<Record<string, unknown>>;
   diskDispersal: Readonly<Record<string, unknown>>;
   dustGrowth: Readonly<Record<string, unknown>>;
@@ -490,11 +493,41 @@ export function runPlanetaryFormation(
     ...zonalFlowBumps,
     ...config.disk.pressureBumps
   ]);
+  // Resolve the initial gas disk in (r, phi), then hand its annular means
+  // to the long-timescale radial stages. No artificial Myr time acceleration.
+  const hydroAzimuthalCells = options.hydrodynamics?.azimuthalCells ?? 8;
+  const hydroInnerEdgeOrbits = options.hydrodynamics?.innerEdgeOrbits ?? 1;
+  const hydroCfl = options.hydrodynamics?.cfl ?? 0.25;
+  if (!Number.isInteger(hydroAzimuthalCells) || hydroAzimuthalCells < 8 || hydroAzimuthalCells > 64 ||
+      !Number.isFinite(hydroInnerEdgeOrbits) || hydroInnerEdgeOrbits <= 0 || hydroInnerEdgeOrbits > 5 ||
+      !Number.isFinite(hydroCfl) || hydroCfl <= 0 || hydroCfl > 0.35) {
+    throw new RangeError("Invalid 2-D hydrodynamics resolution, orbit interval or CFL setting.");
+  }
+  const hydroEdges = disk.summary.radialGrid;
+  const hydroRadii = hydroEdges.slice(0, -1).map((r, i) => Math.sqrt(r * hydroEdges[i + 1]));
+  const hydroInitial = hydroRadii.map(radiusM => disk.stateAt(radiusM));
+  const innerOmega = Math.sqrt(DISK_G * star.massKg / (config.disk.innerRadiusM ** 3));
+  const hydroDurationSeconds = hydroInnerEdgeOrbits * 2 * Math.PI / innerOmega;
+  const hydro = new PolarProtoplanetaryHydro({
+    radialCells: 128, azimuthalCells: hydroAzimuthalCells,
+    innerRadiusM: config.disk.innerRadiusM, outerRadiusM: config.disk.outerRadiusM,
+    stellarMassKg: star.massKg, cfl: hydroCfl,
+    maximumTimeStepSeconds: hydroDurationSeconds
+  }, {
+    surfaceDensityKgM2: disk.surfaceDensityAt(hydroRadii[0]).gasKgM2,
+    temperatureK: hydroInitial[0].temperatureK,
+    meanMolecularWeight: disk.input.meanMolecularWeight,
+    surfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).gasKgM2),
+    temperatureProfileK: hydroInitial.map(state => state.temperatureK),
+    azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
+  });
+  const hydroDiagnostics = hydro.advance(hydroDurationSeconds);
+  const hydroRadialGasProfile = hydro.radialAverageSurfaceDensityKgM2();
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
-    pressureBumps: physicalPressureBumps,
-    stabilityFactor: 0.35,
-    maximumSubsteps: options.maximumDiskSubsteps ?? 200_000
+    pressureBumps: physicalPressureBumps, stabilityFactor: 0.35,
+    maximumSubsteps: options.maximumDiskSubsteps ?? 200_000,
+    initialGasSurfaceDensityKgM2: hydroRadialGasProfile
   });
   // Спочатку рання еволюція диска, потім ріст твердих частинок та планетезималей.
   const diskState = diskEvolution.advance(scenario.solidGrowthDurationSeconds);
@@ -777,6 +810,14 @@ export function runPlanetaryFormation(
   const architecture = evaluateFormationArchitecture(finalSystem);
   const history: FormationEngineHistory = Object.freeze({
     diskInitial: Object.freeze({ ...disk.summary }),
+    hydrodynamics: Object.freeze({
+      solver: "2-D vertically-integrated polar Euler",
+      radialCells: 128, azimuthalCells: hydroAzimuthalCells,
+      integrationDurationSeconds: hydroDurationSeconds,
+      innerEdgeOrbits: hydroInnerEdgeOrbits,
+      diagnostics: hydroDiagnostics,
+      radialGasSurfaceDensityKgM2: hydroRadialGasProfile
+    }),
     diskEvolution: Object.freeze({ ...diskState }),
     diskDispersal: Object.freeze({ ...diskDispersal }),
     dustGrowth: Object.freeze({ ...growth }),
