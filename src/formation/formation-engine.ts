@@ -542,7 +542,7 @@ function runPlanetaryFormationInternal(
       dustSurfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).dustKgM2),
       dustAzimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
     });
-    hydroDiagnostics = hydro.advance(hydroDurationSeconds);
+    hydroDiagnostics = Object.freeze({ ...hydro.advance(hydroDurationSeconds) });
     hydroRadialGasProfile = hydro.radialAverageSurfaceDensityKgM2();
     hydroRadialDustProfile = hydro.radialAverageDustSurfaceDensityKgM2();
   }
