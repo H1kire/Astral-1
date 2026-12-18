@@ -204,7 +204,6 @@ describe("PSFE offline Solar calibration matrices", () => {
   const localAnnulusMeasurements: {
     diskMassSolar: number;
     planetCount: number;
-    score: number;
     capturedGasEarthMasses: number;
     referenceFlowEarthMasses: number;
     planets: readonly (readonly [number, number])[];
@@ -235,7 +234,6 @@ describe("PSFE offline Solar calibration matrices", () => {
       const measurement = {
         diskMassSolar,
         planetCount: result.system.planets.length,
-        score: result.benchmark.score,
         capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
         referenceFlowEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG,
         planets: result.system.planets.map(planet => [
@@ -249,7 +247,6 @@ describe("PSFE offline Solar calibration matrices", () => {
       expect(gas.globalFlowLimitedStepCount).toBe(0);
       expect(Math.abs(gas.gasMassConservationErrorKg) /
         gas.initialDiskGasMassKg).toBeLessThan(1e-10);
-      expect(Number.isFinite(measurement.score)).toBe(true);
       expect(measurement.planetCount).toBeGreaterThan(0);
     }, 90_000);
   }

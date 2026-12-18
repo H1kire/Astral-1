@@ -269,7 +269,10 @@ export function formCircumplanetarySatelliteSystems(
         satelliteCount: 0,
         satellites: Object.freeze([]),
         formation: null,
-        assumptions: Object.freeze(["No satellite count is inferred when the stable CPD region or captured solid reservoir is absent."])
+        assumptions: Object.freeze([
+          "No satellite count is inferred when the stable CPD region or captured solid reservoir is absent.",
+          "Aerodynamic capture uses a bounded Stokes-coupling closure; it is not a resolved CPD trajectory calculation."
+        ])
       });
     }
     const profile = makeAngularMomentumProfile(
@@ -281,6 +284,7 @@ export function formCircumplanetarySatelliteSystems(
         status: "no-captured-solids" as const,
         feedingZoneGasMassKg: parent.gasMassKg,
         feedingZoneSolidMassKg: parent.solidMassKg,
+        meanIncomingStokesNumber,
         hillCaptureGeometryFraction: geometryFraction,
         aerodynamicCaptureFraction: dragFraction,
         capturedGasMassKg,
@@ -290,7 +294,10 @@ export function formCircumplanetarySatelliteSystems(
         satelliteCount: 0,
         satellites: Object.freeze([]),
         formation: null,
-        assumptions: Object.freeze(["Captured solids circularize inside the Roche limit or outside the adopted stable CPD boundary."])
+        assumptions: Object.freeze([
+          "Captured solids circularize inside the Roche limit or outside the adopted stable CPD boundary.",
+          "Aerodynamic capture uses a bounded Stokes-coupling closure; it is not a resolved CPD trajectory calculation."
+        ])
       });
     }
     const formation = formSatellitesFromCircumplanetaryDisk({
@@ -313,6 +320,7 @@ export function formCircumplanetarySatelliteSystems(
       status: formation.satellites.length > 0 ? "modeled" as const : "no-captured-solids" as const,
       feedingZoneGasMassKg: parent.gasMassKg,
       feedingZoneSolidMassKg: parent.solidMassKg,
+      meanIncomingStokesNumber,
       hillCaptureGeometryFraction: geometryFraction,
       aerodynamicCaptureFraction: dragFraction,
       capturedGasMassKg,
