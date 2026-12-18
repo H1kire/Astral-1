@@ -36,7 +36,7 @@ export interface CircumplanetarySatelliteSystemInput {
   planets: readonly CircumplanetaryParent[];
   diskLifetimeSeconds: number;
   minimumSatelliteMassKg?: number;
-  /** Externally calibrated fraction of geometrically intercepted solids permanently captured by gas drag. Defaults to zero until a CPD flow/trajectory model supplies it. */
+  /** Optional explicit sensitivity override. By default a bounded Stokes-coupling closure is used; it is not a substitute for resolved CPD hydrodynamics. */
   solidCaptureEfficiency?: number;
 }
 
@@ -45,6 +45,7 @@ export interface CircumplanetarySatelliteSystem {
   status: "modeled" | "no-stable-circumplanetary-region" | "no-captured-solids";
   feedingZoneGasMassKg: number;
   feedingZoneSolidMassKg: number;
+  meanIncomingStokesNumber: number;
   hillCaptureGeometryFraction: number;
   aerodynamicCaptureFraction: number;
   capturedGasMassKg: number;
@@ -71,6 +72,14 @@ function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(name + " must be finite and positive.");
   }
+}
+
+function aerodynamicCaptureEfficiency(stokesNumber: number): number {
+  if (!(stokesNumber > 0)) return 0;
+  // Bounded coupling window: tightly gas-locked grains follow the bypassing flow,
+  // while weakly coupled particles receive too little drag during Hill passage.
+  // This is a reduced-order closure, not a calibrated trajectory probability.
+  return Math.min(1, 4 * stokesNumber / ((1 + stokesNumber) ** 2));
 }
 
 function annularMass(surfaceDensity: number, inner: number, outer: number): number {
@@ -144,10 +153,16 @@ export function formCircumplanetarySatelliteSystems(
   positive(input.diskLifetimeSeconds, "diskLifetimeSeconds");
   const meanMolecularWeight = input.meanMolecularWeight ?? 2.34;
   const feedingZoneHillRadii = input.feedingZoneHillRadii ?? 2.5;
-  const solidCaptureEfficiency = input.solidCaptureEfficiency ?? 0;
-  if (!Number.isFinite(solidCaptureEfficiency) || solidCaptureEfficiency < 0 || solidCaptureEfficiency > 1) {
+  const solidCaptureEfficiency = input.solidCaptureEfficiency;
+  if (solidCaptureEfficiency !== undefined &&
+      (!Number.isFinite(solidCaptureEfficiency) || solidCaptureEfficiency < 0 || solidCaptureEfficiency > 1)) {
     throw new RangeError("solidCaptureEfficiency must be between 0 and 1.");
   }
+  stokes.forEach((value, index) => {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new RangeError(`dustStokesNumber[${index}] must be finite and non-negative.`);
+    }
+  });
   positive(meanMolecularWeight, "meanMolecularWeight");
   positive(feedingZoneHillRadii, "feedingZoneHillRadii");
   const edges = input.radialEdgesM;
@@ -177,7 +192,8 @@ export function formCircumplanetarySatelliteSystems(
       zoneInnerM: Math.max(edges[0], parent.semiMajorAxisM - halfWidthM),
       zoneOuterM: Math.min(edges[edges.length - 1], parent.semiMajorAxisM + halfWidthM),
       gasMassKg: 0,
-      solidMassKg: 0
+      solidMassKg: 0,
+      stokesWeightedMassKg: 0
     };
   });
 
@@ -203,8 +219,10 @@ export function formCircumplanetarySatelliteSystems(
       const parent = parents[item.index];
       parent.gasMassKg += annularMass(gas[cell], cellInner, cellOuter) *
         (item.overlap / annularMass(1, cellInner, cellOuter)) * fraction;
-      parent.solidMassKg += annularMass(dust[cell], cellInner, cellOuter) *
+      const allocatedSolidMassKg = annularMass(dust[cell], cellInner, cellOuter) *
         (item.overlap / annularMass(1, cellInner, cellOuter)) * fraction;
+      parent.solidMassKg += allocatedSolidMassKg;
+      parent.stokesWeightedMassKg += allocatedSolidMassKg * stokes[cell];
     }
   }
 
@@ -218,10 +236,13 @@ export function formCircumplanetarySatelliteSystems(
     );
     const scaleHeight = soundSpeed / orbitalFrequency;
     const geometryFraction = Math.min(1, parent.hillRadiusM / (SQRT_TWO_PI * scaleHeight));
-    // Stokes number alone cannot determine permanent capture: the CPD gas velocity field,
-    // vertical flow, particle size/density and encounter trajectories are not resolved here.
-    // Do not turn tight gas coupling into an automatic 100% capture probability.
-    const dragFraction = solidCaptureEfficiency;
+    const meanIncomingStokesNumber = parent.solidMassKg > 0
+      ? parent.stokesWeightedMassKg / parent.solidMassKg
+      : 0;
+    // The incoming circumstellar Stokes number supplies a bounded first-order
+    // coupling estimate. A future CPD flow/trajectory solver must replace this closure.
+    const dragFraction = solidCaptureEfficiency ??
+      aerodynamicCaptureEfficiency(meanIncomingStokesNumber);
     const capturedGasMassKg = parent.gasMassKg * geometryFraction;
     const capturedSolidMassKg = parent.solidMassKg * geometryFraction * dragFraction;
     const satelliteDensity = parent.satelliteBulkDensityKgM3 ??
@@ -238,6 +259,7 @@ export function formCircumplanetarySatelliteSystems(
         status: outer > inner ? "no-captured-solids" as const : "no-stable-circumplanetary-region" as const,
         feedingZoneGasMassKg: parent.gasMassKg,
         feedingZoneSolidMassKg: parent.solidMassKg,
+        meanIncomingStokesNumber,
         hillCaptureGeometryFraction: geometryFraction,
         aerodynamicCaptureFraction: dragFraction,
         capturedGasMassKg,
@@ -301,7 +323,7 @@ export function formCircumplanetarySatelliteSystems(
       satellites: formation.satellites,
       formation,
       assumptions: Object.freeze([
-        "Hill-cross-section geometry is estimated, but permanent solid capture uses only the externally calibrated solidCaptureEfficiency input; the default is zero.",
+        "Hill-cross-section geometry and a bounded Stokes-coupling capture closure are used; the closure is provisional until CPD gas flow and particle trajectories are resolved.",
         "Circularization radii are derived from Hill-shear specific angular momentum, not from prescribed radial peaks.",
         "Satellite embryos use the existing annular oligarchic proxy; mutual collisions, resonances, tides and long-term survival are not yet integrated."
       ])

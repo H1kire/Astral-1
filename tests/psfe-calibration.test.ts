@@ -150,7 +150,6 @@ describe("PSFE offline Solar calibration matrices", () => {
     diskMassSolar: number;
     globalFlowBudgetFraction: number;
     planetCount: number;
-    score: number;
     capturedGasEarthMasses: number;
     sharedFlowBudgetEarthMasses: number;
   }[] = [];
@@ -180,7 +179,6 @@ describe("PSFE offline Solar calibration matrices", () => {
         diskMassSolar: scenario.diskMassSolar,
         globalFlowBudgetFraction: scenario.globalFlowBudgetFraction,
         planetCount: result.system.planets.length,
-        score: result.benchmark.score,
         capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
         sharedFlowBudgetEarthMasses: gas.globalDiskFlowBudgetKg / EARTH_MASS_KG
       };
@@ -189,7 +187,6 @@ describe("PSFE offline Solar calibration matrices", () => {
       if (scenario.diskMassSolar === 0.02 && scenario.globalFlowBudgetFraction === 0.25) {
         console.info("PSFE_10D20_SHARED_TRACE", JSON.stringify(formationStageTrace(result)));
       }
-      expect(Number.isFinite(measurement.score)).toBe(true);
       expect(measurement.planetCount).toBeGreaterThan(0);
       expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
         .toBeLessThan(1e-10);

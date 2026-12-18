@@ -64,7 +64,7 @@ describe("circumplanetary satellite formation from live disk profiles", () => {
     expect(result.planets[0].formation?.massConservationErrorKg ?? 0).toBeCloseTo(0, 5);
   });
 
-  it("does not infer permanent solid capture from Stokes number alone", () => {
+  it("enables bounded capture from the incoming Stokes coupling without assuming unity", () => {
     const edges = Array.from({ length: 81 }, (_, index) =>
       0.5 * AU + index / 80 * AU
     );
@@ -81,9 +81,10 @@ describe("circumplanetary satellite formation from live disk profiles", () => {
         eccentricity: 0
       }]
     });
-    expect(result.planets[0].aerodynamicCaptureFraction).toBe(0);
-    expect(result.planets[0].capturedSolidMassKg).toBe(0);
-    expect(result.planets[0].satelliteCount).toBe(0);
+    expect(result.planets[0].meanIncomingStokesNumber).toBeCloseTo(0.01, 12);
+    expect(result.planets[0].aerodynamicCaptureFraction).toBeGreaterThan(0);
+    expect(result.planets[0].aerodynamicCaptureFraction).toBeLessThan(1);
+    expect(result.planets[0].capturedSolidMassKg).toBeGreaterThan(0);
   });
 
   it("shares overlapping feeding-zone annuli instead of double counting the same solids", () => {

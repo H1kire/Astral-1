@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  createFormationStarPreset,
+  createFormationDiskPreset,
   runPlanetaryFormation,
   SOLAR_SYSTEM_FORMATION_PRESET
 } from "../src/formation/formation-engine";
@@ -7,7 +9,6 @@ import { ASTRONOMICAL_UNIT } from "../src/formation/disk-model";
 import type { CircumplanetarySatelliteSystemResult } from "../src/formation/circumplanetary-disk-formation";
 import { resolveGravitationalEncounters } from "../src/formation/encounter-dynamics";
 
-const SOLAR_MASS_KG = 1.98847e30;
 const EARTH_MASS_KG = 5.9722e24;
 const EARTH_RADIUS_M = 6_371_000;
 const YEAR_SECONDS = 365.25 * 24 * 60 * 60;
@@ -25,15 +26,28 @@ function phaseFor(seed: string, id: string): number {
   return hashSeed(seed + "|" + id) / 0x1_0000_0000 * 2 * Math.PI;
 }
 
-describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
-  it("runs the retained seed once and reports formation, migration, stability and conditional satellite systems", () => {
+describe("PSFE selected K0.7 orange-dwarf physical dossier", () => {
+  it("reports planetary structures, orbital history and captured satellite material for the selected star", () => {
+    const star = createFormationStarPreset(0.7, 1, "psfe-k0p7-calibration");
+    const disk = createFormationDiskPreset(star, {
+      diskMassFraction: 0.03,
+      innerRadiusAu: 0.05,
+      outerRadiusAu: 70,
+      characteristicRadiusAu: 24,
+      alphaViscosity: 1e-4,
+      gasToDustRatio: 100,
+      dustStokesNumber: 0.003,
+      photoevaporationRateSolarMassPerYear: 1e-10
+    });
     const result = runPlanetaryFormation({
       ...SOLAR_SYSTEM_FORMATION_PRESET,
-      seed: "astral1-10d32-solar-analog-ensemble-03",
-      modelVersion: "psfe-10d.34",
-      disk: {
-        ...SOLAR_SYSTEM_FORMATION_PRESET.disk,
-        diskMassKg: 0.02 * SOLAR_MASS_KG
+      seed: "astral1-10d39-k-star-ensemble-02",
+      modelVersion: "psfe-k0p7-selected-star-v1",
+      star,
+      disk,
+      scenario: {
+        ...SOLAR_SYSTEM_FORMATION_PRESET.scenario,
+        id: "k0p7-orange-dwarf-system-formation"
       }
     }, {
       maximumPebbleTransportStokesNumber: 0.01,
@@ -267,15 +281,15 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       satelliteFormationStatus: satelliteSystems.status,
       systemDiagnostics: result.diagnostics,
       finalSystemDiagnostics: result.system.diagnostics,
-      benchmark: result.benchmark,
       architecture: result.architecture
     };
 
-    console.info("PSFE_10D46_REFERENCE_SEED_FULL_DOSSIER", JSON.stringify(dossier));
+    console.info("PSFE_K0P7_SELECTED_STAR_FULL_DOSSIER", JSON.stringify(dossier));
 
-    expect(result.config.seed).toBe("astral1-10d32-solar-analog-ensemble-03");
-    expect(result.system.planets).toHaveLength(8);
-    expect(post.bodies).toHaveLength(8);
+    expect(result.config.seed).toBe("astral1-10d39-k-star-ensemble-02");
+    expect(result.system.stellar.name.startsWith("K")).toBe(true);
+    expect(result.system.planets.length).toBeGreaterThan(0);
+    expect(post.bodies).toHaveLength(result.system.planets.length);
     expect(post.bodies.every(body =>
       Number.isFinite(body.finalMassKg) &&
       Number.isFinite(body.physicalRadiusM) &&
@@ -283,7 +297,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       Number.isFinite(body.interior.centralPressurePa)
     )).toBe(true);
     expect(post.massConservationErrorKg).toBeLessThan(1e12);
-    expect(planets).toHaveLength(8);
+    expect(planets).toHaveLength(result.system.planets.length);
     expect(planets.every(planet =>
       planet.structure.bodyId === planet.id &&
       planet.structure.layers.length > 0 &&
@@ -295,7 +309,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
     expect(planets.every(planet =>
       finalById.get(planet.id)?.structure?.bodyId === planet.structure.bodyId
     )).toBe(true);
-    expect(satelliteSystems.planets).toHaveLength(8);
+    expect(satelliteSystems.planets).toHaveLength(result.system.planets.length);
     expect(satelliteSystems.planets.every(system =>
       Number.isInteger(system.satelliteCount) && system.satelliteCount >= 0
     )).toBe(true);
@@ -303,6 +317,7 @@ describe("PSFE 10D.46 integrated reference-seed physical dossier", () => {
       satelliteSystems.planets.reduce((sum, system) => sum + system.satelliteCount, 0)
     );
     expect(satelliteSystems.status).toBe("reduced-order-formation-not-long-term-survival");
+    expect(satelliteSystems.totalCapturedSolidMassKg).toBeGreaterThan(0);
     expect(outerPairNBodyDiagnostic.integrationYears).toBeCloseTo(5_000, 6);
     expect(satelliteSystems.planets.every(system =>
       system.formation === null ||

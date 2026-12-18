@@ -34,7 +34,6 @@ describe("PSFE stellar population formation matrix", () => {
     terrestrialCount: number;
     giantCount: number;
     earthLikeCandidates: number;
-    visualSimilarityScore: number | null;
     planets: readonly { massEarth: number; axisAu: number; classification: string }[];
   }[] = [];
 
@@ -79,7 +78,6 @@ describe("PSFE stellar population formation matrix", () => {
           terrestrialCount: result.architecture.terrestrialCount,
           giantCount: result.architecture.giantCount,
           earthLikeCandidates: result.architecture.earthLikeCandidates.length,
-          visualSimilarityScore: result.architecture.solarAnalog.visualSimilarityScore,
           planets: result.architecture.visualBodies.map(body => ({
             massEarth: Number(body.massEarth.toFixed(3)),
             axisAu: Number(body.semiMajorAxisAu.toFixed(3)),
@@ -99,7 +97,6 @@ describe("PSFE stellar population formation matrix", () => {
           terrestrialCount: 0,
           giantCount: 0,
           earthLikeCandidates: 0,
-          visualSimilarityScore: null,
           planets: []
         };
       }
@@ -110,7 +107,6 @@ describe("PSFE stellar population formation matrix", () => {
       expect(star.luminosityW).toBeGreaterThan(0);
       if (measurement.status === "formed") {
         expect(measurement.planetCount).toBeGreaterThan(0);
-        expect(Number.isFinite(measurement.visualSimilarityScore)).toBe(true);
         expect(measurement.planets.every(body =>
           Number.isFinite(body.massEarth) && body.massEarth > 0 &&
           Number.isFinite(body.axisAu) && body.axisAu > 0

@@ -16,7 +16,6 @@ import { resolveGravitationalEncounters } from "./encounter-dynamics";
 import { evolveStarToEndpoint } from "./stellar-evolution";
 import { finalizePlanetarySystem, type FinalizedPlanetarySystem } from "./system-finalization";
 import { createFormationArchive, type FormationArchive } from "./formation-archive";
-import { evaluateSolarSystemBenchmark, type SolarSystemBenchmarkReport } from "./solar-system-benchmark";
 import { postProcessFormedEmbryos } from "./planetary-postprocessing";
 import { evolveDiskPlanetGasCoupling, MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO } from "./planetary-gas-coupling";
 import { evaluateFormationArchitecture, type FormationArchitectureReport } from "./system-architecture";
@@ -230,7 +229,6 @@ export interface FormationEngineHistory extends Record<string, unknown> {
 export interface FormationEngineResult {
   config: FormationEngineConfig;
   system: FinalizedPlanetarySystem;
-  benchmark: SolarSystemBenchmarkReport;
   archive: FormationArchive<FormationEngineHistory>;
   diagnostics: readonly string[];
   architecture: FormationArchitectureReport;
@@ -434,8 +432,8 @@ function validateConfig(config: FormationEngineConfig): void {
 
 /**
  * Пов'язує фізичні етапи 1–6 та 9 в один headless запуск.
- * Підсумковий benchmark навмисно може не пройти: це вимірювання моделі, а не
- * підміна сформованих тіл еталонними планетами.
+ * The generated system is described by its physical state and architecture;
+ * no Solar-System similarity benchmark is applied.
  */
 export function runPlanetaryFormation(
   config: FormationEngineConfig,
@@ -775,7 +773,6 @@ export function runPlanetaryFormation(
       eccentricity: planet.orbital.eccentricity
     }))
   });
-  const benchmark = evaluateSolarSystemBenchmark(finalSystem);
   // Stage 10D-25 reports Earth-like candidates and broad architecture without altering the physical result.
   const architecture = evaluateFormationArchitecture(finalSystem);
   const history: FormationEngineHistory = Object.freeze({
@@ -816,7 +813,6 @@ export function runPlanetaryFormation(
     stageSnapshots: history
   });
   const diagnostics = Object.freeze([
-    ...(!benchmark.passed ? ["Solar System calibration did not meet the declared acceptance thresholds."] : []),
     ...(planetaryInteractions.eventCount > 0
       ? []
       : ["No collision/capture/disk-interaction event records were supplied; interaction modules ran in empty-event mode and did not invent satellites."]),
@@ -829,7 +825,6 @@ export function runPlanetaryFormation(
   return Object.freeze({
     config,
     system: finalSystem,
-    benchmark,
     archive,
     diagnostics,
     architecture

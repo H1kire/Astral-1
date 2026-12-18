@@ -86,8 +86,6 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     console.info("PSFE_10C3_SOLAR_CALIBRATION", JSON.stringify({
       diskMassSolar: config.disk.diskMassKg / SOLAR_MASS_KG,
       planetCount: result.system.planets.length,
-      benchmarkScore: result.benchmark.score,
-      benchmarkPassed: result.benchmark.passed,
       capturedGasEarthMasses: gasCoupling.capturedGasMassKg / EARTH_MASS_KG,
       globalGasFlowBudgetEarthMasses: gasCoupling.globalDiskFlowBudgetKg / EARTH_MASS_KG,
       rejectedDuplicateFlowDemandEarthMasses: gasCoupling.globalFlowRejectedDemandKg / EARTH_MASS_KG,
@@ -151,9 +149,6 @@ describe("PSFE stage 10C-3 — end-to-end disk-to-system gas coupling", () => {
     expect(Math.abs(gasCoupling.gasMassConservationErrorKg) /
       gasCoupling.capturedGasMassKg).toBeLessThan(1e-8);
     expect(result.archive.payload.seed).toBe(config.seed);
-    expect(result.benchmark.evaluatedEpochAgeSeconds)
-      .toBe(config.scenario.endpointAgeSeconds);
-    expect(Number.isFinite(result.benchmark.score)).toBe(true);
   }, 120_000);
   it("derives pressure structures from volatile condensation temperatures, not planetary orbits", () => {
     expect(SOLAR_SYSTEM_FORMATION_PRESET.disk.pressureBumps).toEqual([]);

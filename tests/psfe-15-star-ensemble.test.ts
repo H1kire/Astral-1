@@ -87,12 +87,6 @@ function runCandidate(candidate: Candidate) {
     diversityPass: diversityCount >= 2
   };
   const passed = Object.values(checks).every(Boolean);
-  const selectionScore =
-    (checks.countPass ? 25 : Math.max(0, 25 - Math.abs(planetCount - 8) * 10)) +
-    (checks.earthPass ? 30 : Math.max(0, 30 - Math.abs(earthLikeCount - 1) * 20)) +
-    (checks.giantPass ? 25 : Math.max(0, 25 - Math.min(Math.abs(giantCount - 3), Math.abs(giantCount - 4)) * 12)) +
-    Math.min(20, diversityCount * 7) +
-    Math.round((report.solarAnalog?.visualSimilarityScore ?? 0) * 0.05);
   return {
     group: candidate.group, seed: candidate.seed,
     star: { spectralClass: star.name, massSolar: Number((star.massKg / SOLAR_MASS_KG).toFixed(3)),
@@ -101,8 +95,7 @@ function runCandidate(candidate: Candidate) {
       diskMassSolar: Number((disk.diskMassKg / SOLAR_MASS_KG).toFixed(5)),
       gasFlowBudgetFraction: candidate.gasFlowFraction },
     planetCount, earthLikeCount, giantCount, giantPresetCounts: presetCounts,
-    giantPresetDiversity: diversityCount, checks, passed, selectionScore,
-    visualSimilarityScore: report.solarAnalog?.visualSimilarityScore ?? null,
+    giantPresetDiversity: diversityCount, checks, passed,
     planets
   };
 }
@@ -132,26 +125,18 @@ describe("PSFE 10D.42 unified G/K/M stellar ensemble — 15 deterministic simula
       return {
         group, simulations: members.length,
         targetPasses: members.filter(outcome => outcome.passed).length,
-        bestCandidates: [...members].sort((a, b) => b.selectionScore - a.selectionScore).slice(0, 3)
-          .map(outcome => ({ seed: outcome.seed, score: outcome.selectionScore,
-            passed: outcome.passed, planets: outcome.planetCount,
-            earthLike: outcome.earthLikeCount, giants: outcome.giantCount,
-            giantPresets: outcome.giantPresetCounts }))
+        candidates: members.map(outcome => ({ seed: outcome.seed,
+          passed: outcome.passed, planets: outcome.planetCount,
+          earthLike: outcome.earthLikeCount, giants: outcome.giantCount,
+          giantPresets: outcome.giantPresetCounts }))
       };
     });
-    const ranked = [...outcomes].sort((a, b) => b.selectionScore - a.selectionScore)
-      .map((outcome, index) => ({
-        rank: index + 1, group: outcome.group, seed: outcome.seed,
-        selectionScore: outcome.selectionScore, passed: outcome.passed,
-        planetCount: outcome.planetCount, earthLikeCount: outcome.earthLikeCount,
-        giantCount: outcome.giantCount, giantPresetCounts: outcome.giantPresetCounts
-      }));
     console.info("PSFE_10D42_15_STAR_ENSEMBLE_SUMMARY", JSON.stringify({
       simulations: outcomes.length, requiredSimulations: 15,
       target: { planets: "7-9", earthLikeVisualWorlds: 1, giantPlanets: "3-4",
         distinctGiantPresets: "at least 2 of gas giant / ice giant / mini-Neptune",
         ensembleStability: "2-3 passing seeds out of 5 is a useful calibration signal" },
-      groups, rankedCandidates: ranked,
+      groups,
       referenceSeed: "astral1-10d32-solar-analog-ensemble-03",
       referenceSeedRetained: outcomes.some(outcome =>
         outcome.seed === "astral1-10d32-solar-analog-ensemble-03")

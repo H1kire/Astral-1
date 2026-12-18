@@ -2,7 +2,7 @@
  * PSFE — Stage 10D: renderer-independent system architecture assessment.
  *
  * This report describes the formed population and its visual/structural
- * resemblance to a Solar-System-like architecture. It never changes, inserts,
+ * diversity and broad physical categories. It never changes, inserts,
  * deletes or reorders physical bodies.
  */
 import type { FinalizedPlanetarySystem, FinalPlanetRecord } from "./system-finalization";
@@ -60,14 +60,6 @@ export interface FormationArchitectureReport {
     passed: boolean;
   };
   visualBodies: readonly FormationVisualBody[];
-  solarAnalog: {
-    hasAtLeastEightMajorPlanets: boolean;
-    hasEarthLikeCandidate: boolean;
-    hasInnerTerrestrialGroup: boolean;
-    hasOuterGiantGroup: boolean;
-    resemblesEightPlanetArchitecture: boolean;
-    visualSimilarityScore: number;
-  };
   architectureLabel: "compact" | "terrestrial-rich" | "giant-rich" | "mixed" | "sparse";
   caveats: readonly string[];
 }
@@ -132,9 +124,9 @@ function earthLikeVisualCandidate(body: FinalPlanetRecord): EarthLikeVisualCandi
 }
 
 /**
- * Builds an observational report for both Solar-like calibration and general
- * exoplanet-system generation. "Earth-like" means a bulk rocky candidate in a
- * broad temperate equilibrium-temperature band; it does not claim habitability.
+ * Builds a descriptive report of the generated exoplanet architecture.
+ * "Earth-like" means a bulk rocky candidate in a broad temperate equilibrium-
+ * temperature band; it does not claim habitability or compare to the Solar System.
  */
 export function evaluateFormationArchitecture(
   system: FinalizedPlanetarySystem
@@ -164,29 +156,6 @@ export function evaluateFormationArchitecture(
     passed: ordered.length === 8 && visualCandidates.length === 1 &&
       giants.length === 4 && presentGiantPresetCount >= 3
   };
-  const innerTerrestrialCount = terrestrial.filter(body =>
-    body.orbital.semiMajorAxisM < 2 * AU_M
-  ).length;
-  const outerGiantCount = giants.filter(body =>
-    body.orbital.semiMajorAxisM > 3 * AU_M
-  ).length;
-  const hasAtLeastEightMajorPlanets = major.length >= 8;
-  const hasEarthLikeCandidate = candidates.length > 0;
-  const hasInnerTerrestrialGroup = innerTerrestrialCount >= 2;
-  const hasOuterGiantGroup = outerGiantCount >= 2;
-  const resemblesEightPlanetArchitecture =
-    major.length === 8 && hasEarthLikeCandidate &&
-    hasInnerTerrestrialGroup && hasOuterGiantGroup;
-
-  const countScore = Math.max(0, 100 - Math.abs(major.length - 8) * 14);
-  const terrestrialScore = Math.min(100, innerTerrestrialCount / 3 * 100);
-  const giantScore = Math.min(100, outerGiantCount / 2 * 100);
-  const earthScore = hasEarthLikeCandidate ? 100 : 0;
-  const visualSimilarityScore = Math.round(
-    countScore * 0.35 + terrestrialScore * 0.2 +
-    giantScore * 0.2 + earthScore * 0.25
-  );
-
   const visualBodies = ordered.map((body, radialOrder) => {
     const semiMajorAxisAu = body.orbital.semiMajorAxisM / AU_M;
     const kind = classOf(body);
@@ -219,13 +188,10 @@ export function evaluateFormationArchitecture(
 
   const caveats = [
     "The Earth-like label is a bulk-composition and equilibrium-temperature candidate, not proof of surface liquid water, atmosphere retention or habitability.",
-    "The visual similarity score is a presentation-oriented architecture heuristic, not a physical-validity score or a probability.",
     "Small-body reservoirs, rings and satellite systems are not counted as major planets in this report."
   ];
-  if (!hasEarthLikeCandidate) caveats.push("No Earth-like rocky candidate was found in the broad 0.5–2 Earth-mass and 180–320 K equilibrium-temperature band.");
-  if (!hasAtLeastEightMajorPlanets) caveats.push("Fewer than eight major bound planets survived in the final system; no bodies were inserted to satisfy the Solar-like target.");
-  if (!hasInnerTerrestrialGroup) caveats.push("The final system does not contain at least two classified terrestrial/super-terrestrial planets inside 2 AU.");
-  if (!hasOuterGiantGroup) caveats.push("The final system does not contain at least two classified giant planets beyond 3 AU.");
+  if (candidates.length === 0) caveats.push("No Earth-like rocky candidate was found in the broad 0.5–2 Earth-mass and 180–320 K equilibrium-temperature band.");
+  if (major.length < 8) caveats.push("Fewer than eight major bound planets survived; no bodies are inserted to meet a target count.");
 
   return Object.freeze({
     totalBoundBodies: ordered.length,
@@ -236,14 +202,6 @@ export function evaluateFormationArchitecture(
     earthLikeVisualCandidates: Object.freeze(visualCandidates),
     visualTarget: Object.freeze(visualTarget),
     visualBodies: Object.freeze(visualBodies),
-    solarAnalog: Object.freeze({
-      hasAtLeastEightMajorPlanets,
-      hasEarthLikeCandidate,
-      hasInnerTerrestrialGroup,
-      hasOuterGiantGroup,
-      resemblesEightPlanetArchitecture,
-      visualSimilarityScore
-    }),
     architectureLabel,
     caveats: Object.freeze(caveats)
   });

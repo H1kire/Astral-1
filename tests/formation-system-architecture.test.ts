@@ -60,7 +60,7 @@ describe("PSFE system architecture report", () => {
       body("terra", 1, "rocky", 1, 288)
     ]));
     expect(report.earthLikeCandidates).toHaveLength(1);
-    expect(report.solarAnalog.hasEarthLikeCandidate).toBe(true);
+
   });
 
   it("recognizes a visually eight-planet-like architecture without exact orbital matching", () => {
@@ -75,8 +75,8 @@ describe("PSFE system architecture report", () => {
       body("outer-4", 22, "ice-giant", 18, 50)
     ];
     const report = evaluateFormationArchitecture(system(planets));
-    expect(report.solarAnalog.resemblesEightPlanetArchitecture).toBe(true);
-    expect(report.solarAnalog.visualSimilarityScore).toBeGreaterThanOrEqual(90);
+    expect(report.majorPlanetCount).toBe(8);
+    expect(report.visualBodies).toHaveLength(8);
     expect(report.visualBodies.map(item => item.radialOrder)).toEqual([0,1,2,3,4,5,6,7]);
   });
 
@@ -122,6 +122,6 @@ describe("PSFE system architecture report", () => {
     ]));
     expect(compact.majorPlanetCount).toBe(3);
     expect(compact.architectureLabel).toBe("giant-rich");
-    expect(compact.solarAnalog.resemblesEightPlanetArchitecture).toBe(false);
+    expect(compact.majorPlanetCount).toBe(3);
   });
 });
