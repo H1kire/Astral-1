@@ -1,54 +1,35 @@
-# PSFE hydrodynamics implementation plan
+# PSFE hydrodynamics implementation
 
-## Scope and terminology
+## H2 delivered: 2-D polar gas dynamics core
 
-The current protoplanetary-disk evolution is a conservative, one-dimensional radial
-viscous transport model. It is not a solution of the hydrodynamic momentum and
-energy equations. The circumplanetary-disk modules currently use reduced-order
-capture and reservoir closures; they are not hydrodynamic flow solvers.
+`src/formation/polar-hydrodynamics.ts` implements a vertically integrated,
+compressible two-dimensional Euler solver in polar coordinates. Each cell stores
+surface density, radial momentum, azimuthal momentum and total energy. The solver
+uses annular finite volumes, Rusanov (local Lax-Friedrichs) interface fluxes,
+periodic azimuthal boundaries, transmissive radial boundaries, stellar gravity,
+cylindrical geometric source terms, an ideal-gas equation of state and CFL-limited
+time integration.
 
-The replacement must not be described as full 3D hydrodynamics until it actually
-resolves three spatial dimensions and the required conservation laws.
+The diagnostics expose gas mass, radial boundary mass fluxes, the global mass
+closure residual, total energy, minimum density/pressure and maximum Mach number.
+The implementation is independent of the legacy 1-D viscous disk solver and can
+be unit-tested without running a full formation ensemble.
 
-## Target model
+## Explicit physical scope
 
-Implement a conservative, compressible, vertically integrated 2D polar
-(r, phi) Navier-Stokes solver for the circumstellar disk first. The state must
-include gas surface density, radial and azimuthal momentum, and total energy.
-The solver must include stellar gravity, pressure gradients, alpha or explicitly
-resolved viscous stresses, irradiation/cooling, and conservative inner/outer
-boundary fluxes. Dust must be evolved as a separate pressure-coupled component
-with drag back-reaction enabled when its local mass loading requires it.
+This is the first genuine 2-D hydrodynamic core, not yet the complete disk model.
+It currently solves inviscid, vertically integrated Euler flow. It does not yet
+include alpha/resolved viscous stress, radiative transfer/cooling, irradiation
+source coupling, dust-fluid drag/back-reaction, planet potentials, self-gravity,
+or a 3-D circumplanetary mesh. Those are required follow-on stages H3-H5. The
+legacy radial solver remains available for the current PSFE production pipeline
+until coupling and benchmark validation are complete.
 
-The circumplanetary-disk extension must resolve gas flow in the planet's rotating
-frame, stellar tides, Coriolis and centrifugal terms, shock heating, angular
-momentum transport, and particle drag. It must not infer satellite counts from
-a geometric capture fraction.
+## Validation gates
 
-## Required validation gates
-
-1. Global mass ledger closes across boundary fluxes, accretion sinks, winds and
-   transfers.
-2. Angular-momentum ledger closes across boundary fluxes, gravitational torques
-   and viscous stresses.
-3. Energy ledger accounts for work, viscous heating, irradiation and radiative
-   losses.
-4. Hydrostatic/Keplerian equilibrium tests remain stable without artificial
-   radial drift.
-5. Shock-tube and viscous-spreading benchmarks converge under grid refinement.
-6. Results are checked at multiple resolutions and time-step limits.
-7. The reduced-order solver remains available only as a labeled fallback and
-   cross-check until the hydrodynamic solver passes the validation gates.
-
-## Implementation sequence
-
-- H1: solver-independent state, mesh, units, boundary conditions and conservation
-  ledgers.
-- H2: conservative 2D polar gas solver with gravity and energy equation.
-- H3: viscous stresses, thermal closure and disk irradiation/cooling.
-- H4: dust-fluid transport, drag and back-reaction.
-- H5: planet potential, gap formation, migration torques and circumplanetary flow.
-- H6: satellite solids, collisions, migration and long-term orbital survival.
-
-A 2D vertically integrated disk solver is a deliberate first physical model, not
-a claim that the final 3D circumplanetary problem has already been solved.
+- Positivity of density and internal energy; invalid states fail loudly.
+- CFL-limited explicit integration and periodic azimuthal fluxes.
+- Global mass ledger includes inner and outer boundary fluxes.
+- Tests cover construction, positivity, mass closure, invalid inputs and time
+  integration. A production adoption gate additionally requires Keplerian
+  equilibrium, shock-tube, viscous-spreading and grid-refinement benchmarks.
