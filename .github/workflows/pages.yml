@@ -35,7 +35,7 @@ jobs:
       - uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: 'latest'
-      - run: wasm-pack build --target web --release --features wasm --out-dir ../../src/formation/wasm/pkg --out-name psfe_core rust/psfe-core
+      - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm run build
