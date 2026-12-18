@@ -45,13 +45,43 @@ exclude that first call. The physical validation workflow compiles the Cython
 extension and runs the Python numerical tests before the existing TypeScript
 PSFE calibration.
 
+## Browser ↔ Python execution bridge
+
+The browser remains the game runtime. TypeScript owns the UI, WebGPU rendering,
+simulation orchestration and all non-migrated PSFE stages. The asynchronous
+`runPlanetaryFormationWithPython()` entry point sends the complete 2-D
+hydrodynamics stage to a local Python process, then passes its annular gas and
+dust profiles into the existing TypeScript disk-evolution stage. The
+synchronous `runPlanetaryFormation()` remains the TypeScript reference path.
+
+Start the local worker from the repository root:
+
+```bash
+python -m pip install -e ".[test]"
+python -m psfe_compute.service
+```
+
+The worker binds only to `127.0.0.1:8765`, accepts the Astral-1 GitHub Pages
+origin and local Vite preview/development origins, and exposes `/health` plus
+`/v1/hydrodynamics/advance`. Keep this process running while using the Python
+backend in the browser. The current 128-cell radial profiles are small enough
+for the versioned JSON stage-boundary contract; larger meshes should move to a
+binary Float64 transport without changing the solver API.
+
+Flask could implement the same HTTP adapter, but it does not run Python inside
+the browser. The current worker uses Python's standard-library HTTP server to
+avoid adding a framework dependency; Flask would not accelerate NumPy/Numba
+kernels. Do not expose this loopback worker on a public interface. Flask's
+built-in development server is explicitly not intended for production use
+([Flask deployment guidance](https://flask.palletsprojects.com/en/stable/deploying/)).
+
 ## Remaining integration boundary
 
-The TypeScript `runPlanetaryFormation` still calls the TypeScript hydro class.
-This Python solver is a parity-tested parallel implementation, not yet the
-active production path. GitHub Pages is static hosting and cannot execute a
-Python process. Before switching the browser-facing PSFE to Python, the project
-needs an explicit execution target (local Python runner or hosted compute
-service), a versioned JSON input/output contract, error handling and parity
-checks for complete formation scenarios. Until that is in place, the existing
-TypeScript path remains the production reference.
+The asynchronous entry point now routes the 2-D hydro stage through the local
+worker and hands the returned profiles into the existing TypeScript disk
+evolution and planet-formation stages. It does not silently fall back: a
+missing worker rejects the async run with a clear error. The browser-facing
+caller must explicitly choose this async entry point and keep the local worker
+running. GitHub Pages itself still cannot host or start the Python process.
+Full migration of the long-timescale radial disk solver and other heavy PSFE
+modules remains future work.

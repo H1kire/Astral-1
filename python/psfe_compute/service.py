@@ -17,6 +17,13 @@ HOST = "127.0.0.1"
 PORT = 8765
 PROTOCOL_VERSION = 1
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
+ALLOWED_ORIGINS = {
+    "https://h1kire.github.io",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+}
 
 
 def execute_hydrodynamics(payload: dict[str, Any]) -> dict[str, Any]:
@@ -49,8 +56,14 @@ def execute_hydrodynamics(payload: dict[str, Any]) -> dict[str, Any]:
 class Handler(BaseHTTPRequestHandler):
     server_version = "AstralPSFECompute/1"
 
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        return origin is None or origin in ALLOWED_ORIGINS
+
     def _cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -66,18 +79,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_OPTIONS(self) -> None:
+        if not self._origin_allowed():
+            self._json(403, {"error": "Origin is not allowed to access the local PSFE worker."})
+            return
         self.send_response(204)
         self._cors()
         self.send_header("Access-Control-Max-Age", "600")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if not self._origin_allowed():
+            self._json(403, {"error": "Origin is not allowed to access the local PSFE worker."})
+            return
         if self.path == "/health":
             self._json(200, {"protocolVersion": PROTOCOL_VERSION, "status": "ready", "backend": "python-numba-cython"})
             return
         self._json(404, {"error": "Not found."})
 
     def do_POST(self) -> None:
+        if not self._origin_allowed():
+            self._json(403, {"error": "Origin is not allowed to access the local PSFE worker."})
+            return
         if self.path != "/v1/hydrodynamics/advance":
             self._json(404, {"error": "Not found."})
             return

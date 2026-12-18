@@ -5,6 +5,11 @@
 import { ProtoplanetaryDisk, ASTRONOMICAL_UNIT, DISK_G } from "./disk-model";
 import { PolarProtoplanetaryHydro } from "./polar-hydrodynamics";
 import {
+  advanceHydrodynamicsWithPython,
+  PSFE_PYTHON_DEFAULT_ENDPOINT,
+  type PythonHydroResult
+} from "./python-hydrodynamics-client";
+import {
   ProtoplanetaryDiskEvolution,
   type PressureBump
 } from "./disk-evolution";
@@ -438,9 +443,10 @@ function validateConfig(config: FormationEngineConfig): void {
  * The generated system is described by its physical state and architecture;
  * no Solar-System similarity benchmark is applied.
  */
-export function runPlanetaryFormation(
+function runPlanetaryFormationInternal(
   config: FormationEngineConfig,
-  options: FormationEngineOptions = {}
+  options: FormationEngineOptions = {},
+  pythonHydroResult?: PythonHydroResult
 ): FormationEngineResult {
   validateConfig(config);
   const maximumPebbleTransportStokesNumber = options.maximumPebbleTransportStokesNumber ?? 0.01;
@@ -508,29 +514,38 @@ export function runPlanetaryFormation(
   const hydroInitial = hydroRadii.map(radiusM => disk.stateAt(radiusM));
   const innerOmega = Math.sqrt(DISK_G * star.massKg / (config.disk.innerRadiusM ** 3));
   const hydroDurationSeconds = hydroInnerEdgeOrbits * 2 * Math.PI / innerOmega;
-  const hydro = new PolarProtoplanetaryHydro({
-    radialCells: 128, azimuthalCells: hydroAzimuthalCells,
-    innerRadiusM: config.disk.innerRadiusM, outerRadiusM: config.disk.outerRadiusM,
-    stellarMassKg: star.massKg, cfl: hydroCfl,
-    maximumTimeStepSeconds: hydroDurationSeconds,
-    alphaViscosity: disk.input.alphaViscosity,
-    coolingTimeOrbits: 1,
-    irradiationTemperatureProfileK: hydroInitial.map(state => state.irradiationTemperatureK),
-    dustStokesNumber: config.disk.dustStokesNumber ?? disk.input.dustStokesNumber,
-    gasToDustRatio: config.disk.gasToDustRatio
-  }, {
-    surfaceDensityKgM2: disk.surfaceDensityAt(hydroRadii[0]).gasKgM2,
-    temperatureK: hydroInitial[0].temperatureK,
-    meanMolecularWeight: disk.input.meanMolecularWeight,
-    surfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).gasKgM2),
-    temperatureProfileK: hydroInitial.map(state => state.temperatureK),
-    azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond),
-    dustSurfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).dustKgM2),
-    dustAzimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
-  });
-  const hydroDiagnostics = hydro.advance(hydroDurationSeconds);
-  const hydroRadialGasProfile = hydro.radialAverageSurfaceDensityKgM2();
-  const hydroRadialDustProfile = hydro.radialAverageDustSurfaceDensityKgM2();
+  let hydroDiagnostics: Readonly<Record<string, unknown>>;
+  let hydroRadialGasProfile: readonly number[];
+  let hydroRadialDustProfile: readonly number[];
+  if (pythonHydroResult) {
+    hydroDiagnostics = Object.freeze({ ...pythonHydroResult.diagnostics });
+    hydroRadialGasProfile = pythonHydroResult.radialGasSurfaceDensityKgM2;
+    hydroRadialDustProfile = pythonHydroResult.radialDustSurfaceDensityKgM2;
+  } else {
+    const hydro = new PolarProtoplanetaryHydro({
+      radialCells: 128, azimuthalCells: hydroAzimuthalCells,
+      innerRadiusM: config.disk.innerRadiusM, outerRadiusM: config.disk.outerRadiusM,
+      stellarMassKg: star.massKg, cfl: hydroCfl,
+      maximumTimeStepSeconds: hydroDurationSeconds,
+      alphaViscosity: disk.input.alphaViscosity,
+      coolingTimeOrbits: 1,
+      irradiationTemperatureProfileK: hydroInitial.map(state => state.irradiationTemperatureK),
+      dustStokesNumber: config.disk.dustStokesNumber ?? disk.input.dustStokesNumber,
+      gasToDustRatio: config.disk.gasToDustRatio
+    }, {
+      surfaceDensityKgM2: disk.surfaceDensityAt(hydroRadii[0]).gasKgM2,
+      temperatureK: hydroInitial[0].temperatureK,
+      meanMolecularWeight: disk.input.meanMolecularWeight,
+      surfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).gasKgM2),
+      temperatureProfileK: hydroInitial.map(state => state.temperatureK),
+      azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond),
+      dustSurfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).dustKgM2),
+      dustAzimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
+    });
+    hydroDiagnostics = hydro.advance(hydroDurationSeconds);
+    hydroRadialGasProfile = hydro.radialAverageSurfaceDensityKgM2();
+    hydroRadialDustProfile = hydro.radialAverageDustSurfaceDensityKgM2();
+  }
   const diskEvolution = new ProtoplanetaryDiskEvolution(disk, {
     photoevaporationRateKgPerSecond: config.disk.photoevaporationRateKgPerSecond,
     pressureBumps: physicalPressureBumps, stabilityFactor: 0.35,
@@ -821,6 +836,7 @@ export function runPlanetaryFormation(
     diskInitial: Object.freeze({ ...disk.summary }),
     hydrodynamics: Object.freeze({
       solver: "2-D polar gas Euler + pressureless dust fluid; alpha shear, beta cooling and implicit drag",
+      backend: pythonHydroResult ? pythonHydroResult.backend : "typescript-reference",
       radialCells: 128, azimuthalCells: hydroAzimuthalCells,
       integrationDurationSeconds: hydroDurationSeconds,
       innerEdgeOrbits: hydroInnerEdgeOrbits,
@@ -880,4 +896,81 @@ export function runPlanetaryFormation(
     diagnostics,
     architecture
   });
+}
+
+
+/** Synchronous browser-compatible reference path using the TypeScript solver. */
+export function runPlanetaryFormation(
+  config: FormationEngineConfig,
+  options: FormationEngineOptions = {}
+): FormationEngineResult {
+  return runPlanetaryFormationInternal(config, options);
+}
+
+/**
+ * Browser entry point: run the 2-D hydro stage in the local native Python
+ * worker, then return annular profiles to the TypeScript formation pipeline.
+ */
+export async function runPlanetaryFormationWithPython(
+  config: FormationEngineConfig,
+  options: FormationEngineOptions = {},
+  endpoint = PSFE_PYTHON_DEFAULT_ENDPOINT
+): Promise<FormationEngineResult> {
+  validateConfig(config);
+  const hydroAzimuthalCells = options.hydrodynamics?.azimuthalCells ?? 8;
+  const hydroInnerEdgeOrbits = options.hydrodynamics?.innerEdgeOrbits ?? 1;
+  const hydroCfl = options.hydrodynamics?.cfl ?? 0.25;
+  if (!Number.isInteger(hydroAzimuthalCells) || hydroAzimuthalCells < 8 || hydroAzimuthalCells > 64 ||
+      !Number.isFinite(hydroInnerEdgeOrbits) || hydroInnerEdgeOrbits <= 0 || hydroInnerEdgeOrbits > 5 ||
+      !Number.isFinite(hydroCfl) || hydroCfl <= 0 || hydroCfl > 0.35) {
+    throw new RangeError("Invalid 2-D hydrodynamics resolution, orbit interval or CFL setting.");
+  }
+  const star = config.star;
+  const disk = new ProtoplanetaryDisk({
+    stellarMassKg: star.massKg,
+    stellarLuminosityW: star.luminosityW,
+    stellarRadiusM: star.radiusM,
+    diskMassKg: config.disk.diskMassKg,
+    innerRadiusM: config.disk.innerRadiusM,
+    outerRadiusM: config.disk.outerRadiusM,
+    characteristicRadiusM: config.disk.characteristicRadiusM,
+    metallicityDex: config.disk.metallicityDex,
+    alphaViscosity: config.disk.alphaViscosity,
+    gasToDustRatio: config.disk.gasToDustRatio,
+    ...(config.disk.dustStokesNumber === undefined ? {} : { dustStokesNumber: config.disk.dustStokesNumber })
+  });
+  const hydroEdges = disk.summary.radialGrid;
+  const hydroRadii = hydroEdges.slice(0, -1).map((radius, index) =>
+    Math.sqrt(radius * hydroEdges[index + 1]));
+  const hydroInitial = hydroRadii.map(radiusM => disk.stateAt(radiusM));
+  const innerOmega = Math.sqrt(DISK_G * star.massKg / (config.disk.innerRadiusM ** 3));
+  const hydroDurationSeconds = hydroInnerEdgeOrbits * 2 * Math.PI / innerOmega;
+  const result = await advanceHydrodynamicsWithPython({
+    config: {
+      radialCells: 128,
+      azimuthalCells: hydroAzimuthalCells,
+      innerRadiusM: config.disk.innerRadiusM,
+      outerRadiusM: config.disk.outerRadiusM,
+      stellarMassKg: star.massKg,
+      cfl: hydroCfl,
+      maximumTimeStepSeconds: hydroDurationSeconds,
+      alphaViscosity: disk.input.alphaViscosity,
+      coolingTimeOrbits: 1,
+      irradiationTemperatureProfileK: hydroInitial.map(state => state.irradiationTemperatureK),
+      dustStokesNumber: config.disk.dustStokesNumber ?? disk.input.dustStokesNumber,
+      gasToDustRatio: config.disk.gasToDustRatio
+    },
+    initial: {
+      surfaceDensityKgM2: disk.surfaceDensityAt(hydroRadii[0]).gasKgM2,
+      temperatureK: hydroInitial[0].temperatureK,
+      meanMolecularWeight: disk.input.meanMolecularWeight,
+      surfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).gasKgM2),
+      temperatureProfileK: hydroInitial.map(state => state.temperatureK),
+      azimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond),
+      dustSurfaceDensityProfileKgM2: hydroRadii.map(radiusM => disk.surfaceDensityAt(radiusM).dustKgM2),
+      dustAzimuthalVelocityProfileMPerSecond: hydroInitial.map(state => state.gasOrbitalVelocityMPerSecond)
+    },
+    durationSeconds: hydroDurationSeconds
+  }, endpoint);
+  return runPlanetaryFormationInternal(config, options, result);
 }
