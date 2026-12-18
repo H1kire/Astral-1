@@ -51,5 +51,39 @@ describe("PSFE disk-lifetime dispersal", () => {
     expect(difference).toBeGreaterThan(0);
     expect(dustRich.dustRadialVelocityMPerSecond.some(Number.isFinite)).toBe(true);
   });
+  it("keeps depleted annuli numerically finite without losing disk mass", () => {
+    const disk = new ProtoplanetaryDisk({
+      stellarMassKg: 1.98847e30,
+      stellarLuminosityW: 3.828e26,
+      stellarRadiusM: 6.957e8,
+      diskMassKg: 0.02 * 1.98847e30,
+      innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
+      outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+      characteristicRadiusM: 30 * ASTRONOMICAL_UNIT
+    });
+    const edges = disk.summary.radialGrid;
+    const cells = edges.length - 1;
+    const gas = Array.from({ length: cells }, (_, index) => {
+      const radius = Math.sqrt(edges[index] * edges[index + 1]);
+      return disk.surfaceDensityAt(radius).gasKgM2;
+    });
+    const dust = Array.from({ length: cells }, (_, index) => {
+      const radius = Math.sqrt(edges[index] * edges[index + 1]);
+      return disk.surfaceDensityAt(radius).dustKgM2;
+    });
+    gas[ Math.floor(cells / 2) ] = 1e-300;
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      initialGasSurfaceDensityKgM2: gas,
+      initialDustSurfaceDensityKgM2: dust
+    });
+    const before = evolution.summary;
+    const snapshot = evolution.advance(1e8);
+    expect(snapshot.gasSurfaceDensityKgM2.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+    expect(snapshot.dustSurfaceDensityKgM2.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+    expect(Number.isFinite(evolution.summary.gasMassConservationErrorKg)).toBe(true);
+    expect(Math.abs(evolution.summary.gasMassConservationErrorKg))
+      .toBeLessThan(before.initialGasMassKg * 1e-12);
+  });
+
 
 });

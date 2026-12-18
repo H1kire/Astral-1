@@ -568,8 +568,16 @@ export class ProtoplanetaryDiskEvolution {
     for (let i = 0; i < n; i += 1) {
       const radius = this.#cells[i].centreM;
       const meanFlux = 0.5 * (gasFlux[i] + gasFlux[i + 1]);
-      const viscousGasVelocity = this.#gas[i] > 0
+      const rawViscousGasVelocity = this.#gas[i] > 0
         ? -meanFlux / (2 * Math.PI * radius * this.#gas[i]) : 0;
+      // Thin-disk radial inflow is subsonic. In nearly empty annuli the
+      // flux-to-density quotient can overflow even though the transported
+      // mass is vanishingly small; cap the characteristic velocity at c_s.
+      // Face fluxes remain conservative and the donor-cell limiter books all
+      // transferred mass, while the CFL estimate stays finite and positive.
+      const viscousGasVelocity = Number.isFinite(rawViscousGasVelocity)
+        ? Math.max(-soundSpeed[i], Math.min(soundSpeed[i], rawViscousGasVelocity))
+        : -Math.sign(meanFlux) * soundSpeed[i];
       const st = this.#dustStokesNumberProfile[i];
       const vK = Math.sqrt(DISK_G * input.stellarMassKg / radius);
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
