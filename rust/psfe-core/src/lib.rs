@@ -4,6 +4,7 @@
 pub mod cluster;
 pub mod small_bodies;
 pub mod polar_hydrodynamics;
+pub mod radial_disk_evolution;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -31,6 +32,20 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize small-body reservoirs: {error}")))
+    }
+
+    /// Run the radial viscous gas/dust disk evolution solver inside a WebAssembly worker.
+    #[wasm_bindgen]
+    pub fn run_radial_disk_evolution_json(input_json: &str, duration_seconds: f64) -> Result<String, JsValue> {
+        let input: crate::radial_disk_evolution::RadialDiskEvolutionInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid radial disk input: {error}")))?;
+        let mut solver = crate::radial_disk_evolution::RadialDiskEvolution::new(input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        solver.advance(duration_seconds).map_err(|error| JsValue::from_str(&error))?;
+        let snapshot = solver.snapshot();
+        serde_json::to_string(&snapshot)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize radial disk snapshot: {error}")))
     }
 
     /// Run the two-dimensional polar gas/dust solver inside a WebAssembly worker.
