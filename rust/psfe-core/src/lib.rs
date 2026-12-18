@@ -3,6 +3,7 @@
 
 pub mod cluster;
 pub mod small_bodies;
+pub mod polar_hydrodynamics;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -30,5 +31,26 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize small-body reservoirs: {error}")))
+    }
+
+    /// Run the two-dimensional polar gas/dust solver inside a WebAssembly worker.
+    #[wasm_bindgen]
+    pub fn run_polar_hydrodynamics_json(
+        config_json: &str,
+        initial_json: &str,
+        duration_seconds: f64,
+    ) -> Result<String, JsValue> {
+        let config: crate::polar_hydrodynamics::PolarHydroConfig =
+            serde_json::from_str(config_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid hydro config: {error}")))?;
+        let initial: crate::polar_hydrodynamics::PolarHydroInitial =
+            serde_json::from_str(initial_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid hydro initial state: {error}")))?;
+        let mut solver = crate::polar_hydrodynamics::PolarProtoplanetaryHydro::new(config, initial)
+            .map_err(|error| JsValue::from_str(&error))?;
+        solver.advance(duration_seconds).map_err(|error| JsValue::from_str(&error))?;
+        let snapshot = solver.snapshot().map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&snapshot)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize hydro snapshot: {error}")))
     }
 }
