@@ -453,7 +453,9 @@ impl PolarProtoplanetaryHydro {
                     let sound2 = 0.5 * (left.pressure / left.rho + right.pressure / right.rho);
                     let omega = (G * c.stellar_mass_kg / rface.powi(3)).sqrt();
                     let nu = c.alpha_viscosity * sound2 / omega;
-                    let tau = sigma * nu * rface * gradient;
+                    // The outward angular-momentum flux is -2π r² τ_rφ;
+                    // for Keplerian shear (dΩ/dr < 0) this must be positive.
+                    let tau = -sigma * nu * rface * gradient;
                     torque[i * np + j] = rface * rface * tau * dphi;
                 }
             }
@@ -695,6 +697,40 @@ mod tests {
         let (c, mut i) = setup();
         i.surface_density_profile_kg_m2 = vec![1.0, 2.0];
         assert!(PolarProtoplanetaryHydro::new(c, i).is_err());
+    }
+
+    #[test]
+    fn viscous_torque_transports_angular_momentum_outward_conservatively() {
+        let (mut c, mut initial) = setup();
+        c.alpha_viscosity = 1.0e-2;
+        let edges = (0..=c.radial_cells).map(|i| {
+            c.inner_radius_m * (c.outer_radius_m / c.inner_radius_m)
+                .powf(i as f64 / c.radial_cells as f64)
+        }).collect::<Vec<_>>();
+        let centres = (0..c.radial_cells).map(|i| (edges[i] * edges[i + 1]).sqrt())
+            .collect::<Vec<_>>();
+        initial.azimuthal_velocity_profile_m_per_second = centres.iter()
+            .map(|r| (G * c.stellar_mass_kg / r).sqrt()).collect();
+        let mut solver = PolarProtoplanetaryHydro::new(c, initial).unwrap();
+
+        let angular_momentum = |s: &PolarProtoplanetaryHydro, start: usize, end: usize| {
+            (start..end).map(|i| (0..s.config.azimuthal_cells).map(|j| {
+                let k = s.index(i, j);
+                s.gas[k][2] * s.radial_centres[i] * s.areas[k]
+            }).sum::<f64>()).sum::<f64>()
+        };
+        let before_total = angular_momentum(&solver, 0, solver.config.radial_cells);
+        let before_inner = angular_momentum(&solver, 0, solver.config.radial_cells / 2);
+        let before_outer = angular_momentum(&solver, solver.config.radial_cells / 2, solver.config.radial_cells);
+
+        solver.apply_viscosity_cooling(10.0).unwrap();
+
+        let after_total = angular_momentum(&solver, 0, solver.config.radial_cells);
+        let after_inner = angular_momentum(&solver, 0, solver.config.radial_cells / 2);
+        let after_outer = angular_momentum(&solver, solver.config.radial_cells / 2, solver.config.radial_cells);
+        assert!((after_total - before_total).abs() / before_total.abs() < 1e-12);
+        assert!(after_inner < before_inner, "inner disk must lose angular momentum");
+        assert!(after_outer > before_outer, "outer disk must gain angular momentum");
     }
 
     #[test]
