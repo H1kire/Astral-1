@@ -27,6 +27,10 @@ export interface PolarHydroInitialState {
   azimuthalVelocityMPerSecond?: number;
   temperatureK: number;
   meanMolecularWeight?: number;
+  surfaceDensityProfileKgM2?: readonly number[];
+  temperatureProfileK?: readonly number[];
+  radialVelocityProfileMPerSecond?: readonly number[];
+  azimuthalVelocityProfileMPerSecond?: readonly number[];
 }
 export interface PolarHydroDiagnostics {
   elapsedTimeSeconds: number;
@@ -67,6 +71,7 @@ export class PolarProtoplanetaryHydro {
   #initialMass = 0;
   #innerLoss = 0;
   #outerLoss = 0;
+  readonly #meanMolecularWeight: number;
 
   constructor(config: PolarHydroConfig, initial: PolarHydroInitialState) {
     finitePositive(config.radialCells, "radialCells");
@@ -91,6 +96,13 @@ export class PolarProtoplanetaryHydro {
     finitePositive(initial.temperatureK, "initial.temperatureK");
     const mu = initial.meanMolecularWeight ?? 2.34;
     finitePositive(mu, "meanMolecularWeight");
+    this.#meanMolecularWeight = mu;
+    for (const [name, profile] of [[ "surfaceDensityProfileKgM2", initial.surfaceDensityProfileKgM2 ], [ "temperatureProfileK", initial.temperatureProfileK ], [ "radialVelocityProfileMPerSecond", initial.radialVelocityProfileMPerSecond ], [ "azimuthalVelocityProfileMPerSecond", initial.azimuthalVelocityProfileMPerSecond ]] as const) {
+      if (profile && profile.length !== config.radialCells) throw new RangeError(String(name) + " must match radialCells.");
+      if (profile) profile.forEach((value, index) => {
+        if (!Number.isFinite(value) || ((name === "surfaceDensityProfileKgM2" || name === "temperatureProfileK") && value <= 0)) throw new RangeError(String(name) + "[" + index + "] has an invalid value.");
+      });
+    }
     this.config = Object.freeze({
       radialCells: config.radialCells, azimuthalCells: config.azimuthalCells,
       innerRadiusM: config.innerRadiusM, outerRadiusM: config.outerRadiusM,
@@ -110,16 +122,20 @@ export class PolarProtoplanetaryHydro {
     this.#state = new Array<State>(nr * np);
     const vr = initial.radialVelocityMPerSecond ?? 0;
     const vp = initial.azimuthalVelocityMPerSecond ?? 0;
-    const pressure = initial.surfaceDensityKgM2 * KB * initial.temperatureK / (mu * MP);
+
     for (let i = 0; i < nr; i++) {
       const area = 0.5 * (radialEdges[i + 1] ** 2 - radialEdges[i] ** 2) * (2 * Math.PI / np);
       for (let j = 0; j < np; j++) {
         const k = this.index(i, j);
         this.#areas[k] = area;
-        const kinetic = 0.5 * initial.surfaceDensityKgM2 * (vr * vr + vp * vp);
+        const sigma = initial.surfaceDensityProfileKgM2?.[i] ?? initial.surfaceDensityKgM2;
+        const temperature = initial.temperatureProfileK?.[i] ?? initial.temperatureK;
+        const cellVr = initial.radialVelocityProfileMPerSecond?.[i] ?? vr;
+        const cellVp = initial.azimuthalVelocityProfileMPerSecond?.[i] ?? vp;
+        const pressure = sigma * KB * temperature / (mu * MP);
+        const kinetic = 0.5 * sigma * (cellVr * cellVr + cellVp * cellVp);
         const internal = pressure / (gamma - 1);
-        this.#state[k] = [initial.surfaceDensityKgM2, initial.surfaceDensityKgM2 * vr,
-          initial.surfaceDensityKgM2 * vp, internal + kinetic];
+        this.#state[k] = [sigma, sigma * cellVr, sigma * cellVp, internal + kinetic];
       }
     }
     this.#initialMass = this.mass();
@@ -151,7 +167,17 @@ export class PolarProtoplanetaryHydro {
     const p = this.primitive(this.#state[this.index(i, j)]);
     return Object.freeze({ surfaceDensityKgM2: p.rho, radialVelocityMPerSecond: p.vr,
       azimuthalVelocityMPerSecond: p.vp, pressurePa: p.pressure,
-      temperatureK: p.pressure / p.rho * (2.34 * MP) / KB });
+      temperatureK: p.pressure / p.rho * (this.#meanMolecularWeight * MP) / KB });
+  }
+
+  radialAverageSurfaceDensityKgM2(): readonly number[] {
+    const result: number[] = [];
+    for (let i = 0; i < this.config.radialCells; i++) {
+      let weighted = 0;
+      for (let j = 0; j < this.config.azimuthalCells; j++) weighted += this.#state[this.index(i, j)][0];
+      result.push(weighted / this.config.azimuthalCells);
+    }
+    return Object.freeze(result);
   }
 
   advance(durationSeconds: number): PolarHydroDiagnostics {
