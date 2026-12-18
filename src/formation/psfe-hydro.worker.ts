@@ -10,7 +10,10 @@ type HydroWorkerResponse =
   | { ok: true; result: RustPolarHydroSnapshot }
   | { ok: false; error: string };
 
-const scope = self as unknown as DedicatedWorkerGlobalScope;
+const scope = self as unknown as {
+  onmessage: ((event: MessageEvent<HydroWorkerRequest>) => void) | null;
+  postMessage(message: HydroWorkerResponse): void;
+};
 let wasmReady: Promise<unknown> | undefined;
 
 scope.onmessage = async (event: MessageEvent<HydroWorkerRequest>) => {
