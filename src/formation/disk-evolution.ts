@@ -583,10 +583,21 @@ export class ProtoplanetaryDiskEvolution {
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
       const epsilon = boundedDustToGasRatio(this.#dust[i], this.#gas[i]);
       const denominator = (1 + epsilon) ** 2 + st * st;
-      gasVelocity[i] = ((1 + epsilon + st * st) * viscousGasVelocity +
+      const rawGasVelocity = ((1 + epsilon + st * st) * viscousGasVelocity +
         2 * epsilon * st * eta * vK) / denominator;
-      dustVelocity[i] = ((1 + epsilon) * viscousGasVelocity -
+      const rawDustVelocity = ((1 + epsilon) * viscousGasVelocity -
         2 * st * eta * vK) / denominator;
+      // The pressure-gradient estimate uses a logarithmic floor in depleted
+      // annuli. Across a gas cavity this can create an artificial, enormous
+      // eta*vK drift even when the actual dust mass is negligible. Keep both
+      // fluids within the local isothermal signal speed; this is a numerical
+      // admissibility bound, not a substitute for resolving a shock/front.
+      gasVelocity[i] = Number.isFinite(rawGasVelocity)
+        ? Math.max(-soundSpeed[i], Math.min(soundSpeed[i], rawGasVelocity))
+        : -Math.sign(meanFlux) * soundSpeed[i];
+      dustVelocity[i] = Number.isFinite(rawDustVelocity)
+        ? Math.max(-soundSpeed[i], Math.min(soundSpeed[i], rawDustVelocity))
+        : -Math.sign(eta) * soundSpeed[i];
       dustDiffusivity[i] = viscosity[i] / (1 + st * st);
     }
     // Rebuild conservative face fluxes from the back-reacted gas velocity.

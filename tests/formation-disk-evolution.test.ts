@@ -51,6 +51,40 @@ describe("PSFE disk-lifetime dispersal", () => {
     expect(difference).toBeGreaterThan(0);
     expect(dustRich.dustRadialVelocityMPerSecond.some(Number.isFinite)).toBe(true);
   });
+  it("bounds dust drift in a nearly gas-free annulus", () => {
+    const disk = new ProtoplanetaryDisk({
+      stellarMassKg: 1.98847e30,
+      stellarLuminosityW: 3.828e26,
+      stellarRadiusM: 6.957e8,
+      diskMassKg: 0.02 * 1.98847e30,
+      innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
+      outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+      characteristicRadiusM: 30 * ASTRONOMICAL_UNIT
+    });
+    const edges = disk.summary.radialGrid;
+    const cells = edges.length - 1;
+    const gas = Array.from({ length: cells }, (_, index) => {
+      const radius = Math.sqrt(edges[index] * edges[index + 1]);
+      return disk.surfaceDensityAt(radius).gasKgM2;
+    });
+    const dust = Array.from({ length: cells }, (_, index) => {
+      const radius = Math.sqrt(edges[index] * edges[index + 1]);
+      return disk.surfaceDensityAt(radius).dustKgM2;
+    });
+    const depletedIndex = Math.floor(cells / 2);
+    gas[depletedIndex] = 1e-200;
+    const evolution = new ProtoplanetaryDiskEvolution(disk, {
+      initialGasSurfaceDensityKgM2: gas,
+      initialDustSurfaceDensityKgM2: dust
+    });
+    const state = evolution.snapshot();
+    const temperature = state.temperatureK[depletedIndex];
+    const soundSpeed = Math.sqrt(1.380649e-23 * temperature / (2.34 * 1.67262192369e-27));
+    expect(Math.abs(state.dustRadialVelocityMPerSecond[depletedIndex])).toBeLessThanOrEqual(soundSpeed);
+    const advanced = evolution.advance(1e7);
+    expect(advanced.dustSurfaceDensityKgM2.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+  });
+
   it("keeps depleted annuli numerically finite without losing disk mass", () => {
     const disk = new ProtoplanetaryDisk({
       stellarMassKg: 1.98847e30,
