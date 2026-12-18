@@ -469,7 +469,6 @@ export function evolveOrbitalMigration(
           const lockIndex = activeResonances.indexOf(resonance);
           if (lockIndex >= 0) {
             activeResonances.splice(lockIndex, 1);
-            releasedResonanceLockCount += 1;
           }
         }
       }
