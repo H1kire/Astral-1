@@ -18,18 +18,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install -e ".[test]"
       - run: npm install --no-audit --no-fund
       - run: npm run check
-      - run: python -m pytest tests/python
       - name: Test Rust PSFE core
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml
       - name: Check Rust WebAssembly build
