@@ -290,7 +290,8 @@ def _apply_viscosity_cooling(gas, radial_edges, radial_centres, areas, irradiati
                 sound2 = 0.5 * (pl / rl + pr / rr)
                 omega = math.sqrt(G * stellar_mass / (rface * rface * rface))
                 nu = alpha * sound2 / omega
-                tau = sigma * nu * rface * gradient
+                # Outward angular-momentum flux is -2πr²τ_rφ; Keplerian shear has dΩ/dr < 0.
+                tau = -sigma * nu * rface * gradient
                 torque[i, j] = rface * rface * tau * dphi
 
     for i in range(nr):
