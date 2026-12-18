@@ -56,7 +56,6 @@ describe("PSFE streaming-instability embryo seed-mass floor sensitivity", () => 
         seededSolidEarthMasses: seedStage.seededMassKg / EARTH_MASS_KG,
         availablePlanetesimalEarthMasses: solids.formedMassKg / EARTH_MASS_KG,
         capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
-        score: result.benchmark.score,
         planets: result.system.planets.map(planet => ({
           massEarth: Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
           axisAU: Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3))
@@ -69,7 +68,6 @@ describe("PSFE streaming-instability embryo seed-mass floor sensitivity", () => 
       expect(seedStage.selectedCellIndices).toHaveLength(seedStage.seeds.length);
       expect(new Set(seedStage.selectedCellIndices).size).toBe(seedStage.selectedCellIndices.length);
       expect(seedStage.seededMassKg).toBeLessThanOrEqual(solids.formedMassKg * (1 + 1e-12));
-      expect(Number.isFinite(measurement.score)).toBe(true);
       expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
         .toBeLessThan(1e-10);
       expect(gas.capturedGasMassKg).toBeLessThanOrEqual(

@@ -83,7 +83,6 @@ describe("PSFE 10D.41 M-type red-dwarf reduced gas-throughput ensemble", () => {
         giantCount: report.giantCount,
         giantPresetCounts: report.visualTarget.giantPresetCounts,
         visualTargetPassed: report.visualTarget.passed,
-        visualSimilarityScore: report.solarAnalog?.visualSimilarityScore ?? null,
         planets: report.visualBodies.map(body => {
           const physical = physicalById.get(body.id);
           return {
@@ -102,7 +101,6 @@ describe("PSFE 10D.41 M-type red-dwarf reduced gas-throughput ensemble", () => {
       console.info("PSFE_10D41_M_STAR_REDUCED_GAS_ENSEMBLE", JSON.stringify(outcome));
 
       expect(result.system.planets.length).toBeGreaterThan(0);
-      expect(report.solarAnalog).toBeDefined();
       expect(result.system.planets.every(body =>
         Number.isFinite(body.massKg) && body.massKg > 0 &&
         Number.isFinite(body.orbital.semiMajorAxisM) &&

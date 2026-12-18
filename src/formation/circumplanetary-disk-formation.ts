@@ -158,11 +158,6 @@ export function formCircumplanetarySatelliteSystems(
       (!Number.isFinite(solidCaptureEfficiency) || solidCaptureEfficiency < 0 || solidCaptureEfficiency > 1)) {
     throw new RangeError("solidCaptureEfficiency must be between 0 and 1.");
   }
-  stokes.forEach((value, index) => {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new RangeError(`dustStokesNumber[${index}] must be finite and non-negative.`);
-    }
-  });
   positive(meanMolecularWeight, "meanMolecularWeight");
   positive(feedingZoneHillRadii, "feedingZoneHillRadii");
   const edges = input.radialEdgesM;
@@ -170,6 +165,11 @@ export function formCircumplanetarySatelliteSystems(
   const dust = input.gasSnapshot.dustSurfaceDensityKgM2;
   const temperatures = input.gasSnapshot.temperatureK;
   const stokes = input.gasSnapshot.dustStokesNumber;
+  stokes.forEach((value, index) => {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new RangeError(`dustStokesNumber[${index}] must be finite and non-negative.`);
+    }
+  });
   if (edges.length < 2 || gas.length !== edges.length - 1 ||
       dust.length !== edges.length - 1 || temperatures.length !== gas.length ||
       stokes.length !== gas.length) {

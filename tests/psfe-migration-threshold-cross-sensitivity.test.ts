@@ -75,17 +75,6 @@ describe("PSFE seed threshold × migration cross-calibration", () => {
             substepCount: number;
           };
         };
-
-        const parameterPassCounts: Record<string, { passed: number; total: number }> = {};
-        for (const metric of result.benchmark.metrics) {
-          if (!["planet-mass", "planet-radius", "semi-major-axis", "eccentricity", "inclination"]
-            .includes(metric.parameter)) continue;
-          const group = parameterPassCounts[metric.parameter] ?? { passed: 0, total: 0 };
-          group.total += 1;
-          if (metric.passed) group.passed += 1;
-          parameterPassCounts[metric.parameter] = group;
-        }
-
         const earthLikeCandidates = result.architecture.earthLikeCandidates.map(candidate => ({
           massEarth: Number(candidate.massEarth.toFixed(5)),
           radiusEarth: Number(candidate.radiusEarth.toFixed(5)),
@@ -136,15 +125,6 @@ describe("PSFE seed threshold × migration cross-calibration", () => {
             mergedEmbryoIds: stages.embryoAccretion.mergedEmbryoIds,
             nBody: stages.encounters
           },
-          benchmark: {
-            score: Number(result.benchmark.score.toFixed(4)),
-            passed: result.benchmark.passed,
-            exactEightPlanets: result.system.planets.length === 8,
-            exactlyOneEarthLike: earthLikeCandidates.length === 1,
-            missingPlanetIds: result.benchmark.missingPlanetIds,
-            unexpectedPlanetCount: result.benchmark.unexpectedPlanetIds.length,
-            parameterPassCounts
-          },
           planets: result.system.planets.map(planet => ({
             massEarth: Number((planet.massKg / EARTH_MASS_KG).toFixed(5)),
             axisAu: Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(5)),
@@ -167,7 +147,6 @@ describe("PSFE seed threshold × migration cross-calibration", () => {
           stages.gasCoupling.globalDiskFlowBudgetKg * (1 + 1e-12)
         );
         expect(measurement.gas.conservationRelativeError as number).toBeLessThan(1e-10);
-        expect(Number.isFinite(result.benchmark.score)).toBe(true);
         expect(result.system.planets.every(planet =>
           Number.isFinite(planet.massKg) && planet.massKg > 0 &&
           Number.isFinite(planet.orbital.semiMajorAxisM) &&

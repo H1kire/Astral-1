@@ -80,16 +80,6 @@ describe("PSFE fine embryo seed-mass floor calibration", () => {
           substepCount: number;
         };
       };
-      const metricGroups: Record<string, { passed: number; total: number }> = {};
-      for (const metric of result.benchmark.metrics) {
-        if (!["planet-mass", "planet-radius", "semi-major-axis", "eccentricity", "inclination"]
-          .includes(metric.parameter)) continue;
-        const group = metricGroups[metric.parameter] ?? { passed: 0, total: 0 };
-        group.total += 1;
-        if (metric.passed) group.passed += 1;
-        metricGroups[metric.parameter] = group;
-      }
-
       const measurement = {
         minimumSeedMassKg: minimumEmbryoSeedMassKg,
         minimumSeedMassEarth: minimumEmbryoSeedMassKg / EARTH_MASS_KG,
@@ -131,13 +121,6 @@ describe("PSFE fine embryo seed-mass floor calibration", () => {
           accretionMergedIds: stages.embryoAccretion.mergedEmbryoIds,
           nBody: stages.encounters
         },
-        benchmark: {
-          score: Number(result.benchmark.score.toFixed(3)),
-          passed: result.benchmark.passed,
-          missingPlanetIds: result.benchmark.missingPlanetIds,
-          unexpectedPlanetCount: result.benchmark.unexpectedPlanetIds.length,
-          parameterPassCounts: metricGroups
-        },
         planets: result.system.planets.map(planet => ({
           massEarth: Number((planet.massKg / EARTH_MASS_KG).toFixed(4)),
           axisAu: Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(4)),
@@ -162,7 +145,6 @@ describe("PSFE fine embryo seed-mass floor calibration", () => {
       expect(stages.gasCoupling.capturedGasMassKg).toBeLessThanOrEqual(
         stages.gasCoupling.globalDiskFlowBudgetKg * (1 + 1e-12)
       );
-      expect(Number.isFinite(result.benchmark.score)).toBe(true);
     }, 120_000);
   }
 

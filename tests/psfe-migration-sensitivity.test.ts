@@ -59,7 +59,6 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
       seedCount: seedStage.seeds.length,
       unstableCellCount: planetesimalStage.streamingUnstableCellCount,
       seededSolidEarthMasses: seedStage.seededMassKg / EARTH_MASS_KG,
-      score: result.benchmark.score,
       capturedGasEarthMasses: gas.capturedGasMassKg / EARTH_MASS_KG,
       maximumInwardMigrationFactor: Math.max(...gas.bodies.map(body =>
         body.initialSemiMajorAxisM / Math.max(body.finalSemiMajorAxisM, 1)
@@ -100,7 +99,6 @@ describe("PSFE migration without hand-placed Solar System traps", () => {
     expect(seedStage.selectedCellIndices.length).toBe(seedStage.seeds.length);
     expect(measurement.planetCount).toBeGreaterThan(0);
     expect(measurement.planetCount).toBeLessThanOrEqual(measurement.seedCount);
-    expect(Number.isFinite(measurement.score)).toBe(true);
     expect(Math.abs(gas.gasMassConservationErrorKg) / gas.initialDiskGasMassKg)
       .toBeLessThan(1e-10);
     expect(gas.capturedGasMassKg).toBeLessThanOrEqual(

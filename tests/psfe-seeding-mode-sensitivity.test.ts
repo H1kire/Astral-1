@@ -14,7 +14,6 @@ describe("PSFE embryo candidate-mode calibration", () => {
     seedCount: number;
     planetCount: number;
     seededSolidEarthMasses: number;
-    score: number;
     planets: readonly { massEarth: number; axisAu: number }[];
   }[] = [];
 
@@ -39,7 +38,6 @@ describe("PSFE embryo candidate-mode calibration", () => {
         seedCount: seeding.seeds.length,
         planetCount: result.system.planets.length,
         seededSolidEarthMasses: seeding.seededMassKg / EARTH_MASS_KG,
-        score: result.benchmark.score,
         planets: result.system.planets.map(planet => ({
           massEarth: Number((planet.massKg / EARTH_MASS_KG).toFixed(3)),
           axisAu: Number((planet.orbital.semiMajorAxisM / AU_M).toFixed(3))
@@ -49,7 +47,6 @@ describe("PSFE embryo candidate-mode calibration", () => {
       console.info("PSFE_10D28_SEED_MODE_CASE", JSON.stringify(measurement));
       expect(measurement.seedCount).toBeGreaterThan(0);
       expect(measurement.planetCount).toBeGreaterThan(0);
-      expect(Number.isFinite(measurement.score)).toBe(true);
       expect(new Set(seeding.seeds.map(seed => seed.id)).size).toBe(seeding.seeds.length);
       expect(seeding.seededMassKg).toBeGreaterThan(0);
     }, 90_000);
