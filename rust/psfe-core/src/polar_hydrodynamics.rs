@@ -12,7 +12,6 @@ use std::f64::consts::PI;
 const G: f64 = 6.67430e-11;
 const KB: f64 = 1.380649e-23;
 const MP: f64 = 1.67262192369e-27;
-const SQRT_2PI: f64 = 2.5066282746310002;
 const MAX_SUBSTEPS: usize = 2_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,8 +257,12 @@ impl PolarProtoplanetaryHydro {
         let vr = profile(&initial.radial_velocity_profile_m_per_second, initial.radial_velocity_m_per_second, nr, "radialVelocityProfileMPerSecond", 0)?;
         let vp = profile(&initial.azimuthal_velocity_profile_m_per_second, initial.azimuthal_velocity_m_per_second, nr, "azimuthalVelocityProfileMPerSecond", 0)?;
         let ds = profile(&initial.dust_surface_density_profile_kg_m2, 0.0, nr, "dustSurfaceDensityProfileKgM2", 2)?;
-        let dvr = profile(&initial.dust_radial_velocity_profile_m_per_second, 0.0, nr, "dustRadialVelocityProfileMPerSecond", 0)?;
-        let dvp = profile(&initial.dust_azimuthal_velocity_profile_m_per_second, 0.0, nr, "dustAzimuthalVelocityProfileMPerSecond", 0)?;
+        let dvr = profile(&initial.dust_radial_velocity_profile_m_per_second,
+            initial.radial_velocity_m_per_second, nr, "dustRadialVelocityProfileMPerSecond", 0)?;
+        let dvp = profile(&initial.dust_azimuthal_velocity_profile_m_per_second,
+            initial.azimuthal_velocity_m_per_second, nr, "dustAzimuthalVelocityProfileMPerSecond", 0)?;
+        let dvr = if initial.dust_radial_velocity_profile_m_per_second.is_empty() { vr.clone() } else { dvr };
+        let dvp = if initial.dust_azimuthal_velocity_profile_m_per_second.is_empty() { vp.clone() } else { dvp };
         let irradiation = if c.irradiation_temperature_profile_k.is_empty() {
             vec![c.irradiation_temperature_k; nr]
         } else {
@@ -402,8 +405,11 @@ impl PolarProtoplanetaryHydro {
                 next_gas[k][1] += dt * ((p.rho * p.vp * p.vp + p.pressure) / radius - p.rho * gravity);
                 next_gas[k][2] -= dt * p.rho * p.vr * p.vp / radius;
                 next_gas[k][3] -= dt * p.rho * p.vr * gravity;
-                let np_state = primitive(&next_gas[k], c.adiabatic_index, c.density_floor_kg_m2, c.pressure_floor_pa)?;
-                if np_state.pressure <= 0.0 { return Err("Hydrodynamic gas internal energy became non-positive.".into()); }
+                let next_kinetic = 0.5 * (next_gas[k][1].powi(2) + next_gas[k][2].powi(2)) / next_gas[k][0];
+                if next_gas[k][3] - next_kinetic <= 0.0 {
+                    return Err("Hydrodynamic gas internal energy became non-positive.".into());
+                }
+                let _ = primitive(&next_gas[k], c.adiabatic_index, c.density_floor_kg_m2, c.pressure_floor_pa)?;
 
                 let (rho_d, vr_d, vp_d) = dust_primitive(&self.dust[k])?;
                 for q in 0..3 {
