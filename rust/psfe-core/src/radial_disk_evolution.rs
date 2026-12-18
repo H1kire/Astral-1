@@ -60,7 +60,7 @@ fn default_substeps() -> usize { 200_000 }
 #[serde(rename_all = "camelCase")]
 pub struct PressureBump { pub radius_m: f64, pub width_m: f64, pub amplitude: f64 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RadialDiskInitial {
     #[serde(default)] pub gas_surface_density_kg_m2: Vec<f64>,
