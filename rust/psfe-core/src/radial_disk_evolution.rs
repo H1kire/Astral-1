@@ -259,9 +259,11 @@ impl RadialDiskEvolution {
             return Err("stabilityFactor must be <= 0.4 and maximumSubsteps must be positive.".into());
         }
         let wind_radius = o.photoevaporation_radius_m.unwrap_or(d.characteristic_radius_m);
-        if o.photoevaporation_rate_kg_per_second > 0.0 &&
-            (wind_radius < d.inner_radius_m || wind_radius > d.outer_radius_m) {
-            return Err("photoevaporationRadiusM must lie inside the disk.".into());
+        if o.photoevaporation_rate_kg_per_second > 0.0 {
+            positive(wind_radius, "photoevaporationRadiusM")?;
+            if wind_radius < d.inner_radius_m || wind_radius > d.outer_radius_m {
+                return Err("photoevaporationRadiusM must lie inside the disk.".into());
+            }
         }
         for (i,b) in o.pressure_bumps.iter().enumerate() {
             positive(b.radius_m,&format!("pressureBumps[{i}].radiusM"))?;
@@ -313,10 +315,11 @@ impl RadialDiskEvolution {
         }
         let mass = |v:&[f64]| v.iter().zip(&cells).map(|(s,c)|s*c.area).sum::<f64>();
         let initial_gas=mass(&gas); let initial_dust=mass(&dust);
+        let initial_accretion_rate=d.accretion_rate_kg_per_second;
         Ok(Self { disk:input.disk, options:input.options, edges, cells, gas,dust,stokes,
             initial_gas,initial_dust,elapsed:0.0,accreted_gas:0.0,accreted_dust:0.0,
             wind_gas:0.0,wind_dust:0.0,planet_gas:0.0,planetesimal_dust:0.0,
-            planet_dust:0.0,accretion_rate:d.accretion_rate_kg_per_second })
+            planet_dust:0.0,accretion_rate:initial_accretion_rate })
     }
     fn mass(&self, values:&[f64])->f64 {
         values.iter().zip(&self.cells).map(|(s,c)|s*c.area).sum()
