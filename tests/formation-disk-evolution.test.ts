@@ -119,5 +119,26 @@ describe("PSFE disk-lifetime dispersal", () => {
       .toBeLessThan(before.initialGasMassKg * 1e-12);
   });
 
+  it("advances a viscous disk with implicit diffusion and a conservative mass ledger", () => {
+    const disk = new ProtoplanetaryDisk({
+      stellarMassKg: 1.98847e30,
+      stellarLuminosityW: 3.828e26,
+      stellarRadiusM: 6.957e8,
+      diskMassKg: 0.02 * 1.98847e30,
+      innerRadiusM: 0.1 * ASTRONOMICAL_UNIT,
+      outerRadiusM: 100 * ASTRONOMICAL_UNIT,
+      characteristicRadiusM: 30 * ASTRONOMICAL_UNIT,
+      alphaViscosity: 0.1
+    });
+    const evolution = new ProtoplanetaryDiskEvolution(disk, { maximumSubsteps: 5_000 });
+    const initialGasMass = evolution.summary.initialGasMassKg;
+    const initialDustMass = evolution.summary.initialDustMassKg;
+    const state = evolution.advance(1e11);
+    expect(state.gasSurfaceDensityKgM2.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+    expect(state.dustSurfaceDensityKgM2.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+    expect(Math.abs(evolution.summary.gasMassConservationErrorKg)).toBeLessThan(initialGasMass * 1e-11);
+    expect(Math.abs(evolution.summary.dustMassConservationErrorKg)).toBeLessThan(initialDustMass * 1e-11);
+    expect(state.elapsedTimeSeconds).toBeCloseTo(1e11, 2);
+  });
 
 });

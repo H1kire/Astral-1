@@ -114,6 +114,8 @@ interface Fields {
   gasVelocity: number[];
   dustVelocity: number[];
   dustDiffusivity: number[];
+  gasPressureVelocity: number[];
+  gasViscousFactor: number[];
   toomreQ: number[];
 }
 const DEFAULTS = {
@@ -140,6 +142,37 @@ function boundedDustToGasRatio(dustSurfaceDensity: number, gasSurfaceDensity: nu
 }
 function frozen(values: readonly number[]): readonly number[] {
   return Object.freeze([...values]);
+}
+
+/** Solve a tridiagonal M-matrix without an explicit diffusion CFL limit. */
+function solveTridiagonal(
+  lower: readonly number[], diagonal: readonly number[],
+  upper: readonly number[], rhs: readonly number[]
+): number[] {
+  const n = diagonal.length;
+  const c = new Array<number>(n).fill(0);
+  const d = new Array<number>(n).fill(0);
+  let pivot = diagonal[0];
+  if (!Number.isFinite(pivot) || pivot <= 0) throw new RangeError("Implicit disk solve has an invalid pivot.");
+  c[0] = n > 1 ? upper[0] / pivot : 0;
+  d[0] = rhs[0] / pivot;
+  for (let i = 1; i < n; i += 1) {
+    pivot = diagonal[i] - lower[i] * c[i - 1];
+    if (!Number.isFinite(pivot) || pivot <= 0) throw new RangeError("Implicit disk solve lost diagonal dominance.");
+    c[i] = i + 1 < n ? upper[i] / pivot : 0;
+    d[i] = (rhs[i] - lower[i] * d[i - 1]) / pivot;
+  }
+  const result = new Array<number>(n);
+  result[n - 1] = d[n - 1];
+  for (let i = n - 2; i >= 0; i -= 1) result[i] = d[i] - c[i] * result[i + 1];
+  const solutionScale = Math.max(1, ...result.map(value => Math.abs(value)));
+  for (let i = 0; i < n; i += 1) {
+    if (!Number.isFinite(result[i]) || result[i] < -solutionScale * 1e-12) {
+      throw new RangeError("Implicit disk solve produced a non-physical surface density.");
+    }
+    if (result[i] < 0) result[i] = 0;
+  }
+  return result;
 }
 
 export class ProtoplanetaryDiskEvolution {
@@ -515,6 +548,8 @@ export class ProtoplanetaryDiskEvolution {
     const gasVelocity = new Array<number>(n);
     const dustVelocity = new Array<number>(n);
     const dustDiffusivity = new Array<number>(n);
+    const gasPressureVelocity = new Array<number>(n);
+    const gasViscousFactor = new Array<number>(n);
     const toomreQ = new Array<number>(n);
     const input = this.disk.input;
     const mu = input.meanMolecularWeight * PROTON_MASS;
@@ -583,10 +618,15 @@ export class ProtoplanetaryDiskEvolution {
       const eta = -0.5 * Math.pow(soundSpeed[i] / vK, 2) * pressureGradient[i];
       const epsilon = boundedDustToGasRatio(this.#dust[i], this.#gas[i]);
       const denominator = (1 + epsilon) ** 2 + st * st;
-      const rawGasVelocity = ((1 + epsilon + st * st) * viscousGasVelocity +
-        2 * epsilon * st * eta * vK) / denominator;
+      const viscousFactor = (1 + epsilon + st * st) / denominator;
+      const pressureGasVelocity = 2 * epsilon * st * eta * vK / denominator;
+      const rawGasVelocity = viscousFactor * viscousGasVelocity + pressureGasVelocity;
       const rawDustVelocity = ((1 + epsilon) * viscousGasVelocity -
         2 * st * eta * vK) / denominator;
+      gasViscousFactor[i] = viscousFactor;
+      gasPressureVelocity[i] = Number.isFinite(pressureGasVelocity)
+        ? Math.max(-soundSpeed[i], Math.min(soundSpeed[i], pressureGasVelocity))
+        : -Math.sign(eta) * soundSpeed[i];
       // The pressure-gradient estimate uses a logarithmic floor in depleted
       // annuli. Across a gas cavity this can create an artificial, enormous
       // eta*vK drift even when the actual dust mass is negligible. Keep both
@@ -613,16 +653,22 @@ export class ProtoplanetaryDiskEvolution {
       gasFlux[edge] = -2 * Math.PI * radius * massVelocity;
     }
     gasFlux[n] = 0;
-    return { temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux, gasVelocity, dustVelocity, dustDiffusivity, toomreQ };
+    return {
+      temperatureK, soundSpeed, viscosity, pressureGradient, gasFlux,
+      gasVelocity, dustVelocity, dustDiffusivity, gasPressureVelocity,
+      gasViscousFactor, toomreQ
+    };
   }
 
   private stableTimeStep(fields: Fields): number {
     let limit = this.options.maximumTimeStepSeconds;
     for (let i = 0; i < this.#cells.length; i += 1) {
       const cell = this.#cells[i];
-      const diffusion = Math.max(fields.viscosity[i], fields.dustDiffusivity[i]);
-      if (diffusion > 0) limit = Math.min(limit, this.options.stabilityFactor * cell.widthM ** 2 / diffusion);
-      const speed = Math.max(Math.abs(fields.gasVelocity[i]), Math.abs(fields.dustVelocity[i]));
+      // Viscous and dust diffusion are implicit; only explicit advection is CFL-limited.
+      const speed = Math.max(
+        Math.abs(fields.gasPressureVelocity[i]),
+        Math.abs(fields.dustVelocity[i])
+      );
       // First-order upwind transport with the positivity-preserving face limiter
       // remains monotone below CFL=1; 0.8 avoids excessive subcycling while
       // retaining a safety margin for the coupled gas/dust advection.
@@ -648,23 +694,82 @@ export class ProtoplanetaryDiskEvolution {
     );
   }
 
+  /** Backward-Euler finite-volume solve for viscous angular-momentum transport. */
+  private advanceGasViscosityImplicit(dt: number, fields: Fields): number {
+    const n = this.#cells.length;
+    const lower = new Array<number>(n).fill(0);
+    const diagonal = new Array<number>(n);
+    const upper = new Array<number>(n).fill(0);
+    const rhs = new Array<number>(n);
+    const b = this.#cells.map((cell, i) => fields.viscosity[i] * Math.sqrt(cell.centreM));
+    const face = new Array<number>(n + 1).fill(0);
+    for (let edge = 1; edge < n; edge += 1) {
+      const left = this.#cells[edge - 1], right = this.#cells[edge];
+      const factor = 0.5 * (fields.gasViscousFactor[edge - 1] + fields.gasViscousFactor[edge]);
+      face[edge] = 6 * Math.PI * Math.sqrt(this.#edges[edge]) * factor /
+        (right.centreM - left.centreM);
+    }
+    const first = this.#cells[0];
+    const innerDistance = Math.max(first.centreM - this.disk.input.stellarRadiusM, first.widthM * 0.25);
+    face[0] = 6 * Math.PI * Math.sqrt(first.innerM) * fields.gasViscousFactor[0] / innerDistance;
+    for (let i = 0; i < n; i += 1) {
+      const cell = this.#cells[i], left = face[i], right = face[i + 1];
+      diagonal[i] = cell.areaM2 + dt * (left + right) * b[i];
+      if (i > 0) lower[i] = -dt * left * b[i - 1];
+      if (i + 1 < n) upper[i] = -dt * right * b[i + 1];
+      rhs[i] = this.#gas[i] * cell.areaM2;
+    }
+    const next = solveTridiagonal(lower, diagonal, upper, rhs);
+    const accretedMassKg = dt * face[0] * b[0] * next[0];
+    this.#gas = next;
+    return accretedMassKg;
+  }
+
+  /** Implicit diffusion of dust-to-gas ratio with zero-flux radial boundaries. */
+  private advanceDustDiffusionImplicit(dt: number, fields: Fields): void {
+    const n = this.#cells.length;
+    const lower = new Array<number>(n).fill(0);
+    const diagonal = new Array<number>(n);
+    const upper = new Array<number>(n).fill(0);
+    const rhs = new Array<number>(n);
+    const gas = this.#gas.map(value => Math.max(value, 1e-100));
+    const face = new Array<number>(n + 1).fill(0);
+    for (let edge = 1; edge < n; edge += 1) {
+      const left = this.#cells[edge - 1], right = this.#cells[edge];
+      const diffusivity = 0.5 * (fields.dustDiffusivity[edge - 1] + fields.dustDiffusivity[edge]);
+      const gasSigma = 0.5 * (gas[edge - 1] + gas[edge]);
+      face[edge] = 2 * Math.PI * this.#edges[edge] * diffusivity * gasSigma /
+        (right.centreM - left.centreM);
+    }
+    for (let i = 0; i < n; i += 1) {
+      const cell = this.#cells[i], left = face[i], right = face[i + 1];
+      diagonal[i] = cell.areaM2 + dt * (left + right) / gas[i];
+      if (i > 0) lower[i] = -dt * left / gas[i - 1];
+      if (i + 1 < n) upper[i] = -dt * right / gas[i + 1];
+      rhs[i] = this.#dust[i] * cell.areaM2;
+    }
+    this.#dust = solveTridiagonal(lower, diagonal, upper, rhs);
+  }
+
   private advanceOneStep(dt: number, fields: Fields): void {
     const n = this.#cells.length;
+    const viscousAccretedGasKg = this.advanceGasViscosityImplicit(dt, fields);
+    this.advanceDustDiffusionImplicit(dt, fields);
+    const gasFlux = new Array<number>(n + 1).fill(0);
     const dustFlux = new Array<number>(n + 1).fill(0);
     for (let edge = 1; edge < n; edge += 1) {
       const left = edge - 1, right = edge, radius = this.#edges[edge];
-      const velocity = 0.5 * (fields.dustVelocity[left] + fields.dustVelocity[right]);
-      const upstreamDust = velocity < 0 ? this.#dust[right] : this.#dust[left];
-      const advectiveInward = -2 * Math.PI * radius * velocity * upstreamDust;
-      const ratioLeft = boundedDustToGasRatio(this.#dust[left], this.#gas[left]);
-      const ratioRight = boundedDustToGasRatio(this.#dust[right], this.#gas[right]);
-      const gradient = (ratioRight - ratioLeft) /
-        (this.#cells[right].centreM - this.#cells[left].centreM);
-      const diffusivity = 0.5 * (fields.dustDiffusivity[left] + fields.dustDiffusivity[right]);
-      const gasSigma = 0.5 * (this.#gas[left] + this.#gas[right]);
-      dustFlux[edge] = advectiveInward + 2 * Math.PI * radius * diffusivity * gasSigma * gradient;
+      const dustVelocity = 0.5 * (fields.dustVelocity[left] + fields.dustVelocity[right]);
+      const upstreamDust = dustVelocity < 0 ? this.#dust[right] : this.#dust[left];
+      dustFlux[edge] = -2 * Math.PI * radius * dustVelocity * upstreamDust;
+      const gasVelocity = 0.5 * (fields.gasPressureVelocity[left] + fields.gasPressureVelocity[right]);
+      const upstreamGas = gasVelocity < 0 ? this.#gas[right] : this.#gas[left];
+      gasFlux[edge] = -2 * Math.PI * radius * gasVelocity * upstreamGas;
     }
-    dustFlux[0] = Math.max(0, fields.gasFlux[0]) *
+    const innerVelocity = fields.gasPressureVelocity[0];
+    gasFlux[0] = innerVelocity < 0
+      ? -2 * Math.PI * this.#edges[0] * innerVelocity * this.#gas[0] : 0;
+    dustFlux[0] = (viscousAccretedGasKg / dt + gasFlux[0]) *
       boundedDustToGasRatio(this.#dust[0], this.#gas[0]);
     dustFlux[n] = 0;
 
@@ -688,7 +793,6 @@ export class ProtoplanetaryDiskEvolution {
       if (flux[n] > 0) flux[n] = 0;
       else flux[n] *= factors[n - 1];
     };
-    const gasFlux = [...fields.gasFlux];
     limitOutgoing(gasFlux, this.#gas);
     limitOutgoing(dustFlux, this.#dust);
 
@@ -712,7 +816,7 @@ export class ProtoplanetaryDiskEvolution {
       windGas += windLossGas;
       windDust += windLossDust;
     }
-    accretedGas = gasFlux[0] * dt;
+    accretedGas = viscousAccretedGasKg + gasFlux[0] * dt;
     accretedDust = dustFlux[0] * dt;
     this.#gas = nextGas;
     this.#dust = nextDust;
