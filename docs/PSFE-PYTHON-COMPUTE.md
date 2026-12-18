@@ -1,15 +1,38 @@
 # PSFE Python compute backend
 
-This package starts the numerical-core migration without changing the browser-facing TypeScript application yet.
+The Python package contains the numerical kernels being migrated out of the TypeScript formation engine.
 
-## Technology allocation
+## 2-D polar hydrodynamics
 
-- NumPy: contiguous float64 state arrays and vectorized finite-volume geometry.
-- Numba: compiled annular geometry, mass reductions and conservative advection loops.
-- SciPy: LAPACK-backed tridiagonal solves for backward-Euler radial diffusion.
-- Cython/C++: compiled Rusanov interface-flux kernel for the polar Euler solver.
+`psfe_compute.PolarProtoplanetaryHydro` is the Python/NumPy/Numba port of
+`src/formation/polar-hydrodynamics.ts`. Its public constructor uses the same
+configuration and initial-state field names, SI units and diagnostics field
+names so a later orchestration adapter can replace the TypeScript stage without
+inventing a second physical model.
 
-## Run locally
+- Gas conservative state: `[Sigma, Sigma*vr, Sigma*vphi, E]`.
+- Dust conservative state: `[Sigma_d, Sigma_d*vr_d, Sigma_d*vphi_d]`.
+- Mesh: logarithmic radial annuli and periodic azimuth.
+- Fluxes: Rusanov fluxes on radial and azimuthal interfaces.
+- Sources: cylindrical geometric terms, central-star gravity, alpha shear
+  torque, viscous heating, beta cooling and exact local dust/gas drag with
+  equal-and-opposite momentum transfer.
+- Time step: acoustic/advection CFL plus gravity, viscous and drag limits.
+- Diagnostics: gas/dust mass ledgers, energy, Mach number, minimum density and
+  pressure, heating, radiative loss and drag dissipation.
+
+NumPy owns contiguous float64 state arrays and vectorized mesh/profile work.
+Numba compiles interface assembly, CFL selection, finite-volume updates,
+viscous/radiative sources, dust drag and diagnostics. Cython generates a C++
+extension for the hot Rusanov interface-flux loops; it is used for gas and dust
+radial and azimuthal fluxes in every hydrodynamic step.
+
+The port preserves the current TypeScript solver's radial edge-state treatment
+and its equations. It does not silently change boundary conditions during the
+language migration. The solver remains a vertically integrated 2-D model, not
+3-D radiation hydrodynamics.
+
+## Run and test
 
 ```bash
 python -m pip install -e ".[test]"
@@ -17,19 +40,18 @@ python -m pytest tests/python
 python -m psfe_compute.selftest
 ```
 
-The Cython extension is built as part of the editable install. The first Numba call includes JIT compilation; subsequent calls use Numba's cache where supported.
+Numba's first invocation includes JIT compilation; steady-state timing must
+exclude that first call. The physical validation workflow compiles the Cython
+extension and runs the Python numerical tests before the existing TypeScript
+PSFE calibration.
 
-## Numerical contracts
+## Remaining integration boundary
 
-- SI units throughout.
-- Radial finite-volume cells use exact annular areas, `pi * (r_outer^2 - r_inner^2)`.
-- Advection and diffusion use closed radial boundaries in this first kernel slice.
-- Diffusion is backward Euler and conserves the area-weighted mass.
-- No clipping of materially negative states is permitted; an unstable explicit advection step raises an error.
-- The Cython Rusanov kernel is algebraically equivalent to the standard local Lax-Friedrichs/Rusanov flux.
-
-## Migration boundary
-
-This is the first compute-kernel slice, not yet a complete replacement of `runPlanetaryFormation`. The existing TypeScript implementation remains the reference path until each physical stage has a Python implementation, parity tests against deterministic fixtures, and an integrated runner. The next port targets the 2-D polar gas/dust hydrodynamics and its radial-profile handoff; then the long-timescale disk evolution, solid growth, embryo accretion, migration, encounters and planetary/satellite post-processing.
-
-GitHub Pages is static hosting and cannot execute a Python server process. The final integration therefore needs a separate Python execution target (local CLI or hosted compute service) and a stable JSON result contract for the Three.js client. The browser must not silently fall back to a different physical model.
+The TypeScript `runPlanetaryFormation` still calls the TypeScript hydro class.
+This Python solver is a parity-tested parallel implementation, not yet the
+active production path. GitHub Pages is static hosting and cannot execute a
+Python process. Before switching the browser-facing PSFE to Python, the project
+needs an explicit execution target (local Python runner or hosted compute
+service), a versioned JSON input/output contract, error handling and parity
+checks for complete formation scenarios. Until that is in place, the existing
+TypeScript path remains the production reference.
