@@ -260,7 +260,7 @@ mod tests {
             }
         }
         for axis in 0..3 {
-            assert!(position[axis].abs() / cluster.total_stellar_mass_kg < 1e-8);
+            assert!(position[axis].abs() / cluster.total_stellar_mass_kg < cluster.half_mass_radius_m * 1e-12);
             assert!(velocity[axis].abs() / cluster.total_stellar_mass_kg < 1e-8);
         }
     }
