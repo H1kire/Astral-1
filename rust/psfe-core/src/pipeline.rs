@@ -17,6 +17,10 @@ use crate::dust_growth::{evolve_dust, DustGrowthInput};
 use crate::planetesimal_formation::{
     default_conversion_timescale_seconds, form_planetesimals, PlanetesimalFormationInput,
 };
+use crate::embryo_seeding::{
+    default_minimum_seed_mass_kg, default_target_seed_mass_kg, seed_embryos,
+    EmbryoSeedingInput,
+};
 use crate::radial_disk_evolution::DustTransferRequest;
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
@@ -189,12 +193,46 @@ pub fn run_formation_pipeline(
         caveats: planetesimal_model.caveats.clone(),
     };
 
+    let embryo_started = Instant::now();
+    let mut planetesimal_mass_by_cell_kg = vec![0.0; grown_snapshot.radial_edges_m.len() - 1];
+    for allocation in &planetesimal_transfer.allocations {
+        planetesimal_mass_by_cell_kg[allocation.cell_index] += allocation.accreted_mass_kg;
+    }
+    let embryo_seeding = seed_embryos(&EmbryoSeedingInput {
+        radial_edges_m: grown_snapshot.radial_edges_m.clone(),
+        planetesimal_mass_by_cell_kg,
+        maximum_embryos: request.scenario.maximum_embryos,
+        minimum_seed_mass_kg: default_minimum_seed_mass_kg(),
+        target_seed_mass_kg: default_target_seed_mass_kg(),
+    })?;
+    let embryo_elapsed_ms = embryo_started.elapsed().as_secs_f64() * 1000.0;
+    let embryo_diagnostics = StageDiagnostics {
+        stage: FormationStage::EmbryoSeeding,
+        wall_time_milliseconds: embryo_elapsed_ms,
+        step_count: embryo_seeding.embryos.len() as u64,
+        mesh_cell_count: Some(embryo_seeding.remaining_mass_by_cell_kg.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(embryo_seeding.initial_planetesimal_mass_kg),
+            final_mass_kg: Some(embryo_seeding.remaining_planetesimal_mass_kg),
+            mass_boundary_loss_kg: Some(embryo_seeding.seeded_embryo_mass_kg),
+            mass_residual_kg: Some(
+                embryo_seeding.initial_planetesimal_mass_kg
+                    - embryo_seeding.remaining_planetesimal_mass_kg
+                    - embryo_seeding.seeded_embryo_mass_kg,
+            ),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: embryo_seeding.caveats.clone(),
+    };
+
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics],
+        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics],
         stage_snapshots: vec![
             serde_json::json!({
                 "stage": RADIAL_DISK_STAGE_ID,
@@ -215,6 +253,10 @@ pub fn run_formation_pipeline(
                 "diskSnapshotAfterFormation": planetesimal_disk_snapshot,
                 "summary": planetesimal_summary,
             }),
+            serde_json::json!({
+                "stage": "embryo-seeding",
+                "snapshot": embryo_seeding,
+            }),
         ],
         final_system: None,
         caveats: vec![
@@ -222,7 +264,7 @@ pub fn run_formation_pipeline(
             "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
             "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
             "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-            "Embryo seeding, accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
+            "Embryo seeds are placed from the planetesimal inventory; solid/gas accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
             "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         ],
     })
@@ -278,16 +320,18 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 3);
+        assert_eq!(result.diagnostics.len(), 4);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
+        assert_eq!(result.diagnostics[3].stage, FormationStage::EmbryoSeeding);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
         assert_eq!(result.stage_snapshots[1]["snapshot"]["cells"].as_array().unwrap().len(), 128);
         assert_eq!(result.stage_snapshots[2]["stage"], "planetesimal-formation");
         assert_eq!(result.stage_snapshots[2]["model"]["cells"].as_array().unwrap().len(), 128);
+        assert_eq!(result.stage_snapshots[3]["stage"], "embryo-seeding");
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
