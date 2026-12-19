@@ -1,7 +1,8 @@
-//! First executable stage of the versioned PSFE formation pipeline.
+//! Executable early stages of the versioned PSFE formation pipeline.
 //!
-//! This deliberately runs only the radial gas/dust disk stage. It does not
-//! claim to generate embryos, planets, satellites, or a finalized system.
+//! This runs radial gas/dust evolution, dust growth, planetesimal conversion,
+//! embryo seeding and a bounded solid-accretion closure. It does not claim to
+//! generate a complete planetary system or finalized endpoint.
 
 use std::time::Instant;
 
