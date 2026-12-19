@@ -1,0 +1,312 @@
+//! Versioned public contracts for the complete PSFE formation pipeline.
+//!
+//! These types define the stable boundary shared by native Rust, WebAssembly
+//! and the TypeScript client. Solver internals must use typed Rust structures;
+//! JSON is only used at the API boundary and for archived stage payloads.
+
+use serde::{Deserialize, Serialize};
+
+pub const PSFE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormationRequest {
+    pub schema_version: u32,
+    pub seed: String,
+    pub model_version: String,
+    pub star: StellarInput,
+    pub disk: DiskInput,
+    pub scenario: ScenarioInput,
+    #[serde(default)]
+    pub solvers: SolverSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarInput {
+    pub id: String,
+    pub mass_kg: f64,
+    pub radius_m: f64,
+    pub luminosity_w: f64,
+    pub metallicity_solar: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskInput {
+    pub id: String,
+    pub mass_kg: f64,
+    pub inner_radius_m: f64,
+    pub outer_radius_m: f64,
+    pub characteristic_radius_m: f64,
+    pub metallicity_dex: f64,
+    pub alpha_viscosity: f64,
+    pub gas_to_dust_ratio: f64,
+    pub dust_stokes_number: Option<f64>,
+    pub photoevaporation_rate_kg_per_second: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioInput {
+    pub id: String,
+    pub disk_lifetime_seconds: f64,
+    pub solid_growth_duration_seconds: f64,
+    pub embryo_accretion_duration_seconds: f64,
+    pub endpoint_age_seconds: f64,
+    pub encounter_integration_seconds: f64,
+    pub maximum_embryos: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SolverSettings {
+    pub radial_cells: usize,
+    pub azimuthal_cells: usize,
+    pub cfl: f64,
+    pub maximum_time_step_seconds: f64,
+    pub enable_hydrodynamics: bool,
+    pub enable_migration: bool,
+    pub enable_encounters: bool,
+}
+
+impl Default for SolverSettings {
+    fn default() -> Self {
+        Self {
+            radial_cells: 128,
+            azimuthal_cells: 16,
+            cfl: 0.25,
+            maximum_time_step_seconds: f64::MAX,
+            enable_hydrodynamics: true,
+            enable_migration: true,
+            enable_encounters: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FormationStage {
+    ValidateInput,
+    StellarAndDiskSetup,
+    DiskHydrodynamics,
+    RadialDiskEvolution,
+    DustGrowth,
+    PlanetesimalFormation,
+    SmallBodyReservoirs,
+    EmbryoSeeding,
+    SolidAccretion,
+    GasAccretion,
+    OrbitalMigration,
+    NBodyEncounters,
+    StellarEvolution,
+    PlanetaryEvolution,
+    SatelliteSystems,
+    Finalization,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormationProgress {
+    pub stage: FormationStage,
+    pub completed_steps: u64,
+    pub total_steps: Option<u64>,
+    pub simulated_time_seconds: f64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConservationDiagnostics {
+    pub initial_mass_kg: Option<f64>,
+    pub final_mass_kg: Option<f64>,
+    pub mass_boundary_loss_kg: Option<f64>,
+    pub mass_residual_kg: Option<f64>,
+    pub angular_momentum_residual: Option<f64>,
+    pub energy_residual_j: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StageDiagnostics {
+    pub stage: FormationStage,
+    pub wall_time_milliseconds: f64,
+    pub step_count: u64,
+    pub mesh_cell_count: Option<u64>,
+    pub conservation: Option<ConservationDiagnostics>,
+    pub warnings: Vec<String>,
+    pub caveats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormationResultEnvelope {
+    pub schema_version: u32,
+    pub seed: String,
+    pub model_version: String,
+    pub completed: bool,
+    pub diagnostics: Vec<StageDiagnostics>,
+    /// Stage snapshots are retained for audit/parity. They are not solver state.
+    pub stage_snapshots: Vec<serde_json::Value>,
+    /// Final system payload is populated by the typed final-system DTO layer.
+    pub final_system: Option<serde_json::Value>,
+    pub caveats: Vec<String>,
+}
+
+impl FormationRequest {
+    /// Validate boundary-level invariants before allocating solver meshes.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != PSFE_SCHEMA_VERSION {
+            return Err(format!(
+                "Unsupported PSFE schema version {}; expected {}.",
+                self.schema_version, PSFE_SCHEMA_VERSION
+            ));
+        }
+        if self.seed.trim().is_empty() || self.model_version.trim().is_empty() {
+            return Err("Formation seed and model version must not be empty.".into());
+        }
+        if self.star.id.trim().is_empty()
+            || self.disk.id.trim().is_empty()
+            || self.scenario.id.trim().is_empty()
+        {
+            return Err("Star, disk and scenario IDs must not be empty.".into());
+        }
+        positive(self.star.mass_kg, "stellar mass")?;
+        positive(self.star.radius_m, "stellar radius")?;
+        positive(self.star.luminosity_w, "stellar luminosity")?;
+        positive(self.star.metallicity_solar, "stellar metallicity")?;
+        positive(self.disk.mass_kg, "disk mass")?;
+        positive(self.disk.inner_radius_m, "disk inner radius")?;
+        positive(self.disk.outer_radius_m, "disk outer radius")?;
+        positive(self.disk.characteristic_radius_m, "disk characteristic radius")?;
+        positive(self.disk.alpha_viscosity, "disk alpha viscosity")?;
+        positive(self.disk.gas_to_dust_ratio, "gas-to-dust ratio")?;
+        non_negative(
+            self.disk.photoevaporation_rate_kg_per_second,
+            "photoevaporation rate",
+        )?;
+        if let Some(stokes) = self.disk.dust_stokes_number {
+            if !stokes.is_finite() || stokes <= 0.0 || stokes > 1.0 {
+                return Err("Dust Stokes number must be in (0, 1].".into());
+            }
+        }
+        if self.disk.inner_radius_m >= self.disk.outer_radius_m
+            || self.disk.characteristic_radius_m < self.disk.inner_radius_m
+            || self.disk.characteristic_radius_m > self.disk.outer_radius_m
+        {
+            return Err("Disk radii must satisfy 0 < inner <= characteristic <= outer.".into());
+        }
+        positive(self.scenario.disk_lifetime_seconds, "disk lifetime")?;
+        positive(
+            self.scenario.solid_growth_duration_seconds,
+            "solid growth duration",
+        )?;
+        positive(
+            self.scenario.embryo_accretion_duration_seconds,
+            "embryo accretion duration",
+        )?;
+        positive(self.scenario.endpoint_age_seconds, "endpoint age")?;
+        positive(
+            self.scenario.encounter_integration_seconds,
+            "encounter integration duration",
+        )?;
+        if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
+            return Err("maximumEmbryos must be in [1, 128].".into());
+        }
+        if self.solvers.radial_cells < 8
+            || self.solvers.azimuthal_cells < 8
+            || !self.solvers.cfl.is_finite()
+            || self.solvers.cfl <= 0.0
+            || self.solvers.cfl > 0.35
+            || !self.solvers.maximum_time_step_seconds.is_finite()
+            || self.solvers.maximum_time_step_seconds <= 0.0
+        {
+            return Err("Solver mesh, CFL or maximum timestep settings are invalid.".into());
+        }
+        Ok(())
+    }
+}
+
+fn positive(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(format!("{name} must be finite and positive."));
+    }
+    Ok(())
+}
+
+fn non_negative(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!("{name} must be finite and non-negative."));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> FormationRequest {
+        FormationRequest {
+            schema_version: PSFE_SCHEMA_VERSION,
+            seed: "contract-test-seed".into(),
+            model_version: "psfe-rust-v1".into(),
+            star: StellarInput {
+                id: "test-star".into(),
+                mass_kg: 1.98847e30,
+                radius_m: 6.957e8,
+                luminosity_w: 3.828e26,
+                metallicity_solar: 1.0,
+            },
+            disk: DiskInput {
+                id: "test-disk".into(),
+                mass_kg: 9.94235e28,
+                inner_radius_m: 1.495978707e10,
+                outer_radius_m: 1.495978707e13,
+                characteristic_radius_m: 5.2359254745e12,
+                metallicity_dex: 0.0,
+                alpha_viscosity: 1e-4,
+                gas_to_dust_ratio: 100.0,
+                dust_stokes_number: Some(0.003),
+                photoevaporation_rate_kg_per_second: 6.301e9,
+            },
+            scenario: ScenarioInput {
+                id: "contract-test-scenario".into(),
+                disk_lifetime_seconds: 6.31152e13,
+                solid_growth_duration_seconds: 1.57788e13,
+                embryo_accretion_duration_seconds: 7.8894e13,
+                endpoint_age_seconds: 1.441e17,
+                encounter_integration_seconds: 1e8,
+                maximum_embryos: 48,
+            },
+            solvers: SolverSettings::default(),
+        }
+    }
+
+    #[test]
+    fn valid_request_passes_boundary_validation() {
+        assert!(request().validate().is_ok());
+    }
+
+    #[test]
+    fn invalid_disk_geometry_is_rejected() {
+        let mut value = request();
+        value.disk.characteristic_radius_m = value.disk.outer_radius_m * 2.0;
+        assert!(value.validate().unwrap_err().contains("Disk radii"));
+    }
+
+    #[test]
+    fn non_finite_values_are_rejected() {
+        let mut value = request();
+        value.star.mass_kg = f64::NAN;
+        assert!(value.validate().unwrap_err().contains("stellar mass"));
+    }
+
+    #[test]
+    fn request_round_trips_through_versioned_json() {
+        let value = request();
+        let encoded = serde_json::to_string(&value).unwrap();
+        let decoded: FormationRequest = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, value);
+        assert!(decoded.validate().is_ok());
+    }
+}
