@@ -216,9 +216,9 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
     // enforce the physical budget bound independently for each implementation.
     const rustEnergyScale = rustDiagnostics.initialTotalEnergyJ;
     const tsEnergyScale = tsDiagnostics.initialTotalEnergyJ;
-    expect(Math.abs(rustDiagnostics.energyBudgetResidualJ) / energyScale,
+    expect(Math.abs(rustDiagnostics.energyBudgetResidualJ) / rustEnergyScale,
       scenario.name + " / Rust normalized energy budget residual").toBeLessThan(5e-3);
-    expect(Math.abs(tsDiagnostics.energyBudgetResidualJ) / energyScale,
+    expect(Math.abs(tsDiagnostics.energyBudgetResidualJ) / tsEnergyScale,
       scenario.name + " / TypeScript normalized energy budget residual").toBeLessThan(5e-3);
 
     // Positive physical dissipation/cooling budgets must remain positive in every
