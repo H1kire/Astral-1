@@ -565,6 +565,11 @@ mod tests {
         assert_eq!(result.stage_snapshots[4]["stage"], "solid-accretion");
         assert_eq!(result.stage_snapshots[5]["stage"], "gas-accretion");
         assert_eq!(result.stage_snapshots[6]["stage"], "orbital-migration");
+        assert!(
+            result.stage_snapshots[6].get("snapshot").is_some()
+                || result.stage_snapshots[6]["skipped"] == true,
+            "enabled migration must either produce a snapshot or report an explicit skip"
+        );
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
@@ -578,6 +583,22 @@ mod tests {
                 .unwrap()
                 .initial_mass_kg
                 .unwrap());
+    }
+
+    #[test]
+    fn pipeline_respects_migration_opt_out_setting() {
+        let mut value = request();
+        value.solvers.enable_migration = false;
+        let result = run_formation_pipeline(&value).unwrap();
+
+        assert_eq!(result.diagnostics.len(), 6);
+        assert_eq!(result.diagnostics.last().unwrap().stage, FormationStage::GasAccretion);
+        assert!(!result.stage_snapshots.iter().any(|snapshot| {
+            snapshot["stage"] == "orbital-migration"
+        }));
+        assert!(result.caveats.iter().any(|caveat| {
+            caveat.contains("disabled by SolverSettings.enableMigration")
+        }));
     }
 
     #[test]
