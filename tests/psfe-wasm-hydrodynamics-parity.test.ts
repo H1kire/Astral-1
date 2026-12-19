@@ -11,54 +11,136 @@ import { toRustPolarHydroConfig, toRustPolarHydroInitial } from "../src/formatio
 
 const G = 6.67430e-11;
 const STAR_MASS = 1.98847e30;
-const RADIAL_CELLS = 8;
-const AZIMUTHAL_CELLS = 8;
-const DURATION_SECONDS = 6_000;
 
-const config: PolarHydroConfig = {
-  radialCells: RADIAL_CELLS,
-  azimuthalCells: AZIMUTHAL_CELLS,
-  innerRadiusM: 5e10,
-  outerRadiusM: 1.5e11,
-  stellarMassKg: STAR_MASS,
-  adiabaticIndex: 1.4,
-  cfl: 0.3,
-  maximumTimeStepSeconds: 200,
-  alphaViscosity: 1e-4,
-  coolingTimeOrbits: 8,
-  irradiationTemperatureK: 20,
-  dustStokesNumber: 0.05,
-  gasToDustRatio: 100
-};
+interface ParityScenario {
+  name: string;
+  radialCells: number;
+  azimuthalCells: number;
+  alphaViscosity: number;
+  coolingTimeOrbits: number;
+  irradiationTemperatureK: number;
+  dustStokesNumber: number;
+  gasToDustRatio: number;
+  durationSeconds: number;
+  densityNormalizationKgM2: number;
+  temperatureNormalizationK: number;
+  gasRadialVelocityMPerSecond: number;
+  dustRadialVelocityMPerSecond: number;
+  orbitalVelocityFactor: number;
+}
 
-const radialCentres = Array.from({ length: RADIAL_CELLS }, (_, i) =>
-  config.innerRadiusM! * Math.pow(config.outerRadiusM! / config.innerRadiusM!, (i + 0.5) / RADIAL_CELLS)
-);
+const scenarios: ParityScenario[] = [
+  {
+    name: "reference low-viscosity disk",
+    radialCells: 8,
+    azimuthalCells: 8,
+    alphaViscosity: 1e-4,
+    coolingTimeOrbits: 8,
+    irradiationTemperatureK: 20,
+    dustStokesNumber: 0.05,
+    gasToDustRatio: 100,
+    durationSeconds: 6_000,
+    densityNormalizationKgM2: 500,
+    temperatureNormalizationK: 80,
+    gasRadialVelocityMPerSecond: -0.2,
+    dustRadialVelocityMPerSecond: -0.1,
+    orbitalVelocityFactor: 0.995
+  },
+  {
+    name: "viscous disk with stronger dust coupling",
+    radialCells: 12,
+    azimuthalCells: 8,
+    alphaViscosity: 5e-3,
+    coolingTimeOrbits: 4,
+    irradiationTemperatureK: 18,
+    dustStokesNumber: 0.2,
+    gasToDustRatio: 50,
+    durationSeconds: 4_000,
+    densityNormalizationKgM2: 700,
+    temperatureNormalizationK: 100,
+    gasRadialVelocityMPerSecond: -0.1,
+    dustRadialVelocityMPerSecond: -0.4,
+    orbitalVelocityFactor: 0.99
+  },
+  {
+    name: "weakly coupled low-dust disk",
+    radialCells: 8,
+    azimuthalCells: 12,
+    alphaViscosity: 3e-4,
+    coolingTimeOrbits: 12,
+    irradiationTemperatureK: 15,
+    dustStokesNumber: 0.01,
+    gasToDustRatio: 200,
+    durationSeconds: 8_000,
+    densityNormalizationKgM2: 350,
+    temperatureNormalizationK: 60,
+    gasRadialVelocityMPerSecond: -0.05,
+    dustRadialVelocityMPerSecond: -0.08,
+    orbitalVelocityFactor: 0.998
+  }
+];
 
-const initial: PolarHydroInitialState = {
-  surfaceDensityKgM2: 500,
-  temperatureK: 80,
-  meanMolecularWeight: 2.34,
-  surfaceDensityProfileKgM2: radialCentres.map(r => 500 * Math.pow(r / 1e11, -1)),
-  temperatureProfileK: radialCentres.map(r => 80 * Math.pow(r / 1e11, -0.5)),
-  radialVelocityProfileMPerSecond: radialCentres.map(() => -0.2),
-  azimuthalVelocityProfileMPerSecond: radialCentres.map(r => 0.995 * Math.sqrt(G * STAR_MASS / r)),
-  dustSurfaceDensityProfileKgM2: radialCentres.map(r => 5 * Math.pow(r / 1e11, -1)),
-  dustRadialVelocityProfileMPerSecond: radialCentres.map(() => -0.1),
-  dustAzimuthalVelocityProfileMPerSecond: radialCentres.map(r => 0.995 * Math.sqrt(G * STAR_MASS / r))
-};
+function createScenarioInputs(scenario: ParityScenario): {
+  config: PolarHydroConfig;
+  initial: PolarHydroInitialState;
+} {
+  const config: PolarHydroConfig = {
+    radialCells: scenario.radialCells,
+    azimuthalCells: scenario.azimuthalCells,
+    innerRadiusM: 5e10,
+    outerRadiusM: 1.5e11,
+    stellarMassKg: STAR_MASS,
+    adiabaticIndex: 1.4,
+    cfl: 0.3,
+    maximumTimeStepSeconds: 200,
+    alphaViscosity: scenario.alphaViscosity,
+    coolingTimeOrbits: scenario.coolingTimeOrbits,
+    irradiationTemperatureK: scenario.irradiationTemperatureK,
+    dustStokesNumber: scenario.dustStokesNumber,
+    gasToDustRatio: scenario.gasToDustRatio
+  };
+  const radialCentres = Array.from({ length: scenario.radialCells }, (_, i) =>
+    config.innerRadiusM * Math.pow(
+      config.outerRadiusM / config.innerRadiusM,
+      (i + 0.5) / scenario.radialCells
+    )
+  );
+  const gasDensity = (radiusM: number): number =>
+    scenario.densityNormalizationKgM2 * Math.pow(radiusM / 1e11, -1);
+  const orbitalVelocity = (radiusM: number): number =>
+    scenario.orbitalVelocityFactor * Math.sqrt(G * STAR_MASS / radiusM);
+
+  const initial: PolarHydroInitialState = {
+    surfaceDensityKgM2: scenario.densityNormalizationKgM2,
+    temperatureK: scenario.temperatureNormalizationK,
+    meanMolecularWeight: 2.34,
+    surfaceDensityProfileKgM2: radialCentres.map(gasDensity),
+    temperatureProfileK: radialCentres.map(radiusM =>
+      scenario.temperatureNormalizationK * Math.pow(radiusM / 1e11, -0.5)
+    ),
+    radialVelocityProfileMPerSecond: radialCentres.map(() => scenario.gasRadialVelocityMPerSecond),
+    azimuthalVelocityProfileMPerSecond: radialCentres.map(orbitalVelocity),
+    dustSurfaceDensityProfileKgM2: radialCentres.map(radiusM =>
+      gasDensity(radiusM) / scenario.gasToDustRatio
+    ),
+    dustRadialVelocityProfileMPerSecond: radialCentres.map(() => scenario.dustRadialVelocityMPerSecond),
+    dustAzimuthalVelocityProfileMPerSecond: radialCentres.map(orbitalVelocity)
+  };
+  return { config, initial };
+}
 
 describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
-  beforeAll(async () => {
+  beforeAll(() => {
     const wasmBytes = readFileSync(new URL("../src/formation/wasm/pkg/psfe_core_bg.wasm", import.meta.url));
     initSync(wasmBytes);
   });
 
-  it("matches gas/dust mass, energy diagnostics and radial profiles", () => {
+  it.each(scenarios)("matches diagnostics and radial profiles: $name", scenario => {
+    const { config, initial } = createScenarioInputs(scenario);
     const rustSnapshot = JSON.parse(run_polar_hydrodynamics_json(
       JSON.stringify(toRustPolarHydroConfig(config)),
       JSON.stringify(toRustPolarHydroInitial(initial)),
-      DURATION_SECONDS
+      scenario.durationSeconds
     )) as {
       diagnostics: Record<string, number>;
       radialAverageSurfaceDensityKgM2: number[];
@@ -66,19 +148,19 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
     };
 
     const tsSolver = new PolarProtoplanetaryHydro(config, initial);
-    const tsDiagnostics = tsSolver.advance(DURATION_SECONDS);
+    const tsDiagnostics = tsSolver.advance(scenario.durationSeconds);
     const rustDiagnostics = rustSnapshot.diagnostics;
 
-    // A different integration schedule can accumulate drag dissipation differently
-    // even when the final bulk diagnostics remain close. Keep the schedules identical
-    // before comparing cumulative source-term energies.
+    // The integrators must take the same number of adaptive steps before
+    // cumulative source-term energies can be compared meaningfully.
     expect(rustDiagnostics.substeps, "Rust/WASM and TypeScript must use the same substep count")
       .toBe(tsDiagnostics.substeps);
 
     const close = (actual: number, expected: number, label: string, relativeTolerance = 2e-7): void => {
       const scale = Math.max(Math.abs(actual), Math.abs(expected), 1e-30);
       const relativeError = Math.abs(actual - expected) / scale;
-      expect(relativeError, `${label}: actual=${actual}, expected=${expected}, relativeError=${relativeError}`).toBeLessThan(relativeTolerance);
+      expect(relativeError, `${scenario.name} / ${label}: actual=${actual}, expected=${expected}, relativeError=${relativeError}`)
+        .toBeLessThan(relativeTolerance);
     };
 
     for (const key of [
@@ -87,12 +169,14 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
       "initialGasMassKg",
       "innerBoundaryMassLossKg",
       "outerBoundaryMassLossKg",
+      "massConservationErrorKg",
       "totalEnergyJ",
       "minimumSurfaceDensityKgM2",
       "minimumPressurePa",
       "maximumMachNumber",
       "dustMassKg",
       "initialDustMassKg",
+      "dustMassConservationErrorKg",
       "innerDustBoundaryMassLossKg",
       "outerDustBoundaryMassLossKg",
       "maximumDustToGasRatio",
@@ -105,12 +189,12 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
 
     expect(rustDiagnostics.substeps).toBeGreaterThan(0);
     expect(rustDiagnostics.substeps).toBeLessThan(2_000_000);
-    expect(rustSnapshot.radialAverageSurfaceDensityKgM2).toHaveLength(RADIAL_CELLS);
-    expect(rustSnapshot.radialAverageDustSurfaceDensityKgM2).toHaveLength(RADIAL_CELLS);
+    expect(rustSnapshot.radialAverageSurfaceDensityKgM2).toHaveLength(scenario.radialCells);
+    expect(rustSnapshot.radialAverageDustSurfaceDensityKgM2).toHaveLength(scenario.radialCells);
 
     const tsGas = tsSolver.radialAverageSurfaceDensityKgM2();
     const tsDust = tsSolver.radialAverageDustSurfaceDensityKgM2();
-    for (let i = 0; i < RADIAL_CELLS; i++) {
+    for (let i = 0; i < scenario.radialCells; i++) {
       close(rustSnapshot.radialAverageSurfaceDensityKgM2[i], tsGas[i], `gas radial profile[${i}]`);
       close(rustSnapshot.radialAverageDustSurfaceDensityKgM2[i], tsDust[i], `dust radial profile[${i}]`);
     }
