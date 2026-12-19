@@ -65,6 +65,8 @@ export interface PolarHydroDiagnostics {
   viscousHeatingEnergyJ: number;
   radiatedEnergyJ: number;
   dragDissipationEnergyJ: number;
+  /** Number of adaptive integration substeps used by the most recent advance call. */
+  substeps: number;
 }
 type State = [number, number, number, number];
 type DustState = [number, number, number];
@@ -100,6 +102,7 @@ export class PolarProtoplanetaryHydro {
   #viscousHeatingEnergy = 0;
   #radiatedEnergy = 0;
   #dragDissipationEnergy = 0;
+  #lastSubsteps = 0;
 
   constructor(config: PolarHydroConfig, initial: PolarHydroInitialState) {
     finitePositive(config.radialCells, "radialCells");
@@ -223,7 +226,8 @@ export class PolarProtoplanetaryHydro {
       innerDustBoundaryMassLossKg: this.#innerDustLoss, outerDustBoundaryMassLossKg: this.#outerDustLoss,
       maximumDustToGasRatio: this.maximumDustToGasRatio(),
       viscousHeatingEnergyJ: this.#viscousHeatingEnergy,
-      radiatedEnergyJ: this.#radiatedEnergy, dragDissipationEnergyJ: this.#dragDissipationEnergy
+      radiatedEnergyJ: this.#radiatedEnergy, dragDissipationEnergyJ: this.#dragDissipationEnergy,
+      substeps: this.#lastSubsteps
     });
   }
 
@@ -268,6 +272,7 @@ export class PolarProtoplanetaryHydro {
       this.#elapsed += dt;
       remaining -= dt;
     }
+    this.#lastSubsteps = steps;
     return this.diagnostics;
   }
 
