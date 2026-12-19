@@ -69,9 +69,10 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
     const tsDiagnostics = tsSolver.advance(DURATION_SECONDS);
     const rustDiagnostics = rustSnapshot.diagnostics;
 
-    const close = (actual: number, expected: number, relativeTolerance = 2e-7): void => {
+    const close = (actual: number, expected: number, label: string, relativeTolerance = 2e-7): void => {
       const scale = Math.max(Math.abs(actual), Math.abs(expected), 1e-30);
-      expect(Math.abs(actual - expected) / scale).toBeLessThan(relativeTolerance);
+      const relativeError = Math.abs(actual - expected) / scale;
+      expect(relativeError, `${label}: actual=${actual}, expected=${expected}, relativeError=${relativeError}`).toBeLessThan(relativeTolerance);
     };
 
     for (const key of [
@@ -93,7 +94,7 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
       "radiatedEnergyJ",
       "dragDissipationEnergyJ"
     ] as const) {
-      close(rustDiagnostics[key], tsDiagnostics[key]);
+      close(rustDiagnostics[key], tsDiagnostics[key], key);
     }
 
     expect(rustDiagnostics.substeps).toBeGreaterThan(0);
@@ -104,8 +105,8 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
     const tsGas = tsSolver.radialAverageSurfaceDensityKgM2();
     const tsDust = tsSolver.radialAverageDustSurfaceDensityKgM2();
     for (let i = 0; i < RADIAL_CELLS; i++) {
-      close(rustSnapshot.radialAverageSurfaceDensityKgM2[i], tsGas[i]);
-      close(rustSnapshot.radialAverageDustSurfaceDensityKgM2[i], tsDust[i]);
+      close(rustSnapshot.radialAverageSurfaceDensityKgM2[i], tsGas[i], `gas radial profile[${i}]`);
+      close(rustSnapshot.radialAverageDustSurfaceDensityKgM2[i], tsDust[i], `dust radial profile[${i}]`);
     }
   });
 });
