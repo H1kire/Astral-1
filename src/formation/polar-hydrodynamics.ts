@@ -507,15 +507,16 @@ export class PolarProtoplanetaryHydro {
         const area = this.#areas[k];
         const innerFace = i * np + j, outerFace = (i + 1) * np + j;
         const innerTorque = torque[innerFace], outerTorque = torque[outerFace];
-        const kineticBeforeViscosity = 0.5 * (u[1] ** 2 + u[2] ** 2) / u[0];
-        u[2] += dt * (innerTorque - outerTorque) / (area * r);
-        // Conservative stress work changes total energy. Its excess over the
-        // associated orbital kinetic-energy change is the viscous heat.
+        const azimuthalMomentumChange = dt * (innerTorque - outerTorque) / (area * r);
+        // Evaluate ΔK algebraically instead of subtracting two large, nearly
+        // equal kinetic energies; this avoids cancellation in the heat budget.
+        const kineticChange = azimuthalMomentumChange *
+          (2 * u[2] + azimuthalMomentumChange) / (2 * u[0]);
+        u[2] += azimuthalMomentumChange;
+        // Conservative stress work changes total energy. Its excess over ΔK is viscous heat.
         const stressWorkChange = dt * (torqueWork[innerFace] - torqueWork[outerFace]) / area;
         u[3] += stressWorkChange;
-        const kineticAfterViscosity = 0.5 * (u[1] ** 2 + u[2] ** 2) / u[0];
-        this.#viscousHeatingEnergy += Math.max(0,
-          stressWorkChange - (kineticAfterViscosity - kineticBeforeViscosity)) * area;
+        this.#viscousHeatingEnergy += Math.max(0, stressWorkChange - kineticChange) * area;
         const kinetic = 0.5 * (u[1] * u[1] + u[2] * u[2]) / u[0];
         const internal = Math.max(this.config.pressureFloorPa / (this.config.adiabaticIndex - 1), u[3] - kinetic);
         const equilibriumPressure = p.rho * KB * this.config.irradiationTemperatureProfileK[i] /
