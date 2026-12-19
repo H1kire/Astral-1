@@ -44,7 +44,9 @@ describe("PSFE stage 6A orbital migration", () => {
     const edge = disk.input.innerRadiusM;
     const scaleHeight = disk.stateAt(edge).gasScaleHeightM;
     const result = evolveOrbitalMigration(disk, [initial], 2e13, {
-      maximumTimeStepSeconds: 1e11
+      // Deliberately permit one coarse step; the solver must subdivide it
+      // while the body approaches the narrow inner-edge pressure maximum.
+      maximumTimeStepSeconds: 2e13
     });
     const finalAxis = result.bodies[0].semiMajorAxisM;
 
@@ -52,6 +54,7 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(finalAxis).toBeGreaterThan(edge + 0.5 * scaleHeight);
     expect(finalAxis).toBeLessThan(edge + 5 * scaleHeight);
     expect(finalAxis).not.toBe(edge);
+    expect(result.substepCount).toBeGreaterThan(1);
   });
 
   it("traps Type-I embryos near a pressure maximum instead of sending them into the star", () => {
