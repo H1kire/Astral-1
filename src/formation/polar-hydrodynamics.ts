@@ -473,6 +473,7 @@ export class PolarProtoplanetaryHydro {
     const nr = this.config.radialCells, np = this.config.azimuthalCells;
     const dphi = 2 * Math.PI / np;
     const torque = new Float64Array((nr + 1) * np);
+    const torqueWork = new Float64Array((nr + 1) * np);
     if (alpha > 0) {
       for (let j = 0; j < np; j++) {
         for (let i = 1; i < nr; i++) {
@@ -489,7 +490,11 @@ export class PolarProtoplanetaryHydro {
           const nu = alpha * sound2 / omega;
           // Outward angular-momentum flux is -2πr²τ_rφ; Keplerian shear has dΩ/dr < 0.
           const tauRphi = -sigma * nu * rFace * gradient;
-          torque[i * np + j] = rFace * rFace * tauRphi * dphi;
+          const face = i * np + j;
+          torque[face] = rFace * rFace * tauRphi * dphi;
+          // A viscous torque transports mechanical energy at the face rate Ω * F_J.
+          // Keeping this stress-work flux makes angular-momentum transport energy-aware.
+          torqueWork[face] = 0.5 * (omegaLeft + omegaRight) * torque[face];
         }
       }
     }
@@ -500,8 +505,11 @@ export class PolarProtoplanetaryHydro {
       for (let j = 0; j < np; j++) {
         const k = this.index(i, j), u = this.#state[k], p = this.primitive(u);
         const area = this.#areas[k];
-        const innerTorque = torque[i * np + j], outerTorque = torque[(i + 1) * np + j];
+        const innerFace = i * np + j, outerFace = (i + 1) * np + j;
+        const innerTorque = torque[innerFace], outerTorque = torque[outerFace];
         u[2] += dt * (innerTorque - outerTorque) / (area * r);
+        // Apply the matching stress-work divergence to total energy.
+        u[3] += dt * (torqueWork[innerFace] - torqueWork[outerFace]) / area;
         if (alpha > 0) {
           const leftOmega = i > 0
             ? this.primitive(this.#state[this.index(i - 1, j)]).vp / this.radialCentresM[i - 1]
