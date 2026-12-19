@@ -163,20 +163,39 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
         .toBeLessThan(relativeTolerance);
     };
 
+    // Conservation residuals are differences between several ~1e25 kg
+    // quantities. Their final few ulps are not meaningful cross-runtime
+    // parity targets; validate each solver's normalized conservation budget
+    // independently instead of comparing two cancellation-dominated residuals.
+    expect(
+      Math.abs(rustDiagnostics.massConservationErrorKg) / rustDiagnostics.initialGasMassKg,
+      `${scenario.name} / Rust gas mass conservation`
+    ).toBeLessThan(1e-10);
+    expect(
+      Math.abs(tsDiagnostics.massConservationErrorKg) / tsDiagnostics.initialGasMassKg,
+      `${scenario.name} / TypeScript gas mass conservation`
+    ).toBeLessThan(1e-10);
+    expect(
+      Math.abs(rustDiagnostics.dustMassConservationErrorKg) / rustDiagnostics.initialDustMassKg,
+      `${scenario.name} / Rust dust mass conservation`
+    ).toBeLessThan(1e-10);
+    expect(
+      Math.abs(tsDiagnostics.dustMassConservationErrorKg) / tsDiagnostics.initialDustMassKg,
+      `${scenario.name} / TypeScript dust mass conservation`
+    ).toBeLessThan(1e-10);
+
     for (const key of [
       "elapsedTimeSeconds",
       "gasMassKg",
       "initialGasMassKg",
       "innerBoundaryMassLossKg",
       "outerBoundaryMassLossKg",
-      "massConservationErrorKg",
       "totalEnergyJ",
       "minimumSurfaceDensityKgM2",
       "minimumPressurePa",
       "maximumMachNumber",
       "dustMassKg",
       "initialDustMassKg",
-      "dustMassConservationErrorKg",
       "innerDustBoundaryMassLossKg",
       "outerDustBoundaryMassLossKg",
       "maximumDustToGasRatio",
