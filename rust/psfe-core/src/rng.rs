@@ -74,7 +74,7 @@ mod tests {
     fn splitmix64_matches_versioned_golden_vector() {
         let mut rng = SplitMix64::new(0);
         assert_eq!(rng.next_u64(), 16_294_208_416_658_607_535);
-        assert_eq!(rng.next_u64(), 7_960_286_522_195_435_700);
+        assert_eq!(rng.next_u64(), 7_960_286_522_194_355_700);
         assert_eq!(rng.next_u64(), 487_617_019_471_545_679);
         assert_eq!(rng.next_u64(), 17_909_611_376_780_542_444);
     }
