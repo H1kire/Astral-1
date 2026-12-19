@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+use crate::rng::SplitMix64;
 
 const G: f64 = 6.67430e-11;
 const SOLAR_MASS_KG: f64 = 1.98847e30;
@@ -59,41 +60,13 @@ pub struct StellarCluster {
     pub stars: Vec<ClusterStar>,
 }
 
-#[derive(Debug, Clone)]
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    fn new(seed: u64) -> Self { Self { state: seed } }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-        z ^ (z >> 31)
-    }
-
-    fn uniform(&mut self) -> f64 {
-        // Strictly inside (0, 1), avoiding singular inverse-CDF endpoints.
-        ((self.next_u64() >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)
-    }
-
-    fn normal(&mut self) -> f64 {
-        let u1 = self.uniform();
-        let u2 = self.uniform();
-        (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
-    }
-}
-
 fn power_law_integral(low: f64, high: f64, alpha: f64, coefficient: f64) -> f64 {
     coefficient * (high.powf(1.0 - alpha) - low.powf(1.0 - alpha)) / (1.0 - alpha)
 }
 
 fn sample_power_law(rng: &mut SplitMix64, low: f64, high: f64, alpha: f64) -> f64 {
     let exponent = 1.0 - alpha;
-    (low.powf(exponent) + rng.uniform() * (high.powf(exponent) - low.powf(exponent)))
+    (low.powf(exponent) + rng.uniform_open01() * (high.powf(exponent) - low.powf(exponent)))
         .powf(1.0 / exponent)
 }
 
@@ -101,7 +74,7 @@ fn sample_power_law(rng: &mut SplitMix64, low: f64, high: f64, alpha: f64) -> f6
 fn sample_stellar_mass_solar(rng: &mut SplitMix64) -> f64 {
     let low_weight = power_law_integral(MIN_STELLAR_MASS_SOLAR, IMF_BREAK_SOLAR, LOW_ALPHA, 1.0);
     let high_weight = power_law_integral(IMF_BREAK_SOLAR, MAX_STELLAR_MASS_SOLAR, HIGH_ALPHA, IMF_BREAK_SOLAR);
-    if rng.uniform() < low_weight / (low_weight + high_weight) {
+    if rng.uniform_open01() < low_weight / (low_weight + high_weight) {
         sample_power_law(rng, MIN_STELLAR_MASS_SOLAR, IMF_BREAK_SOLAR, LOW_ALPHA)
     } else {
         sample_power_law(rng, IMF_BREAK_SOLAR, MAX_STELLAR_MASS_SOLAR, HIGH_ALPHA)
@@ -121,11 +94,11 @@ fn normalize_weighted_vectors(vectors: &mut [[f64; 3]], masses: &[f64]) {
 }
 
 fn sample_plummer_position(rng: &mut SplitMix64, scale_radius_m: f64) -> [f64; 3] {
-    let u = rng.uniform();
+    let u = rng.uniform_open01();
     let radius = scale_radius_m / (u.powf(-2.0 / 3.0) - 1.0).sqrt();
-    let cosine = 2.0 * rng.uniform() - 1.0;
+    let cosine = 2.0 * rng.uniform_open01() - 1.0;
     let sine = (1.0 - cosine * cosine).sqrt();
-    let azimuth = 2.0 * PI * rng.uniform();
+    let azimuth = 2.0 * PI * rng.uniform_open01();
     [
         radius * sine * azimuth.cos(),
         radius * sine * azimuth.sin(),
@@ -170,13 +143,13 @@ pub fn generate_cluster(config: &ClusterConfig) -> Result<StellarCluster, String
     // the equilibrium distribution function, not an exact Plummer DF sample.
     let sigma = (config.virial_ratio * PI * G * total_mass / (16.0 * plummer_scale_m)).sqrt();
     let mut velocities: Vec<[f64; 3]> = (0..config.star_count)
-        .map(|_| [rng.normal() * sigma, rng.normal() * sigma, rng.normal() * sigma])
+        .map(|_| [rng.normal_standard() * sigma, rng.normal_standard() * sigma, rng.normal_standard() * sigma])
         .collect();
     normalize_weighted_vectors(&mut velocities, &masses_kg);
 
     let stars = masses_solar.iter().enumerate().map(|(index, mass_solar)| {
         let metallicity_dex = config.mean_metallicity_dex
-            + config.metallicity_scatter_dex * rng.normal();
+            + config.metallicity_scatter_dex * rng.normal_standard();
         ClusterStar {
             id: format!("cluster-{}-star-{:05}", config.seed, index + 1),
             initial_mass_solar: *mass_solar,
