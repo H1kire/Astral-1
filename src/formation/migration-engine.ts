@@ -460,6 +460,38 @@ export function evolveOrbitalMigration(
     gasFraction: meanGasFraction(0)
   }));
 
+  // With no gas profile and an exactly cleared disk, all gas torques are zero
+  // for the entire interval. Avoid integrating thousands of empty timesteps.
+  // Keep the normal path when initial resonance locks need projection.
+  if (!options.gasFractionAtRadius && merged.initialGasFraction === 0 &&
+      activeResonances.length === 0) {
+    const finalBodies: MigratingBody[] = bodies.map(body => Object.freeze({
+      ...body,
+      ...migrationProperties(
+        body, disk, stellarMassKg, 0,
+        merged.gapOpeningThreshold, migrationTraps, () => 0
+      )
+    }));
+    history.push(Object.freeze({
+      elapsedTimeSeconds: durationSeconds,
+      semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
+      gasFraction: 0
+    }));
+    return Object.freeze({
+      elapsedTimeSeconds: durationSeconds,
+      bodies: Object.freeze(finalBodies),
+      history: Object.freeze(history),
+      resonanceCaptures: Object.freeze(captures),
+      activeResonances: Object.freeze([]),
+      encounterCandidates: Object.freeze(findEncounterCandidates(bodies, stellarMassKg)),
+      initialOrbitalAngularMomentumKgM2PerSecond: initialAngularMomentum,
+      finalOrbitalAngularMomentumKgM2PerSecond: initialAngularMomentum,
+      resonanceProjectionAngularMomentumErrorKgM2PerSecond: projectionError,
+      substepCount: 0,
+      gasFractionRemaining: 0
+    });
+  }
+
   while (elapsed < durationSeconds) {
     if (++steps > merged.maximumSubsteps) throw new RangeError("Migration exceeded maximumSubsteps.");
     const before = bodies.map(body => ({ ...body }));
@@ -483,7 +515,7 @@ export function evolveOrbitalMigration(
         const speed = Math.abs(rate);
         const candidateDt = distanceInWidths > 6
           ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
-          : (0.5 * trap.widthM / speed);
+          : (0.25 * trap.widthM / speed);
         if (Number.isFinite(candidateDt) && candidateDt > 0) {
           stepDt = Math.min(stepDt, candidateDt);
         }
