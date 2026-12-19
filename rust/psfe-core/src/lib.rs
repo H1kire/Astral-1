@@ -2,6 +2,7 @@
 //! `wasm` feature exposes a JSON boundary for browser Web Workers.
 
 pub mod cluster;
+pub mod contracts;
 pub mod small_bodies;
 pub mod polar_hydrodynamics;
 pub mod radial_disk_evolution;
@@ -9,6 +10,21 @@ pub mod radial_disk_evolution;
 #[cfg(feature = "wasm")]
 mod wasm_api {
     use wasm_bindgen::prelude::*;
+
+    /// Validate the versioned full-pipeline request contract without running physics.
+    #[wasm_bindgen]
+    pub fn validate_formation_request_json(request_json: &str) -> Result<String, JsValue> {
+        let request: crate::contracts::FormationRequest = serde_json::from_str(request_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid formation request: {error}")))?;
+        request.validate().map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&serde_json::json!({
+            "valid": true,
+            "schemaVersion": crate::contracts::PSFE_SCHEMA_VERSION,
+            "seed": request.seed,
+            "modelVersion": request.model_version
+        }))
+        .map_err(|error| JsValue::from_str(&format!("Could not serialize validation result: {error}")))
+    }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
     /// This function runs inside the caller's WebAssembly instance; it makes
