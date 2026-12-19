@@ -440,6 +440,7 @@ impl PolarProtoplanetaryHydro {
         let np = c.azimuthal_cells;
         let dphi = 2.0 * PI / np as f64;
         let mut torque = vec![0.0; (nr + 1) * np];
+        let mut torque_work = vec![0.0; (nr + 1) * np];
         if c.alpha_viscosity > 0.0 {
             for j in 0..np {
                 for i in 1..nr {
@@ -456,7 +457,10 @@ impl PolarProtoplanetaryHydro {
                     // The outward angular-momentum flux is -2π r² τ_rφ;
                     // for Keplerian shear (dΩ/dr < 0) this must be positive.
                     let tau = -sigma * nu * rface * gradient;
-                    torque[i * np + j] = rface * rface * tau * dphi;
+                    let face = i * np + j;
+                    torque[face] = rface * rface * tau * dphi;
+                    // Viscous stress transports mechanical energy at Ω * angular-momentum flux.
+                    torque_work[face] = 0.5 * (omega_left + omega_right) * torque[face];
                 }
             }
         }
@@ -468,7 +472,11 @@ impl PolarProtoplanetaryHydro {
                 let k = self.index(i, j);
                 let area = self.areas[k];
                 let p = primitive(&self.gas[k], c.adiabatic_index, 1e-300, c.pressure_floor_pa)?;
-                self.gas[k][2] += dt * (torque[i * np + j] - torque[(i + 1) * np + j]) / (area * radius);
+                let inner_face = i * np + j;
+                let outer_face = (i + 1) * np + j;
+                self.gas[k][2] += dt * (torque[inner_face] - torque[outer_face]) / (area * radius);
+                // Apply the matching viscous stress-work divergence to total energy.
+                self.gas[k][3] += dt * (torque_work[inner_face] - torque_work[outer_face]) / area;
                 if c.alpha_viscosity > 0.0 {
                     let left_omega = if i > 0 {
                         let q = primitive(&self.gas[self.index(i - 1, j)], c.adiabatic_index, 1e-300, c.pressure_floor_pa)?;
