@@ -483,7 +483,7 @@ export function evolveOrbitalMigration(
         const speed = Math.abs(rate);
         const candidateDt = distanceInWidths > 6
           ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
-          : (0.25 * trap.widthM / speed);
+          : (0.5 * trap.widthM / speed);
         if (Number.isFinite(candidateDt) && candidateDt > 0) {
           stepDt = Math.min(stepDt, candidateDt);
         }
@@ -539,7 +539,7 @@ export function evolveOrbitalMigration(
           outerBodyId: outer.id,
           periodRatio: target.ratio,
           resonance: target.label,
-          capturedAtSeconds: timeOffsetSeconds + elapsed + dt
+          capturedAtSeconds: timeOffsetSeconds + elapsed + stepDt
         }));
       }
 
