@@ -34,6 +34,9 @@ use crate::solid_accretion::{
     accrete_solids, default_capture_timescale_seconds, default_feeding_zone_hill_radii,
     SolidAccretionEmbryoInput, SolidAccretionInput,
 };
+use crate::orbital_migration::{
+    evolve_orbital_migration, MigrationBodyInput, OrbitalMigrationInput,
+};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -42,6 +45,10 @@ const DEFAULT_WATER_CONDENSATION_TEMPERATURE_K: f64 = 170.0;
 const DEFAULT_SURFACE_DENSITY_EXPONENT: f64 = 1.0;
 const DEFAULT_MAXIMUM_SUBSTEPS: usize = 200_000;
 const DEFAULT_FRAGMENTATION_VELOCITY_M_PER_SECOND: f64 = 10.0;
+const DEFAULT_MIGRATION_SUBSTEPS: usize = 20_000;
+const DEFAULT_MIGRATION_STEP_COUNT: f64 = 512.0;
+const DEFAULT_GAP_OPENING_THRESHOLD: f64 = 1.0;
+const DEFAULT_INNER_EDGE_TRAP_STRENGTH: f64 = 4.0;
 
 /// Execute the currently implemented, physically modeled part of PSFE.
 ///
@@ -339,55 +346,152 @@ pub fn run_formation_pipeline(
         caveats: gas_accretion_snapshot.caveats.clone(),
     };
 
+    // Migration is deliberately a post-disk, frozen-snapshot closure for now.
+    // It is opt-in through the versioned SolverSettings contract and does not
+    // feed orbital angular-momentum exchange back into the disk solver.
+    let (migration_diagnostics, migration_stage_snapshot, migration_caveats) =
+        if !request.solvers.enable_migration {
+            (None, None, vec![
+                "Orbital migration was disabled by SolverSettings.enableMigration.".into(),
+            ])
+        } else if gas_accretion_snapshot.embryos.is_empty() {
+            let diagnostic = StageDiagnostics {
+                stage: FormationStage::OrbitalMigration,
+                wall_time_milliseconds: 0.0,
+                step_count: 0,
+                mesh_cell_count: Some(grown_snapshot.gas_surface_density_kg_m2.len() as u64),
+                conservation: None,
+                warnings: vec!["No seeded embryos were available for orbital migration.".into()],
+                caveats: vec![
+                    "The migration stage was skipped because embryo seeding produced no bodies.".into(),
+                ],
+            };
+            (Some(diagnostic), Some(serde_json::json!({
+                "stage": "orbital-migration",
+                "skipped": true,
+                "reason": "no-seeded-embryos",
+            })), Vec::new())
+        } else {
+            let migration_started = Instant::now();
+            let migration_disk_snapshot = disk.snapshot();
+            let migration_duration_seconds = request.scenario.disk_lifetime_seconds
+                .min(request.scenario.embryo_accretion_duration_seconds);
+            let migration_maximum_step_seconds = request.solvers.maximum_time_step_seconds
+                .min(migration_duration_seconds / DEFAULT_MIGRATION_STEP_COUNT);
+            let migration = evolve_orbital_migration(&OrbitalMigrationInput {
+                stellar_mass_kg: request.star.mass_kg,
+                alpha_viscosity: request.disk.alpha_viscosity,
+                inner_radius_m: request.disk.inner_radius_m,
+                outer_radius_m: request.disk.outer_radius_m,
+                radial_edges_m: migration_disk_snapshot.radial_edges_m,
+                gas_surface_density_kg_m2: migration_disk_snapshot.gas_surface_density_kg_m2,
+                temperature_k: migration_disk_snapshot.temperature_k,
+                bodies: gas_plan.requests.iter().zip(&gas_accretion_snapshot.embryos)
+                    .map(|(request, embryo)| MigrationBodyInput {
+                        id: embryo.id.clone(),
+                        mass_kg: embryo.final_mass_kg,
+                        semi_major_axis_m: request.orbital_radius_m,
+                        // The current seeding contract has no e/i state. Until
+                        // that contract is extended, migration starts circular
+                        // and coplanar rather than inventing orbital dispersion.
+                        eccentricity: 0.0,
+                        inclination_rad: 0.0,
+                    }).collect(),
+                duration_seconds: migration_duration_seconds,
+                maximum_time_step_seconds: migration_maximum_step_seconds,
+                maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
+                gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
+                inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+            })?;
+            let migration_elapsed_ms = migration_started.elapsed().as_secs_f64() * 1000.0;
+            let mut caveats = migration.caveats.clone();
+            caveats.push(
+                "Migration uses the residual gas profile after the radial disk has already advanced through its configured lifetime; it is not time-coupled to disk dispersal or accretion.".into()
+            );
+            caveats.push(
+                "Seeded embryos currently have no eccentricity/inclination fields; this stage initializes their migration as circular and coplanar.".into()
+            );
+            let diagnostic = StageDiagnostics {
+                stage: FormationStage::OrbitalMigration,
+                wall_time_milliseconds: migration_elapsed_ms,
+                step_count: migration.substep_count,
+                mesh_cell_count: Some(migration_disk_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
+                // The disk is frozen, so reporting a closed angular-momentum
+                // budget here would be misleading.
+                conservation: None,
+                warnings: Vec::new(),
+                caveats: caveats.clone(),
+            };
+            (Some(diagnostic), Some(serde_json::json!({
+                "stage": "orbital-migration",
+                "snapshot": migration,
+            })), caveats)
+        };
+
+    let mut diagnostics = vec![
+        radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
+        embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics,
+    ];
+    if let Some(diagnostic) = migration_diagnostics {
+        diagnostics.push(diagnostic);
+    }
+    let mut stage_snapshots = vec![
+        serde_json::json!({
+            "stage": RADIAL_DISK_STAGE_ID,
+            "snapshot": initial_snapshot,
+            "summary": radial_summary,
+        }),
+        serde_json::json!({
+            "stage": "dust-growth",
+            "snapshot": growth,
+            "diskSnapshotAfterGrowth": grown_snapshot,
+            "summary": growth_disk_summary,
+        }),
+        serde_json::json!({
+            "stage": "planetesimal-formation",
+            "model": planetesimal_model,
+            "transfer": planetesimal_transfer,
+            "actualFormedMassKg": formed_mass,
+            "diskSnapshotAfterFormation": planetesimal_disk_snapshot,
+            "summary": planetesimal_summary,
+        }),
+        serde_json::json!({
+            "stage": "embryo-seeding",
+            "snapshot": embryo_seeding,
+        }),
+        serde_json::json!({
+            "stage": "solid-accretion",
+            "snapshot": solid_accretion,
+        }),
+        serde_json::json!({
+            "stage": "gas-accretion",
+            "snapshot": gas_accretion_snapshot,
+            "diskSummaryAfterAccretion": gas_disk_summary,
+        }),
+    ];
+    if let Some(snapshot) = migration_stage_snapshot {
+        stage_snapshots.push(snapshot);
+    }
+
+    let mut pipeline_caveats = vec![
+        "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
+        "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
+        "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
+        "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
+        "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; orbital migration is now an optional frozen-disk snapshot stage, while N-body encounters, stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
+        "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
+    ];
+    pipeline_caveats.extend(migration_caveats);
+
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics],
-        stage_snapshots: vec![
-            serde_json::json!({
-                "stage": RADIAL_DISK_STAGE_ID,
-                "snapshot": initial_snapshot,
-                "summary": radial_summary,
-            }),
-            serde_json::json!({
-                "stage": "dust-growth",
-                "snapshot": growth,
-                "diskSnapshotAfterGrowth": grown_snapshot,
-                "summary": growth_disk_summary,
-            }),
-            serde_json::json!({
-                "stage": "planetesimal-formation",
-                "model": planetesimal_model,
-                "transfer": planetesimal_transfer,
-                "actualFormedMassKg": formed_mass,
-                "diskSnapshotAfterFormation": planetesimal_disk_snapshot,
-                "summary": planetesimal_summary,
-            }),
-            serde_json::json!({
-                "stage": "embryo-seeding",
-                "snapshot": embryo_seeding,
-            }),
-            serde_json::json!({
-                "stage": "solid-accretion",
-                "snapshot": solid_accretion,
-            }),
-            serde_json::json!({
-                "stage": "gas-accretion",
-                "snapshot": gas_accretion_snapshot,
-                "diskSummaryAfterAccretion": gas_disk_summary,
-            }),
-        ],
+        diagnostics,
+        stage_snapshots,
         final_system: None,
-        caveats: vec![
-            "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
-            "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
-            "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
-            "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-            "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; migration, N-body encounters, stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
-            "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
-        ],
+        caveats: pipeline_caveats,
     })
 }
 
@@ -441,13 +545,14 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 6);
+        assert_eq!(result.diagnostics.len(), 7);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
         assert_eq!(result.diagnostics[3].stage, FormationStage::EmbryoSeeding);
         assert_eq!(result.diagnostics[4].stage, FormationStage::SolidAccretion);
         assert_eq!(result.diagnostics[5].stage, FormationStage::GasAccretion);
+        assert_eq!(result.diagnostics[6].stage, FormationStage::OrbitalMigration);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
@@ -457,6 +562,7 @@ mod tests {
         assert_eq!(result.stage_snapshots[3]["stage"], "embryo-seeding");
         assert_eq!(result.stage_snapshots[4]["stage"], "solid-accretion");
         assert_eq!(result.stage_snapshots[5]["stage"], "gas-accretion");
+        assert_eq!(result.stage_snapshots[6]["stage"], "orbital-migration");
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
