@@ -12,6 +12,7 @@ pub mod planetesimal_formation;
 pub mod embryo_seeding;
 pub mod solid_accretion;
 pub mod gas_accretion;
+pub mod orbital_migration;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
