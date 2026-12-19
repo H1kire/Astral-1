@@ -81,8 +81,18 @@ fn interpolate_log_profile(radius: f64, radii: &[f64], values: &[f64]) -> f64 {
     let x0 = radii[lower].ln();
     let x1 = radii[upper].ln();
     let t = ((radius.ln() - x0) / (x1 - x0)).clamp(0.0, 1.0);
-    let a = values[lower].max(1e-300).ln();
-    let b = values[upper].max(1e-300).ln();
+    let lower_value = values[lower];
+    let upper_value = values[upper];
+    // Preserve vacuum exactly. A logarithmic floor would turn an all-zero
+    // gas profile into a tiny positive density and create numerical drift.
+    if lower_value <= 0.0 && upper_value <= 0.0 {
+        return 0.0;
+    }
+    if lower_value <= 0.0 || upper_value <= 0.0 {
+        return (lower_value + (upper_value - lower_value) * t).max(0.0);
+    }
+    let a = lower_value.ln();
+    let b = upper_value.ln();
     (a + (b - a) * t).exp()
 }
 
