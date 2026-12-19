@@ -6,6 +6,7 @@ pub mod contracts;
 pub mod small_bodies;
 pub mod polar_hydrodynamics;
 pub mod radial_disk_evolution;
+pub mod rng;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
