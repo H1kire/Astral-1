@@ -126,6 +126,47 @@ describe("PSFE stage 6A orbital migration", () => {
       .toBeGreaterThan(outwardFallingGas.bodies[0].migrationRateMPerSecond);
   });
 
+  it("resolves opposite live depletion gradients across actual finite-volume cells", () => {
+    const disk = makeDisk();
+    const grid = disk.summary.radialGrid;
+    const centers = grid.slice(0, -1).map((edge, index) =>
+      Math.sqrt(edge * grid[index + 1])
+    );
+    const referenceCell = 40;
+    const referenceRadius = centers[referenceCell];
+    const initial = body("finite-volume-gradient", referenceRadius / ASTRONOMICAL_UNIT, 0.1);
+    const cellAt = (radiusM: number): number => {
+      let low = 0;
+      let high = grid.length - 1;
+      while (low < high - 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (grid[middle] <= radiusM) low = middle;
+        else high = middle;
+      }
+      return low;
+    };
+    const profile = (exponent: number) => (radiusM: number): number => {
+      const index = cellAt(radiusM);
+      return Math.min(1, 0.5 * Math.pow(centers[index] / referenceRadius, exponent));
+    };
+
+    const outwardRisingGas = evolveOrbitalMigration(disk, [initial], 1e11, {
+      gasFractionAtRadius: profile(2)
+    });
+    const outwardFallingGas = evolveOrbitalMigration(disk, [initial], 1e11, {
+      gasFractionAtRadius: profile(-2)
+    });
+
+    // Both profiles have the same 0.5 gas fraction at the planet's cell,
+    // but opposite values in the neighboring finite-volume cells.
+    expect(profile(2)(referenceRadius)).toBe(0.5);
+    expect(profile(-2)(referenceRadius)).toBe(0.5);
+    expect(outwardRisingGas.bodies[0].migrationTimescaleSeconds)
+      .toBeGreaterThan(outwardFallingGas.bodies[0].migrationTimescaleSeconds);
+    expect(outwardRisingGas.bodies[0].migrationRateMPerSecond)
+      .toBeGreaterThan(outwardFallingGas.bodies[0].migrationRateMPerSecond);
+  });
+
   it("uses the live gas fraction independently at each orbital radius", () => {
     const disk = makeDisk();
     const inner = body("gas-free-inner", 2, 1);
