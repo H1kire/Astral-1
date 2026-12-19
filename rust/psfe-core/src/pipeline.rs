@@ -14,6 +14,10 @@ use crate::radial_disk_evolution::{
     RadialDiskEvolutionInput, RadialDiskInitial,
 };
 use crate::dust_growth::{evolve_dust, DustGrowthInput};
+use crate::planetesimal_formation::{
+    default_conversion_timescale_seconds, form_planetesimals, PlanetesimalFormationInput,
+};
+use crate::radial_disk_evolution::DustTransferRequest;
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -135,13 +139,61 @@ pub fn run_formation_pipeline(
         caveats: growth.caveats.clone(),
     };
 
-    let final_summary = disk.summary();
+    let planetesimal_started = Instant::now();
+    let planetesimal_model = form_planetesimals(&PlanetesimalFormationInput {
+        radial_edges_m: grown_snapshot.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: grown_snapshot.gas_surface_density_kg_m2.clone(),
+        dust_surface_density_kg_m2: grown_snapshot.dust_surface_density_kg_m2.clone(),
+        stokes_number: grown_snapshot.dust_stokes_number.clone(),
+        pressure_gradient: grown_snapshot.pressure_gradient.clone(),
+        alpha_viscosity: request.disk.alpha_viscosity,
+        duration_seconds: request.scenario.solid_growth_duration_seconds,
+        midplane_metallicity_threshold: 0.02,
+        minimum_stokes_number: 1e-3,
+        maximum_stokes_number: 1.0,
+        conversion_timescale_seconds: default_conversion_timescale_seconds(),
+        minimum_pressure_gradient: -0.5,
+    })?;
+    let transfer_requests = planetesimal_model.cells.iter().enumerate()
+        .filter(|(_, cell)| cell.requested_planetesimal_mass_kg > 0.0)
+        .map(|(index, cell)| DustTransferRequest {
+            id: format!("streaming-instability-cell-{index}"),
+            cell_index: index,
+            requested_mass_kg: cell.requested_planetesimal_mass_kg,
+        })
+        .collect();
+    let planetesimal_transfer = disk.transfer_dust_to_planetesimals_at_cells(transfer_requests)?;
+    let planetesimal_disk_snapshot = disk.snapshot();
+    let planetesimal_summary = disk.summary();
+    let formed_mass = planetesimal_transfer.total_accreted_mass_kg;
+    let planetesimal_elapsed_ms = planetesimal_started.elapsed().as_secs_f64() * 1000.0;
+    let planetesimal_diagnostics = StageDiagnostics {
+        stage: FormationStage::PlanetesimalFormation,
+        wall_time_milliseconds: planetesimal_elapsed_ms,
+        step_count: 1,
+        mesh_cell_count: Some(planetesimal_model.cells.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(planetesimal_model.initial_solid_mass_kg),
+            final_mass_kg: Some(planetesimal_disk_snapshot.dust_mass_kg),
+            mass_boundary_loss_kg: Some(formed_mass),
+            mass_residual_kg: Some(
+                planetesimal_model.initial_solid_mass_kg
+                    - planetesimal_disk_snapshot.dust_mass_kg
+                    - formed_mass,
+            ),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: planetesimal_model.caveats.clone(),
+    };
+
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![radial_diagnostics, growth_diagnostics],
+        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics],
         stage_snapshots: vec![
             serde_json::json!({
                 "stage": RADIAL_DISK_STAGE_ID,
@@ -152,15 +204,24 @@ pub fn run_formation_pipeline(
                 "stage": "dust-growth",
                 "snapshot": growth,
                 "diskSnapshotAfterGrowth": grown_snapshot,
-                "summary": final_summary,
+                "summary": final_summary_before_planetesimals_placeholder,
+            }),
+            serde_json::json!({
+                "stage": "planetesimal-formation",
+                "model": planetesimal_model,
+                "transfer": planetesimal_transfer,
+                "actualFormedMassKg": formed_mass,
+                "diskSnapshotAfterFormation": planetesimal_disk_snapshot,
+                "summary": planetesimal_summary,
             }),
         ],
         final_system: None,
         caveats: vec![
-            "Radial gas/dust disk evolution and a separate analytic dust-growth closure are executed.".into(),
-            "Dust growth is currently a post-disk snapshot calculation, not yet coupled into each hydrodynamic timestep.".into(),
-            "Fragmentation velocity is currently an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
-            "Planetesimal formation, embryo seeding, accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
+            "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
+            "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
+            "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
+            "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
+            "Embryo seeding, accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
             "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         ],
     })
@@ -216,13 +277,16 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 2);
+        assert_eq!(result.diagnostics.len(), 3);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
+        assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
         assert_eq!(result.stage_snapshots[1]["snapshot"]["cells"].as_array().unwrap().len(), 128);
+        assert_eq!(result.stage_snapshots[2]["stage"], "planetesimal-formation");
+        assert_eq!(result.stage_snapshots[2]["model"]["cells"].as_array().unwrap().len(), 128);
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
