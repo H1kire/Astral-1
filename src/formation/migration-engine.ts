@@ -434,9 +434,9 @@ export function evolveOrbitalMigration(
   let elapsed = 0;
   let steps = 0;
   let projectionError = 0;
-  // maximumTimeStepSeconds is an upper bound. Near a pressure maximum,
-  // adapt the step to resolve the restoring torque instead of jumping across
-  // the entire trap and landing on the hard disk boundary.
+  // maximumTimeStepSeconds is an upper bound. Stable migration equilibria
+  // are located by event detection below, so the integrator does not need to
+  // take thousands of tiny steps while asymptotically approaching a trap.
   const maximumTimeStepSeconds = merged.maximumTimeStepSeconds;
 
   const getGasFractionAtRadius = (radiusM: number, elapsedSeconds: number): number => {
@@ -503,39 +503,68 @@ export function evolveOrbitalMigration(
         (radiusM) => getGasFractionAtRadius(radiusM, elapsed)
       ));
 
-    let stepDt = Math.min(maximumTimeStepSeconds, durationSeconds - elapsed);
-    for (let index = 0; index < before.length; index += 1) {
-      const radius = before[index].semiMajorAxisM;
-      const rate = properties[index].migrationRateMPerSecond;
-      if (rate === 0) continue;
-      for (const trap of migrationTraps) {
-        const offsetM = radius - trap.radiusM;
-        const distanceInWidths = Math.abs(offsetM) / trap.widthM;
-        const speed = Math.abs(rate);
-        // Subdivide only while the current drift approaches the trap.
-        // A body moving away from the equilibrium cannot skip across it, so
-        // constraining that motion only wastes the finite substep budget.
-        if (offsetM * rate >= 0) continue;
-        const candidateDt = distanceInWidths > 6
-          ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
-          : (0.25 * trap.widthM / speed);
-        if (Number.isFinite(candidateDt) && candidateDt > 0) {
-          stepDt = Math.min(stepDt, candidateDt);
-        }
-      }
-    }
+    const stepDt = Math.min(maximumTimeStepSeconds, durationSeconds - elapsed);
     if (!Number.isFinite(stepDt) || stepDt <= 0) {
-      throw new RangeError("Adaptive migration timestep became non-positive or non-finite.");
+      throw new RangeError("Migration timestep became non-positive or non-finite.");
     }
 
     for (let index = 0; index < bodies.length; index += 1) {
-      const currentAxis = bodies[index].semiMajorAxisM;
-      const exponent = properties[index].migrationRateMPerSecond * stepDt / currentAxis;
-      const nextAxis = currentAxis * Math.exp(Math.max(-20, Math.min(20, exponent)));
-      bodies[index].semiMajorAxisM = Math.max(
+      const currentBody = before[index];
+      const currentAxis = currentBody.semiMajorAxisM;
+      const currentRate = properties[index].migrationRateMPerSecond;
+      const exponent = currentRate * stepDt / currentAxis;
+      const predictedAxis = Math.max(
         disk.input.innerRadiusM,
-        Math.min(disk.input.outerRadiusM, nextAxis)
+        Math.min(
+          disk.input.outerRadiusM,
+          currentAxis * Math.exp(Math.max(-20, Math.min(20, exponent)))
+        )
       );
+      let nextAxis = predictedAxis;
+
+      // Detect a stable zero of the total migration torque inside this step.
+      // The lower-radius side must drift outward and the higher-radius side
+      // inward. Bracketing that equilibrium prevents a coarse step from
+      // crossing a pressure trap or falling through the truncated inner edge.
+      if (predictedAxis !== currentAxis && currentRate !== 0) {
+        const predictedBody = { ...currentBody, semiMajorAxisM: predictedAxis };
+        const predictedRate = migrationProperties(
+          predictedBody,
+          disk,
+          stellarMassKg,
+          getGasFractionAtRadius(predictedAxis, elapsed),
+          merged.gapOpeningThreshold,
+          migrationTraps,
+          radiusM => getGasFractionAtRadius(radiusM, elapsed)
+        ).migrationRateMPerSecond;
+        const lowerAxis = Math.min(currentAxis, predictedAxis);
+        const upperAxis = Math.max(currentAxis, predictedAxis);
+        const lowerRate = currentAxis < predictedAxis ? currentRate : predictedRate;
+        const upperRate = currentAxis < predictedAxis ? predictedRate : currentRate;
+
+        if (lowerRate > 0 && upperRate < 0) {
+          let low = lowerAxis;
+          let high = upperAxis;
+          for (let iteration = 0; iteration < 40; iteration += 1) {
+            const middle = Math.sqrt(low * high);
+            const middleBody = { ...currentBody, semiMajorAxisM: middle };
+            const middleRate = migrationProperties(
+              middleBody,
+              disk,
+              stellarMassKg,
+              getGasFractionAtRadius(middle, elapsed),
+              merged.gapOpeningThreshold,
+              migrationTraps,
+              radiusM => getGasFractionAtRadius(radiusM, elapsed)
+            ).migrationRateMPerSecond;
+            if (middleRate > 0) low = middle;
+            else high = middle;
+          }
+          nextAxis = Math.sqrt(low * high);
+        }
+      }
+
+      bodies[index].semiMajorAxisM = nextAxis;
     }
 
     if (merged.enableResonanceCapture) {
