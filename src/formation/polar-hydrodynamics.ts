@@ -51,6 +51,11 @@ export interface PolarHydroDiagnostics {
   outerBoundaryMassLossKg: number;
   massConservationErrorKg: number;
   totalEnergyJ: number;
+  initialTotalEnergyJ: number;
+  innerBoundaryEnergyLossJ: number;
+  outerBoundaryEnergyLossJ: number;
+  stellarGravityWorkJ: number;
+  energyBudgetResidualJ: number;
   minimumSurfaceDensityKgM2: number;
   minimumPressurePa: number;
   maximumMachNumber: number;
@@ -92,6 +97,10 @@ export class PolarProtoplanetaryHydro {
   #state: State[];
   #elapsed = 0;
   #initialMass = 0;
+  #initialTotalEnergy = 0;
+  #innerEnergyLoss = 0;
+  #outerEnergyLoss = 0;
+  #stellarGravityWork = 0;
   #innerLoss = 0;
   #outerLoss = 0;
   readonly #meanMolecularWeight: number;
@@ -202,6 +211,7 @@ export class PolarProtoplanetaryHydro {
     }
     this.#initialMass = this.mass();
     this.#initialDustMass = this.dustMass();
+    this.#initialTotalEnergy = this.gasTotalEnergy();
   }
 
   get diagnostics(): PolarHydroDiagnostics {
@@ -218,7 +228,12 @@ export class PolarProtoplanetaryHydro {
       elapsedTimeSeconds: this.#elapsed, gasMassKg, initialGasMassKg: this.#initialMass,
       innerBoundaryMassLossKg: this.#innerLoss, outerBoundaryMassLossKg: this.#outerLoss,
       massConservationErrorKg: this.#initialMass - gasMassKg - this.#innerLoss - this.#outerLoss,
-      totalEnergyJ: energy, minimumSurfaceDensityKgM2: minRho, minimumPressurePa: minP,
+      totalEnergyJ: energy, initialTotalEnergyJ: this.#initialTotalEnergy,
+      innerBoundaryEnergyLossJ: this.#innerEnergyLoss, outerBoundaryEnergyLossJ: this.#outerEnergyLoss,
+      stellarGravityWorkJ: this.#stellarGravityWork,
+      energyBudgetResidualJ: energy - this.#initialTotalEnergy + this.#innerEnergyLoss + this.#outerEnergyLoss +
+        this.#radiatedEnergy - this.#stellarGravityWork - this.#dragDissipationEnergy,
+      minimumSurfaceDensityKgM2: minRho, minimumPressurePa: minP,
       maximumMachNumber: maxMach, radialCells: this.config.radialCells,
       azimuthalCells: this.config.azimuthalCells,
       dustMassKg: this.dustMass(), initialDustMassKg: this.#initialDustMass,
@@ -292,6 +307,11 @@ export class PolarProtoplanetaryHydro {
   private mass(): number {
     let sum = 0;
     for (let k = 0; k < this.#state.length; k++) sum += this.#state[k][0] * this.#areas[k];
+    return sum;
+  }
+  private gasTotalEnergy(): number {
+    let sum = 0;
+    for (let k = 0; k < this.#state.length; k++) sum += this.#state[k][3] * this.#areas[k];
     return sum;
   }
   private primitive(u: State): Primitive {
@@ -416,6 +436,7 @@ export class PolarProtoplanetaryHydro {
         updated[1] += dt * (geometricRadial - p.rho * gravity);
         updated[2] -= dt * p.rho * p.vr * p.vp / r;
         updated[3] -= dt * p.rho * p.vr * gravity;
+        this.#stellarGravityWork += -dt * p.rho * p.vr * gravity * area;
         if (!updated.every(Number.isFinite) || updated[0] <= 0 ||
             updated[3] - 0.5 * (updated[1] ** 2 + updated[2] ** 2) / updated[0] <= 0) {
           throw new RangeError(`Hydrodynamic state became non-physical at cell (${i}, ${j}); reduce the timestep or refine the mesh.`);
@@ -445,12 +466,16 @@ export class PolarProtoplanetaryHydro {
       }
     }
     // Boundary mass fluxes are recorded with outward-positive signs.
-    let inner = 0, outer = 0;
+    let inner = 0, outer = 0, innerEnergy = 0, outerEnergy = 0;
     for (let j = 0; j < np; j++) {
       const dphi = 2 * Math.PI / np;
       inner -= radialFlux[j][0] * this.radialEdgesM[0] * dphi * dt;
       outer += radialFlux[nr * np + j][0] * this.radialEdgesM[nr] * dphi * dt;
+      innerEnergy -= radialFlux[j][3] * this.radialEdgesM[0] * dphi * dt;
+      outerEnergy += radialFlux[nr * np + j][3] * this.radialEdgesM[nr] * dphi * dt;
     }
+    this.#innerEnergyLoss += innerEnergy;
+    this.#outerEnergyLoss += outerEnergy;
     this.#innerLoss += inner;
     this.#outerLoss += outer;
     let innerDust = 0, outerDust = 0;

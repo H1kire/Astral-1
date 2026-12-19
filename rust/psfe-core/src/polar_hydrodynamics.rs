@@ -75,6 +75,11 @@ pub struct PolarHydroDiagnostics {
     pub outer_boundary_mass_loss_kg: f64,
     pub mass_conservation_error_kg: f64,
     pub total_energy_j: f64,
+    pub initial_total_energy_j: f64,
+    pub inner_boundary_energy_loss_j: f64,
+    pub outer_boundary_energy_loss_j: f64,
+    pub stellar_gravity_work_j: f64,
+    pub energy_budget_residual_j: f64,
     pub minimum_surface_density_kg_m2: f64,
     pub minimum_pressure_pa: f64,
     pub maximum_mach_number: f64,
@@ -210,6 +215,10 @@ pub struct PolarProtoplanetaryHydro {
     elapsed: f64,
     initial_gas_mass: f64,
     initial_dust_mass: f64,
+    initial_total_energy: f64,
+    inner_energy_loss: f64,
+    outer_energy_loss: f64,
+    stellar_gravity_work: f64,
     inner_loss: f64,
     outer_loss: f64,
     inner_dust_loss: f64,
@@ -297,12 +306,15 @@ impl PolarProtoplanetaryHydro {
         let mut solver = Self {
             config, mu: initial.mean_molecular_weight, radial_edges, radial_centres, areas, irradiation,
             gas, dust, elapsed: 0.0, initial_gas_mass: 0.0, initial_dust_mass: 0.0,
+            initial_total_energy: 0.0, inner_energy_loss: 0.0, outer_energy_loss: 0.0,
+            stellar_gravity_work: 0.0,
             inner_loss: 0.0, outer_loss: 0.0, inner_dust_loss: 0.0, outer_dust_loss: 0.0,
             viscous_heating: 0.0, radiated: 0.0, drag_dissipation: 0.0, last_substeps: 0,
         };
         let d = solver.reductions()?;
         solver.initial_gas_mass = d.0;
         solver.initial_dust_mass = d.1;
+        solver.initial_total_energy = d.2;
         Ok(solver)
     }
 
@@ -381,6 +393,8 @@ impl PolarProtoplanetaryHydro {
         for j in 0..np {
             self.inner_loss -= gas_r[j][0] * self.radial_edges[0] * dphi * dt;
             self.outer_loss += gas_r[nr * np + j][0] * self.radial_edges[nr] * dphi * dt;
+            self.inner_energy_loss -= gas_r[j][3] * self.radial_edges[0] * dphi * dt;
+            self.outer_energy_loss += gas_r[nr * np + j][3] * self.radial_edges[nr] * dphi * dt;
             self.inner_dust_loss -= dust_r[j][0] * self.radial_edges[0] * dphi * dt;
             self.outer_dust_loss += dust_r[nr * np + j][0] * self.radial_edges[nr] * dphi * dt;
         }
@@ -405,6 +419,7 @@ impl PolarProtoplanetaryHydro {
                 next_gas[k][1] += dt * ((p.rho * p.vp * p.vp + p.pressure) / radius - p.rho * gravity);
                 next_gas[k][2] -= dt * p.rho * p.vr * p.vp / radius;
                 next_gas[k][3] -= dt * p.rho * p.vr * gravity;
+                self.stellar_gravity_work += -dt * p.rho * p.vr * gravity * area;
                 let next_kinetic = 0.5 * (next_gas[k][1].powi(2) + next_gas[k][2].powi(2)) / next_gas[k][0];
                 if next_gas[k][3] - next_kinetic <= 0.0 {
                     return Err("Hydrodynamic gas internal energy became non-positive.".into());
@@ -595,6 +610,12 @@ impl PolarProtoplanetaryHydro {
             outer_boundary_mass_loss_kg: self.outer_loss,
             mass_conservation_error_kg: self.initial_gas_mass - d.0 - self.inner_loss - self.outer_loss,
             total_energy_j: d.2,
+            initial_total_energy_j: self.initial_total_energy,
+            inner_boundary_energy_loss_j: self.inner_energy_loss,
+            outer_boundary_energy_loss_j: self.outer_energy_loss,
+            stellar_gravity_work_j: self.stellar_gravity_work,
+            energy_budget_residual_j: d.2 - self.initial_total_energy + self.inner_energy_loss + self.outer_energy_loss
+                + self.radiated - self.stellar_gravity_work - self.drag_dissipation,
             minimum_surface_density_kg_m2: d.3,
             minimum_pressure_pa: d.4,
             maximum_mach_number: d.5,
