@@ -7,6 +7,7 @@ import {
   type PolarHydroConfig,
   type PolarHydroInitialState
 } from "../src/formation/polar-hydrodynamics";
+import { toRustPolarHydroConfig, toRustPolarHydroInitial } from "../src/formation/wasm-hydrodynamics";
 
 const G = 6.67430e-11;
 const STAR_MASS = 1.98847e30;
@@ -55,8 +56,8 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
 
   it("matches gas/dust mass, energy diagnostics and radial profiles", () => {
     const rustSnapshot = JSON.parse(run_polar_hydrodynamics_json(
-      JSON.stringify(config),
-      JSON.stringify(initial),
+      JSON.stringify(toRustPolarHydroConfig(config)),
+      JSON.stringify(toRustPolarHydroInitial(initial)),
       DURATION_SECONDS
     )) as {
       diagnostics: Record<string, number>;
