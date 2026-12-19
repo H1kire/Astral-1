@@ -22,3 +22,9 @@ lto = true
 codegen-units = 1
 opt-level = 3
 panic = "abort"
+
+# wasm-opt bundled with the current wasm-pack action cannot parse the multi-table
+# output produced by the current Rust toolchain. Keep the valid wasm-bindgen
+# binary unoptimized rather than failing the browser build.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
