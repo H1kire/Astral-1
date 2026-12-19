@@ -106,6 +106,26 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(depleted.bodies[0].semiMajorAxisM).toBeGreaterThan(fullGas.bodies[0].semiMajorAxisM);
   });
 
+  it("includes the live radial gas-depletion gradient in Type-I migration torques", () => {
+    const disk = makeDisk();
+    const initial = body("gradient-sensitive", 5, 0.1);
+    const radius = initial.semiMajorAxisM;
+    const duration = 1e11;
+    const outwardRisingGas = evolveOrbitalMigration(disk, [initial], duration, {
+      gasFractionAtRadius: sampleRadius =>
+        Math.min(1, 0.5 * Math.pow(sampleRadius / radius, 2))
+    });
+    const outwardFallingGas = evolveOrbitalMigration(disk, [initial], duration, {
+      gasFractionAtRadius: sampleRadius =>
+        Math.min(1, 0.5 * Math.pow(sampleRadius / radius, -2))
+    });
+
+    expect(outwardRisingGas.bodies[0].migrationTimescaleSeconds)
+      .toBeGreaterThan(outwardFallingGas.bodies[0].migrationTimescaleSeconds);
+    expect(outwardRisingGas.bodies[0].migrationRateMPerSecond)
+      .toBeGreaterThan(outwardFallingGas.bodies[0].migrationRateMPerSecond);
+  });
+
   it("uses the live gas fraction independently at each orbital radius", () => {
     const disk = makeDisk();
     const inner = body("gas-free-inner", 2, 1);
