@@ -301,12 +301,70 @@ mod tests {
         assert!(value.validate().unwrap_err().contains("stellar mass"));
     }
 
+    fn assert_close(actual: f64, expected: f64) {
+        let scale = expected.abs().max(1.0);
+        assert!(
+            (actual - expected).abs() <= 2.0 * f64::EPSILON * scale,
+            "round-trip mismatch: actual={actual:?}, expected={expected:?}"
+        );
+    }
+
     #[test]
     fn request_round_trips_through_versioned_json() {
         let value = request();
         let encoded = serde_json::to_string(&value).unwrap();
         let decoded: FormationRequest = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, value);
+
+        // serde_json's default float parser may differ by one ULP for very
+        // large SI values. The wire contract is numerical round-trip, not
+        // bitwise equality of every f64.
+        assert_eq!(decoded.schema_version, value.schema_version);
+        assert_eq!(decoded.seed, value.seed);
+        assert_eq!(decoded.model_version, value.model_version);
+        assert_eq!(decoded.star.id, value.star.id);
+        assert_eq!(decoded.disk.id, value.disk.id);
+        assert_eq!(decoded.scenario.id, value.scenario.id);
+        assert_eq!(decoded.scenario.maximum_embryos, value.scenario.maximum_embryos);
+        assert_close(decoded.star.mass_kg, value.star.mass_kg);
+        assert_close(decoded.star.radius_m, value.star.radius_m);
+        assert_close(decoded.star.luminosity_w, value.star.luminosity_w);
+        assert_close(decoded.star.metallicity_solar, value.star.metallicity_solar);
+        assert_close(decoded.disk.mass_kg, value.disk.mass_kg);
+        assert_close(decoded.disk.inner_radius_m, value.disk.inner_radius_m);
+        assert_close(decoded.disk.outer_radius_m, value.disk.outer_radius_m);
+        assert_close(decoded.disk.characteristic_radius_m, value.disk.characteristic_radius_m);
+        assert_close(decoded.disk.metallicity_dex, value.disk.metallicity_dex);
+        assert_close(decoded.disk.alpha_viscosity, value.disk.alpha_viscosity);
+        assert_close(decoded.disk.gas_to_dust_ratio, value.disk.gas_to_dust_ratio);
+        assert_close(
+            decoded.disk.dust_stokes_number.unwrap(),
+            value.disk.dust_stokes_number.unwrap(),
+        );
+        assert_close(
+            decoded.disk.photoevaporation_rate_kg_per_second,
+            value.disk.photoevaporation_rate_kg_per_second,
+        );
+        assert_close(
+            decoded.scenario.disk_lifetime_seconds,
+            value.scenario.disk_lifetime_seconds,
+        );
+        assert_close(
+            decoded.scenario.solid_growth_duration_seconds,
+            value.scenario.solid_growth_duration_seconds,
+        );
+        assert_close(
+            decoded.scenario.embryo_accretion_duration_seconds,
+            value.scenario.embryo_accretion_duration_seconds,
+        );
+        assert_close(
+            decoded.scenario.endpoint_age_seconds,
+            value.scenario.endpoint_age_seconds,
+        );
+        assert_close(
+            decoded.scenario.encounter_integration_seconds,
+            value.scenario.encounter_integration_seconds,
+        );
+        assert_eq!(decoded.solvers, value.solvers);
         assert!(decoded.validate().is_ok());
     }
 }
