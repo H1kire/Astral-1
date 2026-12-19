@@ -69,6 +69,12 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
     const tsDiagnostics = tsSolver.advance(DURATION_SECONDS);
     const rustDiagnostics = rustSnapshot.diagnostics;
 
+    // A different integration schedule can accumulate drag dissipation differently
+    // even when the final bulk diagnostics remain close. Keep the schedules identical
+    // before comparing cumulative source-term energies.
+    expect(rustDiagnostics.substeps, "Rust/WASM and TypeScript must use the same substep count")
+      .toBe(tsDiagnostics.substeps);
+
     const close = (actual: number, expected: number, label: string, relativeTolerance = 2e-7): void => {
       const scale = Math.max(Math.abs(actual), Math.abs(expected), 1e-30);
       const relativeError = Math.abs(actual - expected) / scale;
