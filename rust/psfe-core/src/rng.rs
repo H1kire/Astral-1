@@ -14,6 +14,15 @@ pub struct SplitMix64 {
     state: u64,
 }
 
+fn hash_seed_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 impl SplitMix64 {
     pub fn new(seed: u64) -> Self {
         Self { state: seed }
@@ -22,12 +31,18 @@ impl SplitMix64 {
     /// Derive a stable 64-bit seed from UTF-8 bytes using FNV-1a.
     /// This is a deterministic namespace hash, not a cryptographic hash.
     pub fn from_text_seed(seed: &str) -> Self {
-        let mut hash = 0xcbf29ce484222325_u64;
-        for byte in seed.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        Self::new(hash)
+        Self::new(hash_seed_bytes(seed.as_bytes()))
+    }
+
+    /// Create an independent deterministic stream for one pipeline subsystem.
+    /// Domain separation prevents adding draws in one stage from shifting
+    /// random sequences used by unrelated stages.
+    pub fn for_stream(master_seed: &str, stream_id: &str) -> Self {
+        let mut bytes = Vec::with_capacity(master_seed.len() + stream_id.len() + 1);
+        bytes.extend_from_slice(master_seed.as_bytes());
+        bytes.push(0xff);
+        bytes.extend_from_slice(stream_id.as_bytes());
+        Self::new(hash_seed_bytes(&bytes))
     }
 
     pub fn next_u64(&mut self) -> u64 {
@@ -71,6 +86,15 @@ mod tests {
         let mut different = SplitMix64::from_text_seed("psfe-seed-beta");
         assert_eq!(first.next_u64(), second.next_u64());
         assert_ne!(first.next_u64(), different.next_u64());
+    }
+
+    #[test]
+    fn subsystem_streams_are_repeatable_and_domain_separated() {
+        let mut first = SplitMix64::for_stream("system-seed", "dust-growth");
+        let mut repeated = SplitMix64::for_stream("system-seed", "dust-growth");
+        let mut other_stage = SplitMix64::for_stream("system-seed", "planetary-accretion");
+        assert_eq!(first.next_u64(), repeated.next_u64());
+        assert_ne!(first.next_u64(), other_stage.next_u64());
     }
 
     #[test]
