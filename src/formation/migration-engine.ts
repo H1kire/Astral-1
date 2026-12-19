@@ -513,6 +513,10 @@ export function evolveOrbitalMigration(
         if (offsetM * rate >= 0) continue;
         const distanceInWidths = Math.abs(offsetM) / trap.widthM;
         const speed = Math.abs(rate);
+        // Outside the resolved trap zone, approach it without jumping across
+        // the six-width boundary. Inside the zone, cap every step (including
+        // motion on the inner side) so the restoring torque can be resolved
+        // instead of allowing a coarse step to skip its equilibrium point.
         const candidateDt = distanceInWidths > 6
           ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
           : (0.25 * trap.widthM / speed);
