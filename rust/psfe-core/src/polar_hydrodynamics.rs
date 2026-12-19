@@ -486,7 +486,8 @@ impl PolarProtoplanetaryHydro {
                 let stress_work_change = dt
                     * (torque_work[inner_face] - torque_work[outer_face]) / area;
                 self.gas[k][3] += stress_work_change;
-                self.viscous_heating += (stress_work_change - kinetic_change).max(0.0) * area;
+                // Keep signed discrete dissipation; a clamp would hide a stress-work sign error.
+                self.viscous_heating += (stress_work_change - kinetic_change) * area;
                 let kinetic = 0.5 * (self.gas[k][1].powi(2) + self.gas[k][2].powi(2)) / self.gas[k][0];
                 let internal = (self.gas[k][3] - kinetic).max(c.pressure_floor_pa / (c.adiabatic_index - 1.0));
                 let equilibrium_pressure = p.rho * KB * self.irradiation[i] / (self.mu * MP);
