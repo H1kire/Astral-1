@@ -374,6 +374,8 @@ pub fn run_formation_pipeline(
         } else {
             let migration_started = Instant::now();
             let migration_disk_snapshot = disk.snapshot();
+            let migration_mesh_cell_count =
+                migration_disk_snapshot.radial_edges_m.len().saturating_sub(1) as u64;
             let migration_duration_seconds = request.scenario.disk_lifetime_seconds
                 .min(request.scenario.embryo_accretion_duration_seconds);
             let migration_maximum_step_seconds = request.solvers.maximum_time_step_seconds
@@ -415,7 +417,7 @@ pub fn run_formation_pipeline(
                 stage: FormationStage::OrbitalMigration,
                 wall_time_milliseconds: migration_elapsed_ms,
                 step_count: migration.substep_count,
-                mesh_cell_count: Some(migration_disk_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
+                mesh_cell_count: Some(migration_mesh_cell_count),
                 // The disk is frozen, so reporting a closed angular-momentum
                 // budget here would be misleading.
                 conservation: None,
