@@ -474,26 +474,18 @@ impl PolarProtoplanetaryHydro {
                 let p = primitive(&self.gas[k], c.adiabatic_index, 1e-300, c.pressure_floor_pa)?;
                 let inner_face = i * np + j;
                 let outer_face = (i + 1) * np + j;
+                let kinetic_before_viscosity = 0.5
+                    * (self.gas[k][1].powi(2) + self.gas[k][2].powi(2)) / self.gas[k][0];
                 self.gas[k][2] += dt * (torque[inner_face] - torque[outer_face]) / (area * radius);
-                // Apply the matching viscous stress-work divergence to total energy.
-                self.gas[k][3] += dt * (torque_work[inner_face] - torque_work[outer_face]) / area;
-                if c.alpha_viscosity > 0.0 {
-                    let left_omega = if i > 0 {
-                        let q = primitive(&self.gas[self.index(i - 1, j)], c.adiabatic_index, 1e-300, c.pressure_floor_pa)?;
-                        q.vp / self.radial_centres[i - 1]
-                    } else { p.vp / radius };
-                    let right_omega = if i + 1 < nr {
-                        let q = primitive(&self.gas[self.index(i + 1, j)], c.adiabatic_index, 1e-300, c.pressure_floor_pa)?;
-                        q.vp / self.radial_centres[i + 1]
-                    } else { p.vp / radius };
-                    let left_r = if i > 0 { self.radial_centres[i - 1] } else { radius };
-                    let right_r = if i + 1 < nr { self.radial_centres[i + 1] } else { radius };
-                    let shear = radius * (right_omega - left_omega) / (right_r - left_r).max(1.0);
-                    let nu = c.alpha_viscosity * p.pressure / p.rho / omega;
-                    let heating = p.rho * nu * shear * shear;
-                    self.gas[k][3] += dt * heating;
-                    self.viscous_heating += dt * heating * area;
-                }
+                // Conservative stress work changes total energy. Its excess over the
+                // associated orbital kinetic-energy change is the viscous heat.
+                let stress_work_change = dt
+                    * (torque_work[inner_face] - torque_work[outer_face]) / area;
+                self.gas[k][3] += stress_work_change;
+                let kinetic_after_viscosity = 0.5
+                    * (self.gas[k][1].powi(2) + self.gas[k][2].powi(2)) / self.gas[k][0];
+                self.viscous_heating += (stress_work_change
+                    - (kinetic_after_viscosity - kinetic_before_viscosity)).max(0.0) * area;
                 let kinetic = 0.5 * (self.gas[k][1].powi(2) + self.gas[k][2].powi(2)) / self.gas[k][0];
                 let internal = (self.gas[k][3] - kinetic).max(c.pressure_floor_pa / (c.adiabatic_index - 1.0));
                 let equilibrium_pressure = p.rho * KB * self.irradiation[i] / (self.mu * MP);
