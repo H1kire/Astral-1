@@ -22,7 +22,14 @@ use crate::embryo_seeding::{
     default_minimum_seed_mass_kg, default_target_seed_mass_kg, seed_embryos,
     EmbryoSeedingInput,
 };
-use crate::radial_disk_evolution::DustTransferRequest;
+use crate::radial_disk_evolution::{
+    DustTransferRequest, GasAccretionRequest as DiskGasAccretionRequest,
+};
+use crate::gas_accretion::{
+    default_kelvin_helmholtz_normalization_seconds, default_maximum_envelope_to_core_ratio,
+    default_reference_core_mass_kg, plan_gas_accretion, GasAccretionEmbryoInput,
+    GasAccretionInput, AccretedGasEmbryo, GasAccretionSnapshot,
+};
 use crate::solid_accretion::{
     accrete_solids, default_capture_timescale_seconds, default_feeding_zone_hill_radii,
     SolidAccretionEmbryoInput, SolidAccretionInput,
@@ -269,12 +276,75 @@ pub fn run_formation_pipeline(
         caveats: solid_accretion.caveats.clone(),
     };
 
+    let gas_accretion_started = Instant::now();
+    let gas_plan = plan_gas_accretion(&GasAccretionInput {
+        embryos: solid_accretion.embryos.iter().map(|embryo| GasAccretionEmbryoInput {
+            id: embryo.id.clone(),
+            orbital_radius_m: embryo.orbital_radius_m,
+            core_mass_kg: embryo.final_mass_kg,
+        }).collect(),
+        duration_seconds: request.scenario.embryo_accretion_duration_seconds,
+        kelvin_helmholtz_normalization_seconds:
+            default_kelvin_helmholtz_normalization_seconds(),
+        reference_core_mass_kg: default_reference_core_mass_kg(),
+        maximum_envelope_to_core_ratio: default_maximum_envelope_to_core_ratio(),
+    })?;
+    let gas_mass_before_accretion_kg = disk.summary().gas_mass_kg;
+    let gas_transfer = disk.accrete_gas_at_radii(
+        gas_plan.requests.iter().map(|request| DiskGasAccretionRequest {
+            id: request.id.clone(),
+            radius_m: request.orbital_radius_m,
+            requested_mass_kg: request.requested_gas_mass_kg,
+        }).collect(),
+    )?;
+    let gas_disk_summary = disk.summary();
+    let gas_accretion_snapshot = GasAccretionSnapshot {
+        requested_gas_mass_kg: gas_transfer.total_requested_mass_kg,
+        accreted_gas_mass_kg: gas_transfer.total_accreted_mass_kg,
+        remaining_disk_gas_mass_kg: gas_disk_summary.gas_mass_kg,
+        embryos: gas_plan.requests.iter().zip(&gas_transfer.allocations)
+            .map(|(request, allocation)| AccretedGasEmbryo {
+                id: request.id.clone(),
+                core_mass_kg: request.core_mass_kg,
+                kelvin_helmholtz_timescale_seconds:
+                    request.kelvin_helmholtz_timescale_seconds,
+                requested_gas_mass_kg: request.requested_gas_mass_kg,
+                accreted_gas_mass_kg: allocation.accreted_mass_kg,
+                final_mass_kg: request.core_mass_kg + allocation.accreted_mass_kg,
+                envelope_to_core_ratio:
+                    allocation.accreted_mass_kg / request.core_mass_kg,
+            }).collect(),
+        caveats: gas_plan.caveats.clone(),
+    };
+    let gas_accretion_elapsed_ms =
+        gas_accretion_started.elapsed().as_secs_f64() * 1000.0;
+    let gas_accretion_diagnostics = StageDiagnostics {
+        stage: FormationStage::GasAccretion,
+        wall_time_milliseconds: gas_accretion_elapsed_ms,
+        step_count: gas_accretion_snapshot.embryos.len() as u64,
+        mesh_cell_count: Some(grown_snapshot.gas_surface_density_kg_m2.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(gas_mass_before_accretion_kg),
+            final_mass_kg: Some(gas_disk_summary.gas_mass_kg),
+            mass_boundary_loss_kg: Some(gas_transfer.total_accreted_mass_kg),
+            mass_residual_kg: Some(
+                gas_mass_before_accretion_kg
+                    - gas_disk_summary.gas_mass_kg
+                    - gas_transfer.total_accreted_mass_kg,
+            ),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: gas_accretion_snapshot.caveats.clone(),
+    };
+
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics, solid_accretion_diagnostics],
+        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics],
         stage_snapshots: vec![
             serde_json::json!({
                 "stage": RADIAL_DISK_STAGE_ID,
@@ -303,6 +373,11 @@ pub fn run_formation_pipeline(
                 "stage": "solid-accretion",
                 "snapshot": solid_accretion,
             }),
+            serde_json::json!({
+                "stage": "gas-accretion",
+                "snapshot": gas_accretion_snapshot,
+                "diskSummaryAfterAccretion": gas_disk_summary,
+            }),
         ],
         final_system: None,
         caveats: vec![
@@ -310,7 +385,7 @@ pub fn run_formation_pipeline(
             "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
             "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
             "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-            "Embryo seeds accrete a bounded fraction of remaining planetesimals inside fixed Hill-scaled feeding zones; gas accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
+            "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; migration, N-body encounters, stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
             "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         ],
     })
@@ -366,12 +441,13 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 5);
+        assert_eq!(result.diagnostics.len(), 6);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
         assert_eq!(result.diagnostics[3].stage, FormationStage::EmbryoSeeding);
         assert_eq!(result.diagnostics[4].stage, FormationStage::SolidAccretion);
+        assert_eq!(result.diagnostics[5].stage, FormationStage::GasAccretion);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
@@ -380,6 +456,7 @@ mod tests {
         assert_eq!(result.stage_snapshots[2]["model"]["cells"].as_array().unwrap().len(), 128);
         assert_eq!(result.stage_snapshots[3]["stage"], "embryo-seeding");
         assert_eq!(result.stage_snapshots[4]["stage"], "solid-accretion");
+        assert_eq!(result.stage_snapshots[5]["stage"], "gas-accretion");
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
