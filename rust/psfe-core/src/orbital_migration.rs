@@ -93,7 +93,6 @@ fn angular_momentum(bodies: &[MigratedBody], stellar_mass: f64) -> f64 {
 
 struct DiskSample {
     sigma: f64,
-    temperature: f64,
     sound_speed: f64,
     omega: f64,
     scale_height: f64,
@@ -115,7 +114,7 @@ fn sample_disk(radius: f64, centres: &[f64], gas: &[f64], temperature: &[f64], s
     let slope = if gas[lo] > 0.0 && gas[hi] > 0.0 && centres[hi] > centres[lo] {
         -(gas[hi].ln() - gas[lo].ln()) / (centres[hi].ln() - centres[lo].ln())
     } else { 0.0 };
-    DiskSample { sigma, temperature: temp, sound_speed: sound, omega, scale_height: h, density_slope: slope }
+    DiskSample { sigma, sound_speed: sound, omega, scale_height: h, density_slope: slope }
 }
 
 fn migration_rate(
@@ -271,8 +270,8 @@ mod tests {
     use super::*;
     fn input() -> OrbitalMigrationInput {
         let n = 32;
-        let inner = 0.05 * 1.495978707e11;
-        let outer = 100.0 * 1.495978707e11;
+        let inner: f64 = 0.05 * 1.495978707e11;
+        let outer: f64 = 100.0 * 1.495978707e11;
         let edges: Vec<f64> = (0..=n).map(|i| inner * (outer / inner).powf(i as f64 / n as f64)).collect();
         OrbitalMigrationInput {
             stellar_mass_kg: 1.98847e30, alpha_viscosity: 1e-3,
