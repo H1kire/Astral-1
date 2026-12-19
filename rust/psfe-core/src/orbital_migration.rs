@@ -1,0 +1,327 @@
+//! Secular Type-I / Type-II orbital migration driven by a frozen radial gas-disk snapshot.
+//!
+//! This is an intentionally bounded first Rust port: it migrates embryo semimajor
+//! axes through a supplied disk snapshot. Resonance capture and coupled disk
+//! feedback remain separate follow-up stages.
+use serde::Serialize;
+use std::collections::HashSet;
+
+const G: f64 = 6.67430e-11;
+const KB: f64 = 1.380649e-23;
+const MP: f64 = 1.67262192369e-27;
+const MU: f64 = 2.34;
+const MAX_BODIES: usize = 128;
+
+#[derive(Clone, Debug)]
+pub struct MigrationBodyInput {
+    pub id: String,
+    pub mass_kg: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct OrbitalMigrationInput {
+    pub stellar_mass_kg: f64,
+    pub alpha_viscosity: f64,
+    pub inner_radius_m: f64,
+    pub outer_radius_m: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub gas_surface_density_kg_m2: Vec<f64>,
+    pub temperature_k: Vec<f64>,
+    pub bodies: Vec<MigrationBodyInput>,
+    pub duration_seconds: f64,
+    pub maximum_time_step_seconds: f64,
+    pub maximum_substeps: usize,
+    pub gap_opening_threshold: f64,
+    pub inner_edge_trap_strength: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigratedBody {
+    pub id: String,
+    pub mass_kg: f64,
+    pub initial_semi_major_axis_m: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub migration_regime: String,
+    pub migration_timescale_seconds: f64,
+    pub migration_rate_m_per_second: f64,
+    pub gap_opening_parameter: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationSnapshot {
+    pub elapsed_time_seconds: f64,
+    pub substep_count: u64,
+    pub bodies: Vec<MigratedBody>,
+    pub initial_orbital_angular_momentum_kg_m2_per_second: f64,
+    pub final_orbital_angular_momentum_kg_m2_per_second: f64,
+    pub gas_disk_mass_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn positive(x: f64, name: &str) -> Result<(), String> {
+    if x.is_finite() && x > 0.0 { Ok(()) } else { Err(format!("{name} must be finite and positive.")) }
+}
+
+fn centres(edges: &[f64]) -> Vec<f64> {
+    edges.windows(2).map(|w| (w[0] * w[1]).sqrt()).collect()
+}
+
+fn interpolate_log_profile(radius: f64, radii: &[f64], values: &[f64]) -> f64 {
+    if radius <= radii[0] { return values[0]; }
+    if radius >= radii[radii.len() - 1] { return values[values.len() - 1]; }
+    let upper = radii.partition_point(|r| *r < radius).min(radii.len() - 1);
+    let lower = upper - 1;
+    let x0 = radii[lower].ln();
+    let x1 = radii[upper].ln();
+    let t = ((radius.ln() - x0) / (x1 - x0)).clamp(0.0, 1.0);
+    let a = values[lower].max(1e-300).ln();
+    let b = values[upper].max(1e-300).ln();
+    (a + (b - a) * t).exp()
+}
+
+fn angular_momentum(bodies: &[MigratedBody], stellar_mass: f64) -> f64 {
+    bodies.iter().map(|b| b.mass_kg * (G * stellar_mass * b.semi_major_axis_m).sqrt()
+        * (1.0 - b.eccentricity * b.eccentricity).sqrt() * b.inclination_rad.cos()).sum()
+}
+
+struct DiskSample {
+    sigma: f64,
+    temperature: f64,
+    sound_speed: f64,
+    omega: f64,
+    scale_height: f64,
+    density_slope: f64,
+}
+
+fn sample_disk(radius: f64, centres: &[f64], gas: &[f64], temperature: &[f64], stellar_mass: f64) -> DiskSample {
+    let sigma = interpolate_log_profile(radius, centres, gas);
+    let temp = interpolate_log_profile(radius, centres, temperature);
+    let sound = (KB * temp / (MU * MP)).sqrt();
+    let omega = (G * stellar_mass / radius.powi(3)).sqrt();
+    let h = sound / omega;
+    let mut lo = 0usize;
+    let mut hi = centres.len() - 1;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if centres[mid] <= radius { lo = mid; } else { hi = mid; }
+    }
+    let slope = if gas[lo] > 0.0 && gas[hi] > 0.0 && centres[hi] > centres[lo] {
+        -(gas[hi].ln() - gas[lo].ln()) / (centres[hi].ln() - centres[lo].ln())
+    } else { 0.0 };
+    DiskSample { sigma, temperature: temp, sound_speed: sound, omega, scale_height: h, density_slope: slope }
+}
+
+fn migration_rate(
+    body: &MigrationBodyInput,
+    radius: f64,
+    input: &OrbitalMigrationInput,
+    centres: &[f64],
+    gas: &[f64],
+    temperature: &[f64],
+) -> (f64, f64, &'static str, f64) {
+    let sample = sample_disk(radius, centres, gas, temperature, input.stellar_mass_kg);
+    let aspect = sample.scale_height / radius;
+    let hill = radius * (body.mass_kg / (3.0 * input.stellar_mass_kg)).cbrt();
+    let mass_ratio = body.mass_kg / input.stellar_mass_kg;
+    let gap = 0.75 * sample.scale_height / hill
+        + 50.0 * input.alpha_viscosity * aspect * aspect / mass_ratio;
+    if sample.sigma <= 0.0 {
+        return (0.0, f64::MAX, if gap < input.gap_opening_threshold { "type-II" } else { "type-I" }, gap);
+    }
+    let viscosity = input.alpha_viscosity * sample.sound_speed * sample.scale_height;
+    let (base, timescale, regime) = if gap < input.gap_opening_threshold {
+        let viscous_time = radius * radius / viscosity.max(1e-300);
+        let local_disk_mass = 4.0 * std::f64::consts::PI * sample.sigma * radius * radius;
+        let inertia = (body.mass_kg / local_disk_mass.max(1.0)).max(1.0);
+        let t = viscous_time * inertia;
+        (-radius / t, t, "type-II")
+    } else {
+        let coefficient = (2.7 + 1.1 * sample.density_slope).max(0.5);
+        let t = (input.stellar_mass_kg / body.mass_kg)
+            * (input.stellar_mass_kg / (sample.sigma * radius * radius).max(1.0))
+            * aspect * aspect / (coefficient * sample.omega);
+        (-radius / t, t, "type-I")
+    };
+    // A reduced-order inner truncation-edge trap. It is not an MHD cavity model.
+    let edge_sample = sample_disk(input.inner_radius_m, centres, gas, temperature, input.stellar_mass_kg);
+    let trap_width = edge_sample.scale_height.max(input.inner_radius_m * 1e-4);
+    let trap_radius = (input.inner_radius_m + 2.0 * trap_width).min(input.outer_radius_m);
+    let offset = (radius - trap_radius) / trap_width;
+    let trap = if offset.abs() <= 4.0 {
+        -offset * (-0.5 * offset * offset).exp() * input.inner_edge_trap_strength
+            * if regime == "type-II" { 0.75 } else { 1.0 } * radius / timescale
+    } else { 0.0 };
+    let rate = base + trap;
+    let effective_time = if rate.abs() > 0.0 { radius / rate.abs() } else { timescale };
+    (rate, effective_time, regime, gap)
+}
+
+pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<MigrationSnapshot, String> {
+    positive(input.stellar_mass_kg, "stellar mass")?;
+    positive(input.alpha_viscosity, "alpha viscosity")?;
+    positive(input.inner_radius_m, "inner disk radius")?;
+    positive(input.outer_radius_m, "outer disk radius")?;
+    positive(input.duration_seconds, "migration duration")?;
+    positive(input.maximum_time_step_seconds, "maximum migration timestep")?;
+    positive(input.gap_opening_threshold, "gap opening threshold")?;
+    if !input.inner_edge_trap_strength.is_finite() || input.inner_edge_trap_strength < 0.0 || input.inner_edge_trap_strength > 10.0 {
+        return Err("Inner-edge trap strength must be in [0, 10].".into());
+    }
+    if input.maximum_substeps == 0 || input.bodies.is_empty() || input.bodies.len() > MAX_BODIES {
+        return Err("Migration requires 1..=128 bodies and a positive maximumSubsteps.".into());
+    }
+    let n = input.gas_surface_density_kg_m2.len();
+    if n < 2 || input.temperature_k.len() != n || input.radial_edges_m.len() != n + 1 {
+        return Err("Migration disk profiles must have matching N cells and N+1 radial edges.".into());
+    }
+    if input.radial_edges_m.iter().any(|x| !x.is_finite() || *x <= 0.0)
+        || input.radial_edges_m.windows(2).any(|w| w[1] <= w[0])
+        || input.gas_surface_density_kg_m2.iter().any(|x| !x.is_finite() || *x < 0.0)
+        || input.temperature_k.iter().any(|x| !x.is_finite() || *x <= 0.0) {
+        return Err("Migration disk profiles contain invalid values or mesh ordering.".into());
+    }
+    if input.radial_edges_m[0] > input.inner_radius_m || *input.radial_edges_m.last().unwrap() < input.outer_radius_m {
+        return Err("Migration disk mesh does not cover the configured radial domain.".into());
+    }
+    let centres = centres(&input.radial_edges_m);
+    let mut ids = HashSet::new();
+    let mut bodies = Vec::with_capacity(input.bodies.len());
+    for b in &input.bodies {
+        if b.id.trim().is_empty() || !ids.insert(b.id.clone()) { return Err("Migration body IDs must be non-empty and unique.".into()); }
+        positive(b.mass_kg, "migration body mass")?;
+        positive(b.semi_major_axis_m, "migration semimajor axis")?;
+        if b.semi_major_axis_m < input.inner_radius_m || b.semi_major_axis_m > input.outer_radius_m
+            || !b.eccentricity.is_finite() || !(0.0..1.0).contains(&b.eccentricity)
+            || !b.inclination_rad.is_finite() || !(0.0..std::f64::consts::FRAC_PI_2).contains(&b.inclination_rad) {
+            return Err("Migration body orbital elements are outside the supported domain.".into());
+        }
+        bodies.push(MigratedBody {
+            id: b.id.clone(), mass_kg: b.mass_kg,
+            initial_semi_major_axis_m: b.semi_major_axis_m,
+            semi_major_axis_m: b.semi_major_axis_m,
+            eccentricity: b.eccentricity, inclination_rad: b.inclination_rad,
+            migration_regime: String::new(), migration_timescale_seconds: f64::MAX,
+            migration_rate_m_per_second: 0.0, gap_opening_parameter: f64::MAX,
+        });
+    }
+    let initial_l = angular_momentum(&bodies, input.stellar_mass_kg);
+    let mut elapsed = 0.0;
+    let mut steps = 0usize;
+    while elapsed < input.duration_seconds {
+        if steps >= input.maximum_substeps { return Err("Orbital migration exceeded maximumSubsteps.".into()); }
+        let dt = input.maximum_time_step_seconds.min(input.duration_seconds - elapsed);
+        let before: Vec<f64> = bodies.iter().map(|b| b.semi_major_axis_m).collect();
+        for (index, body) in bodies.iter_mut().enumerate() {
+            let source = &input.bodies[index];
+            let (rate, _, _, _) = migration_rate(source, before[index], input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            let exponent = (rate * dt / before[index]).clamp(-20.0, 20.0);
+            let predicted = (before[index] * exponent.exp()).clamp(input.inner_radius_m, input.outer_radius_m);
+            let (predicted_rate, _, _, _) = migration_rate(source, predicted, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            let mut next = predicted;
+            let (low_rate, high_rate) = if before[index] < predicted { (rate, predicted_rate) } else { (predicted_rate, rate) };
+            if predicted != before[index] && low_rate > 0.0 && high_rate < 0.0 {
+                let mut low = before[index].min(predicted);
+                let mut high = before[index].max(predicted);
+                for _ in 0..40 {
+                    let mid = (low * high).sqrt();
+                    let (mid_rate, _, _, _) = migration_rate(source, mid, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+                    if mid_rate > 0.0 { low = mid; } else { high = mid; }
+                }
+                next = (low * high).sqrt();
+            }
+            body.semi_major_axis_m = next;
+        }
+        elapsed += dt;
+        steps += 1;
+    }
+    for (index, body) in bodies.iter_mut().enumerate() {
+        let source = &input.bodies[index];
+        let (rate, timescale, regime, gap) = migration_rate(source, body.semi_major_axis_m, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+        body.migration_rate_m_per_second = rate;
+        body.migration_timescale_seconds = timescale;
+        body.migration_regime = regime.into();
+        body.gap_opening_parameter = gap;
+    }
+    let final_l = angular_momentum(&bodies, input.stellar_mass_kg);
+    let gas_disk_mass = input.gas_surface_density_kg_m2.iter().enumerate().map(|(i,sigma)| {
+        sigma * std::f64::consts::PI * (input.radial_edges_m[i+1].powi(2) - input.radial_edges_m[i].powi(2))
+    }).sum();
+    Ok(MigrationSnapshot {
+        elapsed_time_seconds: elapsed, substep_count: steps as u64, bodies,
+        initial_orbital_angular_momentum_kg_m2_per_second: initial_l,
+        final_orbital_angular_momentum_kg_m2_per_second: final_l,
+        gas_disk_mass_kg: gas_disk_mass,
+        caveats: vec![
+            "Migration uses a frozen radial gas snapshot; disk feedback and time-dependent depletion during migration are not coupled.".into(),
+            "Type-I/Type-II torques and the inner-edge trap are reduced-order prescriptions, not a hydrodynamic planet-disk interaction solution.".into(),
+            "Mean-motion resonance capture, resonant-angle dynamics, eccentricity/inclination damping, and N-body encounters are not included in this stage.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn input() -> OrbitalMigrationInput {
+        let n = 32;
+        let inner = 0.05 * 1.495978707e11;
+        let outer = 100.0 * 1.495978707e11;
+        let edges: Vec<f64> = (0..=n).map(|i| inner * (outer / inner).powf(i as f64 / n as f64)).collect();
+        OrbitalMigrationInput {
+            stellar_mass_kg: 1.98847e30, alpha_viscosity: 1e-3,
+            inner_radius_m: inner, outer_radius_m: outer,
+            radial_edges_m: edges, gas_surface_density_kg_m2: vec![100.0; n],
+            temperature_k: vec![150.0; n],
+            bodies: vec![MigrationBodyInput {
+                id: "embryo-1".into(), mass_kg: 5.9722e24,
+                semi_major_axis_m: 1.0 * 1.495978707e11,
+                eccentricity: 0.01, inclination_rad: 0.001,
+            }],
+            duration_seconds: 1.0e5 * 365.25 * 86400.0,
+            maximum_time_step_seconds: 1.0e9,
+            maximum_substeps: 20_000, gap_opening_threshold: 1.0,
+            inner_edge_trap_strength: 4.0,
+        }
+    }
+    #[test]
+    fn type_i_migration_moves_low_mass_body_inward_without_changing_mass_or_shape() {
+        let value = input();
+        let result = evolve_orbital_migration(&value).unwrap();
+        let body = &result.bodies[0];
+        assert!(body.semi_major_axis_m < body.initial_semi_major_axis_m);
+        assert_eq!(body.mass_kg, value.bodies[0].mass_kg);
+        assert_eq!(body.eccentricity, value.bodies[0].eccentricity);
+        assert_eq!(body.inclination_rad, value.bodies[0].inclination_rad);
+        assert_eq!(body.migration_regime, "type-I");
+    }
+    #[test]
+    fn empty_gas_profile_produces_no_migration() {
+        let mut value = input();
+        value.gas_surface_density_kg_m2.fill(0.0);
+        let result = evolve_orbital_migration(&value).unwrap();
+        assert_eq!(result.bodies[0].semi_major_axis_m, value.bodies[0].semi_major_axis_m);
+        assert_eq!(result.bodies[0].migration_rate_m_per_second, 0.0);
+    }
+    #[test]
+    fn invalid_and_duplicate_body_inputs_are_rejected() {
+        let mut value = input();
+        value.bodies.push(value.bodies[0].clone());
+        assert!(evolve_orbital_migration(&value).is_err());
+        let mut value = input();
+        value.bodies[0].eccentricity = 1.0;
+        assert!(evolve_orbital_migration(&value).is_err());
+    }
+    #[test]
+    fn mesh_profile_mismatch_is_rejected() {
+        let mut value = input();
+        value.temperature_k.pop();
+        assert!(evolve_orbital_migration(&value).is_err());
+    }
+}
