@@ -22,6 +22,10 @@ use crate::embryo_seeding::{
     EmbryoSeedingInput,
 };
 use crate::radial_disk_evolution::DustTransferRequest;
+use crate::solid_accretion::{
+    accrete_solids, default_capture_timescale_seconds, default_feeding_zone_hill_radii,
+    SolidAccretionEmbryoInput, SolidAccretionInput,
+};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -227,12 +231,49 @@ pub fn run_formation_pipeline(
         caveats: embryo_seeding.caveats.clone(),
     };
 
+    let solid_accretion_started = Instant::now();
+    let solid_accretion = accrete_solids(&SolidAccretionInput {
+        radial_edges_m: grown_snapshot.radial_edges_m.clone(),
+        planetesimal_mass_by_cell_kg: embryo_seeding.remaining_mass_by_cell_kg.clone(),
+        embryos: embryo_seeding.embryos.iter().map(|embryo| SolidAccretionEmbryoInput {
+            id: embryo.id.clone(),
+            orbital_radius_m: embryo.orbital_radius_m,
+            mass_kg: embryo.mass_kg,
+        }).collect(),
+        stellar_mass_kg: request.star.mass_kg,
+        duration_seconds: request.scenario.embryo_accretion_duration_seconds,
+        capture_timescale_seconds: default_capture_timescale_seconds(),
+        feeding_zone_hill_radii: default_feeding_zone_hill_radii(),
+    })?;
+    let solid_accretion_elapsed_ms =
+        solid_accretion_started.elapsed().as_secs_f64() * 1000.0;
+    let solid_accretion_diagnostics = StageDiagnostics {
+        stage: FormationStage::SolidAccretion,
+        wall_time_milliseconds: solid_accretion_elapsed_ms,
+        step_count: solid_accretion.embryos.len() as u64,
+        mesh_cell_count: Some(solid_accretion.remaining_mass_by_cell_kg.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(solid_accretion.initial_planetesimal_mass_kg),
+            final_mass_kg: Some(solid_accretion.remaining_planetesimal_mass_kg),
+            mass_boundary_loss_kg: Some(solid_accretion.accreted_solid_mass_kg),
+            mass_residual_kg: Some(
+                solid_accretion.initial_planetesimal_mass_kg
+                    - solid_accretion.remaining_planetesimal_mass_kg
+                    - solid_accretion.accreted_solid_mass_kg,
+            ),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: solid_accretion.caveats.clone(),
+    };
+
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics],
+        diagnostics: vec![radial_diagnostics, growth_diagnostics, planetesimal_diagnostics, embryo_diagnostics, solid_accretion_diagnostics],
         stage_snapshots: vec![
             serde_json::json!({
                 "stage": RADIAL_DISK_STAGE_ID,
@@ -257,6 +298,10 @@ pub fn run_formation_pipeline(
                 "stage": "embryo-seeding",
                 "snapshot": embryo_seeding,
             }),
+            serde_json::json!({
+                "stage": "solid-accretion",
+                "snapshot": solid_accretion,
+            }),
         ],
         final_system: None,
         caveats: vec![
@@ -264,7 +309,7 @@ pub fn run_formation_pipeline(
             "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
             "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
             "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-            "Embryo seeds are placed from the planetesimal inventory; solid/gas accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
+            "Embryo seeds accrete a bounded fraction of remaining planetesimals inside fixed Hill-scaled feeding zones; gas accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
             "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         ],
     })
@@ -320,11 +365,12 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 4);
+        assert_eq!(result.diagnostics.len(), 5);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
         assert_eq!(result.diagnostics[3].stage, FormationStage::EmbryoSeeding);
+        assert_eq!(result.diagnostics[4].stage, FormationStage::SolidAccretion);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
@@ -332,6 +378,7 @@ mod tests {
         assert_eq!(result.stage_snapshots[2]["stage"], "planetesimal-formation");
         assert_eq!(result.stage_snapshots[2]["model"]["cells"].as_array().unwrap().len(), 128);
         assert_eq!(result.stage_snapshots[3]["stage"], "embryo-seeding");
+        assert_eq!(result.stage_snapshots[4]["stage"], "solid-accretion");
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
