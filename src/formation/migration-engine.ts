@@ -207,22 +207,42 @@ function migrationProperties(
     };
   }
 
-  const epsilon = 1e-3;
-  const innerSampleRadius = Math.max(disk.input.innerRadiusM, radius * (1 - epsilon));
-  const outerSampleRadius = Math.min(disk.input.outerRadiusM, radius * (1 + epsilon));
+  // The live gas profile is finite-volume and piecewise constant. Sampling
+  // at ±0.1% usually stays inside one cell, hiding the actual depletion
+  // gradient. Reconstruct the torque slope from neighboring cell centers.
+  const radialGrid = disk.summary.radialGrid;
+  let cellIndex = 0;
+  let low = 0;
+  let high = radialGrid.length - 1;
+  while (low < high - 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (radialGrid[middle] <= radius) low = middle;
+    else high = middle;
+  }
+  cellIndex = low;
+  const cellCount = radialGrid.length - 1;
+  const innerCell = Math.max(0, cellIndex - 1);
+  const outerCell = Math.min(cellCount - 1, cellIndex + 1);
+  const cellCenter = (index: number): number =>
+    Math.sqrt(radialGrid[index] * radialGrid[index + 1]);
+  const innerSampleRadius = cellCenter(innerCell);
+  const outerSampleRadius = cellCenter(outerCell);
   const referenceInnerSigma = disk.surfaceDensityAt(innerSampleRadius).gasKgM2;
   const referenceOuterSigma = disk.surfaceDensityAt(outerSampleRadius).gasKgM2;
   const innerGasFraction = gasFractionAtRadius(innerSampleRadius);
   const outerGasFraction = gasFractionAtRadius(outerSampleRadius);
-  // Include the live depletion profile in the local Type-I torque gradient.
-  // If either sample is completely gas-free, the logarithmic gradient is
-  // undefined; retain the reference-disk slope rather than inventing a floor.
-  const hasResolvedLiveGradient = innerGasFraction > 0 && outerGasFraction > 0;
-  const innerSigma = referenceInnerSigma * (hasResolvedLiveGradient ? innerGasFraction : 1);
-  const outerSigma = referenceOuterSigma * (hasResolvedLiveGradient ? outerGasFraction : 1);
-  const densitySlope = innerSampleRadius === outerSampleRadius ? 1 :
-    -Math.log(outerSigma / innerSigma) /
-      Math.log(outerSampleRadius / innerSampleRadius);
+  const innerSigma = referenceInnerSigma * innerGasFraction;
+  const outerSigma = referenceOuterSigma * outerGasFraction;
+  // A vacuum cell makes d(ln Sigma)/d(ln r) singular in this cell-centered
+  // reconstruction. Do not silently substitute the undepleted reference
+  // disk: use a neutral local slope until a dedicated disk-edge torque model
+  // resolves the discontinuity. The local torque amplitude still uses the
+  // actual gas fraction at the planet's radius above.
+  const hasPositiveNeighborGas = innerSigma > 0 && outerSigma > 0;
+  const densitySlope = hasPositiveNeighborGas && innerSampleRadius !== outerSampleRadius
+    ? -Math.log(outerSigma / innerSigma) /
+      Math.log(outerSampleRadius / innerSampleRadius)
+    : 0;
   const torqueCoefficient = Math.max(0.5, 2.7 + 1.1 * densitySlope);
   const timescale = (stellarMassKg / body.massKg) *
     (stellarMassKg / Math.max(sigma * radius * radius, 1)) *
