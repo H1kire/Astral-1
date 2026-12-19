@@ -59,7 +59,7 @@ pub struct ScenarioInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct SolverSettings {
     pub radial_cells: usize,
     pub azimuthal_cells: usize,
@@ -307,6 +307,28 @@ mod tests {
             (actual - expected).abs() <= 2.0 * f64::EPSILON * scale,
             "round-trip mismatch: actual={actual:?}, expected={expected:?}"
         );
+    }
+
+    #[test]
+    fn partial_solver_settings_use_documented_defaults() {
+        let mut encoded = serde_json::to_value(request()).unwrap();
+        encoded["solvers"] = serde_json::json!({ "radialCells": 256 });
+        let decoded: FormationRequest = serde_json::from_value(encoded).unwrap();
+
+        assert_eq!(decoded.solvers.radial_cells, 256);
+        assert_eq!(decoded.solvers.azimuthal_cells, SolverSettings::default().azimuthal_cells);
+        assert_eq!(decoded.solvers.cfl, SolverSettings::default().cfl);
+        assert_eq!(
+            decoded.solvers.maximum_time_step_seconds,
+            SolverSettings::default().maximum_time_step_seconds
+        );
+        assert_eq!(
+            decoded.solvers.enable_hydrodynamics,
+            SolverSettings::default().enable_hydrodynamics
+        );
+        assert_eq!(decoded.solvers.enable_migration, SolverSettings::default().enable_migration);
+        assert_eq!(decoded.solvers.enable_encounters, SolverSettings::default().enable_encounters);
+        assert!(decoded.validate().is_ok());
     }
 
     #[test]
