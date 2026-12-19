@@ -507,24 +507,15 @@ export class PolarProtoplanetaryHydro {
         const area = this.#areas[k];
         const innerFace = i * np + j, outerFace = (i + 1) * np + j;
         const innerTorque = torque[innerFace], outerTorque = torque[outerFace];
+        const kineticBeforeViscosity = 0.5 * (u[1] ** 2 + u[2] ** 2) / u[0];
         u[2] += dt * (innerTorque - outerTorque) / (area * r);
-        // Apply the matching stress-work divergence to total energy.
-        u[3] += dt * (torqueWork[innerFace] - torqueWork[outerFace]) / area;
-        if (alpha > 0) {
-          const leftOmega = i > 0
-            ? this.primitive(this.#state[this.index(i - 1, j)]).vp / this.radialCentresM[i - 1]
-            : p.vp / r;
-          const rightOmega = i + 1 < nr
-            ? this.primitive(this.#state[this.index(i + 1, j)]).vp / this.radialCentresM[i + 1]
-            : p.vp / r;
-          const leftR = i > 0 ? this.radialCentresM[i - 1] : r;
-          const rightR = i + 1 < nr ? this.radialCentresM[i + 1] : r;
-          const shear = r * (rightOmega - leftOmega) / Math.max(rightR - leftR, 1);
-          const nu = alpha * p.pressure / p.rho / omega;
-          const heating = p.rho * nu * shear * shear;
-          u[3] += dt * heating;
-          this.#viscousHeatingEnergy += dt * heating * area;
-        }
+        // Conservative stress work changes total energy. Its excess over the
+        // associated orbital kinetic-energy change is the viscous heat.
+        const stressWorkChange = dt * (torqueWork[innerFace] - torqueWork[outerFace]) / area;
+        u[3] += stressWorkChange;
+        const kineticAfterViscosity = 0.5 * (u[1] ** 2 + u[2] ** 2) / u[0];
+        this.#viscousHeatingEnergy += Math.max(0,
+          stressWorkChange - (kineticAfterViscosity - kineticBeforeViscosity)) * area;
         const kinetic = 0.5 * (u[1] * u[1] + u[2] * u[2]) / u[0];
         const internal = Math.max(this.config.pressureFloorPa / (this.config.adiabaticIndex - 1), u[3] - kinetic);
         const equilibriumPressure = p.rho * KB * this.config.irradiationTemperatureProfileK[i] /
