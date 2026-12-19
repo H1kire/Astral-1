@@ -704,6 +704,9 @@ mod tests {
     fn viscous_torque_transports_angular_momentum_outward_conservatively() {
         let (mut c, mut initial) = setup();
         c.alpha_viscosity = 1.0e-2;
+        // Suppress radiative relaxation so the closed-domain viscous operator
+        // can be checked independently for total-energy conservation.
+        c.cooling_time_orbits = 1.0e20;
         let edges = (0..=c.radial_cells).map(|i| {
             c.inner_radius_m * (c.outer_radius_m / c.inner_radius_m)
                 .powf(i as f64 / c.radial_cells as f64)
@@ -723,13 +726,18 @@ mod tests {
         let before_total = angular_momentum(&solver, 0, solver.config.radial_cells);
         let before_inner = angular_momentum(&solver, 0, solver.config.radial_cells / 2);
         let before_outer = angular_momentum(&solver, solver.config.radial_cells / 2, solver.config.radial_cells);
+        let before_energy = solver.reductions().unwrap().2;
 
         solver.apply_viscosity_cooling(10.0).unwrap();
 
+        let after_energy = solver.reductions().unwrap().2;
         let after_total = angular_momentum(&solver, 0, solver.config.radial_cells);
         let after_inner = angular_momentum(&solver, 0, solver.config.radial_cells / 2);
         let after_outer = angular_momentum(&solver, solver.config.radial_cells / 2, solver.config.radial_cells);
         assert!((after_total - before_total).abs() / before_total.abs() < 1e-12);
+        assert!((after_energy - before_energy).abs() / before_energy.abs() < 1e-12,
+            "closed-domain viscous stress work must conserve total energy");
+        assert!(solver.viscous_heating > 0.0, "shear work must thermalize");
         assert!(after_inner < before_inner, "inner disk must lose angular momentum");
         assert!(after_outer > before_outer, "outer disk must gain angular momentum");
     }
