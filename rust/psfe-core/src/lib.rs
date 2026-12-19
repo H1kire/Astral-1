@@ -3,6 +3,7 @@
 
 pub mod cluster;
 pub mod contracts;
+pub mod pipeline;
 pub mod small_bodies;
 pub mod polar_hydrodynamics;
 pub mod radial_disk_evolution;
@@ -25,6 +26,18 @@ mod wasm_api {
             "modelVersion": request.model_version
         }))
         .map_err(|error| JsValue::from_str(&format!("Could not serialize validation result: {error}")))
+    }
+
+    /// Run the currently implemented radial-disk stage of the Rust PSFE pipeline.
+    /// The returned envelope explicitly marks the full formation as incomplete.
+    #[wasm_bindgen]
+    pub fn run_formation_pipeline_json(request_json: &str) -> Result<String, JsValue> {
+        let request: crate::contracts::FormationRequest = serde_json::from_str(request_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid formation request: {error}")))?;
+        let result = crate::pipeline::run_formation_pipeline(&request)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize formation result: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
