@@ -516,7 +516,8 @@ export class PolarProtoplanetaryHydro {
         // Conservative stress work changes total energy. Its excess over ΔK is viscous heat.
         const stressWorkChange = dt * (torqueWork[innerFace] - torqueWork[outerFace]) / area;
         u[3] += stressWorkChange;
-        this.#viscousHeatingEnergy += Math.max(0, stressWorkChange - kineticChange) * area;
+        // Keep the signed discrete dissipation: clamping would conceal a stress-work sign error.
+        this.#viscousHeatingEnergy += (stressWorkChange - kineticChange) * area;
         const kinetic = 0.5 * (u[1] * u[1] + u[2] * u[2]) / u[0];
         const internal = Math.max(this.config.pressureFloorPa / (this.config.adiabaticIndex - 1), u[3] - kinetic);
         const equilibriumPressure = p.rho * KB * this.config.irradiationTemperatureProfileK[i] /
