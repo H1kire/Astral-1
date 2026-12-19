@@ -524,11 +524,12 @@ impl PolarProtoplanetaryHydro {
                 let next_vg_p = bary_p - eps * rel_p / (1.0 + eps);
                 let next_vd_r = bary_r + rel_r / (1.0 + eps);
                 let next_vd_p = bary_p + rel_p / (1.0 + eps);
-                let before = 0.5 * sigma_g * (vg_r * vg_r + vg_p * vg_p)
-                    + 0.5 * sigma_d * (vd_r * vd_r + vd_p * vd_p);
-                let after = 0.5 * sigma_g * (next_vg_r * next_vg_r + next_vg_p * next_vg_p)
-                    + 0.5 * sigma_d * (next_vd_r * next_vd_r + next_vd_p * next_vd_p);
-                let dissipated = (before - after).max(0.0);
+                // Compute the analytically lost relative kinetic energy directly.
+                // Subtracting two large bulk kinetic energies is cancellation-prone.
+                let reduced_surface_density = sigma_d / (1.0 + eps);
+                let relative_velocity_squared = (vd_r - vg_r).powi(2) + (vd_p - vg_p).powi(2);
+                let dissipated = 0.5 * reduced_surface_density * relative_velocity_squared
+                    * -(-2.0 * dt * (1.0 + eps) / stopping_time).exp_m1();
                 self.gas[k][1] = sigma_g * next_vg_r;
                 self.gas[k][2] = sigma_g * next_vg_p;
                 self.gas[k][3] += dissipated;
