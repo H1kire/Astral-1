@@ -121,6 +121,7 @@ pub fn run_formation_pipeline(
     })?;
     disk.set_dust_stokes_profile(growth.cells.iter().map(|cell| cell.stokes_number).collect())?;
     let grown_snapshot = disk.snapshot();
+    let growth_disk_summary = disk.summary();
     let growth_elapsed_ms = growth_started.elapsed().as_secs_f64() * 1000.0;
     let growth_diagnostics = StageDiagnostics {
         stage: FormationStage::DustGrowth,
@@ -204,7 +205,7 @@ pub fn run_formation_pipeline(
                 "stage": "dust-growth",
                 "snapshot": growth,
                 "diskSnapshotAfterGrowth": grown_snapshot,
-                "summary": final_summary_before_planetesimals_placeholder,
+                "summary": growth_disk_summary,
             }),
             serde_json::json!({
                 "stage": "planetesimal-formation",
