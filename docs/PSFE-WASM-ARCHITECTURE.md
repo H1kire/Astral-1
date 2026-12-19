@@ -1,87 +1,203 @@
-# PSFE client-side Rust/WebAssembly architecture
+# PSFE Rust/WebAssembly migration architecture
 
-## Product requirement
+## Decision and non-negotiable constraints
 
-PSFE must execute on the player's device. GitHub Pages is a static asset host only;
-it serves the game, the WebAssembly module and worker scripts. It does not execute
-formation jobs, and Astral-1 must not depend on a developer's local Python process
-or a remote compute server.
+The target is a complete, independent PSFE implementation in Rust, compiled to WebAssembly for browser execution. TypeScript remains the Astral-1 UI, visualization, request validation, progress presentation and serialization boundary; it must not remain a hidden source of formation physics after cutover.
 
-## Target stack
+- Work on branch `тест` only. Do not modify `main`.
+- Keep the current TypeScript implementation intact as the reference backend until the Rust implementation passes end-to-end parity and physical-invariant validation.
+- Python, NumPy, Numba and Cython are removed and must not be reintroduced.
+- Do not change GitHub Pages configuration or workflows as part of this migration.
+- C++ is not part of the initial port. Add it only if native/WASM profiling identifies a measured hotspot and an isolated kernel has a clear ABI and test strategy.
+- A successful Rust compile or a single matching test is not evidence that the full PSFE has been ported.
 
-- **Rust**: primary numerical and physical orchestration core, compiled to
-  `wasm32-unknown-unknown` for browser execution. Native Rust builds are also
-  used for deterministic tests and profiling.
-- **C++**: optional specialist kernels only after profiling proves a measurable
-  benefit. Any production kernel must compile to WebAssembly and use a documented
-  stable memory/ABI boundary. No native-only extension is allowed in the browser
-  build.
-- **TypeScript**: browser UI, simulation controls, data contracts and rendering.
-- **WebGPU**: visualization and only those compute kernels that map naturally to
-  GPU parallelism; it is not a blanket replacement for CPU numerical solvers.
-- **Web Workers**: run WASM work away from the UI thread. Parallel workers are
-  introduced only where data dependencies and transfer costs justify them.
+## Repository audit (branch `тест`)
 
-## Python removal status
+Audit baseline: branch head `093b7d399815738e8e4a25544597e92a6e7c38a`.
 
-Python, NumPy, Numba and Cython have been removed from the repository and CI.
-They are not runtime dependencies and are not used as a reference backend.
-Numerical regression coverage must be maintained with native Rust tests,
-Rust/WASM integration tests and cross-checks against the retained TypeScript
-reference implementation until the Rust implementation is validated.
+### Existing Rust implementation
 
-## First Rust slice: stellar-cluster initial conditions
+The current crate is `rust/psfe-core` (package name `psfe-core`), not the proposed future `rust/psfe` directory. Its current modules are:
 
-The initial `psfe-core` crate currently samples:
-- a deterministic, two-segment Kroupa-like initial mass function;
-- Plummer-sphere stellar positions;
-- approximate isotropic Gaussian velocities scaled to a selected virial ratio;
-- a shared mean metallicity with configurable star-to-star scatter.
+| Rust module | Existing scope | Migration status |
+|---|---|---|
+| `cluster.rs` | Deterministic stellar-cluster initial-condition sampler (Kroupa-like IMF, Plummer positions, approximate virial velocities, metallicity scatter) | Partial; not cluster N-body evolution and not a planetary-system generator |
+| `radial_disk_evolution.rs` | 1-D radial viscous gas/dust disk evolution | Partial; must be reconciled with the TS disk-evolution contract |
+| `polar_hydrodynamics.rs` | 2-D polar gas/dust hydrodynamics, heating/cooling and diagnostics | Partial; has a TS parity harness for selected scenarios |
+| `small_bodies.rs` | Mass-conserving statistical annular reservoirs and size bins | Partial; not small-body N-body evolution |
+| `lib.rs` | Native module exports and four JSON WASM functions | No unified formation pipeline yet |
 
-The velocity distribution is explicitly approximate, not an exact Plummer
-distribution-function sample. This stage produces initial conditions only. It
-does **not** yet evolve cluster N-body dynamics, model molecular-cloud collapse,
-calculate external UV photoevaporation, or run a planetary system around each
-member star.
+The crate uses Serde/serde_json and optional wasm-bindgen. Its current WASM exports are `generate_cluster_json`, `build_small_body_reservoirs_json`, `run_radial_disk_evolution_json` and `run_polar_hydrodynamics_json`.
 
-## Cluster-to-systems roadmap
+The current browser bridge is `src/formation/wasm-hydrodynamics.ts` plus `src/formation/psfe-hydro.worker.ts`. It invokes only the polar hydrodynamics export. The bridge is opt-in; `formation-engine.ts` still constructs and runs the TypeScript `PolarProtoplanetaryHydro`. Radial disk, cluster and small-body Rust functions are not yet composed into a browser-side end-to-end pipeline. There is no checked-in top-level `wasm/` integration directory in the audited tree; the current worker imports the generated package from `src/formation/wasm/pkg`.
 
-1. Generate a physically parameterized stellar cluster and preserve its shared
-   birth-environment metadata.
-2. Add cluster N-body evolution, binary handling and close-encounter detection.
-3. Derive each member's protoplanetary disk from its stellar mass, metallicity,
-   age and local birth environment.
-4. Model external irradiation and disk truncation from nearby massive stars.
-5. Run PSFE for member stars as independent disk-formation domains, with
-   physically coupled boundary conditions from the cluster environment.
-6. Use deterministic per-star seeds so a cluster can be resumed and individual
-   systems regenerated without changing the rest of the population.
+### TypeScript reference modules and Rust port destinations
 
-A batch of independent stars is not automatically a star cluster. Cluster
-membership, shared environment and dynamical interactions must be represented
-explicitly before calling the result a physical cluster.
+The TypeScript inventory below is the source-of-truth checklist. A file is not automatically a separate physics solver: some modules are orchestration, contracts, post-processing or serialization and should be translated into Rust only where they perform compute or define the cross-language data contract.
 
-## Performance policy
+| TypeScript reference | Responsibility | Planned Rust destination |
+|---|---|---|
+| `disk-model.ts` | Disk state, thermodynamics, radial profiles and physical constants | `disk/model.rs`, `physics/constants.rs` |
+| `disk-evolution.ts` | Viscous disk evolution, gas/dust flow and accretion allocation | `disk/evolution.rs`, `disk/transport.rs` |
+| `polar-hydrodynamics.ts` | 2-D polar gas/dust solver | `hydrodynamics/polar.rs` |
+| `dust-growth.ts` | Dust coagulation/growth and drift state | `dust/growth.rs` |
+| `planetesimal-formation.ts` | Conversion of concentrated solids into planetesimals | `planetesimals/formation.rs` |
+| `small-body-reservoir.ts` | Residual solids, reservoirs and size distributions | `small_bodies/reservoir.rs` |
+| `embryo-seeding.ts` | Initial embryo population and spacing policy | `accretion/seeding.rs` |
+| `pebble-accretion.ts` | Pebble capture requests, rates and mass flow | `accretion/pebble.rs` |
+| `embryo-accretion.ts` | Planetesimal/embryo growth and mergers | `accretion/embryo.rs` |
+| `gas-reservoir-allocation.ts` | Shared/local nebular gas budget allocation | `accretion/gas_allocation.rs` |
+| `planetary-gas-coupling.ts` | Coupled gas accretion, envelope growth and disk coupling | `accretion/gas_coupling.rs` |
+| `migration-engine.ts` | Type-I/II migration, torque traps, resonances and orbital frames | `migration/engine.rs`, `migration/resonance.rs` |
+| `encounter-dynamics.ts` | Close encounters, scattering and gravitational integration | `nbody/encounters.rs` |
+| `nbody-transfer.ts` | Conversion to final N-body-compatible state | `nbody/transfer.rs` |
+| `stellar-evolution.ts` | Stellar endpoint evolution and mass-loss regime | `stellar/evolution.rs` |
+| `atmosphere-evolution.ts` | Atmospheric composition, inventories and loss/evolution | `planetary/atmosphere.rs` |
+| `celestial-body-structure.ts` | Layered body structure and geometry | `planetary/structure.rs` |
+| `interior-model.ts` | Core/mantle/volatile interior model | `planetary/interior.rs` |
+| `material-inventory.ts` | Material reservoirs, phases and mass bookkeeping | `planetary/materials.rs` |
+| `planetary-thermal-evolution.ts` | Thermal history and cooling | `planetary/thermal.rs` |
+| `planetary-postprocessing.ts` | Final body physics composition and classification inputs | `planetary/postprocess.rs` |
+| `planet-classification.ts` | Planet class and solid-composition classification | `planetary/classification.rs` |
+| `giant-impact-formation.ts` | Giant-impact outcomes and impact-generated satellites | `collisions/giant_impact.rs` |
+| `embryo-collisions.ts` | Close-encounter embryo mergers | `collisions/embryo.rs` |
+| `gravitational-capture.ts` | Gravitational capture criteria/outcomes | `collisions/gravitational_capture.rs` |
+| `planetary-capture.ts` | Planetary capture criteria/outcomes | `collisions/planetary_capture.rs` |
+| `impact-satellite-formation.ts` | Satellite formation from impact debris | `satellites/impact.rs` |
+| `satellite-formation.ts` | Satellite accretion from circumplanetary disk | `satellites/formation.rs` |
+| `satellite-capture.ts` | Dissipative satellite capture | `satellites/capture.rs` |
+| `satellite-tidal-evolution.ts` | Tidal migration, heating and terminal events | `satellites/tides.rs` |
+| `circumplanetary-disk-formation.ts` | Circumplanetary disk and satellite-system orchestration | `satellites/disk_formation.rs` |
+| `circumplanetary-disk-accretion.ts` | Circumplanetary mass accretion | `satellites/disk_accretion.rs` |
+| `circumplanetary-disk-evolution.ts` | Circumplanetary disk evolution | `satellites/disk_evolution.rs` |
+| `ring-system.ts` | Ring evolution and satellite interactions | `satellites/rings.rs` |
+| `satellite-system-capacity.ts` | Reduced-order satellite capacity estimate | `satellites/capacity.rs` |
+| `planetary-interaction-pipeline.ts` | Explicit event orchestration across collision/capture modules | `collisions/pipeline.rs` |
+| `system-finalization.ts` | Final stellar/planetary records, mass ledger and diagnostics | `formation/finalization.rs` |
+| `system-architecture.ts` | Derived architecture and Earth-like candidate report | `formation/architecture.rs` |
+| `formation-archive.ts` | Stage history and archive serialization | `formation/archive.rs` |
+| `system-export.ts` | Astral-1-facing system export adapter | Keep TS as boundary adapter; define matching Rust DTO |
+| `formation-engine.ts` | Full stage orchestration, presets, seed handling and history | `formation/pipeline.rs`, `formation/config.rs`, `formation/result.rs` |
 
-The former ~20-minute wall time is a profiling target, not something solved by
-changing languages alone. Every stage must report elapsed time, step counts,
-mesh size and conservation diagnostics. Optimizations must preserve convergence
-and mass, angular-momentum and energy budgets. No fixed promise such as "one
-minute per system" is made before benchmarks on representative client hardware.
+Additional TypeScript files are integration/bridge code, not independent physical stages:
+- `wasm-hydrodynamics.ts`: current typed JSON adapter; replace with a unified Rust API bridge after the Rust pipeline exists.
+- `psfe-hydro.worker.ts`: current single-solver worker; evolve into a general PSFE worker with progress, cancellation and final-result messages.
 
-## Build and test
+## Target repository layout
 
-Native tests:
-```bash
-cargo test --manifest-path rust/psfe-core/Cargo.toml
+The destination is a deliberate separation between native Rust source, generated WASM bindings and browser orchestration:
+
+```text
+Astral-1/
+├── src/
+│   └── formation/              # retained TS reference + UI-facing adapters
+├── rust/
+│   └── psfe/                   # complete Rust PSFE crate
+│       └── src/
+│           ├── physics/
+│           ├── disk/
+│           ├── hydrodynamics/
+│           ├── dust/
+│           ├── planetesimals/
+│           ├── accretion/
+│           ├── migration/
+│           ├── nbody/
+│           ├── stellar/
+│           ├── planetary/
+│           ├── collisions/
+│           ├── satellites/
+│           └── formation/
+└── wasm/                       # browser package/build integration
 ```
 
-Browser-target compilation:
-```bash
-rustup target add wasm32-unknown-unknown
-cargo check --manifest-path rust/psfe-core/Cargo.toml --target wasm32-unknown-unknown --features wasm
-```
+The existing `rust/psfe-core` is not deleted or blindly renamed. First reconcile its tested solvers and public DTOs with the new crate layout; preserve proven implementations and their tests. The final crate name/path can be changed only after build scripts, CI and imports are migrated consistently.
 
-The first browser integration will expose the Rust/WASM module through a dedicated
-Web Worker. The main thread will receive progress and final typed results without
-blocking rendering.
+## Canonical pipeline and dependency order
+
+The full Rust API must accept versioned initial conditions and return a complete, serializable system plus stage history and diagnostics. The intended stage graph is:
+
+1. Validate config, seed, model version, units and physical ranges.
+2. Construct stellar preset and protoplanetary disk.
+3. Derive physically motivated disk structures (condensation fronts, pressure features) from disk state and explicit scenario inputs.
+4. Evolve gas/dust hydrodynamics and radial disk transport.
+5. Evolve dust growth/drift and form planetesimals.
+6. Build residual small-body reservoirs and seed embryos.
+7. Evolve planetesimal and pebble accretion, including globally consistent solid/gas budgets.
+8. Evolve gas envelopes and orbital migration, including stable trap/resonance handling.
+9. Resolve N-body encounters and explicitly supplied collision/capture events.
+10. Evolve stellar endpoint and mass loss.
+11. Evolve planetary interiors, atmospheres, thermal state and material inventories.
+12. Form/evolve circumplanetary disks, satellites, tides and rings.
+13. Finalize system records, mass ledgers, architecture, diagnostics and archive.
+
+This is a dependency map, not a claim that every stage must execute in a single fixed order for every physical scenario. Stage activation and event ordering must be explicit and deterministic in the versioned configuration.
+
+## Cross-language data contract
+
+Before broad physics ports, define Rust-owned, versioned DTOs for:
+- `FormationConfig`: seed, model version, stellar input, disk input, scenario, solver settings and enabled physics.
+- `FormationProgress`: stage ID, elapsed simulated time, progress counters and diagnostic summary.
+- `FormationResult`: star, planets, satellites, rings, small-body reservoirs, architecture, mass/energy/angular-momentum ledgers, caveats and full stage history.
+- `StageDiagnostics`: step counts, mesh resolution, wall time, conservation residuals, stability limits and solver warnings.
+
+Contract rules:
+- Use SI units internally; encode unit-bearing field names or document units in the schema.
+- Use stable IDs and explicit enums rather than free-form strings for machine decisions.
+- Preserve seed and model version in every archive/result.
+- Reject NaN/infinity and invalid ranges at the boundary; do not silently coerce malformed input.
+- Version the serialized schema and support deterministic round-trips.
+- Do not use JSON serialization as an internal numerical data structure. JSON is only the boundary/archive format; use typed Rust structures and contiguous arrays internally.
+- Distinguish a computed zero from unavailable/not-modeled data.
+- Report approximations and unsupported physics as explicit caveats.
+
+## Migration and acceptance gates
+
+### Gate A — audit and contracts
+- Complete the per-file inventory and dependency graph.
+- Identify pure numerical kernels, orchestration, DTOs, diagnostics and presentation-only code.
+- Record current TS tests and Rust tests by subsystem.
+- Freeze representative reference fixtures (config + seed + model version + stage outputs) from the TypeScript implementation.
+- Define canonical units, deterministic RNG contract and tolerances.
+
+### Gate B — independent Rust pipeline
+- Implement a native Rust pipeline that can run from initial conditions through finalization without calling TypeScript.
+- Port/reconcile all physical modules, not only disk solvers.
+- Preserve mass, angular momentum and energy accounting where the model defines those budgets.
+- Add native tests for module invariants, limiting cases, convergence and deterministic replay.
+- Keep TypeScript untouched as the reference.
+
+### Gate C — WASM and Worker
+- Compile the same Rust pipeline to `wasm32-unknown-unknown`.
+- Add a dedicated Worker interface for start/progress/cancel/result/error.
+- Keep the main thread limited to config creation, display and result conversion.
+- Test large systems, memory bounds, worker failure and cancellation; do not block rendering.
+
+### Gate D — parity and physical validation
+- Run TS and Rust with identical inputs, seed, model version, constants and explicit solver settings.
+- Compare intermediate stage outputs as well as final star, planets, masses, radii, compositions, orbits, classifications, satellites and reservoirs.
+- Use deterministic equality where algorithms are intended to be identical; otherwise use documented absolute/relative tolerances and explain algorithmic differences.
+- Test a matrix of stellar masses, metallicities, disk masses/lifetimes and formation scenarios. A single solar-like case is insufficient.
+- Validate independent physical invariants (mass, angular momentum, energy where applicable), positivity, ordering, orbital stability and finite values.
+- Require successful native tests, WASM integration tests, TypeScript reference tests and physical validation artifacts.
+
+### Gate E — runtime cutover
+- Switch the application to the Rust/WASM full-pipeline API only after Gates B–D pass.
+- Verify browser output against native Rust output.
+- Keep the TS reference harness available during a soak period.
+- Delete TS numerical solvers only after the user-visible application demonstrably runs full formation with Rust/WASM alone and the parity evidence is retained.
+
+## Current implementation status
+
+- Rust core exists, but it is a set of partial subsystems, not a complete generator.
+- Only polar hydrodynamics currently has an opt-in browser Worker bridge.
+- The production formation engine still executes TypeScript solvers.
+- No complete Rust pipeline, unified WASM API, full-run TS/Rust parity harness or cutover has been completed.
+- The migration is therefore at Gate A / early Gate B. No old TS solver is safe to delete.
+
+## Immediate next implementation batch
+
+1. Add a machine-readable module manifest covering every TS source, its Rust destination, dependencies, current test coverage and migration status.
+2. Define the first version of the Rust configuration/result/diagnostic DTOs and stable serialization tests.
+3. Establish deterministic RNG and unit/constant ownership before porting additional stochastic modules.
+4. Build the Rust pipeline skeleton around the existing Rust disk/hydrodynamics/small-body modules without routing production traffic to it yet.
+5. Add a native end-to-end smoke test that currently reports unsupported stages explicitly; progressively replace those stubs with real physical implementations. A stub must never be presented as a completed physical model.
