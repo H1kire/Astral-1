@@ -434,11 +434,10 @@ export function evolveOrbitalMigration(
   let elapsed = 0;
   let steps = 0;
   let projectionError = 0;
-  const stepCount = Math.ceil(durationSeconds / merged.maximumTimeStepSeconds);
-  if (stepCount > merged.maximumSubsteps) {
-    throw new RangeError("Migration duration exceeds maximumSubsteps; increase maximumTimeStepSeconds or maximumSubsteps.");
-  }
-  const dt = durationSeconds / stepCount;
+  // maximumTimeStepSeconds is an upper bound. Near a pressure maximum,
+  // adapt the step to resolve the restoring torque instead of jumping across
+  // the entire trap and landing on the hard disk boundary.
+  const maximumTimeStepSeconds = merged.maximumTimeStepSeconds;
 
   const getGasFractionAtRadius = (radiusM: number, elapsedSeconds: number): number => {
     const value = options.gasFractionAtRadius
@@ -471,9 +470,32 @@ export function evolveOrbitalMigration(
         merged.gapOpeningThreshold, migrationTraps,
         (radiusM) => getGasFractionAtRadius(radiusM, elapsed)
       ));
+
+    let stepDt = Math.min(maximumTimeStepSeconds, durationSeconds - elapsed);
+    for (let index = 0; index < before.length; index += 1) {
+      const radius = before[index].semiMajorAxisM;
+      const rate = properties[index].migrationRateMPerSecond;
+      if (rate === 0) continue;
+      for (const trap of migrationTraps) {
+        const offsetM = radius - trap.radiusM;
+        if (offsetM * rate >= 0) continue;
+        const distanceInWidths = Math.abs(offsetM) / trap.widthM;
+        const speed = Math.abs(rate);
+        const candidateDt = distanceInWidths > 6
+          ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
+          : (0.25 * trap.widthM / speed);
+        if (Number.isFinite(candidateDt) && candidateDt > 0) {
+          stepDt = Math.min(stepDt, candidateDt);
+        }
+      }
+    }
+    if (!Number.isFinite(stepDt) || stepDt <= 0) {
+      throw new RangeError("Adaptive migration timestep became non-positive or non-finite.");
+    }
+
     for (let index = 0; index < bodies.length; index += 1) {
       const currentAxis = bodies[index].semiMajorAxisM;
-      const exponent = properties[index].migrationRateMPerSecond * dt / currentAxis;
+      const exponent = properties[index].migrationRateMPerSecond * stepDt / currentAxis;
       const nextAxis = currentAxis * Math.exp(Math.max(-20, Math.min(20, exponent)));
       bodies[index].semiMajorAxisM = Math.max(
         disk.input.innerRadiusM,
@@ -543,7 +565,7 @@ export function evolveOrbitalMigration(
       }
     }
 
-    elapsed = Math.min(durationSeconds, elapsed + dt);
+    elapsed = Math.min(durationSeconds, elapsed + stepDt);
     history.push(Object.freeze({
       elapsedTimeSeconds: elapsed,
       semiMajorAxesM: freezeNumbers(bodies.map(body => body.semiMajorAxisM)),
