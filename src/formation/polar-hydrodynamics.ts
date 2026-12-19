@@ -557,11 +557,13 @@ export class PolarProtoplanetaryHydro {
         const nextVgP = baryP - eps * relP / (1 + eps);
         const nextVdR = baryR + relR / (1 + eps);
         const nextVdP = baryP + relP / (1 + eps);
-        const beforeK = 0.5 * sigmaG * (vgR * vgR + vgP * vgP) +
-          0.5 * sigmaD * (vdR * vdR + vdP * vdP);
-        const afterK = 0.5 * sigmaG * (nextVgR * nextVgR + nextVgP * nextVgP) +
-          0.5 * sigmaD * (nextVdR * nextVdR + nextVdP * nextVdP);
-        const dissipated = Math.max(0, beforeK - afterK);
+        // Evaluate drag heating from the analytically lost relative kinetic energy.
+        // Subtracting beforeK - afterK loses precision because both totals are much
+        // larger than their difference (catastrophic cancellation).
+        const reducedSurfaceDensity = sigmaD / (1 + eps);
+        const relativeVelocitySquared = (vdR - vgR) ** 2 + (vdP - vgP) ** 2;
+        const dissipated = 0.5 * reducedSurfaceDensity * relativeVelocitySquared *
+          -Math.expm1(-2 * dt * (1 + eps) / stoppingTime);
         gas[1] = sigmaG * nextVgR;
         gas[2] = sigmaG * nextVgP;
         gas[3] += dissipated;
