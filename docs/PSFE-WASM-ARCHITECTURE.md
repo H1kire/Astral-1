@@ -201,3 +201,25 @@ Contract rules:
 3. Establish deterministic RNG and unit/constant ownership before porting additional stochastic modules.
 4. Build the Rust pipeline skeleton around the existing Rust disk/hydrodynamics/small-body modules without routing production traffic to it yet.
 5. Add a native end-to-end smoke test that currently reports unsupported stages explicitly; progressively replace those stubs with real physical implementations. A stub must never be presented as a completed physical model.
+
+
+## Deterministic RNG contract (initial implementation)
+
+The Rust core now owns a shared RNG primitive in `rust/psfe-core/src/rng.rs`:
+
+- Algorithm ID: `splitmix64-fnv1a64-box-muller-v1`.
+- Integer stream: SplitMix64 with fixed 64-bit wrapping constants.
+- Uniform values: the open interval (0, 1), avoiding inverse-CDF singularities.
+- Normal values: Box-Muller cosine branch.
+- Text seed hashing: UTF-8 FNV-1a 64-bit; this is a reproducibility hash, not a security primitive.
+- Pipeline subsystems can derive independent streams with `for_stream(master_seed, stream_id)`. Stream IDs are stable identifiers, not display labels.
+
+The existing stellar-cluster sampler now uses this shared implementation without changing its numeric seed path or draw order. This preserves its prior deterministic sequence while removing a duplicated private RNG implementation. The shared RNG has a golden integer test vector, text-seed repeatability tests, subsystem stream-separation tests and finite-range checks.
+
+Rules for future stochastic modules:
+
+1. Use a stable, documented stream ID per physical subsystem and, where needed, per object ID.
+2. Never share one mutable RNG across unrelated stages; a new random draw in dust growth must not perturb embryo seeding or satellite formation.
+3. Persist the RNG algorithm ID and master seed in parity fixtures and generated-system metadata before full pipeline cutover.
+4. Any change to the integer generator, seed hash, uniform mapping or normal transform is a reproducibility-breaking model change and requires a new algorithm ID plus refreshed reference fixtures.
+5. This establishes deterministic random streams only; it does not itself implement the missing physical stages or prove TS/Rust parity.
