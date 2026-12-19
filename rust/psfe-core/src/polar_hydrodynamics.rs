@@ -94,6 +94,7 @@ pub struct PolarHydroDiagnostics {
     pub viscous_heating_energy_j: f64,
     pub radiated_energy_j: f64,
     pub drag_dissipation_energy_j: f64,
+    pub drag_energy_transfer_to_gas_j: f64,
     pub substeps: usize,
 }
 
@@ -226,6 +227,7 @@ pub struct PolarProtoplanetaryHydro {
     viscous_heating: f64,
     radiated: f64,
     drag_dissipation: f64,
+    drag_energy_transfer_to_gas: f64,
     last_substeps: usize,
 }
 
@@ -309,7 +311,8 @@ impl PolarProtoplanetaryHydro {
             initial_total_energy: 0.0, inner_energy_loss: 0.0, outer_energy_loss: 0.0,
             stellar_gravity_work: 0.0,
             inner_loss: 0.0, outer_loss: 0.0, inner_dust_loss: 0.0, outer_dust_loss: 0.0,
-            viscous_heating: 0.0, radiated: 0.0, drag_dissipation: 0.0, last_substeps: 0,
+            viscous_heating: 0.0, radiated: 0.0, drag_dissipation: 0.0,
+            drag_energy_transfer_to_gas: 0.0, last_substeps: 0,
         };
         let d = solver.reductions()?;
         solver.initial_gas_mass = d.0;
@@ -541,6 +544,9 @@ impl PolarProtoplanetaryHydro {
                 let next_vg_p = bary_p - eps * rel_p / (1.0 + eps);
                 let next_vd_r = bary_r + rel_r / (1.0 + eps);
                 let next_vd_p = bary_p + rel_p / (1.0 + eps);
+                // Track signed energy exchanged with the gas control volume. This differs
+                // from relative-motion dissipation because bulk kinetic energy is redistributed.
+                let gas_energy_before_drag = self.gas[k][3];
                 // Compute the analytically lost relative kinetic energy directly.
                 // Subtracting two large bulk kinetic energies is cancellation-prone.
                 let reduced_surface_density = sigma_d / (1.0 + eps);
@@ -553,6 +559,7 @@ impl PolarProtoplanetaryHydro {
                 self.dust[k][1] = sigma_d * next_vd_r;
                 self.dust[k][2] = sigma_d * next_vd_p;
                 self.drag_dissipation += dissipated * self.areas[k];
+                self.drag_energy_transfer_to_gas += (self.gas[k][3] - gas_energy_before_drag) * self.areas[k];
             }
         }
         Ok(())
@@ -615,7 +622,8 @@ impl PolarProtoplanetaryHydro {
             outer_boundary_energy_loss_j: self.outer_energy_loss,
             stellar_gravity_work_j: self.stellar_gravity_work,
             energy_budget_residual_j: d.2 - self.initial_total_energy + self.inner_energy_loss + self.outer_energy_loss
-                + self.radiated - self.stellar_gravity_work - self.drag_dissipation,
+                + self.radiated - self.stellar_gravity_work - self.drag_energy_transfer_to_gas,
+            drag_energy_transfer_to_gas_j: self.drag_energy_transfer_to_gas,
             minimum_surface_density_kg_m2: d.3,
             minimum_pressure_pa: d.4,
             maximum_mach_number: d.5,

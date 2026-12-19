@@ -195,7 +195,6 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
       "innerBoundaryEnergyLossJ",
       "outerBoundaryEnergyLossJ",
       "stellarGravityWorkJ",
-      "energyBudgetResidualJ",
       "minimumSurfaceDensityKgM2",
       "minimumPressurePa",
       "maximumMachNumber",
@@ -206,10 +205,20 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
       "maximumDustToGasRatio",
       "viscousHeatingEnergyJ",
       "radiatedEnergyJ",
-      "dragDissipationEnergyJ"
+      "dragDissipationEnergyJ",
+      "dragEnergyTransferToGasJ"
     ] as const) {
       close(rustDiagnostics[key], tsDiagnostics[key], key);
     }
+
+    // Compare the cancellation-sensitive residual on the scale of initial disk energy.
+    const energyScale = Math.max(rustDiagnostics.initialTotalEnergyJ, tsDiagnostics.initialTotalEnergyJ);
+    close(rustDiagnostics.energyBudgetResidualJ / energyScale,
+      tsDiagnostics.energyBudgetResidualJ / energyScale, "normalized energy budget residual");
+    expect(Math.abs(rustDiagnostics.energyBudgetResidualJ) / energyScale,
+      scenario.name + " / Rust normalized energy budget residual").toBeLessThan(5e-3);
+    expect(Math.abs(tsDiagnostics.energyBudgetResidualJ) / energyScale,
+      scenario.name + " / TypeScript normalized energy budget residual").toBeLessThan(5e-3);
 
     // Positive physical dissipation/cooling budgets must remain positive in every
     // configured scenario; parity alone could let two implementations share a sign bug.

@@ -70,6 +70,7 @@ export interface PolarHydroDiagnostics {
   viscousHeatingEnergyJ: number;
   radiatedEnergyJ: number;
   dragDissipationEnergyJ: number;
+  dragEnergyTransferToGasJ: number;
   /** Number of adaptive integration substeps used by the most recent advance call. */
   substeps: number;
 }
@@ -111,6 +112,7 @@ export class PolarProtoplanetaryHydro {
   #viscousHeatingEnergy = 0;
   #radiatedEnergy = 0;
   #dragDissipationEnergy = 0;
+  #dragEnergyTransferToGas = 0;
   #lastSubsteps = 0;
 
   constructor(config: PolarHydroConfig, initial: PolarHydroInitialState) {
@@ -232,7 +234,8 @@ export class PolarProtoplanetaryHydro {
       innerBoundaryEnergyLossJ: this.#innerEnergyLoss, outerBoundaryEnergyLossJ: this.#outerEnergyLoss,
       stellarGravityWorkJ: this.#stellarGravityWork,
       energyBudgetResidualJ: energy - this.#initialTotalEnergy + this.#innerEnergyLoss + this.#outerEnergyLoss +
-        this.#radiatedEnergy - this.#stellarGravityWork - this.#dragDissipationEnergy,
+        this.#radiatedEnergy - this.#stellarGravityWork - this.#dragEnergyTransferToGas,
+      dragEnergyTransferToGasJ: this.#dragEnergyTransferToGas,
       minimumSurfaceDensityKgM2: minRho, minimumPressurePa: minP,
       maximumMachNumber: maxMach, radialCells: this.config.radialCells,
       azimuthalCells: this.config.azimuthalCells,
@@ -583,6 +586,9 @@ export class PolarProtoplanetaryHydro {
         const nextVgP = baryP - eps * relP / (1 + eps);
         const nextVdR = baryR + relR / (1 + eps);
         const nextVdP = baryP + relP / (1 + eps);
+        // Track signed energy exchanged with the gas control volume. This differs
+        // from relative-motion dissipation because bulk kinetic energy is redistributed.
+        const gasEnergyBeforeDrag = gas[3];
         // Evaluate drag heating from the analytically lost relative kinetic energy.
         // Subtracting beforeK - afterK loses precision because both totals are much
         // larger than their difference (catastrophic cancellation).
@@ -596,6 +602,7 @@ export class PolarProtoplanetaryHydro {
         dust[1] = sigmaD * nextVdR;
         dust[2] = sigmaD * nextVdP;
         this.#dragDissipationEnergy += dissipated * this.#areas[k];
+        this.#dragEnergyTransferToGas += (gas[3] - gasEnergyBeforeDrag) * this.#areas[k];
       }
     }
   }
