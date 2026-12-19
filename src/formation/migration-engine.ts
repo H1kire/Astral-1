@@ -170,7 +170,8 @@ function migrationProperties(
   stellarMassKg: number,
   gasFraction: number,
   gapThreshold: number,
-  migrationTraps: readonly MigrationTrap[]
+  migrationTraps: readonly MigrationTrap[],
+  gasFractionAtRadius: (radiusM: number) => number
 ): Omit<MigratingBody, keyof EmbryoBody> {
   const radius = body.semiMajorAxisM;
   const state = disk.stateAt(radius);
@@ -209,8 +210,16 @@ function migrationProperties(
   const epsilon = 1e-3;
   const innerSampleRadius = Math.max(disk.input.innerRadiusM, radius * (1 - epsilon));
   const outerSampleRadius = Math.min(disk.input.outerRadiusM, radius * (1 + epsilon));
-  const innerSigma = disk.surfaceDensityAt(innerSampleRadius).gasKgM2;
-  const outerSigma = disk.surfaceDensityAt(outerSampleRadius).gasKgM2;
+  const referenceInnerSigma = disk.surfaceDensityAt(innerSampleRadius).gasKgM2;
+  const referenceOuterSigma = disk.surfaceDensityAt(outerSampleRadius).gasKgM2;
+  const innerGasFraction = gasFractionAtRadius(innerSampleRadius);
+  const outerGasFraction = gasFractionAtRadius(outerSampleRadius);
+  // Include the live depletion profile in the local Type-I torque gradient.
+  // If either sample is completely gas-free, the logarithmic gradient is
+  // undefined; retain the reference-disk slope rather than inventing a floor.
+  const hasResolvedLiveGradient = innerGasFraction > 0 && outerGasFraction > 0;
+  const innerSigma = referenceInnerSigma * (hasResolvedLiveGradient ? innerGasFraction : 1);
+  const outerSigma = referenceOuterSigma * (hasResolvedLiveGradient ? outerGasFraction : 1);
   const densitySlope = innerSampleRadius === outerSampleRadius ? 1 :
     -Math.log(outerSigma / innerSigma) /
       Math.log(outerSampleRadius / innerSampleRadius);
@@ -401,7 +410,10 @@ export function evolveOrbitalMigration(
     const before = bodies.map(body => ({ ...body }));
     const gasFractions = before.map(body => getGasFractionAtRadius(body.semiMajorAxisM, elapsed));
     const properties = before.map((body, index) =>
-      migrationProperties(body, disk, stellarMassKg, gasFractions[index], merged.gapOpeningThreshold, migrationTraps));
+      migrationProperties(
+        body, disk, stellarMassKg, gasFractions[index],
+        merged.gapOpeningThreshold, migrationTraps, getGasFractionAtRadius
+      ));
     for (let index = 0; index < bodies.length; index += 1) {
       const currentAxis = bodies[index].semiMajorAxisM;
       const exponent = properties[index].migrationRateMPerSecond * dt / currentAxis;
@@ -485,7 +497,10 @@ export function evolveOrbitalMigration(
   const finalGasFraction = meanGasFraction(durationSeconds);
   const finalBodies: MigratingBody[] = bodies.map(body => {
     const localGasFraction = getGasFractionAtRadius(body.semiMajorAxisM, durationSeconds);
-    const properties = migrationProperties(body, disk, stellarMassKg, localGasFraction, merged.gapOpeningThreshold, migrationTraps);
+    const properties = migrationProperties(
+      body, disk, stellarMassKg, localGasFraction,
+      merged.gapOpeningThreshold, migrationTraps, getGasFractionAtRadius
+    );
     return Object.freeze({ ...body, ...properties });
   });
   const finalAngularMomentum = totalAngularMomentum(bodies, stellarMassKg);
