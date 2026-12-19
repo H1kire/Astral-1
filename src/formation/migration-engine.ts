@@ -171,7 +171,7 @@ function migrationProperties(
   gasFraction: number,
   gapThreshold: number,
   migrationTraps: readonly MigrationTrap[],
-  gasFractionAtRadius: (radiusM: number, elapsedSeconds: number) => number
+  gasFractionAtRadius: (radiusM: number) => number
 ): Omit<MigratingBody, keyof EmbryoBody> {
   const radius = body.semiMajorAxisM;
   const state = disk.stateAt(radius);
@@ -212,8 +212,8 @@ function migrationProperties(
   const outerSampleRadius = Math.min(disk.input.outerRadiusM, radius * (1 + epsilon));
   const referenceInnerSigma = disk.surfaceDensityAt(innerSampleRadius).gasKgM2;
   const referenceOuterSigma = disk.surfaceDensityAt(outerSampleRadius).gasKgM2;
-  const innerGasFraction = gasFractionAtRadius(innerSampleRadius, elapsedSeconds);
-  const outerGasFraction = gasFractionAtRadius(outerSampleRadius, elapsedSeconds);
+  const innerGasFraction = gasFractionAtRadius(innerSampleRadius);
+  const outerGasFraction = gasFractionAtRadius(outerSampleRadius);
   // Include the live depletion profile in the local Type-I torque gradient.
   // If either sample is completely gas-free, the logarithmic gradient is
   // undefined; retain the reference-disk slope rather than inventing a floor.
