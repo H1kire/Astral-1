@@ -13,6 +13,7 @@ use crate::radial_disk_evolution::{
     DiskEvolutionOptions, DiskModelParameters, RadialDiskEvolution,
     RadialDiskEvolutionInput, RadialDiskInitial,
 };
+use crate::dust_growth::{evolve_dust, DustGrowthInput};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -20,6 +21,7 @@ const DEFAULT_MEAN_MOLECULAR_WEIGHT: f64 = 2.34;
 const DEFAULT_WATER_CONDENSATION_TEMPERATURE_K: f64 = 170.0;
 const DEFAULT_SURFACE_DENSITY_EXPONENT: f64 = 1.0;
 const DEFAULT_MAXIMUM_SUBSTEPS: usize = 200_000;
+const DEFAULT_FRAGMENTATION_VELOCITY_M_PER_SECOND: f64 = 10.0;
 
 /// Execute the currently implemented, physically modeled part of PSFE.
 ///
@@ -64,32 +66,30 @@ pub fn run_formation_pipeline(
 
     let started = Instant::now();
     let mut disk = RadialDiskEvolution::new(disk_input)?;
-    let snapshot = disk.advance(request.scenario.disk_lifetime_seconds)?;
-    let summary = disk.summary();
-    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let initial_snapshot = disk.advance(request.scenario.disk_lifetime_seconds)?;
+    let radial_summary = disk.summary();
+    let radial_elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
-    let diagnostics = StageDiagnostics {
+    let radial_diagnostics = StageDiagnostics {
         stage: FormationStage::RadialDiskEvolution,
-        wall_time_milliseconds: elapsed_ms,
-        // One completed stage invocation; the solver's internal adaptive
-        // timestep count is not currently exposed by RadialDiskEvolution.
+        wall_time_milliseconds: radial_elapsed_ms,
         step_count: 1,
-        mesh_cell_count: Some(summary.radial_cell_count as u64),
+        mesh_cell_count: Some(radial_summary.radial_cell_count as u64),
         conservation: Some(ConservationDiagnostics {
-            initial_mass_kg: Some(summary.initial_gas_mass_kg + summary.initial_dust_mass_kg),
-            final_mass_kg: Some(summary.gas_mass_kg + summary.dust_mass_kg),
+            initial_mass_kg: Some(radial_summary.initial_gas_mass_kg + radial_summary.initial_dust_mass_kg),
+            final_mass_kg: Some(radial_summary.gas_mass_kg + radial_summary.dust_mass_kg),
             mass_boundary_loss_kg: Some(
-                summary.accreted_gas_kg
-                    + summary.accreted_dust_kg
-                    + summary.photoevaporated_gas_kg
-                    + summary.photoevaporated_dust_kg
-                    + summary.planet_accreted_gas_kg
-                    + summary.planetesimal_dust_transferred_kg
-                    + summary.planet_accreted_dust_kg,
+                radial_summary.accreted_gas_kg
+                    + radial_summary.accreted_dust_kg
+                    + radial_summary.photoevaporated_gas_kg
+                    + radial_summary.photoevaporated_dust_kg
+                    + radial_summary.planet_accreted_gas_kg
+                    + radial_summary.planetesimal_dust_transferred_kg
+                    + radial_summary.planet_accreted_dust_kg,
             ),
             mass_residual_kg: Some(
-                summary.gas_mass_conservation_error_kg
-                    + summary.dust_mass_conservation_error_kg,
+                radial_summary.gas_mass_conservation_error_kg
+                    + radial_summary.dust_mass_conservation_error_kg,
             ),
             angular_momentum_residual: None,
             energy_residual_j: None,
@@ -101,21 +101,66 @@ pub fn run_formation_pipeline(
         ],
     };
 
+    let growth_started = Instant::now();
+    let growth = evolve_dust(&DustGrowthInput {
+        radial_edges_m: initial_snapshot.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: initial_snapshot.gas_surface_density_kg_m2.clone(),
+        dust_surface_density_kg_m2: initial_snapshot.dust_surface_density_kg_m2.clone(),
+        temperature_k: initial_snapshot.temperature_k.clone(),
+        pressure_gradient: initial_snapshot.pressure_gradient.clone(),
+        initial_stokes_number: initial_snapshot.dust_stokes_number.clone(),
+        stellar_mass_kg: request.star.mass_kg,
+        mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
+        alpha_viscosity: request.disk.alpha_viscosity,
+        duration_seconds: request.scenario.solid_growth_duration_seconds,
+        fragmentation_velocity_m_per_second: DEFAULT_FRAGMENTATION_VELOCITY_M_PER_SECOND,
+    })?;
+    disk.set_dust_stokes_profile(growth.cells.iter().map(|cell| cell.stokes_number).collect())?;
+    let grown_snapshot = disk.snapshot();
+    let growth_elapsed_ms = growth_started.elapsed().as_secs_f64() * 1000.0;
+    let growth_diagnostics = StageDiagnostics {
+        stage: FormationStage::DustGrowth,
+        wall_time_milliseconds: growth_elapsed_ms,
+        step_count: 1,
+        mesh_cell_count: Some(growth.cells.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(growth.initial_dust_mass_kg),
+            final_mass_kg: Some(growth.final_dust_mass_kg),
+            mass_boundary_loss_kg: Some(0.0),
+            mass_residual_kg: Some(growth.final_dust_mass_kg - growth.initial_dust_mass_kg),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: growth.caveats.clone(),
+    };
+
+    let final_summary = disk.summary();
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
         completed: false,
-        diagnostics: vec![diagnostics],
-        stage_snapshots: vec![serde_json::json!({
-            "stage": RADIAL_DISK_STAGE_ID,
-            "snapshot": snapshot,
-            "summary": summary,
-        })],
+        diagnostics: vec![radial_diagnostics, growth_diagnostics],
+        stage_snapshots: vec![
+            serde_json::json!({
+                "stage": RADIAL_DISK_STAGE_ID,
+                "snapshot": initial_snapshot,
+                "summary": radial_summary,
+            }),
+            serde_json::json!({
+                "stage": "dust-growth",
+                "snapshot": growth,
+                "diskSnapshotAfterGrowth": grown_snapshot,
+                "summary": final_summary,
+            }),
+        ],
         final_system: None,
         caveats: vec![
-            "Only radial gas/dust disk evolution is executed by the Rust pipeline.".into(),
-            "Dust growth, planetesimal formation, embryo seeding, accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
+            "Radial gas/dust disk evolution and a separate analytic dust-growth closure are executed.".into(),
+            "Dust growth is currently a post-disk snapshot calculation, not yet coupled into each hydrodynamic timestep.".into(),
+            "Fragmentation velocity is currently an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
+            "Planetesimal formation, embryo seeding, accretion, migration, N-body encounters, stellar/planetary evolution, satellites and finalization are not yet orchestrated.".into(),
             "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         ],
     })
@@ -171,10 +216,13 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics.len(), 2);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
+        assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
+        assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
+        assert_eq!(result.stage_snapshots[1]["snapshot"]["cells"].as_array().unwrap().len(), 128);
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
