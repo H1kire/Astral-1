@@ -55,8 +55,8 @@ pub fn accrete_solids(input: &SolidAccretionInput) -> Result<SolidAccretionSnaps
     if cell_count == 0 || input.radial_edges_m.len() != cell_count + 1 {
         return Err("Solid accretion requires n planetesimal cells and n+1 radial edges.".into());
     }
-    if input.embryos.is_empty() || input.embryos.len() > 128 {
-        return Err("Solid accretion requires between 1 and 128 embryos.".into());
+    if input.embryos.len() > 128 {
+        return Err("Solid accretion supports at most 128 embryos.".into());
     }
     for (name, value) in [
         ("stellar mass", input.stellar_mass_kg),
@@ -221,6 +221,15 @@ mod tests {
         let accounted = result.accreted_solid_mass_kg + result.remaining_planetesimal_mass_kg;
         assert!((accounted - result.initial_planetesimal_mass_kg).abs()
             < result.initial_planetesimal_mass_kg * 1e-12);
+    }
+
+    #[test]
+    fn empty_embryo_population_leaves_planetesimals_untouched() {
+        let mut value = input();
+        value.embryos.clear();
+        let result = accrete_solids(&value).unwrap();
+        assert_eq!(result.accreted_solid_mass_kg, 0.0);
+        assert_eq!(result.remaining_planetesimal_mass_kg, result.initial_planetesimal_mass_kg);
     }
 
     #[test]
