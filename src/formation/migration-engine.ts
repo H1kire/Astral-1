@@ -512,10 +512,10 @@ export function evolveOrbitalMigration(
         const offsetM = radius - trap.radiusM;
         const distanceInWidths = Math.abs(offsetM) / trap.widthM;
         const speed = Math.abs(rate);
-        // Outside the resolved trap zone, only constrain motion approaching
-        // the trap. Inside it, constrain either direction so a coarse step
-        // cannot skip the restoring equilibrium on the inner side.
-        if (distanceInWidths > 6 && offsetM * rate >= 0) continue;
+        // Subdivide only while the current drift approaches the trap.
+        // A body moving away from the equilibrium cannot skip across it, so
+        // constraining that motion only wastes the finite substep budget.
+        if (offsetM * rate >= 0) continue;
         const candidateDt = distanceInWidths > 6
           ? ((distanceInWidths - 6) * trap.widthM / speed) * 0.9
           : (0.25 * trap.widthM / speed);
