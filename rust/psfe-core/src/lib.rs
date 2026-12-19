@@ -10,6 +10,7 @@ pub mod radial_disk_evolution;
 pub mod dust_growth;
 pub mod planetesimal_formation;
 pub mod embryo_seeding;
+pub mod solid_accretion;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
