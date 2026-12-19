@@ -525,7 +525,7 @@ export function evolveDiskPlanetGasCoupling(
         initialGasFraction: 1,
         gasFractionAtRadius: localGasFractionAtRadius,
         maximumTimeStepSeconds: Math.max(1, dt / 4),
-        maximumSubsteps: 4,
+        maximumSubsteps: 64,
         migrationTraps: options.migrationTraps ?? [],
         enableResonanceCapture: options.enableResonanceCapture ?? true,
         ...(options.resonanceCaptureWindow === undefined
