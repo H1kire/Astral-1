@@ -38,6 +38,22 @@ describe("PSFE stage 6A orbital migration", () => {
     expect(result.history.length).toBeGreaterThan(2);
   });
 
+  it("uses the gas scale height to trap inward migrants outside the truncated inner disk", () => {
+    const disk = makeDisk();
+    const initial = body("inner-edge-migrant", 0.2, 1);
+    const edge = disk.input.innerRadiusM;
+    const scaleHeight = disk.stateAt(edge).gasScaleHeightM;
+    const result = evolveOrbitalMigration(disk, [initial], 2e13, {
+      maximumTimeStepSeconds: 1e11
+    });
+    const finalAxis = result.bodies[0].semiMajorAxisM;
+
+    expect(finalAxis).toBeLessThan(initial.semiMajorAxisM);
+    expect(finalAxis).toBeGreaterThan(edge + 0.5 * scaleHeight);
+    expect(finalAxis).toBeLessThan(edge + 5 * scaleHeight);
+    expect(finalAxis).not.toBe(edge);
+  });
+
   it("traps Type-I embryos near a pressure maximum instead of sending them into the star", () => {
     const disk = makeDisk();
     const initial = body("trapped-embryo", 0.9, 1);
