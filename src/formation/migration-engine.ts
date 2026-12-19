@@ -26,6 +26,8 @@ export interface MigrationOptions {
   resonanceCaptureWindow?: number;
   enableResonanceCapture?: boolean;
   gasFractionAtRadius?: (radiusM: number) => number;
+  /** Dimensionless restoring strength of the magnetospheric inner-edge pressure maximum. */
+  innerEdgeTrapStrength?: number;
   initialResonances?: readonly ActiveMigrationResonance[];
   timeOffsetSeconds?: number;
 }
@@ -139,6 +141,28 @@ export function calculateGapOpeningParameter(
 
 function migrationTimescale(radiusM: number, rateMPerSecond: number, fallback: number): number {
   return Math.abs(rateMPerSecond) > 0 ? radiusM / Math.abs(rateMPerSecond) : fallback;
+}
+
+/**
+ * Reduced-order inner-cavity trap. The disk's inner radius is its gas
+ * truncation edge, not the stellar photosphere. A pressure maximum forms just
+ * outside that edge; its width is tied to the local gas scale height.
+ *
+ * The restoring strength is an effective 1-D torque parameter, not a
+ * substitute for a resolved magnetospheric MHD calculation.
+ */
+function deriveInnerEdgeTrap(
+  disk: ProtoplanetaryDisk,
+  strength: number
+): MigrationTrap {
+  const edgeRadius = disk.input.innerRadiusM;
+  const scaleHeight = disk.stateAt(edgeRadius).gasScaleHeightM;
+  const widthM = Math.max(scaleHeight, edgeRadius * 1e-4);
+  return Object.freeze({
+    radiusM: Math.min(disk.input.outerRadiusM, edgeRadius + 2 * widthM),
+    widthM,
+    strength
+  });
 }
 
 /**
@@ -324,6 +348,11 @@ export function evolveOrbitalMigration(
   if (source.length === 0) throw new RangeError("At least one body is required.");
   const merged = { ...DEFAULTS, ...options };
   positive(merged.maximumTimeStepSeconds, "maximumTimeStepSeconds");
+  const innerEdgeTrapStrength = options.innerEdgeTrapStrength ?? 4;
+  positive(innerEdgeTrapStrength, "innerEdgeTrapStrength");
+  if (innerEdgeTrapStrength > 10) {
+    throw new RangeError("innerEdgeTrapStrength must not exceed 10.");
+  }
   positive(merged.maximumSubsteps, "maximumSubsteps");
   positive(merged.gapOpeningThreshold, "gapOpeningThreshold");
   if (!Number.isInteger(merged.maximumSubsteps)) throw new RangeError("maximumSubsteps must be an integer.");
@@ -342,7 +371,7 @@ export function evolveOrbitalMigration(
       typeof options.gasFractionAtRadius !== "function") {
     throw new RangeError("gasFractionAtRadius must be a function.");
   }
-  const migrationTraps = (options.migrationTraps ?? []).map((trap, index) => {
+  const userMigrationTraps = (options.migrationTraps ?? []).map((trap, index) => {
     positive(trap.radiusM, `migrationTraps[${index}].radiusM`);
     positive(trap.widthM, `migrationTraps[${index}].widthM`);
     positive(trap.strength, `migrationTraps[${index}].strength`);
@@ -352,6 +381,13 @@ export function evolveOrbitalMigration(
     }
     return Object.freeze({ ...trap });
   });
+  // The inner disk edge is a gas truncation/pressure maximum, not a hard
+  // orbital wall. Apply its scale-height-sized restoring torque by default
+  // so inward migrants do not numerically accumulate on the clamp boundary.
+  const migrationTraps = [
+    deriveInnerEdgeTrap(disk, innerEdgeTrapStrength),
+    ...userMigrationTraps
+  ];
 
   const ids = new Set<string>();
   const bodies: EmbryoBody[] = source.map((body, index) => {
