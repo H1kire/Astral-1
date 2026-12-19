@@ -206,6 +206,15 @@ describe("PSFE Rust/WASM versus TypeScript hydrodynamics parity", () => {
       close(rustDiagnostics[key], tsDiagnostics[key], key);
     }
 
+    // Positive physical dissipation/cooling budgets must remain positive in every
+    // configured scenario; parity alone could let two implementations share a sign bug.
+    expect(rustDiagnostics.viscousHeatingEnergyJ, `${scenario.name} / viscous shear must thermalize`)
+      .toBeGreaterThan(0);
+    expect(rustDiagnostics.radiatedEnergyJ, `${scenario.name} / hot disk must radiate energy`)
+      .toBeGreaterThan(0);
+    expect(rustDiagnostics.dragDissipationEnergyJ, `${scenario.name} / gas-dust drag must dissipate relative motion`)
+      .toBeGreaterThan(0);
+
     expect(rustDiagnostics.substeps).toBeGreaterThan(0);
     expect(rustDiagnostics.substeps).toBeLessThan(2_000_000);
     expect(rustSnapshot.radialAverageSurfaceDensityKgM2).toHaveLength(scenario.radialCells);
