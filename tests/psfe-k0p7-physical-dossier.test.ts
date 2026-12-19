@@ -296,7 +296,11 @@ describe("PSFE selected K0.7 orange-dwarf physical dossier", () => {
       Number.isFinite(body.atmosphere.equilibriumTemperatureK) &&
       Number.isFinite(body.interior.centralPressurePa)
     )).toBe(true);
-    expect(post.massConservationErrorKg).toBeLessThan(1e12);
+    // Absolute residuals scale with the total mass and floating-point ULP;
+    // validate the normalized ledger error instead of a fixed kg threshold.
+    expect(Math.abs(post.massConservationErrorKg)).toBeLessThan(
+      1e-12 * Math.max(1, post.totalFinalMassKg)
+    );
     expect(planets).toHaveLength(result.system.planets.length);
     expect(planets.every(planet =>
       planet.structure.bodyId === planet.id &&
