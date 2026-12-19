@@ -7,6 +7,7 @@ pub mod pipeline;
 pub mod small_bodies;
 pub mod polar_hydrodynamics;
 pub mod radial_disk_evolution;
+pub mod dust_growth;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
