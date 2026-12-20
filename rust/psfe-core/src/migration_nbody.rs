@@ -14,6 +14,9 @@ use crate::rng::SplitMix64;
 const TAU: f64 = 2.0 * std::f64::consts::PI;
 const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
 const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
+const MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD: u32 = 128;
+const MAX_STEP_TO_PAIR_DYNAMICAL_TIME: f64 = 0.05;
+const G: f64 = 6.67430e-11;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +25,9 @@ pub struct MigrationNBodyResult {
     pub initial_state: NBodyInitialState,
     pub integration: NBodySnapshot,
     pub time_step_seconds: f64,
+    pub minimum_pair_dynamical_time_seconds: f64,
+    pub pair_guard_time_step_limit_seconds: f64,
+    pub limiting_pair_ids: Vec<String>,
     pub requested_duration_seconds: f64,
     pub steps_per_shortest_orbit: u32,
     pub caveats: Vec<String>,
@@ -47,8 +53,10 @@ pub fn integrate_migrated_system(
     }
     if !duration_seconds.is_finite() || duration_seconds <= 0.0
         || !maximum_time_step_seconds.is_finite() || maximum_time_step_seconds <= 0.0
-        || !(32..=10_000).contains(&steps_per_shortest_orbit) {
-        return Err("N-body duration/timestep must be positive and stepsPerShortestOrbit must be in [32, 10000].".into());
+        || !(MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD..=10_000).contains(&steps_per_shortest_orbit) {
+        return Err(format!(
+            "N-body duration/timestep must be positive and stepsPerShortestOrbit must be in [{MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD}, 10000] to satisfy the fixed-step pair-resolution guard."
+        ));
     }
 
     let mut rng = SplitMix64::for_stream(master_seed, "migration-nbody-orbital-phases-v1");
@@ -80,8 +88,38 @@ pub fn integrate_migrated_system(
         });
     }
 
+    let initial_state = build_barycentric_initial_state(star_id, stellar_mass_kg, &orbital_elements)?;
+    let mut minimum_pair_dynamical_time_seconds = f64::INFINITY;
+    let mut limiting_pair_ids = Vec::new();
+    for i in 0..initial_state.bodies.len() {
+        for j in (i + 1)..initial_state.bodies.len() {
+            let a = &initial_state.bodies[i];
+            let b = &initial_state.bodies[j];
+            let distance_squared = (0..3)
+                .map(|axis| (b.position_m[axis] - a.position_m[axis]).powi(2))
+                .sum::<f64>();
+            let dynamical_time = (distance_squared.powf(1.5)
+                / (G * (a.mass_kg + b.mass_kg))).sqrt();
+            if !dynamical_time.is_finite() || dynamical_time <= 0.0 {
+                return Err(format!(
+                    "Could not estimate the initial pair dynamical time for '{}'/'{}'.",
+                    a.id, b.id
+                ));
+            }
+            if dynamical_time < minimum_pair_dynamical_time_seconds {
+                minimum_pair_dynamical_time_seconds = dynamical_time;
+                limiting_pair_ids.clear();
+                limiting_pair_ids.push(a.id.clone());
+                limiting_pair_ids.push(b.id.clone());
+            }
+        }
+    }
+    let pair_guard_time_step_limit_seconds =
+        MAX_STEP_TO_PAIR_DYNAMICAL_TIME * minimum_pair_dynamical_time_seconds;
     let orbital_resolution_seconds = shortest_period / steps_per_shortest_orbit as f64;
-    let target_time_step = maximum_time_step_seconds.min(orbital_resolution_seconds);
+    let target_time_step = maximum_time_step_seconds
+        .min(orbital_resolution_seconds)
+        .min(pair_guard_time_step_limit_seconds);
     let steps_f64 = (duration_seconds / target_time_step).ceil().max(1.0);
     let body_count = migration.bodies.len() as u64 + 1;
     let pair_count = body_count * (body_count - 1) / 2;
@@ -95,7 +133,6 @@ pub fn integrate_migrated_system(
     let steps = steps_f64 as u64;
     // Use an exact partition of the requested duration while never exceeding the target step.
     let time_step_seconds = duration_seconds / steps as f64;
-    let initial_state = build_barycentric_initial_state(star_id, stellar_mass_kg, &orbital_elements)?;
     let integration = integrate_n_body(&crate::n_body::NBodyInput {
         bodies: initial_state.bodies.clone(),
         time_step_seconds,
@@ -107,13 +144,16 @@ pub fn integrate_migrated_system(
         initial_state,
         integration,
         time_step_seconds,
+        minimum_pair_dynamical_time_seconds,
+        pair_guard_time_step_limit_seconds,
+        limiting_pair_ids,
         requested_duration_seconds: duration_seconds,
         steps_per_shortest_orbit,
         caveats: vec![
             "Orbital phases are reproducibly sampled as independent uniform angles from a dedicated seed stream; they are not predicted by migration or resonance dynamics.".into(),
             "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
             "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
-            "A pairwise closest-approach guard rejects drift steps exceeding 5% of the estimated pair dynamical time; it is a conservative fixed-step safety check, not adaptive integration or a guarantee for arbitrary nonlinear encounters.".into(),
+            "The hand-off preflights the initial pair dynamical timescale and limits the fixed timestep to at most 5% of the tightest initial pair timescale; the runtime closest-approach guard remains authoritative because later encounters can become tighter.".into(),
             format!("Orbital phase stream: migration-nbody-orbital-phases-v1; master seed is supplied by the formation request."),
             format!("Reference period scale: {:.6} years; configured resolution: {} steps per shortest orbit.", shortest_period / SECONDS_PER_YEAR, steps_per_shortest_orbit),
         ],
@@ -232,6 +272,30 @@ mod tests {
             "migration-to-N-body handoff should converge as orbital resolution increases: coarse={coarse_error}, fine={fine_error}");
         assert_eq!(coarse.integration.elapsed_time_seconds, fine.integration.elapsed_time_seconds);
         assert_eq!(fine.integration.elapsed_time_seconds, reference.integration.elapsed_time_seconds);
+    }
+
+    #[test]
+    fn rejects_orbital_resolution_below_the_pair_guard_requirement() {
+        let migration = migration_fixture();
+        let error = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "under-resolved", 10.0 * 86_400.0,
+            86_400.0, 64,
+        ).unwrap_err();
+        assert!(error.contains("stepsPerShortestOrbit must be in [128, 10000]"));
+    }
+
+    #[test]
+    fn handoff_preflights_pair_timescale_and_reports_the_limiting_pair() {
+        let migration = migration_fixture();
+        let result = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "pair-preflight", 90.0 * 86_400.0,
+            1.0e9, 128,
+        ).unwrap();
+        assert!(result.minimum_pair_dynamical_time_seconds.is_finite());
+        assert!(result.pair_guard_time_step_limit_seconds > 0.0);
+        assert!(result.time_step_seconds <= result.pair_guard_time_step_limit_seconds);
+        assert_eq!(result.limiting_pair_ids.len(), 2);
+        assert!(result.limiting_pair_ids.iter().any(|id| id == "star"));
     }
 
     #[test]
