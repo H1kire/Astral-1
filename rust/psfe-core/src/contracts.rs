@@ -337,6 +337,15 @@ mod tests {
     }
 
     #[test]
+    fn missing_impact_events_default_to_empty_for_older_clients() {
+        let mut encoded = serde_json::to_value(request()).unwrap();
+        encoded.as_object_mut().unwrap().remove("impactEvents");
+        let decoded: FormationRequest = serde_json::from_value(encoded).unwrap();
+        assert!(decoded.impact_events.is_empty());
+        assert!(decoded.validate().is_ok());
+    }
+
+    #[test]
     fn request_round_trips_through_versioned_json() {
         let value = request();
         let encoded = serde_json::to_string(&value).unwrap();
