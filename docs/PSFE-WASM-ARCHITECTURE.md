@@ -197,7 +197,7 @@ Contract rules:
 
 ## Next implementation batches
 
-1. Integrate the new swept-sphere collision-candidate kernel into each resolved N-body drift, with event-time handling and deterministic collision-state transitions.
+1. Extend the collision-aware N-body path with deterministic event-time continuation and correctly re-centered velocities, while preserving the current first-contact stop as the conservative default.
 2. Validate the explicit collision-to-impact closure against published SPH/hydrodynamic reference cases; keep material thresholds and closure inputs explicit and do not invent impact properties.
 3. Add an explicit post-impact state-transition layer only after the closure has reference-case validation and a conservative mass/momentum/energy ledger; do not treat the reduced-order result as calibrated SPH physics.
 4. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
