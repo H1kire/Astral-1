@@ -61,6 +61,26 @@ fn rotate_perifocal(vector: [f64; 3], node: f64, inclination: f64, periapsis: f6
     [cos_o * x1 - sin_o * y2, sin_o * x1 + cos_o * y2, z2]
 }
 
+/// Build a ready-to-run N-body request from explicit Keplerian elements.
+/// Orbital phases remain caller-supplied; this helper does not infer or randomize them.
+pub fn build_n_body_input(
+    star_id: &str,
+    stellar_mass_kg: f64,
+    planets: &[OrbitalElementsInput],
+    time_step_seconds: f64,
+    steps: u64,
+) -> Result<crate::n_body::NBodyInput, String> {
+    if !time_step_seconds.is_finite() || time_step_seconds <= 0.0 || steps == 0 {
+        return Err("N-body timestep must be finite and positive and steps must be non-zero.".into());
+    }
+    let initial = build_barycentric_initial_state(star_id, stellar_mass_kg, planets)?;
+    Ok(crate::n_body::NBodyInput {
+        bodies: initial.bodies,
+        time_step_seconds,
+        steps,
+    })
+}
+
 /// Build star + planet point masses in the system barycentric frame.
 pub fn build_barycentric_initial_state(
     star_id: &str,
@@ -218,6 +238,52 @@ mod tests {
         assert!(result.bodies.iter().all(|body|
             body.position_m.iter().chain(body.velocity_m_per_second.iter()).all(|v| v.is_finite())
         ));
+    }
+
+    #[test]
+    fn eccentric_orbit_matches_periapsis_and_apoapsis_vis_viva_states() {
+        let star_mass = 1.98847e30;
+        let mut eccentric = planet();
+        eccentric.eccentricity = 0.35;
+        eccentric.inclination_rad = 0.0;
+        eccentric.longitude_ascending_node_rad = 0.0;
+        eccentric.argument_periapsis_rad = 0.0;
+
+        for (mean_anomaly, expected_radius) in [
+            (0.0, eccentric.semi_major_axis_m * (1.0 - eccentric.eccentricity)),
+            (std::f64::consts::PI, eccentric.semi_major_axis_m * (1.0 + eccentric.eccentricity)),
+        ] {
+            eccentric.mean_anomaly_rad = mean_anomaly;
+            let result = build_barycentric_initial_state("star", star_mass, &[eccentric.clone()]).unwrap();
+            let star = &result.bodies[0];
+            let world = &result.bodies[1];
+            let relative_position = [
+                world.position_m[0] - star.position_m[0],
+                world.position_m[1] - star.position_m[1],
+                world.position_m[2] - star.position_m[2],
+            ];
+            let relative_velocity = [
+                world.velocity_m_per_second[0] - star.velocity_m_per_second[0],
+                world.velocity_m_per_second[1] - star.velocity_m_per_second[1],
+                world.velocity_m_per_second[2] - star.velocity_m_per_second[2],
+            ];
+            let radius = relative_position.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let speed = relative_velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let mu = G * (star_mass + eccentric.mass_kg);
+            let expected_speed = (mu * (2.0 / expected_radius - 1.0 / eccentric.semi_major_axis_m)).sqrt();
+            assert!((radius / expected_radius - 1.0).abs() < 1e-12);
+            assert!((speed / expected_speed - 1.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn ready_n_body_request_preserves_explicit_integration_settings() {
+        let input = build_n_body_input("star", 1.98847e30, &[planet()], 3600.0, 42).unwrap();
+        assert_eq!(input.time_step_seconds, 3600.0);
+        assert_eq!(input.steps, 42);
+        assert_eq!(input.bodies.len(), 2);
+        assert!(build_n_body_input("star", 1.98847e30, &[planet()], 0.0, 42).is_err());
+        assert!(build_n_body_input("star", 1.98847e30, &[planet()], 3600.0, 0).is_err());
     }
 
     #[test]
