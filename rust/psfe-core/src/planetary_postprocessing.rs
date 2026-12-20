@@ -1,0 +1,461 @@
+//! Integrated Stage 10C planetary post-processing.
+//! Composes the migrated finite gas allocation, atmosphere, interior, thermal,
+//! material-ledger, universal-structure and classification models.
+//! The disk's condensed-solid composition is supplied per embryo by the caller;
+//! this keeps the Rust boundary independent of the TypeScript disk object graph.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use crate::gas_reservoir_allocation::{
+    allocate_nebular_gas, GasReservoirAllocationInput, GasReservoirAllocationSnapshot,
+    GasReservoirBody,
+};
+use crate::planetary_atmosphere::{
+    evolve_planetary_atmosphere, AtmosphereEvolutionInput, AtmosphereEvolutionSnapshot,
+    AtmosphericSpeciesFractions, VolatileSpeciesFractions,
+};
+use crate::planetary_physics::{
+    build_celestial_body_structure, create_body_material_inventory,
+    model_planetary_interior, BodyMaterialInventory, BodyMaterialInventoryInput,
+    MaterialComponentMass, MaterialPhase, MaterialReservoirInput, MaterialReservoirKind,
+    CelestialBodyKind, CelestialBodyStructureInput, CelestialBodyStructureSnapshot,
+    CelestialMaterialFraction, CelestialStructureLayerInput, InteriorLayerKind,
+    InteriorModelInput, InteriorModelSnapshot, PlanetaryThermalEvolutionInput,
+    PlanetaryThermalEvolutionSnapshot, SolidCompositionFractions,
+};
+use crate::planet_classification::{
+    classify_planet, PlanetClassificationInput, PlanetClassificationResult,
+    SolidCompositionFractions as ClassificationComposition,
+};
+
+const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
+const EARTH_MASS_KG: f64 = 5.9722e24;
+const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
+const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO: f64 = 20.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostProcessingComposition {
+    pub iron: f64,
+    pub silicates: f64,
+    pub water_ice: f64,
+    pub carbonaceous: f64,
+}
+impl From<&PostProcessingComposition> for SolidCompositionFractions {
+    fn from(c: &PostProcessingComposition) -> Self {
+        Self { iron: c.iron, silicates: c.silicates, water_ice: c.water_ice, carbonaceous: c.carbonaceous }
+    }
+}
+impl From<&PostProcessingComposition> for ClassificationComposition {
+    fn from(c: &PostProcessingComposition) -> Self {
+        Self { iron: c.iron, silicates: c.silicates, water_ice: c.water_ice, carbonaceous: c.carbonaceous }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostProcessingEmbryo {
+    pub id: String,
+    pub mass_kg: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub solid_composition: PostProcessingComposition,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessingInput {
+    pub stellar_mass_kg: f64,
+    pub stellar_luminosity_w: f64,
+    pub stellar_age_at_start_seconds: f64,
+    pub endpoint_age_seconds: f64,
+    pub remaining_disk_lifetime_seconds: f64,
+    pub disk_alpha_viscosity: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub gas_surface_density_kg_m2: Vec<f64>,
+    pub temperature_k: Vec<f64>,
+    pub embryos: Vec<PostProcessingEmbryo>,
+    pub pre_accreted_envelope_mass_kg_by_body: Option<BTreeMap<String, f64>>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessedBody {
+    pub id: String,
+    pub initial_solid_mass_kg: f64,
+    pub solid_mass_kg: f64,
+    pub final_mass_kg: f64,
+    pub gas_envelope_mass_fraction: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub physical_radius_m: f64,
+    pub bulk_density_kg_m3: f64,
+    pub gas_available_kg: f64,
+    pub nebular_gas_captured_kg: f64,
+    pub gas_accretion_rate_limit_kg_per_second: f64,
+    pub gap_supply_reduction_factor: f64,
+    pub solid_composition: PostProcessingComposition,
+    pub material_inventory: BodyMaterialInventory,
+    pub structure: CelestialBodyStructureSnapshot,
+    pub classification: PlanetClassificationResult,
+    pub interior: InteriorModelSnapshot,
+    pub atmosphere: AtmosphereEvolutionSnapshot,
+    pub thermal: PlanetaryThermalEvolutionSnapshot,
+    pub caveats: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessingSnapshot {
+    pub gas_allocation: GasReservoirAllocationSnapshot,
+    pub bodies: Vec<PlanetaryPostProcessedBody>,
+    pub total_solid_mass_kg: f64,
+    pub total_final_mass_kg: f64,
+    pub total_gas_captured_kg: f64,
+    pub total_gas_escaped_kg: f64,
+    pub unallocated_nebular_gas_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn positive(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v <= 0.0 { Err(format!("{name} must be finite and positive.")) } else { Ok(()) }
+}
+fn non_negative(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v < 0.0 { Err(format!("{name} must be finite and non-negative.")) } else { Ok(()) }
+}
+fn equilibrium_temperature_k(luminosity_w: f64, semi_major_axis_m: f64) -> f64 {
+    (luminosity_w * 0.7 / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * semi_major_axis_m.powi(2))).powf(0.25)
+}
+fn validate_composition(c: &PostProcessingComposition, id: &str) -> Result<(), String> {
+    let v = [c.iron, c.silicates, c.water_ice, c.carbonaceous];
+    if v.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0) || (v.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
+        return Err(format!("Embryo {id} solidComposition fractions must be in [0,1] and sum to 1."));
+    }
+    Ok(())
+}
+fn gas_supply_at(
+    input: &PlanetaryPostProcessingInput,
+    body: &PostProcessingEmbryo,
+    gas_available_kg: f64,
+    disk_gas_lifetime_seconds: f64,
+) -> Result<(f64, f64), String> {
+    let mut cell = input.radial_edges_m.len() - 2;
+    for index in 0..input.radial_edges_m.len() - 1 {
+        if body.semi_major_axis_m >= input.radial_edges_m[index] && body.semi_major_axis_m < input.radial_edges_m[index + 1] {
+            cell = index;
+            break;
+        }
+    }
+    let temperature = input.temperature_k[cell];
+    let sigma = input.gas_surface_density_kg_m2[cell];
+    positive(temperature, &format!("temperatureK[{cell}]"))?;
+    non_negative(sigma, &format!("gasSurfaceDensityKgM2[{cell}]"))?;
+    let sound_speed = (1.380649e-23 * temperature / (2.34 * 1.67262192369e-27)).sqrt();
+    let omega = (6.6743e-11 * input.stellar_mass_kg / body.semi_major_axis_m.powi(3)).sqrt();
+    let scale_height = sound_speed / omega;
+    let aspect_ratio = scale_height / body.semi_major_axis_m;
+    let viscosity = input.disk_alpha_viscosity * sound_speed * scale_height;
+    let unperturbed = 3.0 * std::f64::consts::PI * viscosity * sigma;
+    let mass_ratio = body.mass_kg / input.stellar_mass_kg;
+    let gap_parameter = mass_ratio.powi(2) /
+        (input.disk_alpha_viscosity * aspect_ratio.max(1e-6).powi(5));
+    let gap_reduction = 1.0 / (1.0 + 0.04 * gap_parameter);
+    let local_supply = unperturbed * gap_reduction;
+    let finite_rate = if disk_gas_lifetime_seconds > 0.0 { gas_available_kg / disk_gas_lifetime_seconds } else { 0.0 };
+    Ok((local_supply.min(finite_rate), gap_reduction))
+}
+fn build_structure(
+    body_id: &str,
+    interior: &InteriorModelSnapshot,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    composition: &PostProcessingComposition,
+) -> Result<CelestialBodyStructureSnapshot, String> {
+    let mut layers = Vec::new();
+    for layer in &interior.layers {
+        let samples: Vec<_> = interior.radial_profile.iter().filter(|s| s.layer == layer.kind).collect();
+        let mean_temperature = if samples.is_empty() { None } else {
+            Some(samples.iter().map(|s| s.temperature_k).sum::<f64>() / samples.len() as f64)
+        };
+        let mean_pressure = if samples.is_empty() { None } else {
+            Some(samples.iter().map(|s| s.pressure_pa).sum::<f64>() / samples.len() as f64)
+        };
+        let composition_fractions = match layer.kind {
+            InteriorLayerKind::IronCore => vec![CelestialMaterialFraction { material_id: "iron".into(), mass_fraction: 1.0 }],
+            InteriorLayerKind::SilicateMantle => vec![CelestialMaterialFraction { material_id: "silicates".into(), mass_fraction: 1.0 }],
+            InteriorLayerKind::VolatileRichLayer => {
+                let total = composition.water_ice + composition.carbonaceous;
+                if total <= 0.0 { return Err(format!("Body {body_id} has an empty volatile layer.")); }
+                vec![
+                    CelestialMaterialFraction { material_id: "water-ice".into(), mass_fraction: composition.water_ice / total },
+                    CelestialMaterialFraction { material_id: "carbonaceous".into(), mass_fraction: composition.carbonaceous / total },
+                ]
+            }
+        };
+        layers.push(CelestialStructureLayerInput {
+            id: match layer.kind { InteriorLayerKind::IronCore => "iron-core", InteriorLayerKind::SilicateMantle => "silicate-mantle", InteriorLayerKind::VolatileRichLayer => "volatile-rich-layer" }.into(),
+            mass_kg: layer.mass_kg,
+            phase: if layer.kind == InteriorLayerKind::VolatileRichLayer { MaterialPhase::Mixed } else { MaterialPhase::Solid },
+            bulk_density_kg_m3: Some(layer.mean_density_kg_m3),
+            temperature_k: mean_temperature,
+            pressure_pa: mean_pressure,
+            composition: composition_fractions,
+        });
+    }
+    if atmosphere.atmospheric_mass_kg > 0.0 {
+        let a = atmosphere.atmospheric_mass_kg;
+        let s = &atmosphere.species_mass_kg;
+        layers.push(CelestialStructureLayerInput {
+            id: "atmosphere".into(), mass_kg: a, phase: MaterialPhase::Gas,
+            bulk_density_kg_m3: None, temperature_k: Some(atmosphere.equilibrium_temperature_k), pressure_pa: None,
+            composition: vec![
+                CelestialMaterialFraction { material_id: "hydrogen-helium".into(), mass_fraction: s.hydrogen_helium_kg / a },
+                CelestialMaterialFraction { material_id: "water-vapour".into(), mass_fraction: s.water_vapour_kg / a },
+                CelestialMaterialFraction { material_id: "carbon-dioxide".into(), mass_fraction: s.carbon_dioxide_kg / a },
+                CelestialMaterialFraction { material_id: "nitrogen".into(), mass_fraction: s.nitrogen_kg / a },
+            ],
+        });
+    }
+    build_celestial_body_structure(&CelestialBodyStructureInput {
+        body_id: body_id.into(), body_kind: CelestialBodyKind::Planet,
+        geometry: if atmosphere.atmospheric_mass_kg > 0.0 { crate::planetary_physics::StructureGeometry::Unresolved } else { crate::planetary_physics::StructureGeometry::Spherical },
+        total_mass_kg: atmosphere.final_planet_mass_kg, layers, relative_mass_tolerance: None,
+    })
+}
+fn material_inventory(
+    body_id: &str,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    composition: &PostProcessingComposition,
+) -> Result<BodyMaterialInventory, String> {
+    let mut reservoirs = Vec::new();
+    let solid = atmosphere.solid_mass_kg;
+    if solid > 0.0 {
+        reservoirs.push(MaterialReservoirInput {
+            id: "solid-interior".into(), kind: MaterialReservoirKind::SolidInterior, mass_kg: solid,
+            components: vec![
+                MaterialComponentMass { id: "iron".into(), mass_kg: solid * composition.iron, phase: MaterialPhase::Solid },
+                MaterialComponentMass { id: "silicates".into(), mass_kg: solid * composition.silicates, phase: MaterialPhase::Solid },
+                MaterialComponentMass { id: "water-ice".into(), mass_kg: solid * composition.water_ice, phase: MaterialPhase::Mixed },
+                MaterialComponentMass { id: "carbonaceous".into(), mass_kg: solid * composition.carbonaceous, phase: MaterialPhase::Solid },
+            ],
+        });
+    }
+    if atmosphere.atmospheric_mass_kg > 0.0 {
+        let s = &atmosphere.species_mass_kg;
+        reservoirs.push(MaterialReservoirInput {
+            id: "atmosphere".into(), kind: MaterialReservoirKind::Atmosphere, mass_kg: atmosphere.atmospheric_mass_kg,
+            components: vec![
+                MaterialComponentMass { id: "hydrogen-helium".into(), mass_kg: s.hydrogen_helium_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "water-vapour".into(), mass_kg: s.water_vapour_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "carbon-dioxide".into(), mass_kg: s.carbon_dioxide_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "nitrogen".into(), mass_kg: s.nitrogen_kg, phase: MaterialPhase::Gas },
+            ],
+        });
+    }
+    create_body_material_inventory(&BodyMaterialInventoryInput {
+        body_id: body_id.into(), total_mass_kg: atmosphere.final_planet_mass_kg, reservoirs, relative_mass_tolerance: None,
+    })
+}
+
+pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Result<PlanetaryPostProcessingSnapshot, String> {
+    positive(input.stellar_mass_kg, "stellarMassKg")?;
+    positive(input.stellar_luminosity_w, "stellarLuminosityW")?;
+    positive(input.endpoint_age_seconds, "endpointAgeSeconds")?;
+    positive(input.remaining_disk_lifetime_seconds, "remainingDiskLifetimeSeconds")?;
+    positive(input.disk_alpha_viscosity, "diskAlphaViscosity")?;
+    non_negative(input.stellar_age_at_start_seconds, "stellarAgeAtStartSeconds")?;
+    if input.endpoint_age_seconds <= input.stellar_age_at_start_seconds {
+        return Err("endpointAgeSeconds must be later than stellarAgeAtStartSeconds.".into());
+    }
+    if input.radial_edges_m.len() != 129 || input.gas_surface_density_kg_m2.len() != 128 || input.temperature_k.len() != 128 {
+        return Err("Gas snapshot and radial grid must match the 128-cell disk grid.".into());
+    }
+    for (index, edge) in input.radial_edges_m.iter().enumerate() {
+        positive(*edge, &format!("radialEdgesM[{index}]"))?;
+        if index > 0 && *edge <= input.radial_edges_m[index - 1] { return Err("radialEdgesM must be strictly increasing.".into()); }
+    }
+    for (index, sigma) in input.gas_surface_density_kg_m2.iter().enumerate() {
+        non_negative(*sigma, &format!("gasSurfaceDensityKgM2[{index}]"))?;
+    }
+    let mut ids = BTreeSet::new();
+    for body in &input.embryos {
+        if body.id.trim().is_empty() || !ids.insert(body.id.clone()) { return Err("Embryo IDs must be non-empty and unique.".into()); }
+        positive(body.mass_kg, &format!("{}.massKg", body.id))?;
+        positive(body.semi_major_axis_m, &format!("{}.semiMajorAxisM", body.id))?;
+        if !body.eccentricity.is_finite() || body.eccentricity < 0.0 || body.eccentricity >= 1.0 { return Err(format!("{}.eccentricity must be in [0,1).", body.id)); }
+        if !body.inclination_rad.is_finite() || body.inclination_rad < 0.0 { return Err(format!("{}.inclinationRad must be finite and non-negative.", body.id)); }
+        validate_composition(&body.solid_composition, &body.id)?;
+    }
+    if let Some(map) = &input.pre_accreted_envelope_mass_kg_by_body {
+        for (id, mass) in map { non_negative(*mass, &format!("preAccretedEnvelopeMassKgByBody.{id}"))?; }
+    }
+    let duration = input.endpoint_age_seconds - input.stellar_age_at_start_seconds;
+    let disk_lifetime = input.remaining_disk_lifetime_seconds.min(duration);
+    let allocation_bodies = if input.pre_accreted_envelope_mass_kg_by_body.is_some() { Vec::new() } else {
+        input.embryos.iter().map(|b| GasReservoirBody { id: b.id.clone(), mass_kg: b.mass_kg, semi_major_axis_m: b.semi_major_axis_m }).collect()
+    };
+    let gas_allocation = allocate_nebular_gas(&GasReservoirAllocationInput {
+        stellar_mass_kg: input.stellar_mass_kg, radial_edges_m: input.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: input.gas_surface_density_kg_m2.clone(), bodies: allocation_bodies,
+        feeding_zone_hill_radii: None,
+    })?;
+    let gas_by_body: BTreeMap<String, f64> = gas_allocation.allocations.iter()
+        .map(|a| (a.body_id.clone(), a.available_gas_mass_kg)).collect();
+
+    let mut bodies = Vec::with_capacity(input.embryos.len());
+    for body in &input.embryos {
+        let composition = &body.solid_composition;
+        let equilibrium = equilibrium_temperature_k(input.stellar_luminosity_w, body.semi_major_axis_m);
+        let solid_composition = SolidCompositionFractions::from(composition);
+        let core = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: body.mass_kg, gas_envelope_mass_fraction: 0.0,
+            solid_composition: solid_composition.clone(), surface_temperature_k: equilibrium,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
+        })?;
+        let gas_available = if input.pre_accreted_envelope_mass_kg_by_body.is_some() { 0.0 } else { *gas_by_body.get(&body.id).unwrap_or(&0.0) };
+        let pre_accreted = input.pre_accreted_envelope_mass_kg_by_body.as_ref().and_then(|m| m.get(&body.id)).copied().unwrap_or(0.0);
+        let (gas_rate, gap_reduction) = gas_supply_at(input, body, gas_available, disk_lifetime)?;
+        let volatile_reservoir = body.mass_kg * (composition.water_ice + composition.carbonaceous);
+        let atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
+            id: body.id.clone(), solid_mass_kg: body.mass_kg, solid_radius_m: core.physical_radius_m,
+            semi_major_axis_m: body.semi_major_axis_m, stellar_luminosity_w: input.stellar_luminosity_w,
+            stellar_age_at_start_seconds: input.stellar_age_at_start_seconds, evolution_duration_seconds: duration,
+            initial_atmosphere_mass_kg: pre_accreted,
+            initial_atmosphere_composition: AtmosphericSpeciesFractions { hydrogen_helium: 1.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0 },
+            disk_gas_available_kg: gas_available, disk_gas_lifetime_seconds: disk_lifetime,
+            gas_accretion_rate_limit_kg_per_second: Some(gas_rate), kelvin_helmholtz_timescale_seconds: None,
+            maximum_envelope_to_core_mass_ratio: Some(MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO),
+            solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction: 0.02,
+            outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: 0.7, carbon_dioxide: 0.2, nitrogen: 0.1 },
+            xuv_saturated_luminosity_w: input.stellar_luminosity_w * 1e-3,
+            xuv_saturation_duration_seconds: None, xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
+            impact_energy_j: None, impact_elapsed_time_seconds: None, impact_coupling_efficiency: None,
+            bond_albedo: None, integration_steps: Some(1024),
+        })?;
+        let final_mass = atmosphere.final_planet_mass_kg;
+        let inventory = material_inventory(&body.id, &atmosphere, composition)?;
+        let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
+        let interior = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
+            solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
+        })?;
+        let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
+        let mass_earth = final_mass / EARTH_MASS_KG;
+        let density = if envelope_fraction < 0.01 { interior.bulk_density_kg_m3 }
+            else if mass_earth >= 50.0 && envelope_fraction >= 0.1 { 700.0 + 626.0 * ((mass_earth - 95.0) / (318.0 - 95.0)).clamp(0.0, 1.0) }
+            else if mass_earth >= 10.0 && envelope_fraction >= 0.05 { 1500.0 }
+            else if mass_earth >= 2.0 && envelope_fraction >= 0.01 { 2200.0 }
+            else { 2600.0 };
+        let physical_radius = (3.0 * final_mass / (4.0 * std::f64::consts::PI * density)).cbrt();
+        let classification = classify_planet(&PlanetClassificationInput {
+            id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
+            semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            gas_envelope_mass_fraction: envelope_fraction, solid_composition: ClassificationComposition::from(composition),
+            hydrostatic_equilibrium_likely: None,
+        })?;
+        let thermal = crate::planetary_physics::evolve_planetary_thermal_state(&PlanetaryThermalEvolutionInput {
+            id: body.id.clone(), solid_mass_kg: atmosphere.solid_mass_kg, physical_radius_m: interior.physical_radius_m,
+            initial_interior_temperature_k: 1500.0_f64.max(atmosphere.equilibrium_temperature_k + 100.0),
+            equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            initial_radiogenic_power_w: interior.solid_mass_kg * 1e-11,
+            radiogenic_half_life_seconds: 2e9 * YEAR_SECONDS, thermal_relaxation_time_seconds: 1e9 * YEAR_SECONDS,
+            evolution_duration_seconds: duration, specific_heat_capacity_j_per_kg_k: None, integration_steps: Some(256),
+        })?;
+        bodies.push(PlanetaryPostProcessedBody {
+            id: body.id.clone(), initial_solid_mass_kg: body.mass_kg, solid_mass_kg: atmosphere.solid_mass_kg,
+            final_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
+            semi_major_axis_m: body.semi_major_axis_m, eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
+            physical_radius_m: physical_radius, bulk_density_kg_m3: density, gas_available_kg: gas_available,
+            nebular_gas_captured_kg: pre_accreted + atmosphere.gas_captured_kg,
+            gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
+            solid_composition: composition.clone(), material_inventory: inventory, structure, classification,
+            interior, atmosphere, thermal,
+            caveats: vec![
+                "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
+                "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
+                "The envelope bulk radius uses a first-order mass-dependent density closure; a dedicated H/He hydrostatic equation-of-state solver is still required.".into(),
+                "The universal structure ledger is mass-closed; atmospheric bodies retain unresolved geometry until a gas-envelope equation of state is available.".into(),
+            ],
+        });
+    }
+    let total_solid = bodies.iter().map(|b| b.solid_mass_kg).sum();
+    let total_final = bodies.iter().map(|b| b.final_mass_kg).sum();
+    let total_captured = bodies.iter().map(|b| b.nebular_gas_captured_kg).sum();
+    let total_escaped = bodies.iter().map(|b| b.atmosphere.mass_escaped_kg).sum();
+    let mass_error = bodies.iter().map(|b| b.atmosphere.mass_conservation_error_kg).sum();
+    Ok(PlanetaryPostProcessingSnapshot {
+        gas_allocation: gas_allocation.clone(), bodies, total_solid_mass_kg: total_solid,
+        total_final_mass_kg: total_final, total_gas_captured_kg: total_captured,
+        total_gas_escaped_kg: total_escaped, unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
+        mass_conservation_error_kg: mass_error,
+        caveats: vec![
+            "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.".into(),
+            "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.".into(),
+            "Each body's capture is additionally capped by local 3πνΣ viscous supply, reduced with a Kanagawa-style gap parameter and capped by its finite allocated reservoir over the remaining disk lifetime. This local closure does not yet solve global gas-flow competition between planets.".into(),
+            "The H/He envelope radius is a first-order bulk-density closure, not a resolved hydrostatic envelope structure.".into(),
+            "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> PlanetaryPostProcessingInput {
+        let au = 1.495978707e11;
+        let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
+        PlanetaryPostProcessingInput {
+            stellar_mass_kg: 1.98847e30, stellar_luminosity_w: 3.828e26,
+            stellar_age_at_start_seconds: 1e6, endpoint_age_seconds: 1e9,
+            remaining_disk_lifetime_seconds: 1e7, disk_alpha_viscosity: 1e-3,
+            radial_edges_m: edges, gas_surface_density_kg_m2: vec![1000.0; 128], temperature_k: vec![200.0; 128],
+            embryos: vec![PostProcessingEmbryo {
+                id: "embryo-test".into(), mass_kg: 5.0 * EARTH_MASS_KG, semi_major_axis_m: 2.0 * au,
+                eccentricity: 0.01, inclination_rad: 0.005,
+                solid_composition: PostProcessingComposition { iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05 },
+            }],
+            pre_accreted_envelope_mass_kg_by_body: None,
+        }
+    }
+    #[test]
+    fn integrates_all_physical_stages_and_closes_mass_ledgers() {
+        let result = post_process_planetary_system(&sample()).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!(result.gas_allocation.allocated_gas_mass_kg > 0.0);
+        assert!(body.gas_available_kg > 0.0);
+        assert!(body.final_mass_kg > 0.0 && body.physical_radius_m > 0.0);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!(body.material_inventory.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
+        assert!(body.atmosphere.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
+        assert_eq!(body.thermal.integration_step_count, 256);
+        assert_eq!(body.atmosphere.integration_step_count, 1024);
+        assert_eq!(body.classification.id, "embryo-test");
+        assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
+    }
+    #[test]
+    fn preaccreted_envelopes_skip_second_gas_allocation() {
+        let mut input = sample();
+        input.pre_accreted_envelope_mass_kg_by_body = Some(BTreeMap::from([("embryo-test".into(), 1e20)]));
+        let result = post_process_planetary_system(&input).unwrap();
+        assert_eq!(result.gas_allocation.allocations.len(), 0);
+        assert_eq!(result.bodies[0].gas_available_kg, 0.0);
+        assert!(result.bodies[0].nebular_gas_captured_kg >= 1e20);
+    }
+    #[test]
+    fn empty_embryo_set_returns_finite_unallocated_disk_mass() {
+        let mut input = sample();
+        input.embryos.clear();
+        let result = post_process_planetary_system(&input).unwrap();
+        assert!(result.bodies.is_empty());
+        assert_eq!(result.total_final_mass_kg, 0.0);
+        assert!(result.unallocated_nebular_gas_kg > 0.0);
+    }
+    #[test]
+    fn invalid_composition_and_duplicate_ids_are_rejected() {
+        let mut input = sample();
+        input.embryos[0].solid_composition.iron = 0.9;
+        assert!(post_process_planetary_system(&input).is_err());
+        let mut input = sample();
+        input.embryos.push(input.embryos[0].clone());
+        assert!(post_process_planetary_system(&input).is_err());
+    }
+}

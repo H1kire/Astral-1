@@ -108,3 +108,12 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Initial Rust unit tests cover mass closure, finite gas/envelope caps, explicit zero-energy impact presence, invalid composition, rocky and mini-Neptune classification.
 
 **Still not complete:** the orchestration in `planetary-postprocessing.ts` has not been ported. Gas allocation, interior structure, thermal evolution, material inventory, atmosphere and classification are not yet assembled into one Rust postprocessing stage. No claim of end-to-end TypeScript/Rust parity is made yet.
+
+
+## 2026-12-21 update — integrated planetary post-processing
+
+- Added `planetary_postprocessing.rs`, composing the existing Rust gas-reservoir allocation, interior structure, atmosphere evolution, thermal evolution, material inventory, universal body structure and planet classification into one Stage 10C system call.
+- The request contains the 128-cell gas snapshot, radial grid, disk alpha viscosity, stellar epoch/luminosity/mass, embryos and each embryo's disk-derived solid composition. Optional pre-accreted envelopes preserve the TypeScript behavior of skipping a second nebular allocation.
+- The output mirrors the TypeScript snapshot/body structure and includes system/body mass ledgers, finite gas allocation, local viscous supply and gap reduction, atmosphere/interior/thermal histories, material inventory, universal structure and classification.
+- Added WASM JSON export, TypeScript adapter, dedicated browser Worker and Rust integration tests for end-to-end stage composition, finite gas allocation, pre-accreted envelopes, empty embryo sets and validation.
+- Boundary note: the caller must sample the TypeScript disk's condensation-zone composition and pass it per embryo; the Rust solver does not deserialize the TypeScript class instance. This is a deliberate data-transfer boundary, not full PSFE pipeline migration. The Rust integrated stage is now available, but TypeScript/Rust numerical parity fixtures and replacement of the existing TypeScript caller remain follow-up work.

@@ -27,6 +27,7 @@ pub mod stellar_evolution;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planet_classification;
+pub mod planetary_postprocessing;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -344,6 +345,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize classification: {e}")))
+    }
+
+    /// Run the integrated TypeScript-compatible Stage 10C planetary post-processing pipeline.
+    #[wasm_bindgen]
+    pub fn post_process_planetary_system_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_postprocessing::PlanetaryPostProcessingInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid planetary post-processing input: {error}")))?;
+        let result = crate::planetary_postprocessing::post_process_planetary_system(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize planetary post-processing snapshot: {error}")))
     }
 
 }
