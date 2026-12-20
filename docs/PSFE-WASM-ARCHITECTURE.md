@@ -197,12 +197,18 @@ Contract rules:
 
 ## Next implementation batches
 
-1. Add deterministic continuation from a validated post-impact state, including explicit momentum/energy bookkeeping and multi-contact ordering; retain first-contact stop as the safe default until that state transition is physically validated.
-2. Validate the explicit collision-to-impact closure against published SPH/hydrodynamic reference cases; keep material thresholds and closure inputs explicit and do not invent impact properties.
-3. Add an explicit post-impact state-transition layer only after the closure has reference-case validation and a conservative mass/momentum/energy ledger; do not treat the reduced-order result as calibrated SPH physics.
-4. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
-5. Build a repeatable TS/Rust intermediate-stage parity suite; only consider runtime cutover after the complete pipeline and browser Worker pass it.
+1. Validate the reduced-order collision-to-impact closure against published SPH/hydrodynamic reference cases; keep material thresholds and closure inputs explicit and do not invent impact properties.
+2. Add physical models for unresolved debris trajectories and gravitational coupling before enabling continuation when unresolved debris mass is non-zero.
+3. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
+4. Build a repeatable TS/Rust intermediate-stage parity suite; only consider runtime cutover after the complete pipeline and browser Worker pass it.
 
+
+
+## Validated post-impact N-body continuation
+
+The opt-in `continue_post_impact_nbody_json` API and `psfe-post-impact-continuation.worker.ts` bridge continue a post-impact state only when the unresolved debris mass is zero within the documented numerical tolerance. The function validates the transition's mass and linear-momentum ledgers, confirms that the resolved bodies contain the complete pre-impact system mass and momentum, then invokes the existing fixed-step Newtonian N-body integrator.
+
+A transition with any material unresolved-debris ledger is rejected. This is intentional: the current point-mass solver has no spatial distribution or gravitational field for unresolved debris, so integrating only the resolved bodies would silently omit mass and dynamics. The continuation does not resolve impact energy/angular-momentum residuals into remnant spin or heat, and it does not model finite radii, tides, fragmentation, disk forces or subsequent collisions. The new tests cover a fully resolved continuation and rejection when unresolved debris remains.
 
 ## Deterministic RNG contract (initial implementation)
 
