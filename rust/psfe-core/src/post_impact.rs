@@ -309,6 +309,118 @@ pub fn transition_to_post_impact_state(
     })
 }
 
+
+/// Continue a post-impact state only when all impact debris is represented by
+/// resolved N-body bodies. Unresolved debris is not silently discarded.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostImpactContinuationInput {
+    pub transition: PostImpactTransitionResult,
+    pub time_step_seconds: f64,
+    pub steps: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostImpactContinuationResult {
+    pub integration: crate::n_body::NBodySnapshot,
+    pub total_mass_before_kg: f64,
+    pub total_mass_after_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub linear_momentum_before_kg_m_per_second: [f64; 3],
+    pub linear_momentum_after_kg_m_per_second: [f64; 3],
+    pub linear_momentum_conservation_error_kg_m_per_second: [f64; 3],
+    pub unresolved_debris_mass_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn vector_norm(value: [f64; 3]) -> f64 {
+    dot(value, value).sqrt()
+}
+
+/// Integrate the resolved post-impact bodies with Newtonian N-body gravity.
+/// This deliberately rejects a non-zero unresolved debris ledger because the
+/// current N-body solver cannot include its gravitational field or trajectories.
+pub fn continue_post_impact_nbody(
+    input: &PostImpactContinuationInput,
+) -> Result<PostImpactContinuationResult, String> {
+    let transition = &input.transition;
+    if !transition.unresolved_debris_mass_kg.is_finite()
+        || transition.unresolved_debris_mass_kg < 0.0 {
+        return Err("Post-impact unresolved debris mass must be finite and non-negative.".into());
+    }
+    let mass_scale = transition.total_mass_before_kg.abs().max(1.0);
+    let tolerance = mass_scale * 1e-10;
+    if transition.unresolved_debris_mass_kg > tolerance {
+        return Err("Post-impact N-body continuation requires zero unresolved debris; resolve or explicitly model the remaining debris first.".into());
+    }
+    if !transition.total_mass_before_kg.is_finite()
+        || transition.total_mass_before_kg <= 0.0
+        || !transition.total_mass_after_including_debris_kg.is_finite()
+        || !transition.mass_conservation_error_kg.is_finite()
+        || transition.mass_conservation_error_kg.abs() > tolerance
+        || !finite_vector(transition.linear_momentum_before_kg_m_per_second)
+        || !finite_vector(transition.resolved_linear_momentum_after_kg_m_per_second)
+        || !finite_vector(transition.linear_momentum_conservation_error_kg_m_per_second)
+        || vector_norm(transition.linear_momentum_conservation_error_kg_m_per_second)
+            > vector_norm(transition.linear_momentum_before_kg_m_per_second).max(1.0) * 1e-10 {
+        return Err("Post-impact transition conservation ledgers are invalid or do not close.".into());
+    }
+    let resolved_mass: f64 = transition.bodies.iter().map(|body| body.mass_kg).sum();
+    if !resolved_mass.is_finite()
+        || (resolved_mass - transition.total_mass_before_kg).abs() > tolerance {
+        return Err("Resolved post-impact bodies do not contain the complete conserved system mass.".into());
+    }
+    let resolved_momentum = linear_momentum(&transition.bodies);
+    let initial_momentum_error = sub(
+        resolved_momentum,
+        transition.linear_momentum_before_kg_m_per_second,
+    );
+    if !finite_vector(initial_momentum_error)
+        || vector_norm(initial_momentum_error)
+            > vector_norm(transition.linear_momentum_before_kg_m_per_second).max(1.0) * 1e-10 {
+        return Err("Resolved post-impact bodies do not reproduce the pre-impact linear momentum.".into());
+    }
+
+    let integration = crate::n_body::integrate_n_body(&crate::n_body::NBodyInput {
+        bodies: transition.bodies.clone(),
+        time_step_seconds: input.time_step_seconds,
+        steps: input.steps,
+    })?;
+    let final_mass: f64 = integration.bodies.iter().map(|body| body.mass_kg).sum();
+    let final_momentum = integration.final_linear_momentum_kg_m_per_second;
+    let mass_error = transition.total_mass_before_kg - final_mass;
+    let momentum_error = sub(
+        final_momentum,
+        transition.linear_momentum_before_kg_m_per_second,
+    );
+    if !final_mass.is_finite() || !finite_vector(final_momentum)
+        || !mass_error.is_finite() || !finite_vector(momentum_error) {
+        return Err("Post-impact continuation produced non-finite conservation diagnostics.".into());
+    }
+    if mass_error.abs() > tolerance
+        || vector_norm(momentum_error)
+            > vector_norm(transition.linear_momentum_before_kg_m_per_second).max(1.0) * 1e-9 {
+        return Err("Post-impact N-body continuation failed total mass or linear-momentum closure.".into());
+    }
+
+    Ok(PostImpactContinuationResult {
+        integration,
+        total_mass_before_kg: transition.total_mass_before_kg,
+        total_mass_after_kg: final_mass,
+        mass_conservation_error_kg: mass_error,
+        linear_momentum_before_kg_m_per_second: transition.linear_momentum_before_kg_m_per_second,
+        linear_momentum_after_kg_m_per_second: final_momentum,
+        linear_momentum_conservation_error_kg_m_per_second: momentum_error,
+        unresolved_debris_mass_kg: transition.unresolved_debris_mass_kg,
+        caveats: vec![
+            "Continuation is enabled only when the unresolved debris mass is zero; no debris mass is dropped or treated as a test particle.".into(),
+            "The resolved bodies are evolved with isolated Newtonian point-mass gravity and fixed-step leapfrog; disk forces, tides, finite-radius effects, fragmentation and further collisions are not included.".into(),
+            "Impact angular-momentum and energy residuals remain diagnostics outside this orbital continuation; remnant spin and thermal evolution are not modeled.".into(),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +462,36 @@ mod tests {
             },
             remnant_id: "remnant-ab".into(), remnant_radius_m: 1.2, satellite_body: None,
         }
+    }
+
+
+    #[test]
+    fn post_impact_continuation_runs_when_all_mass_is_resolved() {
+        let mut request = input();
+        let debris = &mut request.impact.impact_and_satellite.satellite_formation;
+        debris.initial_debris_mass_kg = 0.0;
+        debris.bound_debris_mass_kg = 0.0;
+        debris.unbound_debris_mass_kg = 0.0;
+        debris.residual_debris_mass_kg = 0.0;
+        let transition = transition_to_post_impact_state(&request).unwrap();
+        let result = continue_post_impact_nbody(&PostImpactContinuationInput {
+            transition,
+            time_step_seconds: 0.001,
+            steps: 4,
+        }).unwrap();
+        assert_eq!(result.integration.steps_completed, 4);
+        assert!(result.mass_conservation_error_kg.abs() < 1e-9);
+        assert!(vector_norm(result.linear_momentum_conservation_error_kg_m_per_second) < 1e-9);
+    }
+
+    #[test]
+    fn post_impact_continuation_rejects_unresolved_debris() {
+        let transition = transition_to_post_impact_state(&input()).unwrap();
+        assert!(continue_post_impact_nbody(&PostImpactContinuationInput {
+            transition,
+            time_step_seconds: 0.001,
+            steps: 4,
+        }).is_err());
     }
 
     #[test]
