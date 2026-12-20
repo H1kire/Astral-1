@@ -188,19 +188,20 @@ Contract rules:
 
 ## Current implementation status
 
-- Rust core exists, but it is a set of partial subsystems, not a complete generator.
-- Only polar hydrodynamics currently has an opt-in browser Worker bridge.
-- The production formation engine still executes TypeScript solvers.
-- No complete Rust pipeline, unified WASM API, full-run TS/Rust parity harness or cutover has been completed.
-- The migration is therefore at Gate A / early Gate B. No old TS solver is safe to delete.
+- Rust core contains executable disk evolution, dust growth, planetesimal conversion, embryo seeding, solid/gas accretion, orbital migration, direct N-body integration and orbital-state initialization.
+- The Rust pipeline orchestrates these stages and exposes an incomplete result envelope; it is not yet a complete star-system generator.
+- Opt-in browser Workers exist for the Rust pipeline and giant-impact calculation. They do not replace the production TypeScript formation engine.
+- Giant-impact and impact-debris satellite formation are implemented as reduced-order closures. The Rust pipeline accepts explicit `impactEvents`, records a dedicated `giant-impact-formation` snapshot and mass ledger, and does not infer collision events from the current N-body solver.
+- The N-body solver currently integrates point masses; it does not yet perform physical-radius collision detection or feed collision events automatically into the impact stage.
+- Production formation and full-run parity still rely on the TypeScript reference implementation. No full Rust/WASM cutover has been completed; old TypeScript solvers must remain available.
 
-## Immediate next implementation batch
+## Next implementation batches
 
-1. Add a machine-readable module manifest covering every TS source, its Rust destination, dependencies, current test coverage and migration status.
-2. Define the first version of the Rust configuration/result/diagnostic DTOs and stable serialization tests.
-3. Establish deterministic RNG and unit/constant ownership before porting additional stochastic modules.
-4. Build the Rust pipeline skeleton around the existing Rust disk/hydrodynamics/small-body modules without routing production traffic to it yet.
-5. Add a native end-to-end smoke test that currently reports unsupported stages explicitly; progressively replace those stubs with real physical implementations. A stub must never be presented as a completed physical model.
+1. Add collision-radius state and robust collision-event detection to the Rust encounter path, including timestep/geometry validation and deterministic event ordering.
+2. Couple detected collision events to the reduced-order impact/debris module without fabricating impacts when no collision occurs.
+3. Improve impact model validation and compare its outputs against published SPH/hydrodynamic reference cases before treating it as calibrated physics.
+4. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
+5. Build a repeatable TS/Rust intermediate-stage parity suite; only consider runtime cutover after the complete pipeline and browser Worker pass it.
 
 
 ## Deterministic RNG contract (initial implementation)
