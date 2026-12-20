@@ -81,6 +81,48 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&format!("Could not serialize N-body initial state: {error}")))
     }
 
+    /// Convert explicit Keplerian elements and immediately integrate the resulting N-body system.
+    /// This is a one-way hand-off API; it does not imply migration/N-body feedback coupling.
+    #[wasm_bindgen]
+    pub fn integrate_orbital_elements_json(input_json: &str) -> Result<String, JsValue> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            star_id: String,
+            stellar_mass_kg: f64,
+            planets: Vec<crate::orbital_state::OrbitalElementsInput>,
+            time_step_seconds: f64,
+            steps: u64,
+        }
+        let input: Request = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid orbital integration input: {error}")))?;
+        let n_body_input = crate::orbital_state::build_n_body_input(
+            &input.star_id,
+            input.stellar_mass_kg,
+            &input.planets,
+            input.time_step_seconds,
+            input.steps,
+        ).map_err(|error| JsValue::from_str(&error))?;
+        let initial_state = crate::orbital_state::NBodyInitialState {
+            bodies: n_body_input.bodies.clone(),
+            total_mass_kg: n_body_input.bodies.iter().map(|body| body.mass_kg).sum(),
+            barycentric_position_m: [0.0; 3],
+            barycentric_velocity_m_per_second: [0.0; 3],
+        };
+        let integration = crate::n_body::integrate_n_body(&n_body_input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&serde_json::json!({
+            "initialState": initial_state,
+            "integration": integration,
+            "couplingStatus": "one-way-keplerian-initialization-then-n-body",
+            "caveats": [
+                "Orbital elements and phases are supplied explicitly by the caller.",
+                "This API does not yet consume an orbital-migration snapshot or feed N-body changes back into migration."
+            ]
+        }))
+        .map_err(|error| JsValue::from_str(&format!("Could not serialize orbital integration result: {error}")))
+    }
+
     /// Generate deterministic stellar-cluster initial conditions from JSON.
     /// This function runs inside the caller's WebAssembly instance; it makes
     /// no network requests and has no server dependency.
