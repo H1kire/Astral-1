@@ -24,7 +24,7 @@ pub mod post_impact;
 pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
 pub mod stellar_evolution;
-pub mod planetary_physics;
+pub mod planetary_physics;\npub mod planetary_atmosphere;\npub mod planet_classification;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -324,4 +324,17 @@ mod wasm_api {
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize thermal evolution: {e}")))
     }
 
-}
+}    #[wasm_bindgen]
+    pub fn evolve_planetary_atmosphere_json(input_json:&str)->Result<String,JsValue>{
+        let input:crate::planetary_atmosphere::AtmosphereEvolutionInput=serde_json::from_str(input_json).map_err(|e|JsValue::from_str(&format!("Invalid atmosphere input: {e}")))?;
+        let result=crate::planetary_atmosphere::evolve_planetary_atmosphere(&input).map_err(|e|JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e|JsValue::from_str(&format!("Could not serialize atmosphere snapshot: {e}")))
+    }
+    #[wasm_bindgen]
+    pub fn classify_planet_json(input_json:&str)->Result<String,JsValue>{
+        let input:crate::planet_classification::PlanetClassificationInput=serde_json::from_str(input_json).map_err(|e|JsValue::from_str(&format!("Invalid classification input: {e}")))?;
+        let result=crate::planet_classification::classify_planet(&input).map_err(|e|JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e|JsValue::from_str(&format!("Could not serialize classification: {e}")))
+    }
+
+
