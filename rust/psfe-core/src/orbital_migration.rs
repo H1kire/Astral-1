@@ -115,15 +115,20 @@ fn sample_disk(radius: f64, centres: &[f64], gas: &[f64], temperature: &[f64], s
     let sound = (KB * temp / (MU * MP)).sqrt();
     let omega = (G * stellar_mass / radius.powi(3)).sqrt();
     let h = sound / omega;
-    let mut lo = 0usize;
-    let mut hi = centres.len() - 1;
-    while lo + 1 < hi {
-        let mid = (lo + hi) / 2;
-        if centres[mid] <= radius { lo = mid; } else { hi = mid; }
-    }
-    let slope = if gas[lo] > 0.0 && gas[hi] > 0.0 && centres[hi] > centres[lo] {
-        -(gas[hi].ln() - gas[lo].ln()) / (centres[hi].ln() - centres[lo].ln())
-    } else { 0.0 };
+    // Use the local bracketing annuli only. At the clamped profile edges
+    // the extrapolated profile is constant, so its logarithmic slope is zero.
+    let slope = if radius <= centres[0] || radius >= centres[centres.len() - 1] {
+        0.0
+    } else {
+        let upper = centres.partition_point(|r| *r < radius).min(centres.len() - 1);
+        let lower = upper - 1;
+        if gas[lower] > 0.0 && gas[upper] > 0.0 {
+            -(gas[upper].ln() - gas[lower].ln())
+                / (centres[upper].ln() - centres[lower].ln())
+        } else {
+            0.0
+        }
+    };
     DiskSample { sigma, sound_speed: sound, omega, scale_height: h, density_slope: slope }
 }
 
@@ -318,6 +323,26 @@ mod tests {
         assert_eq!(result.bodies[0].semi_major_axis_m, value.bodies[0].semi_major_axis_m);
         assert_eq!(result.bodies[0].migration_rate_m_per_second, 0.0);
     }
+    #[test]
+    fn migration_converges_when_maximum_timestep_is_halved() {
+        let mut coarse = input();
+        coarse.duration_seconds = 2.0e6 * 365.25 * 86400.0;
+        coarse.maximum_time_step_seconds = 2.0e9;
+        let coarse_result = evolve_orbital_migration(&coarse).unwrap();
+
+        let mut fine = coarse.clone();
+        fine.maximum_time_step_seconds = 1.0e9;
+        let fine_result = evolve_orbital_migration(&fine).unwrap();
+
+        let a_coarse = coarse_result.bodies[0].semi_major_axis_m;
+        let a_fine = fine_result.bodies[0].semi_major_axis_m;
+        let relative_difference = (a_coarse - a_fine).abs() / a_fine;
+        assert!(
+            relative_difference < 2.0e-4,
+            "migration should converge under timestep refinement: coarse={a_coarse}, fine={a_fine}, relative={relative_difference}"
+        );
+    }
+
     #[test]
     fn invalid_and_duplicate_body_inputs_are_rejected() {
         let mut value = input();
