@@ -392,24 +392,46 @@ pub fn integrate_n_body_with_collision_detection(
             input.time_step_seconds,
         )?;
 
-        if let Some(first) = detected.candidates.first().cloned() {
-            // Freeze the entire system at the first contact time so the returned
-            // positions are mutually time-aligned. Velocities are leapfrog
-            // half-step values, as the event was detected inside the drift.
+        if let Some(mut first) = detected.candidates.first().cloned() {
+            // Advance every body to the same event time using the drift's
+            // half-step velocity, then re-center velocity to the contact instant.
             for body in bodies.iter_mut() {
                 for axis in 0..3 {
                     body.position_m[axis] += first.contact_time_seconds
                         * body.velocity_m_per_second[axis];
                 }
             }
+            let contact_accelerations = accelerations(&bodies)?;
+            let recenter_offset = first.contact_time_seconds - half_dt;
+            for (body, acceleration) in bodies.iter_mut().zip(contact_accelerations.iter()) {
+                for axis in 0..3 {
+                    body.velocity_m_per_second[axis] += recenter_offset * acceleration[axis];
+                }
+            }
+            if bodies.iter().any(|body| body.position_m.iter()
+                .chain(body.velocity_m_per_second.iter()).any(|value| !value.is_finite()))
+            {
+                return Err("Collision contact state became non-finite during velocity re-centering.".into());
+            }
+            let body_a = bodies.iter().find(|body| body.id == first.body_a_id)
+                .ok_or_else(|| "Collision body A disappeared during event re-centering.".to_string())?;
+            let body_b = bodies.iter().find(|body| body.id == first.body_b_id)
+                .ok_or_else(|| "Collision body B disappeared during event re-centering.".to_string())?;
+            let relative_velocity = subtract(body_b.velocity_m_per_second, body_a.velocity_m_per_second);
+            first.relative_speed_m_per_second = dot(relative_velocity, relative_velocity).sqrt();
+            if !first.relative_speed_m_per_second.is_finite() {
+                return Err("Re-centered collision relative speed became non-finite.".into());
+            }
+
             elapsed += first.contact_time_seconds;
             let final_energy = energy(&bodies);
             let final_angular_momentum = angular_momentum(&bodies);
             let final_linear_momentum = linear_momentum(&bodies);
             let mut caveats = vec![
                 "Integration halted at the earliest swept-sphere contact; no post-impact dynamics are simulated.".into(),
-                "Returned velocities are leapfrog half-step velocities at the drift contact estimate, not a fully re-centered post-contact state.".into(),
-                "The detector assumes constant velocity during each drift segment; timestep resolution remains essential because gravitational curvature within a segment is approximated.".into(),
+                "Positions are advanced to the common contact time; velocities are re-centered from leapfrog half-step to the event instant using the instantaneous Newtonian acceleration at the contact geometry.".into(),
+                "The event-time velocity correction is a local second-order leapfrog re-centering approximation; it is not a resolved finite-duration collision or a post-impact velocity.".into(),
+                "The detector assumes constant velocity during each drift segment; gravitational curvature within the segment is approximated and timestep resolution remains essential.".into(),
                 "The event is not automatically passed to the giant-impact closure: disruption energy, material density and orbital context must be supplied explicitly.".into(),
             ];
             caveats.extend(detected.caveats);
@@ -541,6 +563,46 @@ mod tests {
         let separation = result.integration.bodies[1].position_m[0]
             - result.integration.bodies[0].position_m[0];
         assert!((separation - 2.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn collision_aware_integrator_recenters_velocities_at_contact_time() {
+        let input = CollisionAwareNBodyInput {
+            bodies: vec![
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "left".into(), mass_kg: 1.0,
+                        position_m: [-10.0, 0.0, 0.0],
+                        velocity_m_per_second: [2.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 1.0,
+                },
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "right".into(), mass_kg: 1.0,
+                        position_m: [10.0, 0.0, 0.0],
+                        velocity_m_per_second: [-2.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 1.0,
+                },
+            ],
+            time_step_seconds: 10.0,
+            steps: 1,
+        };
+        let result = integrate_n_body_with_collision_detection(&input).unwrap();
+        let event = result.first_collision.as_ref().unwrap();
+        let contact_bodies = &result.integration.bodies;
+        let contact_accelerations = accelerations(contact_bodies).unwrap();
+        let expected_left_velocity = 2.0
+            + 0.5 * input.time_step_seconds * G / 400.0
+            + (event.contact_time_seconds - 0.5 * input.time_step_seconds)
+                * contact_accelerations[0][0];
+        assert!((contact_bodies[0].velocity_m_per_second[0] - expected_left_velocity).abs()
+            < 1e-20);
+        let relative_speed = (contact_bodies[1].velocity_m_per_second[0]
+            - contact_bodies[0].velocity_m_per_second[0]).abs();
+        assert!((event.relative_speed_m_per_second - relative_speed).abs() < 1e-12);
+        assert!(contact_bodies[0].velocity_m_per_second[0] < 2.0);
     }
 
     #[test]
