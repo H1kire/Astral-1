@@ -224,3 +224,16 @@ Rules for future stochastic modules:
 3. Persist the RNG algorithm ID and master seed in parity fixtures and generated-system metadata before full pipeline cutover.
 4. Any change to the integer generator, seed hash, uniform mapping or normal transform is a reproducibility-breaking model change and requires a new algorithm ID plus refreshed reference fixtures.
 5. This establishes deterministic random streams only; it does not itself implement the missing physical stages or prove TS/Rust parity.
+
+
+## Post-impact N-body state transition
+
+The opt-in `post_impact` module now consumes a previously validated `CollisionImpactClosureResult` and an explicit pre-impact N-body body list. It verifies that the event IDs exist, the collision masses match the selected bodies, the remnant/debris mass ledger closes, IDs are unique and the requested remnant radius is valid.
+
+The transition removes the two colliding bodies and inserts one remnant at their pair centre of mass with the pair centre-of-mass velocity. Unaffected bodies are copied unchanged. The remnant physical radius is retained in the result DTO for the next physical-body layer; the current point-mass N-body state itself still does not model finite radii.
+
+Debris is not silently deleted: its mass and co-moving linear momentum are retained in an unresolved ledger. This closes total mass and linear momentum under the explicit bookkeeping assumption that unresolved debris shares the pair COM velocity. The result also records the pre/post orbital angular-momentum difference and energy difference as unresolved residuals. These residuals are diagnostics, not a resolved spin/thermal/ejecta model and not proof of physical conservation by the reduced-order impact closure.
+
+The API is exposed as `transition_to_post_impact_state_json` and through the dedicated `psfe-post-impact.worker.ts` / `transitionRustPostImpactStateInWorker` browser bridge. It is opt-in and does not modify the production formation engine or automatically chain the collision detector, impact closure and transition. The caller remains responsible for supplying the remnant radius and deciding when to accept the returned state.
+
+Tests cover mass and linear-momentum ledger closure, deterministic replay, preservation of unaffected bodies, missing/duplicate IDs, mismatched impact masses and invalid remnant radius. The transition does not resolve debris trajectories, collision impulses, remnant spin, fragment distributions, thermal energy partition or subsequent close encounters.
