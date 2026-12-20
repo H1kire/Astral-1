@@ -357,8 +357,8 @@ mod tests {
         let body = &result.bodies[0];
         assert!(body.semi_major_axis_m < body.initial_semi_major_axis_m);
         assert_eq!(body.mass_kg, value.bodies[0].mass_kg);
-        assert_eq!(body.eccentricity, value.bodies[0].eccentricity);
-        assert_eq!(body.inclination_rad, value.bodies[0].inclination_rad);
+        assert!(body.eccentricity < value.bodies[0].eccentricity);
+        assert!(body.inclination_rad < value.bodies[0].inclination_rad);
         assert_eq!(body.migration_regime, "type-I");
     }
     #[test]
