@@ -162,3 +162,61 @@ export function detectRustSweptCollisionsInWorker(
     worker.postMessage(request);
   });
 }
+
+
+export interface RustCollisionAwareNBodyRequest {
+  bodies: RustCollisionBody[];
+  timeStepSeconds: number;
+  steps: number;
+}
+
+export interface RustNBodySnapshot {
+  elapsedTimeSeconds: number;
+  stepsCompleted: number;
+  bodies: RustCollisionBody["body"][];
+  initialEnergyJ: number;
+  finalEnergyJ: number;
+  relativeEnergyError: number;
+  initialAngularMomentumKgM2PerSecond: [number, number, number];
+  finalAngularMomentumKgM2PerSecond: [number, number, number];
+  initialLinearMomentumKgMPerSecond: [number, number, number];
+  finalLinearMomentumKgMPerSecond: [number, number, number];
+  caveats: string[];
+}
+
+export interface RustCollisionAwareNBodyResult {
+  integration: RustNBodySnapshot;
+  firstCollision: RustCollisionCandidate | null;
+  haltedByCollision: boolean;
+}
+
+/** Run collision-aware N-body integration in a dedicated WASM worker. */
+export function runRustCollisionAwareNBodyInWorker(
+  request: RustCollisionAwareNBodyRequest
+): Promise<RustCollisionAwareNBodyResult> {
+  if (typeof Worker === "undefined") {
+    return Promise.reject(new Error("Web Workers are unavailable in this environment."));
+  }
+  const worker = new Worker(new URL("./psfe-collision-nbody.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+    worker.onmessage = (event: MessageEvent<
+      | { ok: true; result: RustCollisionAwareNBodyResult }
+      | { ok: false; error: string }
+    >) => {
+      const response = event.data;
+      if (response.ok) finish(() => resolve(response.result));
+      else finish(() => reject(new Error(response.error)));
+    };
+    worker.onerror = event => {
+      finish(() => reject(new Error(event.message || "PSFE collision-aware N-body worker failed.")));
+    };
+    worker.postMessage(request);
+  });
+}
