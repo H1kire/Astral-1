@@ -126,6 +126,19 @@ mod wasm_api {
         .map_err(|error| JsValue::from_str(&format!("Could not serialize orbital integration result: {error}")))
     }
 
+    /// Integrate N-body gravity with physical-radius collision detection enabled.
+    /// The integration halts at first contact and returns an explicit event; no
+    /// merger/fragmentation or giant-impact material closure is inferred.
+    #[wasm_bindgen]
+    pub fn integrate_n_body_with_collisions_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::n_body::CollisionAwareNBodyInput = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid collision-aware N-body input: {error}")))?;
+        let result = crate::n_body::integrate_n_body_with_collision_detection(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize collision-aware N-body result: {error}")))
+    }
+
     /// Detect swept-sphere collision candidates for one resolved N-body drift segment.
     #[wasm_bindgen]
     pub fn detect_swept_collision_candidates_json(input_json: &str) -> Result<String, JsValue> {
