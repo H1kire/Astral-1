@@ -220,3 +220,74 @@ export function runRustCollisionAwareNBodyInWorker(
     worker.postMessage(request);
   });
 }
+
+
+/** Input for the explicit post-impact state transition. */
+export interface RustPostImpactTransitionRequest {
+  preImpactBodies: RustCollisionAwareNBodyRequest["bodies"][number]["body"][];
+  impact: RustCollisionImpactClosureResult;
+  remnantId: string;
+  remnantRadiusM: number;
+}
+
+export interface RustCollisionImpactClosureResult {
+  collision: RustCollisionCandidate;
+  impactAndSatellite: RustGiantImpactResult;
+  couplingStatus: string;
+  caveats: string[];
+}
+
+export interface RustPostImpactTransitionResult {
+  bodies: RustCollisionAwareNBodyRequest["bodies"][number]["body"][];
+  remnantId: string;
+  remnantRadiusM: number;
+  remnantMassKg: number;
+  unresolvedDebrisMassKg: number;
+  unresolvedDebrisVelocityMPerSecond: [number, number, number];
+  totalMassBeforeKg: number;
+  totalMassAfterIncludingDebrisKg: number;
+  massConservationErrorKg: number;
+  linearMomentumBeforeKgMPerSecond: [number, number, number];
+  resolvedLinearMomentumAfterKgMPerSecond: [number, number, number];
+  unresolvedDebrisLinearMomentumKgMPerSecond: [number, number, number];
+  linearMomentumConservationErrorKgMPerSecond: [number, number, number];
+  angularMomentumBeforeKgM2PerSecond: [number, number, number];
+  orbitalAngularMomentumAfterKgM2PerSecond: [number, number, number];
+  unresolvedAngularMomentumKgM2PerSecond: [number, number, number];
+  energyBeforeJ: number;
+  orbitalEnergyAfterJ: number;
+  unresolvedEnergyDeltaJ: number;
+  couplingStatus: string;
+  caveats: string[];
+}
+
+/** Apply a validated collision closure and return a new N-body state plus unresolved ledgers. */
+export function transitionRustPostImpactStateInWorker(
+  request: RustPostImpactTransitionRequest
+): Promise<RustPostImpactTransitionResult> {
+  if (typeof Worker === "undefined") {
+    return Promise.reject(new Error("Web Workers are unavailable in this environment."));
+  }
+  const worker = new Worker(new URL("./psfe-post-impact.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+    worker.onmessage = (event: MessageEvent<
+      | { ok: true; result: RustPostImpactTransitionResult }
+      | { ok: false; error: string }
+    >) => {
+      const response = event.data;
+      if (response.ok) finish(() => resolve(response.result));
+      else finish(() => reject(new Error(response.error)));
+    };
+    worker.onerror = event => {
+      finish(() => reject(new Error(event.message || "PSFE post-impact worker failed.")));
+    };
+    worker.postMessage(request);
+  });
+}
