@@ -28,6 +28,7 @@ pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
+pub mod satellite_formation;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -348,6 +349,37 @@ mod wasm_api {
     }
 
     /// Run the integrated TypeScript-compatible Stage 10C planetary post-processing pipeline.
+
+    /// Conservatively allocate incoming circumstellar material to a circumplanetary disk.
+    #[wasm_bindgen]
+    pub fn accrete_circumplanetary_disk_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_formation::CircumplanetaryAccretionInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary accretion input: {e}")))?;
+        let result = crate::satellite_formation::accrete_circumplanetary_disk(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize circumplanetary accretion result: {e}")))
+    }
+
+    /// Evolve a circumplanetary disk with conservative accretion, stripping and transfer ledgers.
+    #[wasm_bindgen]
+    pub fn evolve_circumplanetary_disk_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_formation::CircumplanetaryDiskEvolutionInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary disk evolution input: {e}")))?;
+        let result = crate::satellite_formation::evolve_circumplanetary_disk(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize circumplanetary disk evolution result: {e}")))
+    }
+
+    /// Form a deterministic, mass-conserving satellite system from a 1D CPD solid profile.
+    #[wasm_bindgen]
+    pub fn form_satellites_from_circumplanetary_disk_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_formation::SatelliteDiskInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid satellite formation input: {e}")))?;
+        let result = crate::satellite_formation::form_satellites_from_circumplanetary_disk(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite formation result: {e}")))
+    }
+
     #[wasm_bindgen]
     pub fn post_process_planetary_system_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planetary_postprocessing::PlanetaryPostProcessingInput =

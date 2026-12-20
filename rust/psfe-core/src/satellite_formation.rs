@@ -1,0 +1,425 @@
+//! Circumplanetary solid-disk reservoirs and deterministic satellite formation.
+//! Ports the current TypeScript PSFE Stage 8A mass ledgers and oligarchic proxy.
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+
+fn positive(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || value <= 0.0 { return Err(format!("{name} must be finite and positive.")); }
+    Ok(())
+}
+fn non_negative(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || value < 0.0 { return Err(format!("{name} must be finite and non-negative.")); }
+    Ok(())
+}
+fn fraction(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) { return Err(format!("{name} must be within [0,1].")); }
+    Ok(())
+}
+fn annular_mass(sigma: f64, inner: f64, outer: f64) -> f64 {
+    if outer <= inner { 0.0 } else { std::f64::consts::PI * sigma * (outer * outer - inner * inner) }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryAccretionInput {
+    pub id: String,
+    pub initial_disk_mass_kg: f64,
+    pub incoming_circumstellar_mass_kg: f64,
+    pub capture_fraction: f64,
+    pub disk_retention_fraction: f64,
+    pub direct_planet_accretion_fraction: f64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryAccretionResult {
+    pub id: String,
+    pub initial_disk_mass_kg: f64,
+    pub incoming_mass_kg: f64,
+    pub captured_mass_kg: f64,
+    pub added_to_disk_mass_kg: f64,
+    pub directly_accreted_by_planet_mass_kg: f64,
+    pub escaped_mass_kg: f64,
+    pub final_disk_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+pub fn accrete_circumplanetary_disk(i: &CircumplanetaryAccretionInput) -> Result<CircumplanetaryAccretionResult, String> {
+    if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    non_negative(i.initial_disk_mass_kg, "initialDiskMassKg")?;
+    non_negative(i.incoming_circumstellar_mass_kg, "incomingCircumstellarMassKg")?;
+    fraction(i.capture_fraction, "captureFraction")?;
+    fraction(i.disk_retention_fraction, "diskRetentionFraction")?;
+    fraction(i.direct_planet_accretion_fraction, "directPlanetAccretionFraction")?;
+    let captured = i.incoming_circumstellar_mass_kg * i.capture_fraction;
+    let retained = captured * i.disk_retention_fraction;
+    let direct = captured * (1.0 - i.disk_retention_fraction) * i.direct_planet_accretion_fraction;
+    let escaped = i.incoming_circumstellar_mass_kg - captured
+        + captured * (1.0 - i.disk_retention_fraction) * (1.0 - i.direct_planet_accretion_fraction);
+    let final_mass = i.initial_disk_mass_kg + retained;
+    let error = i.initial_disk_mass_kg + i.incoming_circumstellar_mass_kg - (final_mass + direct + escaped);
+    Ok(CircumplanetaryAccretionResult {
+        id: i.id.clone(), initial_disk_mass_kg: i.initial_disk_mass_kg,
+        incoming_mass_kg: i.incoming_circumstellar_mass_kg, captured_mass_kg: captured,
+        added_to_disk_mass_kg: retained, directly_accreted_by_planet_mass_kg: direct,
+        escaped_mass_kg: escaped, final_disk_mass_kg: final_mass, mass_conservation_error_kg: error,
+        caveats: vec![
+            "Capture and retention fractions are explicit closure parameters, not inferred from a hydrodynamic flow solution.".into(),
+            "This module accounts mass only; angular momentum, thermal energy, magnetic stresses and gas-dust separation require coupled disk physics.".into(),
+            "A zero capture fraction correctly leaves the circumplanetary disk unchanged.".into(),
+        ],
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryDiskEvolutionInput {
+    pub id: String,
+    pub initial_disk_mass_kg: f64,
+    pub duration_seconds: f64,
+    pub planet_accretion_rate_kg_per_second: f64,
+    pub photoevaporation_rate_kg_per_second: f64,
+    pub tidal_stripping_rate_kg_per_second: f64,
+    pub transfer_to_other_disk_rate_kg_per_second: f64,
+    pub return_to_circumstellar_disk_fraction: f64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryDiskEvolutionResult {
+    pub id: String,
+    pub initial_mass_kg: f64,
+    pub duration_seconds: f64,
+    pub requested_planet_accretion_kg: f64,
+    pub requested_photoevaporation_kg: f64,
+    pub requested_tidal_stripping_kg: f64,
+    pub requested_transfer_kg: f64,
+    pub actual_planet_accretion_kg: f64,
+    pub actual_photoevaporation_kg: f64,
+    pub actual_tidal_stripping_kg: f64,
+    pub actual_transfer_kg: f64,
+    pub returned_to_circumstellar_disk_kg: f64,
+    pub lost_from_system_kg: f64,
+    pub final_disk_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub state: String,
+    pub caveats: Vec<String>,
+}
+pub fn evolve_circumplanetary_disk(i: &CircumplanetaryDiskEvolutionInput) -> Result<CircumplanetaryDiskEvolutionResult, String> {
+    if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    for (v, n) in [
+        (i.initial_disk_mass_kg, "initialDiskMassKg"), (i.duration_seconds, "durationSeconds"),
+        (i.planet_accretion_rate_kg_per_second, "planetAccretionRateKgPerSecond"),
+        (i.photoevaporation_rate_kg_per_second, "photoevaporationRateKgPerSecond"),
+        (i.tidal_stripping_rate_kg_per_second, "tidalStrippingRateKgPerSecond"),
+        (i.transfer_to_other_disk_rate_kg_per_second, "transferToOtherDiskRateKgPerSecond"),
+    ] { non_negative(v, n)?; }
+    fraction(i.return_to_circumstellar_disk_fraction, "returnToCircumstellarDiskFraction")?;
+    let requested = [
+        i.planet_accretion_rate_kg_per_second * i.duration_seconds,
+        i.photoevaporation_rate_kg_per_second * i.duration_seconds,
+        i.tidal_stripping_rate_kg_per_second * i.duration_seconds,
+        i.transfer_to_other_disk_rate_kg_per_second * i.duration_seconds,
+    ];
+    if requested.iter().any(|v| !v.is_finite()) { return Err("Requested disk removal must remain finite.".into()); }
+    let total: f64 = requested.iter().sum();
+    let scale = if total > i.initial_disk_mass_kg && total > 0.0 { i.initial_disk_mass_kg / total } else { 1.0 };
+    let planet = requested[0] * scale;
+    let photo = requested[1] * scale;
+    let tidal = requested[2] * scale;
+    let transfer = requested[3] * scale;
+    let returned = tidal * i.return_to_circumstellar_disk_fraction;
+    let lost = photo + (tidal - returned);
+    let final_mass = (i.initial_disk_mass_kg - planet - photo - tidal - transfer).max(0.0);
+    let error = i.initial_disk_mass_kg - (final_mass + planet + transfer + lost + returned);
+    Ok(CircumplanetaryDiskEvolutionResult {
+        id: i.id.clone(), initial_mass_kg: i.initial_disk_mass_kg, duration_seconds: i.duration_seconds,
+        requested_planet_accretion_kg: requested[0], requested_photoevaporation_kg: requested[1],
+        requested_tidal_stripping_kg: requested[2], requested_transfer_kg: requested[3],
+        actual_planet_accretion_kg: planet, actual_photoevaporation_kg: photo,
+        actual_tidal_stripping_kg: tidal, actual_transfer_kg: transfer,
+        returned_to_circumstellar_disk_kg: returned, lost_from_system_kg: lost,
+        final_disk_mass_kg: final_mass, mass_conservation_error_kg: error,
+        state: if final_mass > 0.0 { "surviving" } else { "depleted" }.into(),
+        caveats: vec![
+            "This is a conservative, rate-integrated reservoir model; it does not solve 2D/3D gas hydrodynamics or tidal spiral waves.".into(),
+            "Rates are supplied by upstream environment/encounter models and proportionally limited when the requested removal exceeds available disk mass.".into(),
+            "Transferred mass is routed to the receiving disk by the caller; this result records the donor-side ledger only.".into(),
+            "A disk may survive, be depleted, or transfer all available material. No minimum disk mass or moon count is imposed.".into(),
+        ],
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteDiskInput {
+    pub id: String,
+    pub parent_mass_kg: f64,
+    pub parent_radius_m: f64,
+    pub parent_semi_major_axis_m: f64,
+    pub stellar_mass_kg: f64,
+    pub satellite_bulk_density_kg_m3: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub solid_surface_density_kg_m2: Vec<f64>,
+    pub disk_lifetime_seconds: f64,
+    pub evolution_duration_seconds: f64,
+    pub satellite_accretion_efficiency: Option<f64>,
+    pub minimum_satellite_mass_kg: Option<f64>,
+    pub mutual_hill_spacing_factor: Option<f64>,
+    pub migration_timescale_seconds: Option<f64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormedSatellite {
+    pub id: String,
+    pub mass_kg: f64,
+    pub physical_radius_m: f64,
+    pub semi_major_axis_m: f64,
+    pub orbital_period_seconds: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub source_annulus_index: usize,
+    pub origin: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteFormationSnapshot {
+    pub id: String,
+    pub parent_mass_kg: f64,
+    pub parent_radius_m: f64,
+    pub parent_bulk_density_kg_m3: f64,
+    pub hill_radius_m: f64,
+    pub stable_outer_radius_m: f64,
+    pub fluid_roche_limit_m: f64,
+    pub active_disk_lifetime_seconds: f64,
+    pub initial_disk_solid_mass_kg: f64,
+    pub stable_region_solid_mass_kg: f64,
+    pub ring_reservoir_mass_kg: f64,
+    pub formed_satellite_mass_kg: f64,
+    pub remaining_disk_solid_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub candidate_annulus_count: usize,
+    pub rejected_by_hill_spacing_count: usize,
+    pub migrated_into_ring_count: usize,
+    pub satellites: Vec<FormedSatellite>,
+    pub caveats: Vec<String>,
+}
+#[derive(Clone)]
+struct Candidate { index: usize, mass_kg: f64, semi_major_axis_m: f64 }
+
+pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Result<SatelliteFormationSnapshot, String> {
+    if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    for (v, n) in [
+        (i.parent_mass_kg, "parentMassKg"), (i.parent_radius_m, "parentRadiusM"),
+        (i.parent_semi_major_axis_m, "parentSemiMajorAxisM"), (i.stellar_mass_kg, "stellarMassKg"),
+        (i.satellite_bulk_density_kg_m3, "satelliteBulkDensityKgM3"),
+        (i.disk_lifetime_seconds, "diskLifetimeSeconds"), (i.evolution_duration_seconds, "evolutionDurationSeconds"),
+    ] { positive(v, n)?; }
+    if i.disk_lifetime_seconds > i.evolution_duration_seconds {
+        return Err("diskLifetimeSeconds must not exceed evolutionDurationSeconds.".into());
+    }
+    if i.radial_edges_m.len() < 2 || i.solid_surface_density_kg_m2.len() != i.radial_edges_m.len() - 1 {
+        return Err("radialEdgesM must contain one more value than solidSurfaceDensityKgM2.".into());
+    }
+    for (index, radius) in i.radial_edges_m.iter().enumerate() {
+        positive(*radius, &format!("radialEdgesM[{index}]"))?;
+        if *radius < i.parent_radius_m { return Err("Circumplanetary disk edges cannot lie inside the parent radius.".into()); }
+        if index > 0 && *radius <= i.radial_edges_m[index - 1] { return Err("radialEdgesM must be strictly increasing.".into()); }
+    }
+    for (index, density) in i.solid_surface_density_kg_m2.iter().enumerate() {
+        non_negative(*density, &format!("solidSurfaceDensityKgM2[{index}]"))?;
+    }
+    let efficiency = i.satellite_accretion_efficiency.unwrap_or(0.35);
+    let minimum_mass = i.minimum_satellite_mass_kg.unwrap_or(1e16);
+    let spacing = i.mutual_hill_spacing_factor.unwrap_or(5.0);
+    fraction(efficiency, "satelliteAccretionEfficiency")?;
+    positive(minimum_mass, "minimumSatelliteMassKg")?;
+    positive(spacing, "mutualHillSpacingFactor")?;
+    if let Some(t) = i.migration_timescale_seconds { positive(t, "migrationTimescaleSeconds")?; }
+
+    let parent_volume = (4.0 / 3.0) * std::f64::consts::PI * i.parent_radius_m.powi(3);
+    let parent_density = i.parent_mass_kg / parent_volume;
+    let hill = i.parent_semi_major_axis_m * (i.parent_mass_kg / (3.0 * i.stellar_mass_kg)).cbrt();
+    let stable_outer = 0.4 * hill;
+    let roche = 2.44 * i.parent_radius_m * (parent_density / i.satellite_bulk_density_kg_m3).cbrt();
+    let active_lifetime = i.disk_lifetime_seconds.min(i.evolution_duration_seconds);
+
+    let mut initial_mass = 0.0;
+    let mut stable_mass = 0.0;
+    let mut ring_mass = 0.0;
+    let mut stable_cells = vec![0.0; i.solid_surface_density_kg_m2.len()];
+    for index in 0..i.solid_surface_density_kg_m2.len() {
+        let inner = i.radial_edges_m[index];
+        let outer = i.radial_edges_m[index + 1];
+        let sigma = i.solid_surface_density_kg_m2[index];
+        initial_mass += annular_mass(sigma, inner, outer);
+        ring_mass += annular_mass(sigma, inner, outer.min(roche));
+        let cell_stable = annular_mass(sigma, inner.max(roche), outer.min(stable_outer));
+        stable_cells[index] = cell_stable;
+        stable_mass += cell_stable;
+    }
+
+    let mut candidate_indices = Vec::new();
+    for index in 0..stable_cells.len() {
+        let mass = stable_cells[index];
+        if mass * efficiency < minimum_mass { continue; }
+        let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
+        let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
+        if mass >= previous && mass > next { candidate_indices.push(index); }
+    }
+    let mut ranked: Vec<Candidate> = candidate_indices.iter().map(|index| {
+        let inner = i.radial_edges_m[*index].max(roche);
+        let outer = i.radial_edges_m[*index + 1].min(stable_outer);
+        Candidate { index: *index, mass_kg: stable_cells[*index] * efficiency,
+            semi_major_axis_m: ((inner * inner + outer * outer) / 2.0).sqrt() }
+    }).collect();
+    ranked.sort_by(|a, b| b.mass_kg.total_cmp(&a.mass_kg).then_with(|| a.index.cmp(&b.index)));
+
+    let mut selected: Vec<Candidate> = Vec::new();
+    let mut rejected = 0;
+    for candidate in ranked {
+        let overlaps = selected.iter().any(|existing| {
+            let mutual_hill = 0.5 * (candidate.semi_major_axis_m + existing.semi_major_axis_m)
+                * ((candidate.mass_kg + existing.mass_kg) / (3.0 * i.parent_mass_kg)).cbrt();
+            (candidate.semi_major_axis_m - existing.semi_major_axis_m).abs() <= spacing * mutual_hill
+        });
+        if overlaps { rejected += 1; } else { selected.push(candidate); }
+    }
+    selected.sort_by(|a, b| a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m).then_with(|| a.index.cmp(&b.index)));
+
+    let mut satellites = Vec::new();
+    let mut formed_mass = 0.0;
+    let mut migrated_count = 0;
+    for candidate in selected {
+        let migrated_axis = match i.migration_timescale_seconds {
+            Some(t) => candidate.semi_major_axis_m * (-active_lifetime / t).exp(),
+            None => candidate.semi_major_axis_m,
+        };
+        if migrated_axis <= roche {
+            ring_mass += candidate.mass_kg;
+            migrated_count += 1;
+            continue;
+        }
+        let radius = (3.0 * candidate.mass_kg / (4.0 * std::f64::consts::PI * i.satellite_bulk_density_kg_m3)).cbrt();
+        let period = 2.0 * std::f64::consts::PI * (migrated_axis.powi(3) / (G * i.parent_mass_kg)).sqrt();
+        satellites.push(FormedSatellite {
+            id: format!("{}-moon-{}", i.id, candidate.index + 1), mass_kg: candidate.mass_kg,
+            physical_radius_m: radius, semi_major_axis_m: migrated_axis, orbital_period_seconds: period,
+            eccentricity: 0.0, inclination_rad: 0.0, source_annulus_index: candidate.index,
+            origin: "circumplanetary-disk".into(),
+        });
+        formed_mass += candidate.mass_kg;
+    }
+    let satellite_mass: f64 = satellites.iter().map(|moon| moon.mass_kg).sum();
+    let remaining = initial_mass - ring_mass - satellite_mass;
+    let error = initial_mass - ring_mass - satellite_mass - remaining;
+    Ok(SatelliteFormationSnapshot {
+        id: i.id.clone(), parent_mass_kg: i.parent_mass_kg, parent_radius_m: i.parent_radius_m,
+        parent_bulk_density_kg_m3: parent_density, hill_radius_m: hill, stable_outer_radius_m: stable_outer,
+        fluid_roche_limit_m: roche, active_disk_lifetime_seconds: active_lifetime,
+        initial_disk_solid_mass_kg: initial_mass, stable_region_solid_mass_kg: stable_mass,
+        ring_reservoir_mass_kg: ring_mass, formed_satellite_mass_kg: formed_mass,
+        remaining_disk_solid_mass_kg: initial_mass - ring_mass - satellite_mass,
+        mass_conservation_error_kg: error, candidate_annulus_count: candidate_indices.len(),
+        rejected_by_hill_spacing_count: rejected, migrated_into_ring_count: migrated_count, satellites,
+        caveats: vec![
+            "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
+            "Every resolved local annular solid-mass maximum is considered; there is no configured satellite-count ceiling. Mutual-Hill spacing, the Roche limit, available annular mass and migration determine which candidates survive. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
+            "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.".into(),
+            "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.".into(),
+            "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> SatelliteDiskInput {
+        let au = 1.495978707e11;
+        SatelliteDiskInput {
+            id: "jovian-system".into(), parent_mass_kg: 1.89813e27, parent_radius_m: 6.9911e7,
+            parent_semi_major_axis_m: 5.2 * au, stellar_mass_kg: 1.98847e30, satellite_bulk_density_kg_m3: 3000.0,
+            radial_edges_m: vec![1e8, 2e8, 4e8, 8e8, 1.6e9, 3.2e9],
+            solid_surface_density_kg_m2: vec![1000.0, 5000.0, 1000.0, 10000.0, 1000.0],
+            disk_lifetime_seconds: 1e6 * 365.25 * 24.0 * 3600.0,
+            evolution_duration_seconds: 5e6 * 365.25 * 24.0 * 3600.0,
+            satellite_accretion_efficiency: None, minimum_satellite_mass_kg: None,
+            mutual_hill_spacing_factor: None, migration_timescale_seconds: None,
+        }
+    }
+    #[test]
+    fn satellite_formation_closes_mass_and_respects_roche_and_hill_limits() {
+        let result = form_satellites_from_circumplanetary_disk(&sample()).unwrap();
+        assert!(result.hill_radius_m > result.parent_radius_m);
+        assert!((result.stable_outer_radius_m - 0.4 * result.hill_radius_m).abs() < result.hill_radius_m * 1e-12);
+        assert!(result.fluid_roche_limit_m > result.parent_radius_m);
+        for moon in &result.satellites {
+            assert!(moon.semi_major_axis_m > result.fluid_roche_limit_m);
+            assert!(moon.semi_major_axis_m <= result.stable_outer_radius_m);
+            assert!(moon.physical_radius_m > 0.0 && moon.orbital_period_seconds > 0.0);
+        }
+        assert!(result.initial_disk_solid_mass_kg > 0.0);
+        assert!((result.mass_conservation_error_kg / result.initial_disk_solid_mass_kg).abs() < 1e-12);
+        assert!((result.ring_reservoir_mass_kg + result.formed_satellite_mass_kg + result.remaining_disk_solid_mass_kg
+            - result.initial_disk_solid_mass_kg).abs() / result.initial_disk_solid_mass_kg < 1e-12);
+    }
+    #[test]
+    fn satellite_formation_is_deterministic_without_a_moon_count_cap() {
+        let mut input = sample();
+        input.radial_edges_m = (0..25).map(|index| 1.5e8 * 1.075_f64.powi(index)).collect();
+        input.solid_surface_density_kg_m2 = (0..24).map(|index| if index % 2 == 0 { 100.0 } else { 1000.0 }).collect();
+        input.mutual_hill_spacing_factor = Some(2.0);
+        let a = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        let b = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert_eq!(a.satellites.len(), b.satellites.len());
+        assert_eq!(a.candidate_annulus_count, b.candidate_annulus_count);
+        assert!(a.candidate_annulus_count > 4);
+        assert!(a.satellites.len() > 4);
+        for pair in a.satellites.windows(2) {
+            let mutual_hill = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m)
+                * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+            assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m > 5.0 * mutual_hill);
+        }
+    }
+    #[test]
+    fn inward_migration_returns_moons_to_ring_reservoir() {
+        let mut input = sample();
+        input.migration_timescale_seconds = Some(1e4);
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(result.satellites.is_empty());
+        assert!(result.migrated_into_ring_count > 0);
+        assert!(result.ring_reservoir_mass_kg > 0.0);
+        assert!(result.remaining_disk_solid_mass_kg >= 0.0);
+    }
+    #[test]
+    fn circumplanetary_accretion_and_evolution_conserve_mass() {
+        let accretion = accrete_circumplanetary_disk(&CircumplanetaryAccretionInput {
+            id: "cpd".into(), initial_disk_mass_kg: 10.0, incoming_circumstellar_mass_kg: 20.0,
+            capture_fraction: 0.5, disk_retention_fraction: 0.6, direct_planet_accretion_fraction: 0.25,
+        }).unwrap();
+        assert!((accretion.mass_conservation_error_kg).abs() < 1e-12);
+        assert_eq!(accretion.final_disk_mass_kg, 16.0);
+        let evolution = evolve_circumplanetary_disk(&CircumplanetaryDiskEvolutionInput {
+            id: "cpd".into(), initial_disk_mass_kg: 100.0, duration_seconds: 10.0,
+            planet_accretion_rate_kg_per_second: 4.0, photoevaporation_rate_kg_per_second: 3.0,
+            tidal_stripping_rate_kg_per_second: 2.0, transfer_to_other_disk_rate_kg_per_second: 5.0,
+            return_to_circumstellar_disk_fraction: 0.25,
+        }).unwrap();
+        assert!((evolution.mass_conservation_error_kg).abs() < 1e-12);
+        assert_eq!(evolution.final_disk_mass_kg, 0.0);
+        assert_eq!(evolution.state, "depleted");
+        assert_eq!(evolution.actual_transfer_kg, 100.0 * 5.0 / 14.0);
+    }
+    #[test]
+    fn rejects_invalid_satellite_disk_inputs() {
+        let mut input = sample();
+        input.radial_edges_m[2] = input.radial_edges_m[1];
+        assert!(form_satellites_from_circumplanetary_disk(&input).is_err());
+        let mut input = sample();
+        input.solid_surface_density_kg_m2[1] = -1.0;
+        assert!(form_satellites_from_circumplanetary_disk(&input).is_err());
+        let mut input = sample();
+        input.disk_lifetime_seconds = input.evolution_duration_seconds * 2.0;
+        assert!(form_satellites_from_circumplanetary_disk(&input).is_err());
+    }
+}

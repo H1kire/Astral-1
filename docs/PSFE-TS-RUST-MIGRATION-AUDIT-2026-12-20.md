@@ -57,12 +57,12 @@ Status meanings:
 | `gravitational-capture.ts` | — | Missing. |
 | `planetary-capture.ts` | — | Missing. |
 | `impact-satellite-formation.ts` | `impact.rs` | Partial: reduced-order impact debris/satellite outcome exists; parity and full coupling remain. |
-| `satellite-formation.ts` | — | Missing. |
+| `satellite-formation.ts` | `satellite_formation.rs` | Partial: deterministic 1-D CPD oligarchic formation is ported with Roche/Hill limits, mutual-Hill spacing, optional exponential migration and no fixed moon-count ceiling; CPD hydrodynamic formation and full parity/integration remain. |
 | `satellite-capture.ts` | — | Missing. |
 | `satellite-tidal-evolution.ts` | — | Missing. |
 | `circumplanetary-disk-formation.ts` | — | Missing. |
-| `circumplanetary-disk-accretion.ts` | — | Missing. |
-| `circumplanetary-disk-evolution.ts` | — | Missing. |
+| `circumplanetary-disk-accretion.ts` | `satellite_formation.rs` | Partial: finite incoming-mass routing to disk/planet/escape is ported; capture fractions remain explicit caller-supplied closures. |
+| `circumplanetary-disk-evolution.ts` | `satellite_formation.rs` | Partial: conservative rate-integrated accretion/photoevaporation/stripping/transfer ledger is ported; rates remain upstream inputs. |
 | `ring-system.ts` | — | Missing. |
 | `satellite-system-capacity.ts` | — | Missing. |
 | `planetary-interaction-pipeline.ts` | `collision_impact.rs`, `post_impact.rs` | Partial: explicit collision→impact bookkeeping path exists; capture, circumplanetary and satellite interaction branches are absent. |
@@ -117,3 +117,13 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - The output mirrors the TypeScript snapshot/body structure and includes system/body mass ledgers, finite gas allocation, local viscous supply and gap reduction, atmosphere/interior/thermal histories, material inventory, universal structure and classification.
 - Added WASM JSON export, TypeScript adapter, dedicated browser Worker and Rust integration tests for end-to-end stage composition, finite gas allocation, pre-accreted envelopes, empty embryo sets and validation.
 - Boundary note: the caller must sample the TypeScript disk's condensation-zone composition and pass it per embryo; the Rust solver does not deserialize the TypeScript class instance. This is a deliberate data-transfer boundary, not full PSFE pipeline migration. The Rust integrated stage is now available, but TypeScript/Rust numerical parity fixtures and replacement of the existing TypeScript caller remain follow-up work.
+
+
+## 2026-12-21 update — CPD reservoirs and satellite formation (Stage 8A)
+
+- Added `satellite_formation.rs` with a Rust port of the current TypeScript `satellite-formation.ts` behavior: SI validation, default settings, annular solid-mass integration, fluid Roche reservoir, 0.4-Hill stable boundary, local annular maxima, deterministic mass ranking, mutual-Hill rejection, optional exponential inward migration, moon radii/periods and ring/residual/satellite mass closure.
+- The candidate selection has **no configured satellite-count ceiling**. A zero-moon outcome remains valid when no annulus passes the physical/model thresholds.
+- Ported `circumplanetary-disk-accretion.ts` and `circumplanetary-disk-evolution.ts` mass routing into the same module, preserving the TypeScript closure parameters and donor-side transfer accounting.
+- Added Rust tests for Roche/Hill constraints, mass conservation, deterministic multi-moon formation, no artificial moon cap, inward migration into the ring reservoir, CPD accretion/evolution ledgers and invalid input rejection.
+- Added three WASM JSON exports plus a typed TypeScript adapter and dedicated Worker. The new Rust functions are opt-in and are not yet wired into the production TypeScript formation-engine stage graph.
+- **Not included in this batch:** CPD radial gas/solid profile generation from circumstellar disk snapshots, 2-D CPD hydrodynamics, satellite capture, tidal evolution, ring spreading/viscous evolution and system-wide capacity estimates. These remain separate audited modules.
