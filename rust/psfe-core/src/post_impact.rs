@@ -20,6 +20,9 @@ pub struct PostImpactTransitionInput {
     pub impact: CollisionImpactClosureResult,
     pub remnant_id: String,
     pub remnant_radius_m: f64,
+    /// Explicit satellite Cartesian state supplied by the caller; never inferred from scalar orbital diagnostics.
+    #[serde(default)]
+    pub satellite_body: Option<NBody>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -29,6 +32,9 @@ pub struct PostImpactTransitionResult {
     pub remnant_id: String,
     pub remnant_mass_kg: f64,
     pub remnant_radius_m: f64,
+    pub satellite_id: Option<String>,
+    pub reaccreted_mass_kg: f64,
+    pub satellite_mass_kg: f64,
     pub unresolved_debris_mass_kg: f64,
     pub unresolved_debris_velocity_m_per_second: [f64; 3],
     pub total_mass_before_kg: f64,
@@ -135,14 +141,45 @@ pub fn transition_to_post_impact_state(
         || (impact.total_mass_before_kg - pair_mass).abs() > scale_mass * 1e-10 {
         return Err("Impact closure masses do not match the selected pre-impact bodies.".into());
     }
-    let remnant_mass = impact.remnant_mass_kg;
+    let satellite_ledger = &input.impact.impact_and_satellite.satellite_formation;
+    let reaccreted_mass = satellite_ledger.reaccreted_mass_kg;
+    let satellite_mass = satellite_ledger.satellite_mass_kg;
+    let unresolved_mass = satellite_ledger.unbound_debris_mass_kg
+        + satellite_ledger.ring_mass_kg
+        + satellite_ledger.residual_debris_mass_kg
+        + satellite_ledger.unstable_debris_mass_kg;
+    let remnant_mass = impact.remnant_mass_kg + reaccreted_mass;
     let debris_mass = impact.debris_mass_kg;
+    let ledger_tolerance = scale_mass * 1e-10;
     if !remnant_mass.is_finite() || remnant_mass <= 0.0
         || !debris_mass.is_finite() || debris_mass < 0.0
-        || (remnant_mass + debris_mass - pair_mass).abs() > scale_mass * 1e-10 {
-        return Err("Impact remnant/debris masses fail the pair mass ledger.".into());
+        || !reaccreted_mass.is_finite() || reaccreted_mass < 0.0
+        || !satellite_mass.is_finite() || satellite_mass < 0.0
+        || !unresolved_mass.is_finite() || unresolved_mass < 0.0
+        || (impact.remnant_mass_kg + debris_mass - pair_mass).abs() > ledger_tolerance
+        || (satellite_ledger.initial_debris_mass_kg - debris_mass).abs() > ledger_tolerance
+        || (debris_mass - reaccreted_mass - satellite_mass - unresolved_mass).abs() > ledger_tolerance
+        || (satellite_ledger.mass_conservation_error_kg).abs() > ledger_tolerance {
+        return Err("Impact and satellite-debris ledgers do not close against the colliding pair mass.".into());
     }
-    if input.pre_impact_bodies.len() - 1 > MAX_BODIES {
+    let satellite_body = input.satellite_body.as_ref();
+    if satellite_mass > ledger_tolerance {
+        let satellite = satellite_body.ok_or("A positive satellite mass requires an explicit caller-supplied satellite_body Cartesian state.")?;
+        if satellite.id.trim().is_empty() || !satellite.mass_kg.is_finite()
+            || (satellite.mass_kg - satellite_mass).abs() > ledger_tolerance
+            || !finite_vector(satellite.position_m) || !finite_vector(satellite.velocity_m_per_second) {
+            return Err("Explicit satellite body must have a unique non-empty ID, finite state and mass matching the impact satellite ledger.".into());
+        }
+        if ids.contains(satellite.id.as_str()) && satellite.id != event.body_a_id && satellite.id != event.body_b_id {
+            return Err("Satellite body ID conflicts with an unaffected pre-impact body.".into());
+        }
+        if satellite.id == input.remnant_id {
+            return Err("Satellite and remnant IDs must be distinct.".into());
+        }
+    } else if satellite_body.is_some() {
+        return Err("A satellite body was supplied although the impact satellite ledger has zero satellite mass.".into());
+    }
+    if input.pre_impact_bodies.len() - 1 + usize::from(satellite_body.is_some()) > MAX_BODIES {
         return Err("Post-impact body count exceeds the N-body limit.".into());
     }
 
@@ -163,17 +200,37 @@ pub fn transition_to_post_impact_state(
         return Err("Pre-impact conservation diagnostics are non-finite.".into());
     }
 
+    let satellite_momentum = satellite_body
+        .map(|satellite| scale(satellite.velocity_m_per_second, satellite.mass_kg))
+        .unwrap_or([0.0; 3]);
+    let remnant_velocity = scale(sub(
+        sub(scale(com_velocity, pair_mass), satellite_momentum),
+        scale(com_velocity, unresolved_mass),
+    ), 1.0 / remnant_mass);
+    let remnant_position = if satellite_body.is_some() {
+        let satellite = satellite_body.expect("checked above");
+        sub(com_position, scale(sub(satellite.position_m, com_position), satellite.mass_kg / remnant_mass))
+    } else {
+        com_position
+    };
+    if !finite_vector(remnant_position) || !finite_vector(remnant_velocity) {
+        return Err("Computed remnant state is non-finite.".into());
+    }
+
     let mut bodies: Vec<NBody> = input.pre_impact_bodies.iter()
         .filter(|body| body.id != event.body_a_id && body.id != event.body_b_id)
         .cloned().collect();
     bodies.push(NBody {
         id: input.remnant_id.clone(),
         mass_kg: remnant_mass,
-        position_m: com_position,
-        velocity_m_per_second: com_velocity,
+        position_m: remnant_position,
+        velocity_m_per_second: remnant_velocity,
     });
+    if let Some(satellite) = satellite_body {
+        bodies.push(satellite.clone());
+    }
     let resolved_momentum = linear_momentum(&bodies);
-    let unresolved_momentum = scale(com_velocity, debris_mass);
+    let unresolved_momentum = scale(com_velocity, unresolved_mass);
     let after_angular = angular_momentum(&bodies);
     let after_energy = energy(&bodies);
     let mass_after = bodies.iter().map(|body| body.mass_kg).sum::<f64>() + debris_mass;
@@ -193,7 +250,10 @@ pub fn transition_to_post_impact_state(
         remnant_id: input.remnant_id.clone(),
         remnant_mass_kg: remnant_mass,
         remnant_radius_m: input.remnant_radius_m,
-        unresolved_debris_mass_kg: debris_mass,
+        satellite_id: satellite_body.map(|body| body.id.clone()),
+        reaccreted_mass_kg: reaccreted_mass,
+        satellite_mass_kg: satellite_mass,
+        unresolved_debris_mass_kg: unresolved_mass,
         unresolved_debris_velocity_m_per_second: com_velocity,
         total_mass_before_kg: before_mass,
         total_mass_after_including_debris_kg: mass_after,
@@ -210,10 +270,10 @@ pub fn transition_to_post_impact_state(
         unresolved_energy_delta_j: unresolved_energy,
         coupling_status: "post-impact-com-remnant-with-unresolved-co-moving-debris-ledger".into(),
         caveats: vec![
-            "The remnant is placed at the pair centre of mass with the pair centre-of-mass velocity; the unresolved debris ledger uses that same velocity to close linear momentum.".into(),
-            "Debris is not represented as N-body particles and has no resolved spatial, thermal, compositional or velocity distribution.".into(),
+            "The remnant and optional satellite Cartesian states are arranged so the resolved bodies plus unresolved debris ledger close pair centre-of-mass position and linear momentum; satellite orbital state is caller-supplied.".into(),
+            "Ring, unbound, unstable and residual debris remain an unresolved co-moving ledger; their spatial, thermal, compositional and velocity distributions are not resolved.".into(),
             "The angular-momentum and energy differences are explicit unresolved residuals, not proof that the reduced-order impact closure physically predicts spin, heat or ejecta dynamics.".into(),
-            "The transition is a bookkeeping hand-off, not a resolved collision impulse, SPH calculation or post-impact hydrodynamics.".into(),
+            "Reaccreted debris is added to remnant mass; a formed satellite is included only when the caller supplies its explicit Cartesian state. This is not a resolved collision impulse, SPH calculation or post-impact hydrodynamics.".into(),
         ],
     })
 }
@@ -257,7 +317,7 @@ mod tests {
                 collision, impact_and_satellite: GiantImpactSatelliteResult { impact, satellite_formation: debris },
                 coupling_status: "test".into(), caveats: vec![],
             },
-            remnant_id: "remnant-ab".into(), remnant_radius_m: 1.2,
+            remnant_id: "remnant-ab".into(), remnant_radius_m: 1.2, satellite_body: None,
         }
     }
 
