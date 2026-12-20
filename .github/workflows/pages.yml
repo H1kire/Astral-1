@@ -3,16 +3,11 @@ on:
   push:
     branches: ["тест"]
     paths:
-      - ".github/workflows/pages.yml"
       - "index.html"
       - "styles.css"
       - "src/main.ts"
       - "src/physics.ts"
       - "src/render-visibility.ts"
-      - "src/formation/**"
-      - "rust/**"
-      - "package.json"
-      - "package-lock.json"
       - "public/**"
       - "vite.config.ts"
   workflow_dispatch:
