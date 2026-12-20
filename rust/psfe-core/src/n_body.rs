@@ -46,6 +46,25 @@ pub struct NBodySnapshot {
     pub caveats: Vec<String>,
 }
 
+/// Opt-in collision-aware integration. The legacy point-mass API remains unchanged.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollisionAwareNBodyInput {
+    pub bodies: Vec<crate::collision::CollisionBody>,
+    pub time_step_seconds: f64,
+    pub steps: u64,
+}
+
+/// Integration stops at the first geometric contact; no merger/fragmentation is implied.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollisionAwareNBodyResult {
+    pub integration: NBodySnapshot,
+    pub first_collision: Option<crate::collision::CollisionCandidate>,
+    pub halted_by_collision: bool,
+}
+
+
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -260,6 +279,145 @@ pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
     })
 }
 
+/// Integrate N-body gravity while checking physical-radius contacts on every drift.
+/// The solver halts at the earliest contact and returns the event for an explicit
+/// downstream collision/impact closure. It never silently merges or fragments bodies.
+pub fn integrate_n_body_with_collision_detection(
+    input: &CollisionAwareNBodyInput,
+) -> Result<CollisionAwareNBodyResult, String> {
+    let point_input = NBodyInput {
+        bodies: input.bodies.iter().map(|item| item.body.clone()).collect(),
+        time_step_seconds: input.time_step_seconds,
+        steps: input.steps,
+    };
+    validate(&point_input)?;
+    // Validate all radii and initial non-overlap before entering the integration loop.
+    crate::collision::detect_swept_collision_candidates(
+        &crate::collision::SweptCollisionInput {
+            bodies: input.bodies.clone(),
+            drift_duration_seconds: input.time_step_seconds,
+        },
+    )?;
+
+    let mut bodies = point_input.bodies.clone();
+    let initial_energy = energy(&bodies);
+    let initial_angular_momentum = angular_momentum(&bodies);
+    let initial_linear_momentum = linear_momentum(&bodies);
+    let half_dt = 0.5 * input.time_step_seconds;
+    let mut elapsed = 0.0;
+    let mut completed_steps = 0_u64;
+
+    for _ in 0..input.steps {
+        let a0 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a0.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+            }
+        }
+        validate_pair_step_resolution(&bodies, input.time_step_seconds)?;
+
+        let collision_bodies = input.bodies.iter().zip(&bodies).map(|(physical, state)| {
+            crate::collision::CollisionBody {
+                body: state.clone(),
+                physical_radius_m: physical.physical_radius_m,
+            }
+        }).collect();
+        let detected = crate::collision::detect_swept_collision_candidates(
+            &crate::collision::SweptCollisionInput {
+                bodies: collision_bodies,
+                drift_duration_seconds: input.time_step_seconds,
+            },
+        )?;
+
+        if let Some(first) = detected.candidates.first().cloned() {
+            // Freeze the entire system at the first contact time so the returned
+            // positions are mutually time-aligned. Velocities are leapfrog
+            // half-step values, as the event was detected inside the drift.
+            for body in bodies.iter_mut() {
+                for axis in 0..3 {
+                    body.position_m[axis] += first.contact_time_seconds
+                        * body.velocity_m_per_second[axis];
+                }
+            }
+            elapsed += first.contact_time_seconds;
+            let final_energy = energy(&bodies);
+            let final_angular_momentum = angular_momentum(&bodies);
+            let final_linear_momentum = linear_momentum(&bodies);
+            let mut caveats = vec![
+                "Integration halted at the earliest swept-sphere contact; no post-impact dynamics are simulated.".into(),
+                "Returned velocities are leapfrog half-step velocities at the drift contact estimate, not a fully re-centered post-contact state.".into(),
+                "The detector assumes constant velocity during each drift segment; timestep resolution remains essential because gravitational curvature within a segment is approximated.".into(),
+                "The event is not automatically passed to the giant-impact closure: disruption energy, material density and orbital context must be supplied explicitly.".into(),
+            ];
+            caveats.extend(detected.caveats);
+            return Ok(CollisionAwareNBodyResult {
+                integration: NBodySnapshot {
+                    elapsed_time_seconds: elapsed,
+                    steps_completed: completed_steps,
+                    bodies,
+                    initial_energy_j: initial_energy,
+                    final_energy_j: final_energy,
+                    relative_energy_error: (final_energy - initial_energy).abs()
+                        / initial_energy.abs().max(1.0),
+                    initial_angular_momentum_kg_m2_per_second: initial_angular_momentum,
+                    final_angular_momentum_kg_m2_per_second: final_angular_momentum,
+                    initial_linear_momentum_kg_m_per_second: initial_linear_momentum,
+                    final_linear_momentum_kg_m_per_second: final_linear_momentum,
+                    caveats,
+                },
+                first_collision: Some(first),
+                halted_by_collision: true,
+            });
+        }
+
+        for body in bodies.iter_mut() {
+            for axis in 0..3 {
+                body.position_m[axis] += input.time_step_seconds
+                    * body.velocity_m_per_second[axis];
+            }
+        }
+        let a1 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a1.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+            }
+        }
+        if bodies.iter().any(|body| body.position_m.iter()
+            .chain(body.velocity_m_per_second.iter()).any(|value| !value.is_finite()))
+        {
+            return Err("Collision-aware N-body state became non-finite; reduce the timestep.".into());
+        }
+        elapsed += input.time_step_seconds;
+        completed_steps += 1;
+    }
+
+    let final_energy = energy(&bodies);
+    let final_angular_momentum = angular_momentum(&bodies);
+    let final_linear_momentum = linear_momentum(&bodies);
+    Ok(CollisionAwareNBodyResult {
+        integration: NBodySnapshot {
+            elapsed_time_seconds: elapsed,
+            steps_completed: completed_steps,
+            bodies,
+            initial_energy_j: initial_energy,
+            final_energy_j: final_energy,
+            relative_energy_error: (final_energy - initial_energy).abs()
+                / initial_energy.abs().max(1.0),
+            initial_angular_momentum_kg_m2_per_second: initial_angular_momentum,
+            final_angular_momentum_kg_m2_per_second: final_angular_momentum,
+            initial_linear_momentum_kg_m_per_second: initial_linear_momentum,
+            final_linear_momentum_kg_m_per_second: final_linear_momentum,
+            caveats: vec![
+                "Collision-aware N-body integration completed without geometric contact.".into(),
+                "Physical radii are used only for contact detection; the solver does not include tides, deformation, fragmentation or collision impulses.".into(),
+                "Fixed-step leapfrog accuracy depends on resolving the shortest orbital and encounter timescales.".into(),
+            ],
+        },
+        first_collision: None,
+        halted_by_collision: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +443,72 @@ mod tests {
             time_step_seconds: period / 1000.0,
             steps: 10000,
         }
+    }
+
+    #[test]
+    fn collision_aware_integrator_stops_at_first_contact_inside_drift() {
+        let input = CollisionAwareNBodyInput {
+            bodies: vec![
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "left".into(), mass_kg: 1.0,
+                        position_m: [-10.0, 0.0, 0.0],
+                        velocity_m_per_second: [2.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 1.0,
+                },
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "right".into(), mass_kg: 1.0,
+                        position_m: [10.0, 0.0, 0.0],
+                        velocity_m_per_second: [-2.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 1.0,
+                },
+            ],
+            time_step_seconds: 10.0,
+            steps: 4,
+        };
+        let result = integrate_n_body_with_collision_detection(&input).unwrap();
+        assert!(result.halted_by_collision);
+        let event = result.first_collision.unwrap();
+        assert!((event.contact_time_seconds - 4.5).abs() < 1e-8);
+        assert!((result.integration.elapsed_time_seconds - 4.5).abs() < 1e-8);
+        assert_eq!(result.integration.steps_completed, 0);
+        let separation = result.integration.bodies[1].position_m[0]
+            - result.integration.bodies[0].position_m[0];
+        assert!((separation - 2.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn collision_aware_integrator_completes_without_contact() {
+        let input = CollisionAwareNBodyInput {
+            bodies: vec![
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "a".into(), mass_kg: 1.0,
+                        position_m: [-5.0, 0.0, 0.0],
+                        velocity_m_per_second: [0.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 0.5,
+                },
+                crate::collision::CollisionBody {
+                    body: NBody {
+                        id: "b".into(), mass_kg: 1.0,
+                        position_m: [5.0, 0.0, 0.0],
+                        velocity_m_per_second: [0.0, 0.0, 0.0],
+                    },
+                    physical_radius_m: 0.5,
+                },
+            ],
+            time_step_seconds: 1.0,
+            steps: 3,
+        };
+        let result = integrate_n_body_with_collision_detection(&input).unwrap();
+        assert!(!result.halted_by_collision);
+        assert!(result.first_collision.is_none());
+        assert_eq!(result.integration.steps_completed, 3);
+        assert!((result.integration.elapsed_time_seconds - 3.0).abs() < 1e-12);
     }
 
     #[test]
