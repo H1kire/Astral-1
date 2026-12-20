@@ -38,6 +38,7 @@ use crate::orbital_migration::{
     evolve_orbital_migration, MigrationBodyInput, OrbitalMigrationInput,
 };
 use crate::migration_nbody::integrate_migrated_system;
+use crate::impact::{simulate_giant_impact_and_satellite, GiantImpactSatelliteResult};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -502,6 +503,49 @@ pub fn run_formation_pipeline(
             ])
         };
 
+    // Explicit collision events are processed after the N-body hand-off.
+    // This does not infer collisions: an upstream detector/caller must supply them.
+    let impact_started = Instant::now();
+    let mut impact_results: Vec<GiantImpactSatelliteResult> = Vec::with_capacity(request.impact_events.len());
+    for event in &request.impact_events {
+        impact_results.push(simulate_giant_impact_and_satellite(event)?);
+    }
+    let impact_elapsed_ms = impact_started.elapsed().as_secs_f64() * 1000.0;
+    let impact_diagnostics = if impact_results.is_empty() {
+        None
+    } else {
+        let initial_mass_kg: f64 = impact_results.iter()
+            .map(|result| result.impact.total_mass_before_kg).sum();
+        let final_mass_kg: f64 = impact_results.iter().map(|result| {
+            result.impact.remnant_mass_kg
+                + result.satellite_formation.unbound_debris_mass_kg
+                + result.satellite_formation.reaccreted_mass_kg
+                + result.satellite_formation.ring_mass_kg
+                + result.satellite_formation.satellite_mass_kg
+                + result.satellite_formation.residual_debris_mass_kg
+                + result.satellite_formation.unstable_debris_mass_kg
+        }).sum();
+        Some(StageDiagnostics {
+            stage: FormationStage::GiantImpactFormation,
+            wall_time_milliseconds: impact_elapsed_ms,
+            step_count: impact_results.len() as u64,
+            mesh_cell_count: None,
+            conservation: Some(ConservationDiagnostics {
+                initial_mass_kg: Some(initial_mass_kg),
+                final_mass_kg: Some(final_mass_kg),
+                mass_boundary_loss_kg: Some(0.0),
+                mass_residual_kg: Some(initial_mass_kg - final_mass_kg),
+                angular_momentum_residual: None,
+                energy_residual_j: None,
+            }),
+            warnings: Vec::new(),
+            caveats: vec![
+                "Impact events are explicit inputs; the current Rust N-body integrator does not detect physical-radius collisions.".into(),
+                "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics.".into(),
+            ],
+        })
+    };
+
     let mut diagnostics = vec![
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
         embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics,
@@ -510,6 +554,9 @@ pub fn run_formation_pipeline(
         diagnostics.push(diagnostic);
     }
     if let Some(diagnostic) = encounter_diagnostics {
+        diagnostics.push(diagnostic);
+    }
+    if let Some(diagnostic) = impact_diagnostics {
         diagnostics.push(diagnostic);
     }
     let mut stage_snapshots = vec![
@@ -552,6 +599,12 @@ pub fn run_formation_pipeline(
     if let Some(snapshot) = encounter_stage_snapshot {
         stage_snapshots.push(snapshot);
     }
+    if !impact_results.is_empty() {
+        stage_snapshots.push(serde_json::json!({
+            "stage": "giant-impact-formation",
+            "snapshot": impact_results,
+        }));
+    }
 
     let mut pipeline_caveats = vec![
         "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
@@ -563,6 +616,9 @@ pub fn run_formation_pipeline(
     ];
     pipeline_caveats.extend(migration_caveats);
     pipeline_caveats.extend(encounter_caveats);
+    if request.impact_events.is_empty() {
+        pipeline_caveats.push("Giant-impact/satellite formation was skipped because no explicit impact events were supplied; no collisions or moons are fabricated.".into());
+    }
 
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
@@ -605,6 +661,7 @@ mod tests {
                 dust_stokes_number: Some(0.01),
                 photoevaporation_rate_kg_per_second: 1e10,
             },
+            impact_events: Vec::new(),
             scenario: ScenarioInput {
                 id: "test-scenario".into(),
                 disk_lifetime_seconds: 1e6,
@@ -669,6 +726,33 @@ mod tests {
                 .unwrap()
                 .initial_mass_kg
                 .unwrap());
+    }
+
+    #[test]
+    fn pipeline_runs_explicit_impact_events_and_closes_mass_budget() {
+        let mut value = request();
+        value.impact_events.push(crate::impact::GiantImpactInput {
+            id: "pipeline-impact".into(),
+            target: crate::impact::ImpactBody { mass_kg: 5.9722e24, radius_m: 6.371e6 },
+            impactor: crate::impact::ImpactBody { mass_kg: 7.35e22, radius_m: 1.737e6 },
+            relative_speed_mps: 11_000.0,
+            impact_parameter_fraction: 0.7,
+            disruption_specific_energy_j_per_kg: 2.0e6,
+            parent_semi_major_axis_m: 1.495978707e11,
+            stellar_mass_kg: 1.98847e30,
+            debris_bulk_density_kg_m3: 3000.0,
+            ejecta_speed_fraction_of_escape: Some(0.3),
+        });
+        let result = run_formation_pipeline(&value).unwrap();
+        let diagnostic = result.diagnostics.iter()
+            .find(|item| item.stage == FormationStage::GiantImpactFormation).unwrap();
+        assert_eq!(diagnostic.step_count, 1);
+        let residual = diagnostic.conservation.as_ref().unwrap().mass_residual_kg.unwrap();
+        let initial = diagnostic.conservation.as_ref().unwrap().initial_mass_kg.unwrap();
+        assert!(residual.abs() <= initial * 1e-12);
+        let snapshot = result.stage_snapshots.iter()
+            .find(|item| item["stage"] == "giant-impact-formation").unwrap();
+        assert_eq!(snapshot["snapshot"].as_array().unwrap().len(), 1);
     }
 
     #[test]
