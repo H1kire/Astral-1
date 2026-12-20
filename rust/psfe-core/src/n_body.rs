@@ -254,7 +254,7 @@ pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
         caveats: vec![
             "This is an isolated Newtonian point-mass model; no disk forces, relativity, tides, collisions, fragmentation or physical radii are included.".into(),
             "Fixed-step leapfrog is symplectic for the conservative system, but accuracy depends on resolving the shortest orbital and encounter timescales.".into(),
-            "No gravitational softening is used; close approaches can require much smaller timesteps and collision handling is not implemented.".into(),
+            "A pairwise closest-approach guard checks the predicted linear drift segment and rejects steps above 5% of its estimated pair dynamical time; this is not adaptive stepping and cannot guarantee resolution of arbitrary nonlinear encounters.".into(),
             "This module does not yet predict mean-motion resonance capture; resonant angles and disk-driven migration coupling are future stages.".into(),
         ],
     })
@@ -458,6 +458,28 @@ mod tests {
         let mut input = three_body_planetary_system();
         input.steps = 4_000_000;
         assert!(integrate_n_body(&input).unwrap_err().contains("computational budget"));
+    }
+
+    #[test]
+    fn detects_a_close_approach_inside_the_drift_even_when_endpoints_are_separated() {
+        let input = NBodyInput {
+            bodies: vec![
+                NBody {
+                    id: "incoming-a".into(), mass_kg: 1.0e20,
+                    position_m: [-1.0e7, 0.0, 0.0],
+                    velocity_m_per_second: [1.0e5, 0.0, 0.0],
+                },
+                NBody {
+                    id: "incoming-b".into(), mass_kg: 1.0e20,
+                    position_m: [1.0e7, 0.0, 0.0],
+                    velocity_m_per_second: [-1.0e5, 0.0, 0.0],
+                },
+            ],
+            time_step_seconds: 200.0,
+            steps: 1,
+        };
+        let error = integrate_n_body(&input).unwrap_err();
+        assert!(error.contains("singular separation"), "unexpected error: {error}");
     }
 
     #[test]
