@@ -24,7 +24,7 @@ pub fn capture_satellite_with_dissipation(i:&SatelliteCaptureInput)->Result<Sate
 
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
-pub struct EncounterCaptureInput{pub id:String,pub host_mass_kg:f64,pub host_radius_m:f64,pub host_semi_major_axis_m:f64,pub stellar_mass_kg:f64,pub intruder_mass_kg:f64,pub intruder_radius_m:f64,pub relative_velocity_at_infinity_mps:f64,pub encounter_impact_parameter_m:f64,pub dissipated_specific_energy_j_per_kg:f64}
+pub struct EncounterCaptureInput{pub id:String,#[serde(alias="primaryMassKg")]pub host_mass_kg:f64,#[serde(alias="primaryRadiusM")]pub host_radius_m:f64,#[serde(alias="primarySemiMajorAxisM")]pub host_semi_major_axis_m:f64,pub stellar_mass_kg:f64,#[serde(alias="incomingMassKg")]pub intruder_mass_kg:f64,#[serde(alias="incomingRadiusM")]pub intruder_radius_m:f64,#[serde(alias="velocityAtInfinityMps",alias="relativeVelocityAtInfinityMps")]pub relative_velocity_at_infinity_mps:f64,#[serde(alias="impactParameterM",alias="encounterImpactParameterM")]pub encounter_impact_parameter_m:f64,pub dissipated_specific_energy_j_per_kg:f64}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct EncounterCaptureResult{pub id:String,pub captured:bool,pub outcome:String,pub specific_energy_j_per_kg:f64,pub semi_major_axis_m:Option<f64>,pub eccentricity:Option<f64>,pub periapsis_m:Option<f64>,pub apoapsis_m:Option<f64>,pub hill_radius_m:f64,pub stable_outer_radius_m:f64,pub energy_loss_j_per_kg:f64,pub caveats:Vec<String>}
