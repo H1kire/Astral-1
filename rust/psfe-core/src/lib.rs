@@ -29,6 +29,7 @@ pub mod planetary_atmosphere;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
+pub mod satellite_interactions;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -389,6 +390,36 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize planetary post-processing snapshot: {error}")))
+    }
+
+
+    /// Evaluate dissipative capture of a passing satellite with fixed specific angular momentum.
+    #[wasm_bindgen]
+    pub fn capture_satellite_with_dissipation_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_interactions::SatelliteCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid satellite capture input: {e}")))?;
+        let result = crate::satellite_interactions::capture_satellite_with_dissipation(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite capture result: {e}")))
+    }
+    /// Evaluate gravitational capture of an incoming body using an explicit dissipation closure.
+    #[wasm_bindgen]
+    pub fn evaluate_gravitational_capture_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_interactions::EncounterCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid gravitational capture input: {e}")))?;
+        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, false).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize gravitational capture result: {e}")))
+    }
+    /// Evaluate capture of a star-orbiting planet by a massive planetary host.
+    #[wasm_bindgen]
+    pub fn evaluate_planetary_capture_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_interactions::EncounterCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid planetary capture input: {e}")))?;
+        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, true).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize planetary capture result: {e}")))
+    }
+    /// Evolve a particulate ring with conservative transfer into a representative moon/debris reservoir.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_ring_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_interactions::RingEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid ring evolution input: {e}")))?;
+        let result = crate::satellite_interactions::evolve_planetary_ring(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize ring evolution result: {e}")))
     }
 
 }

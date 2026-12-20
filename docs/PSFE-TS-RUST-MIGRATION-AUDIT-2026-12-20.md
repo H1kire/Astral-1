@@ -54,16 +54,16 @@ Status meanings:
 | `planet-classification.ts` | — | Missing. |
 | `giant-impact-formation.ts` | `impact.rs` | Partial: reduced-order impact closure exists; compare TS equations, options, diagnostics and output contract. Neither implementation is SPH. |
 | `embryo-collisions.ts` | `collision.rs`, `n_body.rs` | Partial: swept-sphere collision candidates and stop-at-contact exist; TS merger/encounter outcomes are not ported. |
-| `gravitational-capture.ts` | — | Missing. |
-| `planetary-capture.ts` | — | Missing. |
+| `gravitational-capture.ts` | `satellite_interactions.rs` | Partial: explicit dissipation energy, Kepler capture outcome and Hill-stability test ported; full three-body dynamics remain out of scope. |
+| `planetary-capture.ts` | `satellite_interactions.rs` | Partial: explicit-energy-loss post-encounter capture classification ported; not a full star-host-intruder integration. |
 | `impact-satellite-formation.ts` | `impact.rs` | Partial: reduced-order impact debris/satellite outcome exists; parity and full coupling remain. |
 | `satellite-formation.ts` | `satellite_formation.rs` | Partial: deterministic 1-D CPD oligarchic formation is ported with Roche/Hill limits, mutual-Hill spacing, optional exponential migration and no fixed moon-count ceiling; CPD hydrodynamic formation and full parity/integration remain. |
-| `satellite-capture.ts` | — | Missing. |
+| `satellite-capture.ts` | `satellite_interactions.rs` | Partial: fixed-angular-momentum dissipative capture, Roche/Hill rejection and captured-moon diagnostics ported. |
 | `satellite-tidal-evolution.ts` | — | Missing. |
 | `circumplanetary-disk-formation.ts` | — | Missing. |
 | `circumplanetary-disk-accretion.ts` | `satellite_formation.rs` | Partial: finite incoming-mass routing to disk/planet/escape is ported; capture fractions remain explicit caller-supplied closures. |
 | `circumplanetary-disk-evolution.ts` | `satellite_formation.rs` | Partial: conservative rate-integrated accretion/photoevaporation/stripping/transfer ledger is ported; rates remain upstream inputs. |
-| `ring-system.ts` | — | Missing. |
+| `ring-system.ts` | `satellite_interactions.rs` | Partial: one-zone viscous spreading, optical-depth/scale-height diagnostics, moon/debris partition and mass ledger ported. |
 | `satellite-system-capacity.ts` | — | Missing. |
 | `planetary-interaction-pipeline.ts` | `collision_impact.rs`, `post_impact.rs` | Partial: explicit collision→impact bookkeeping path exists; capture, circumplanetary and satellite interaction branches are absent. |
 | `system-finalization.ts` | — | Missing. |
@@ -100,6 +100,14 @@ Do not calculate migration completion by counting files. The next progress repor
 ## Scope discipline for future batches
 
 Each batch should translate a coherent group of TS functionality into Rust, including types, options, defaults, validation, diagnostics, tests and pipeline wiring. Avoid spending a batch solely on increasing the fidelity of one already-present Rust module unless a TS parity defect or a required physical invariant demands it. Preserve documented Rust improvements when they are compatible; explicitly record any behavior that intentionally differs from TS.
+
+## 2026-12-21 update — capture and ring evolution (Stage 8B/8D)
+
+- Added `satellite_interactions.rs` with TypeScript-compatible dissipative satellite capture, gravitational/planetary encounter capture classification, and one-zone particulate-ring evolution.
+- Capture retains the TypeScript requirement for an explicit energy-loss closure, conserves specific angular momentum during satellite capture, rejects parent impact/Roche crossing/unstable Hill orbits, and reports unbound/collision/unstable outcomes without inventing capture.
+- Ring evolution ports the TypeScript defaults (0.65 satellite accretion efficiency; 1e16 kg minimum moon), viscous timescale, optical depth, scale height, Roche-limited spreading, representative moon formation and debris/mass closure.
+- Added four WASM JSON entry points and Rust tests for capture validation, ring spreading, mass conservation and invalid Roche geometry.
+- These are standalone opt-in WASM stages. They are not yet connected to the full Rust formation pipeline; three-body encounter resolution and detailed ring hydrodynamics remain explicit limitations.
 
 ## 2026-12-21 update — atmosphere and classification
 
