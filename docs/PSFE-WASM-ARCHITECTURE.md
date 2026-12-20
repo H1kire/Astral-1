@@ -191,15 +191,15 @@ Contract rules:
 - Rust core contains executable disk evolution, dust growth, planetesimal conversion, embryo seeding, solid/gas accretion, orbital migration, direct N-body integration and orbital-state initialization.
 - The Rust pipeline orchestrates these stages and exposes an incomplete result envelope; it is not yet a complete star-system generator.
 - Opt-in browser Workers exist for the Rust pipeline and giant-impact calculation. They do not replace the production TypeScript formation engine.
-- Giant-impact and impact-debris satellite formation are implemented as reduced-order closures. The Rust pipeline accepts explicit `impactEvents`, records a dedicated `giant-impact-formation` snapshot and mass ledger, and does not infer collision events from the current N-body solver.
+- Giant-impact and impact-debris satellite formation are implemented as reduced-order closures. The Rust pipeline accepts explicit `impactEvents`, records a dedicated `giant-impact-formation` snapshot and mass ledger, and does not infer collision events from the current N-body solver. A separate opt-in collision-impact closure now accepts a detected `CollisionCandidate`, requires the caller to select the target body and provide disruption-specific energy, parent orbit, stellar mass, debris density and optional ejecta-speed fraction, then returns the reduced-order impact/debris/satellite result. It is exposed through a dedicated WASM Worker and typed TypeScript bridge; it does not mutate the N-body snapshot or auto-append an impact to the formation pipeline.
 - Rust exposes a swept-sphere collision-candidate kernel and an opt-in collision-aware N-body integrator. The integrator invokes the detector after each leapfrog half-kick and before committing the drift, halts at the earliest geometric contact, advances all bodies to a mutually time-aligned contact estimate and returns the event plus a partial N-body snapshot. It is available through a dedicated WASM Worker and typed TypeScript bridge; the legacy point-mass API remains unchanged. The event is not automatically passed to Giant Impact Formation because disruption energy, material density and orbital context must be supplied explicitly. No merger, fragmentation, collision impulse or post-impact trajectory is yet resolved.
 - Production formation and full-run parity still rely on the TypeScript reference implementation. No full Rust/WASM cutover has been completed; old TypeScript solvers must remain available.
 
 ## Next implementation batches
 
 1. Integrate the new swept-sphere collision-candidate kernel into each resolved N-body drift, with event-time handling and deterministic collision-state transitions.
-2. Couple resolved collision events to the reduced-order impact/debris module using explicit physical closure inputs; do not invent disruption thresholds or impact properties.
-3. Improve impact model validation and compare its outputs against published SPH/hydrodynamic reference cases before treating it as calibrated physics.
+2. Validate the explicit collision-to-impact closure against published SPH/hydrodynamic reference cases; keep material thresholds and closure inputs explicit and do not invent impact properties.
+3. Add an explicit post-impact state-transition layer only after the closure has reference-case validation and a conservative mass/momentum/energy ledger; do not treat the reduced-order result as calibrated SPH physics.
 4. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
 5. Build a repeatable TS/Rust intermediate-stage parity suite; only consider runtime cutover after the complete pipeline and browser Worker pass it.
 
