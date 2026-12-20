@@ -362,6 +362,41 @@ mod tests {
         assert_eq!(body.migration_regime, "type-I");
     }
     #[test]
+    fn gap_opening_body_uses_planet_dominated_type_ii_migration() {
+        let mut value = input();
+        value.bodies[0].mass_kg = 1.0e-3 * value.stellar_mass_kg;
+        let result = evolve_orbital_migration(&value).unwrap();
+        let body = &result.bodies[0];
+
+        assert_eq!(body.migration_regime, "type-II");
+        assert!(body.gap_opening_parameter < value.gap_opening_threshold);
+        assert!(body.migration_timescale_seconds.is_finite());
+        assert!(body.migration_timescale_seconds > 0.0);
+        assert_eq!(body.mass_kg, value.bodies[0].mass_kg);
+    }
+
+    #[test]
+    fn planet_dominated_type_ii_migration_slows_with_planet_mass() {
+        let mut lower_mass = input();
+        lower_mass.bodies[0].mass_kg = 1.0e-3 * lower_mass.stellar_mass_kg;
+        let lower_result = evolve_orbital_migration(&lower_mass).unwrap();
+
+        let mut higher_mass = lower_mass.clone();
+        higher_mass.bodies[0].mass_kg *= 2.0;
+        let higher_result = evolve_orbital_migration(&higher_mass).unwrap();
+
+        let lower = &lower_result.bodies[0];
+        let higher = &higher_result.bodies[0];
+        assert_eq!(lower.migration_regime, "type-II");
+        assert_eq!(higher.migration_regime, "type-II");
+        assert!(
+            higher.migration_timescale_seconds > lower.migration_timescale_seconds,
+            "planet-dominated Type-II migration should slow as planet inertia increases"
+        );
+        assert!(higher.migration_rate_m_per_second.abs() < lower.migration_rate_m_per_second.abs());
+    }
+
+    #[test]
     fn type_i_gas_damping_reduces_eccentricity_and_inclination() {
         let value = input();
         let result = evolve_orbital_migration(&value).unwrap();
