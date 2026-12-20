@@ -177,7 +177,7 @@ fn build_structure(
         let mean_pressure = if samples.is_empty() { None } else {
             Some(samples.iter().map(|s| s.pressure_pa).sum::<f64>() / samples.len() as f64)
         };
-        let composition_fractions = match layer.kind {
+        let composition_fractions = match &layer.kind {
             InteriorLayerKind::IronCore => vec![CelestialMaterialFraction { material_id: "iron".into(), mass_fraction: 1.0 }],
             InteriorLayerKind::SilicateMantle => vec![CelestialMaterialFraction { material_id: "silicates".into(), mass_fraction: 1.0 }],
             InteriorLayerKind::VolatileRichLayer => {
@@ -190,7 +190,7 @@ fn build_structure(
             }
         };
         layers.push(CelestialStructureLayerInput {
-            id: match layer.kind { InteriorLayerKind::IronCore => "iron-core", InteriorLayerKind::SilicateMantle => "silicate-mantle", InteriorLayerKind::VolatileRichLayer => "volatile-rich-layer" }.into(),
+            id: match &layer.kind { InteriorLayerKind::IronCore => "iron-core", InteriorLayerKind::SilicateMantle => "silicate-mantle", InteriorLayerKind::VolatileRichLayer => "volatile-rich-layer" }.into(),
             mass_kg: layer.mass_kg,
             phase: if layer.kind == InteriorLayerKind::VolatileRichLayer { MaterialPhase::Mixed } else { MaterialPhase::Solid },
             bulk_density_kg_m3: Some(layer.mean_density_kg_m3),
