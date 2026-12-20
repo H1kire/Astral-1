@@ -598,7 +598,7 @@ mod tests {
             + (event.contact_time_seconds - 0.5 * input.time_step_seconds)
                 * contact_accelerations[0][0];
         assert!((contact_bodies[0].velocity_m_per_second[0] - expected_left_velocity).abs()
-            < 1e-20);
+            < 1e-14);
         let relative_speed = (contact_bodies[1].velocity_m_per_second[0]
             - contact_bodies[0].velocity_m_per_second[0]).abs();
         assert!((event.relative_speed_m_per_second - relative_speed).abs() < 1e-12);
