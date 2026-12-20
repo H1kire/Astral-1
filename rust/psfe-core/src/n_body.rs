@@ -184,6 +184,8 @@ pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
 
     let final_energy = energy(&bodies);
     let relative_energy_error = (final_energy - initial_energy).abs() / initial_energy.abs().max(1.0);
+    let final_angular_momentum = angular_momentum(&bodies);
+    let final_linear_momentum = linear_momentum(&bodies);
     Ok(NBodySnapshot {
         elapsed_time_seconds: input.time_step_seconds * input.steps as f64,
         steps_completed: input.steps,
@@ -192,9 +194,9 @@ pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
         final_energy_j: final_energy,
         relative_energy_error,
         initial_angular_momentum_kg_m2_per_second: initial_angular_momentum,
-        final_angular_momentum_kg_m2_per_second: angular_momentum(&bodies),
+        final_angular_momentum_kg_m2_per_second: final_angular_momentum,
         initial_linear_momentum_kg_m_per_second: initial_linear_momentum,
-        final_linear_momentum_kg_m_per_second: linear_momentum(&bodies),
+        final_linear_momentum_kg_m_per_second: final_linear_momentum,
         caveats: vec![
             "This is an isolated Newtonian point-mass model; no disk forces, relativity, tides, collisions, fragmentation or physical radii are included.".into(),
             "Fixed-step leapfrog is symplectic for the conservative system, but accuracy depends on resolving the shortest orbital and encounter timescales.".into(),
