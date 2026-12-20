@@ -130,7 +130,7 @@ mod tests{
   radial_edges_m:vec![1.0e10,2.0e10,3.0e10,4.0e10],
   dust_surface_density_kg_m2:vec![100.0,120.0,80.0],temperature_k:vec![200.0,150.0,100.0],
   pressure_gradient:vec![-2.5,-2.5,-2.5],particle_stokes_number:vec![0.01,0.01,0.01],
-  bodies:vec![PebbleCouplingBodyState{id:"p1".into(),semi_major_axis_m:2.5e10,core_mass_kg:1e25}],
+  bodies:vec![PebbleCouplingBodyState{id:"p1".into(),semi_major_axis_m:2.5e10,core_mass_kg:1e23}],
   duration_seconds:1e8,feeding_zone_hill_radii:None,minimum_stokes_number:None}}
  #[test] fn creates_finite_annular_demands_with_diagnostics(){let p=create_pebble_accretion_requests(&input()).unwrap();assert_eq!(p.diagnostics.len(),1);assert!(!p.requests.is_empty());let d:f64=p.requests.iter().map(|r|r.requested_mass_kg).sum();assert!(d.is_finite()&&d>=0.0);assert_eq!(p.requests.len(),p.request_owners.len());}
  #[test] fn rejects_duplicate_ids_and_grid_mismatch(){let mut x=input();x.bodies.push(x.bodies[0].clone());assert!(create_pebble_accretion_requests(&x).is_err());let mut y=input();y.temperature_k.pop();assert!(create_pebble_accretion_requests(&y).is_err());}
