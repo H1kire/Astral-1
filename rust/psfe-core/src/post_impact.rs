@@ -468,6 +468,8 @@ mod tests {
     #[test]
     fn post_impact_continuation_runs_when_all_mass_is_resolved() {
         let mut request = input();
+        request.impact.impact_and_satellite.impact.debris_mass_kg = 0.0;
+        request.impact.impact_and_satellite.impact.remnant_mass_kg = 10.0;
         let debris = &mut request.impact.impact_and_satellite.satellite_formation;
         debris.initial_debris_mass_kg = 0.0;
         debris.bound_debris_mass_kg = 0.0;
