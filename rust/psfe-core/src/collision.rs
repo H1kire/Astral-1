@@ -206,10 +206,11 @@ mod tests {
 
     #[test]
     fn returns_no_candidate_for_a_miss_or_receding_pair() {
-        let miss = detect_swept_collision_candidates(&input(
-            vec![body("a", -5.0, 1.0, 0.5), body("b", 5.0, -1.0, 0.5)],
-            10.0,
-        )).unwrap();
+        let mut miss_a = body("a", -5.0, 1.0, 0.5);
+        let mut miss_b = body("b", 5.0, -1.0, 0.5);
+        miss_a.body.position_m[1] = 2.0;
+        miss_b.body.position_m[1] = -2.0;
+        let miss = detect_swept_collision_candidates(&input(vec![miss_a, miss_b], 10.0)).unwrap();
         assert!(miss.candidates.is_empty());
         let receding = detect_swept_collision_candidates(&input(
             vec![body("a", -5.0, -1.0, 1.0), body("b", 5.0, 1.0, 1.0)],
