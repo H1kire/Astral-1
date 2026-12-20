@@ -19,6 +19,7 @@ pub mod migration_nbody;
 pub mod rng;
 pub mod impact;
 pub mod collision;
+pub mod collision_impact;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -159,6 +160,19 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize giant-impact result: {error}")))
+    }
+
+    /// Apply an explicit reduced-order impact closure to a detected collision event.
+    /// The caller supplies the target identity and all material/orbital closure inputs.
+    #[wasm_bindgen]
+    pub fn resolve_collision_impact_closure_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::collision_impact::CollisionImpactClosureInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid collision-impact closure input: {error}")))?;
+        let result = crate::collision_impact::resolve_collision_with_impact_closure(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize collision-impact closure result: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
