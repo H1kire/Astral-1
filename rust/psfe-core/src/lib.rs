@@ -23,6 +23,7 @@ pub mod collision_impact;
 pub mod post_impact;
 pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
+pub mod stellar_evolution;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -283,6 +284,18 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize pebble-accretion plan: {error}")))
+    }
+
+    /// Evolve a star to a requested endpoint epoch using the TS-compatible prescription.
+    #[wasm_bindgen]
+    pub fn evolve_star_to_endpoint_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::stellar_evolution::StellarEvolutionInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid stellar-evolution input: {error}")))?;
+        let result = crate::stellar_evolution::evolve_star_to_endpoint(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize stellar-evolution snapshot: {error}")))
     }
 
 }
