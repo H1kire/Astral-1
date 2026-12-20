@@ -211,8 +211,8 @@ mod tests {
     use super::*;
 
     fn circular_binary() -> NBodyInput {
-        let m = 1.0e24;
-        let separation = 1.0e7;
+        let m: f64 = 1.0e24;
+        let separation: f64 = 1.0e7;
         let omega = (G * (2.0 * m) / separation.powi(3)).sqrt();
         let period = 2.0 * std::f64::consts::PI / omega;
         NBodyInput {
