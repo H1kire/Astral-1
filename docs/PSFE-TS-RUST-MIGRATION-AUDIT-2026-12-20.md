@@ -1,17 +1,110 @@
 # PSFE TypeScript → Rust migration audit
-Audit date: 2026-12-21
+Audit date: 2026-12-20
 Branch: `тест`
-Audited head before this batch: `19525f8105cb0f37b4da95f478e10ed65401c618`
+Audited head: `711cd8b0bfb912fe76ad5b152008bc702daeaf05`
 
-## New ports in this batch
+## Purpose and migration rule
 
-- `atmosphere-evolution.ts` → `planetary_atmosphere.rs`: ported the deterministic finite-reservoir atmospheric evolution prescription, species inventories, Kelvin–Helmholtz H/He capture, optional per-step gas supply cap, volatile outgassing, XUV energy-limited escape, optional one-shot impact stripping, pressure/scale-height/Jeans diagnostics, history and mass ledger. JSON WASM exports and a browser worker adapter are included.
-- `planet-classification.ts` → `planet_classification.rs`: ported the existing nine broad classes, thresholds, composition handling, confidence, rationale and caveats. JSON WASM export and worker operation are included.
+The objective is a functional port of the existing TypeScript PSFE to an independent Rust/WASM implementation. This is not a module-by-module redesign or a campaign to perfect each Rust solver before translating the rest.
 
-## Important scope boundary
+For every TypeScript source file, classify its responsibility and map it to the Rust implementation. Port the existing behavior, data contracts, stages, defaults, diagnostics and integration points first. Rust-specific improvements already present may remain when they are compatible, tested and do not silently change the reference behavior. Any deliberate algorithmic difference must be documented and covered by parity tests.
 
-These are standalone Rust/WASM stages. This batch does **not** yet port or replace the complete `planetary-postprocessing.ts` orchestration. The TypeScript postprocessor still coordinates gas allocation, interior structure, atmosphere, thermal evolution, material inventory, structure assembly and classification. Full end-to-end postprocessing wiring and TypeScript/Rust fixture parity remain outstanding. Existing TypeScript remains the reference and production orchestration.
+TypeScript remains the reference implementation and the browser-facing UI/worker/serialization layer until the Rust pipeline reaches end-to-end parity. Do not delete or bypass the TypeScript physics prematurely.
 
-## Verification requirements
+## Repository shape observed
 
-CI must compile native Rust tests, wasm-bindgen exports and TypeScript. Rust tests cover atmospheric mass closure, finite gas/envelope limits, explicit zero-energy impact presence, invalid composition, classifier regimes and validation. Passing these tests is not by itself proof of full TS parity.
+- TypeScript reference: `src/formation/`, with the main orchestration in `formation-engine.ts`.
+- TypeScript verification: `tests/formation-*.test.ts` and `tests/psfe-*.test.ts`.
+- Rust implementation: `rust/psfe-core/` (not yet the originally proposed `rust/psfe/` directory).
+- Rust/WASM bridge: generated package under `src/formation/wasm/pkg`, typed adapters and dedicated workers under `src/formation/`.
+- Rust crate uses Serde/serde_json and optional wasm-bindgen. No Python/server runtime is involved.
+- Current production orchestration remains TypeScript. Rust `pipeline.rs` is an executable early-stage pipeline, not a complete planetary-system generator.
+
+## Per-module migration matrix
+
+Status meanings:
+- **Partial** — a Rust counterpart exists, but its feature set, configuration, output contract, or integration does not yet cover the TypeScript reference.
+- **Missing** — no corresponding Rust implementation was found in the audited crate.
+- **Boundary** — intentionally remains TypeScript as application integration/serialization, but must consume the canonical Rust result contract.
+- **Rust addition** — useful Rust functionality with no one-to-one TypeScript source; retain it, but do not count it as a completed port of an unrelated TS module.
+
+| TypeScript source | Rust counterpart at audited head | Status / gap |
+|---|---|---|
+| `disk-model.ts` | `radial_disk_evolution.rs` | Partial: disk parameters/state are embedded in radial solver; reconcile all TS state, composition, thermodynamics and defaults. |
+| `disk-evolution.ts` | `radial_disk_evolution.rs` | Partial: 1-D radial transport exists; verify pressure bumps, all transfer paths, diagnostics and exact input/output behavior. |
+| `polar-hydrodynamics.ts` | `polar_hydrodynamics.rs` | Partial: 2-D polar solver exists; parity currently covers selected cases, not full engine integration. |
+| `dust-growth.ts` | `dust_growth.rs` | Partial: one-population closure exists; compare all TS options, snapshots and mass/transport behavior. |
+| `planetesimal-formation.ts` | `planetesimal_formation.rs` | Partial: threshold conversion exists; reconcile candidate rules, options and output details. |
+| `small-body-reservoir.ts` | `small_bodies.rs` | Partial: annular statistical reservoirs exist; full TS distributions and pipeline hand-off need reconciliation. |
+| `embryo-seeding.ts` | `embryo_seeding.rs` | Partial: seed extraction exists; compare selection modes, spacing, limits and deterministic behavior. |
+| `pebble-accretion.ts` | — | Missing. |
+| `embryo-accretion.ts` | `solid_accretion.rs` | Partial: feeding-zone solid accretion exists; TS embryo mergers and all growth pathways are not covered. |
+| `gas-reservoir-allocation.ts` | — | Missing. |
+| `planetary-gas-coupling.ts` | `gas_accretion.rs` + radial disk transfer | Partial: Kelvin–Helmholtz requests and disk transfer exist; complete coupled TS behavior and shared allocation are not ported. |
+| `migration-engine.ts` | `orbital_migration.rs` | Partial: secular Type-I/II migration exists; TS resonance capture, trap behavior, history and coupling need parity. |
+| `encounter-dynamics.ts` | `n_body.rs`, `orbital_state.rs`, `collision.rs` | Partial: direct gravity and geometric collision detection exist; TS encounter/scattering/event semantics are not a full port. |
+| `nbody-transfer.ts` | `orbital_state.rs`, `migration_nbody.rs` | Partial: orbital-state hand-off exists; compare all TS conversion and diagnostics. |
+| `stellar-evolution.ts` | — | Missing. |
+| `atmosphere-evolution.ts` | — | Missing. |
+| `celestial-body-structure.ts` | — | Missing. |
+| `interior-model.ts` | — | Missing. |
+| `material-inventory.ts` | — | Missing. |
+| `planetary-thermal-evolution.ts` | — | Missing. |
+| `planetary-postprocessing.ts` | — | Missing. |
+| `planet-classification.ts` | — | Missing. |
+| `giant-impact-formation.ts` | `impact.rs` | Partial: reduced-order impact closure exists; compare TS equations, options, diagnostics and output contract. Neither implementation is SPH. |
+| `embryo-collisions.ts` | `collision.rs`, `n_body.rs` | Partial: swept-sphere collision candidates and stop-at-contact exist; TS merger/encounter outcomes are not ported. |
+| `gravitational-capture.ts` | — | Missing. |
+| `planetary-capture.ts` | — | Missing. |
+| `impact-satellite-formation.ts` | `impact.rs` | Partial: reduced-order impact debris/satellite outcome exists; parity and full coupling remain. |
+| `satellite-formation.ts` | — | Missing. |
+| `satellite-capture.ts` | — | Missing. |
+| `satellite-tidal-evolution.ts` | — | Missing. |
+| `circumplanetary-disk-formation.ts` | — | Missing. |
+| `circumplanetary-disk-accretion.ts` | — | Missing. |
+| `circumplanetary-disk-evolution.ts` | — | Missing. |
+| `ring-system.ts` | — | Missing. |
+| `satellite-system-capacity.ts` | — | Missing. |
+| `planetary-interaction-pipeline.ts` | `collision_impact.rs`, `post_impact.rs` | Partial: explicit collision→impact bookkeeping path exists; capture, circumplanetary and satellite interaction branches are absent. |
+| `system-finalization.ts` | — | Missing. |
+| `system-architecture.ts` | — | Missing. |
+| `formation-archive.ts` | — | Missing as a complete TS-equivalent archive/history implementation. |
+| `formation-engine.ts` | `pipeline.rs` + `contracts.rs` | Partial: Rust pipeline executes early stages only; full TS stage graph, presets, orchestration and finalized output are not present. |
+| `system-export.ts` | — | Boundary: keep the Astral-1 presentation adapter in TS, but define and consume a stable complete Rust result DTO. |
+| `wasm-hydrodynamics.ts`, workers | typed WASM adapters/workers | Partial integration: individual worker paths exist; a single production full-pipeline worker with progress/cancel/result is not complete. |
+
+## Rust modules that are additions, not completed TS ports
+
+- `cluster.rs`: stellar-cluster initial-condition sampler; no direct equivalent in the current TS planetary formation engine.
+- `rng.rs`: shared deterministic Rust RNG; useful infrastructure, but not a substitute for porting TS stochastic stages.
+- `contracts.rs`: versioned cross-language request/result contracts; required infrastructure.
+- `collision_impact.rs`, `post_impact.rs`: explicit collision-to-impact and post-impact bookkeeping/continuation extensions. They are valuable, but do not replace missing collision, capture, satellite or planetary evolution modules.
+- `orbital_state.rs`: shared orbital conversion/state support.
+
+## Current conclusion
+
+The previous rough estimate of approximately 30% was a high-level functional estimate, not a file-by-file parity measurement. The audit confirms that the Rust implementation contains a meaningful early formation chain and several deeper specialist kernels, but it does **not** yet reproduce the complete TypeScript PSFE. The four broad areas previously named are not the only remaining work: pebble accretion, gas allocation/coupling, encounter outcomes, capture, classification, finalization, architecture, archive and export contracts also matter.
+
+Do not calculate migration completion by counting files. The next progress report must be based on weighted functional coverage: (1) TS behavior represented in Rust, (2) connected to the Rust pipeline, (3) tested against TS fixtures, and (4) exposed through the WASM boundary. A module existing in Rust but not wired into the pipeline does not count as fully ported.
+
+## Revised work order
+
+1. Freeze the TS module contracts and representative deterministic fixtures for each subsystem.
+2. Reconcile existing Rust counterparts against their TS sources; fill missing behavior rather than polishing already-working kernels.
+3. Port missing core formation blocks in dependency order: pebble accretion and gas allocation/coupling; full migration/encounter outcomes; stellar evolution; planetary classification/materials/interior/structure/atmosphere/thermal evolution; collision and capture branches; circumplanetary disks, satellites, tides and rings.
+4. Port finalization, architecture reports, archive/history and complete result DTOs.
+5. Connect every stage in one independent Rust pipeline and a single WASM Worker interface.
+6. Run intermediate-stage TS/Rust parity fixtures and independent physical-invariant tests across a matrix of stars/disks/scenarios.
+7. Only after all gates pass, switch production runtime to Rust/WASM. Keep TS as reference until then.
+
+## Scope discipline for future batches
+
+Each batch should translate a coherent group of TS functionality into Rust, including types, options, defaults, validation, diagnostics, tests and pipeline wiring. Avoid spending a batch solely on increasing the fidelity of one already-present Rust module unless a TS parity defect or a required physical invariant demands it. Preserve documented Rust improvements when they are compatible; explicitly record any behavior that intentionally differs from TS.
+
+## 2026-12-21 update — atmosphere and classification
+
+- `atmosphere-evolution.ts` → `planetary_atmosphere.rs`: standalone Rust port of the finite-reservoir atmospheric prescription, including Kelvin–Helmholtz H/He capture, optional local gas supply ceiling, volatile outgassing, energy-limited XUV escape, optional single impact-stripping event, atmospheric species inventory, pressure/scale-height/Jeans diagnostics, history and mass ledger. Exported through WASM JSON and a browser worker.
+- `planet-classification.ts` → `planet_classification.rs`: standalone Rust port of the nine TypeScript classification branches, thresholds, confidence, rationale and caveats. Exported through WASM JSON and the same browser worker.
+- Initial Rust unit tests cover mass closure, finite gas/envelope caps, explicit zero-energy impact presence, invalid composition, rocky and mini-Neptune classification.
+
+**Still not complete:** the orchestration in `planetary-postprocessing.ts` has not been ported. Gas allocation, interior structure, thermal evolution, material inventory, atmosphere and classification are not yet assembled into one Rust postprocessing stage. No claim of end-to-end TypeScript/Rust parity is made yet.
