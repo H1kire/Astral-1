@@ -15,6 +15,7 @@ pub mod gas_accretion;
 pub mod orbital_migration;
 pub mod n_body;
 pub mod orbital_state;
+pub mod migration_nbody;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
