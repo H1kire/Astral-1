@@ -21,6 +21,8 @@ pub mod impact;
 pub mod collision;
 pub mod collision_impact;
 pub mod post_impact;
+pub mod gas_reservoir_allocation;
+pub mod pebble_accretion;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -259,4 +261,28 @@ mod wasm_api {
         serde_json::to_string(&snapshot)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize hydro snapshot: {error}")))
     }
+    /// Conservatively allocate a finite gas reservoir among overlapping embryo feeding zones.
+    #[wasm_bindgen]
+    pub fn allocate_nebular_gas_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::gas_reservoir_allocation::GasReservoirAllocationInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid gas-allocation input: {error}")))?;
+        let result = crate::gas_reservoir_allocation::allocate_nebular_gas(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize gas allocation: {error}")))
+    }
+
+    /// Build simultaneous finite-annulus pebble demands for all supplied embryos.
+    #[wasm_bindgen]
+    pub fn create_pebble_accretion_requests_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::pebble_accretion::PebbleAccretionRequestInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid pebble-accretion input: {error}")))?;
+        let result = crate::pebble_accretion::create_pebble_accretion_requests(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize pebble-accretion plan: {error}")))
+    }
+
 }
