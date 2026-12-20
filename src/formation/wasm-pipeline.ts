@@ -1,3 +1,5 @@
+import type { RustGiantImpactRequest } from "./wasm-impact";
+
 /** Versioned request contract for the Rust PSFE pipeline WASM boundary. */
 export interface RustFormationRequest {
   schemaVersion: number;
@@ -22,6 +24,7 @@ export interface RustFormationRequest {
     dustStokesNumber?: number | null;
     photoevaporationRateKgPerSecond: number;
   };
+  impactEvents?: RustGiantImpactRequest[];
   scenario: {
     id: string;
     diskLifetimeSeconds: number;
