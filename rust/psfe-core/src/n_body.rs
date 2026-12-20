@@ -228,8 +228,8 @@ mod tests {
                     velocity_m_per_second: [0.0, 0.5 * omega * separation, 0.0],
                 },
             ],
-            time_step_seconds: period / 500.0,
-            steps: 5000,
+            time_step_seconds: period / 1000.0,
+            steps: 10000,
         }
     }
 
