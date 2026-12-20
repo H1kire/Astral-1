@@ -135,6 +135,16 @@ pub fn transition_to_post_impact_state(
         .ok_or("Collision body B is missing from the pre-impact state.")?;
     let impact = &input.impact.impact_and_satellite.impact;
     let pair_mass = a.mass_kg + b.mass_kg;
+    if !pair_mass.is_finite() || pair_mass <= 0.0 {
+        return Err("Colliding pair total mass must be finite and positive.".into());
+    }
+    if !event.body_a_mass_kg.is_finite() || event.body_a_mass_kg <= 0.0
+        || !event.body_b_mass_kg.is_finite() || event.body_b_mass_kg <= 0.0
+        || !event.contact_time_seconds.is_finite() || event.contact_time_seconds < 0.0
+        || !event.relative_speed_m_per_second.is_finite() || event.relative_speed_m_per_second < 0.0
+        || !event.impact_parameter_fraction.is_finite() || !(0.0..=1.0).contains(&event.impact_parameter_fraction) {
+        return Err("Collision event diagnostics must be finite and physically ranged.".into());
+    }
     let scale_mass = pair_mass.max(1.0);
     if (a.mass_kg - event.body_a_mass_kg).abs() > scale_mass * 1e-10
         || (b.mass_kg - event.body_b_mass_kg).abs() > scale_mass * 1e-10
@@ -162,6 +172,11 @@ pub fn transition_to_post_impact_state(
     if debris_components.iter().any(|mass| !mass.is_finite() || *mass < 0.0)
         || !satellite_ledger.bound_debris_mass_kg.is_finite()
         || satellite_ledger.bound_debris_mass_kg < 0.0
+        || !satellite_ledger.initial_debris_mass_kg.is_finite()
+        || satellite_ledger.initial_debris_mass_kg < 0.0
+        || !satellite_ledger.mass_conservation_error_kg.is_finite()
+        || !impact.remnant_mass_kg.is_finite() || impact.remnant_mass_kg <= 0.0
+        || !impact.total_mass_before_kg.is_finite() || impact.total_mass_before_kg <= 0.0
         || !remnant_mass.is_finite() || remnant_mass <= 0.0
         || !debris_mass.is_finite() || debris_mass < 0.0
         || !reaccreted_mass.is_finite() || reaccreted_mass < 0.0
@@ -398,6 +413,28 @@ mod tests {
         let mut request = input();
         request.impact.impact_and_satellite.satellite_formation.satellite_mass_kg = 0.1;
         request.impact.impact_and_satellite.satellite_formation.residual_debris_mass_kg = 0.4;
+        assert!(transition_to_post_impact_state(&request).is_err());
+    }
+
+    #[test]
+    fn rejects_non_finite_debris_ledger_values() {
+        let mut request = input();
+        request.impact.impact_and_satellite.satellite_formation.initial_debris_mass_kg = f64::NAN;
+        assert!(transition_to_post_impact_state(&request).is_err());
+
+        let mut request = input();
+        request.impact.impact_and_satellite.satellite_formation.mass_conservation_error_kg = f64::NAN;
+        assert!(transition_to_post_impact_state(&request).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_collision_event_diagnostics() {
+        let mut request = input();
+        request.impact.collision.contact_time_seconds = f64::NAN;
+        assert!(transition_to_post_impact_state(&request).is_err());
+
+        let mut request = input();
+        request.impact.collision.impact_parameter_fraction = 1.5;
         assert!(transition_to_post_impact_state(&request).is_err());
     }
 
