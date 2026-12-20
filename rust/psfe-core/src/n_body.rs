@@ -323,8 +323,14 @@ mod tests {
 
         let p0 = result.initial_linear_momentum_kg_m_per_second;
         let p1 = result.final_linear_momentum_kg_m_per_second;
-        let p0_norm = (p0.iter().map(|value| value * value).sum::<f64>()).sqrt().max(1.0);
-        let p_error = (p1.iter().zip(p0.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>()).sqrt() / p0_norm;
+        // The system is initialized in its barycentric frame, so net P is nearly
+        // zero and is a poor normalization scale. Normalize drift by the sum
+        // of individual momentum magnitudes instead.
+        let momentum_scale: f64 = input.bodies.iter().map(|body| {
+            body.mass_kg * dot(body.velocity_m_per_second, body.velocity_m_per_second).sqrt()
+        }).sum();
+        let p_error = (p1.iter().zip(p0.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>()).sqrt()
+            / momentum_scale.max(1.0);
         assert!(p_error < 1e-10, "three-body linear momentum error {p_error}");
     }
 
