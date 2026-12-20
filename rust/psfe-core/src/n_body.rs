@@ -74,7 +74,7 @@ fn validate(input: &NBodyInput) -> Result<(), String> {
     }
     let body_count = input.bodies.len() as u64;
     let pair_count = body_count * (body_count - 1) / 2;
-    if input.steps > MAX_PAIR_EVALUATIONS / pair_count {
+    if input.steps > MAX_PAIR_EVALUATIONS / (2 * pair_count) {
         return Err(format!("N-body request exceeds the computational budget of {} pair evaluations.", MAX_PAIR_EVALUATIONS));
     }
     let mut ids = std::collections::HashSet::new();
@@ -268,6 +268,71 @@ mod tests {
         let p0 = result.initial_linear_momentum_kg_m_per_second;
         let p1 = result.final_linear_momentum_kg_m_per_second;
         for axis in 0..3 { assert!((p1[axis] - p0[axis]).abs() < 1e8); }
+    }
+
+    fn three_body_planetary_system() -> NBodyInput {
+        let star_mass = 1.98847e30;
+        let inner_mass = 5.972e24;
+        let outer_mass = 8.0e24;
+        let inner_radius = 1.495978707e11;
+        let outer_radius = 1.8 * inner_radius;
+        let inner_speed = (G * star_mass / inner_radius).sqrt();
+        let outer_speed = (G * star_mass / outer_radius).sqrt();
+        let star_velocity_y = -(inner_mass * inner_speed + outer_mass * outer_speed) / star_mass;
+        NBodyInput {
+            bodies: vec![
+                NBody {
+                    id: "star".into(),
+                    mass_kg: star_mass,
+                    position_m: [0.0, 0.0, 0.0],
+                    velocity_m_per_second: [0.0, star_velocity_y, 0.0],
+                },
+                NBody {
+                    id: "inner-planet".into(),
+                    mass_kg: inner_mass,
+                    position_m: [inner_radius, 0.0, 0.0],
+                    velocity_m_per_second: [0.0, inner_speed, 0.0],
+                },
+                NBody {
+                    id: "outer-planet".into(),
+                    mass_kg: outer_mass,
+                    position_m: [outer_radius, 0.0, 0.0],
+                    velocity_m_per_second: [0.0, outer_speed, 0.0],
+                },
+            ],
+            time_step_seconds: 86_400.0,
+            steps: 365 * 5,
+        }
+    }
+
+    #[test]
+    fn hierarchical_three_body_system_remains_finite_and_conservative() {
+        let input = three_body_planetary_system();
+        let result = integrate_n_body(&input).unwrap();
+        assert_eq!(result.steps_completed, input.steps);
+        assert!(result.bodies.iter().all(|body|
+            body.position_m.iter().chain(body.velocity_m_per_second.iter()).all(|value| value.is_finite())
+        ));
+        assert!(result.relative_energy_error < 2e-5, "three-body energy error {}", result.relative_energy_error);
+
+        let inner_radius = result.bodies[1].position_m.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let outer_radius = result.bodies[2].position_m.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let au = 1.495978707e11;
+        assert!((0.9 * au..1.1 * au).contains(&inner_radius), "inner orbital radius {inner_radius}");
+        assert!((1.6 * au..2.0 * au).contains(&outer_radius), "outer orbital radius {outer_radius}");
+
+        let p0 = result.initial_linear_momentum_kg_m_per_second;
+        let p1 = result.final_linear_momentum_kg_m_per_second;
+        let p0_norm = (p0.iter().map(|value| value * value).sum::<f64>()).sqrt().max(1.0);
+        let p_error = (p1.iter().zip(p0.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>()).sqrt() / p0_norm;
+        assert!(p_error < 1e-10, "three-body linear momentum error {p_error}");
+    }
+
+    #[test]
+    fn rejects_requests_over_the_pair_evaluation_budget() {
+        let mut input = three_body_planetary_system();
+        input.steps = 4_000_000;
+        assert!(integrate_n_body(&input).unwrap_err().contains("computational budget"));
     }
 
     #[test]
