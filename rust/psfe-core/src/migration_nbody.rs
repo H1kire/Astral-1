@@ -1,0 +1,214 @@
+//! Deterministic one-way hand-off from disk-migrated bodies to direct N-body gravity.
+//!
+//! Orbital phases are sampled uniformly from a dedicated seeded RNG stream. This is
+//! an explicit statistical initial-condition assumption, not phase information
+//! predicted by the secular migration solver. N-body evolution does not feed back
+//! into the migration or disk models yet.
+use serde::Serialize;
+
+use crate::n_body::{integrate_n_body, NBodySnapshot};
+use crate::orbital_migration::MigrationSnapshot;
+use crate::orbital_state::{build_barycentric_initial_state, NBodyInitialState, OrbitalElementsInput};
+use crate::rng::SplitMix64;
+
+const TAU: f64 = 2.0 * std::f64::consts::PI;
+const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
+const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationNBodyResult {
+    pub orbital_elements: Vec<OrbitalElementsInput>,
+    pub initial_state: NBodyInitialState,
+    pub integration: NBodySnapshot,
+    pub time_step_seconds: f64,
+    pub requested_duration_seconds: f64,
+    pub steps_per_shortest_orbit: u32,
+    pub caveats: Vec<String>,
+}
+
+/// Initialize orbital phases deterministically, then integrate the migrated system.
+/// Mean anomalies, nodes and periapsis arguments are independent uniform angles;
+/// this is suitable as a declared ensemble-style phase assumption, not a resonance model.
+pub fn integrate_migrated_system(
+    migration: &MigrationSnapshot,
+    star_id: &str,
+    stellar_mass_kg: f64,
+    master_seed: &str,
+    duration_seconds: f64,
+    maximum_time_step_seconds: f64,
+    steps_per_shortest_orbit: u32,
+) -> Result<MigrationNBodyResult, String> {
+    if migration.bodies.is_empty() || migration.bodies.len() > 127 {
+        return Err("Migration-to-N-body hand-off requires 1..=127 migrated planets.".into());
+    }
+    if star_id.trim().is_empty() || !stellar_mass_kg.is_finite() || stellar_mass_kg <= 0.0 {
+        return Err("N-body hand-off requires a non-empty star ID and positive finite stellar mass.".into());
+    }
+    if !duration_seconds.is_finite() || duration_seconds <= 0.0
+        || !maximum_time_step_seconds.is_finite() || maximum_time_step_seconds <= 0.0
+        || !(32..=10_000).contains(&steps_per_shortest_orbit) {
+        return Err("N-body duration/timestep must be positive and stepsPerShortestOrbit must be in [32, 10000].".into());
+    }
+
+    let mut rng = SplitMix64::for_stream(master_seed, "migration-nbody-orbital-phases-v1");
+    let mut orbital_elements = Vec::with_capacity(migration.bodies.len());
+    let mut shortest_period = f64::INFINITY;
+    for body in &migration.bodies {
+        if !body.semi_major_axis_m.is_finite() || body.semi_major_axis_m <= 0.0
+            || !body.mass_kg.is_finite() || body.mass_kg <= 0.0
+            || !body.eccentricity.is_finite() || !(0.0..1.0).contains(&body.eccentricity)
+            || !body.inclination_rad.is_finite() || !(0.0..=std::f64::consts::PI).contains(&body.inclination_rad) {
+            return Err(format!("Migrated body '{}' has invalid orbital elements.", body.id));
+        }
+        let mean_motion = (6.67430e-11 * (stellar_mass_kg + body.mass_kg)
+            / body.semi_major_axis_m.powi(3)).sqrt();
+        let period = TAU / mean_motion;
+        if !period.is_finite() || period <= 0.0 {
+            return Err(format!("Could not calculate orbital period for migrated body '{}'.", body.id));
+        }
+        shortest_period = shortest_period.min(period);
+        orbital_elements.push(OrbitalElementsInput {
+            id: body.id.clone(),
+            mass_kg: body.mass_kg,
+            semi_major_axis_m: body.semi_major_axis_m,
+            eccentricity: body.eccentricity,
+            inclination_rad: body.inclination_rad,
+            longitude_ascending_node_rad: rng.uniform_open01() * TAU,
+            argument_periapsis_rad: rng.uniform_open01() * TAU,
+            mean_anomaly_rad: rng.uniform_open01() * TAU,
+        });
+    }
+
+    let orbital_resolution_seconds = shortest_period / steps_per_shortest_orbit as f64;
+    let target_time_step = maximum_time_step_seconds.min(orbital_resolution_seconds);
+    let steps_f64 = (duration_seconds / target_time_step).ceil().max(1.0);
+    let body_count = migration.bodies.len() as u64 + 1;
+    let pair_count = body_count * (body_count - 1) / 2;
+    let maximum_steps = MAX_PAIR_EVALUATIONS / (2 * pair_count);
+    if !steps_f64.is_finite() || steps_f64 > maximum_steps as f64 || steps_f64 > u64::MAX as f64 {
+        return Err(format!(
+            "N-body integration needs {steps_f64:.0} steps, exceeding the configured computational budget of {maximum_steps} steps for {} bodies; shorten encounter duration or reduce system size.",
+            body_count
+        ));
+    }
+    let steps = steps_f64 as u64;
+    // Use an exact partition of the requested duration while never exceeding the target step.
+    let time_step_seconds = duration_seconds / steps as f64;
+    let initial_state = build_barycentric_initial_state(star_id, stellar_mass_kg, &orbital_elements)?;
+    let integration = integrate_n_body(&crate::n_body::NBodyInput {
+        bodies: initial_state.bodies.clone(),
+        time_step_seconds,
+        steps,
+    })?;
+
+    Ok(MigrationNBodyResult {
+        orbital_elements,
+        initial_state,
+        integration,
+        time_step_seconds,
+        requested_duration_seconds: duration_seconds,
+        steps_per_shortest_orbit,
+        caveats: vec![
+            "Orbital phases are reproducibly sampled as independent uniform angles from a dedicated seed stream; they are not predicted by migration or resonance dynamics.".into(),
+            "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
+            "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
+            "The fixed timestep is bounded by the requested resolution of the shortest initial orbital period; close encounters can still require finer resolution.".into(),
+            format!("Orbital phase stream: migration-nbody-orbital-phases-v1; master seed is supplied by the formation request."),
+            format!("Reference period scale: {:.6} years; configured resolution: {} steps per shortest orbit.", shortest_period / SECONDS_PER_YEAR, steps_per_shortest_orbit),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orbital_migration::MigratedBody;
+
+    fn migration_fixture() -> MigrationSnapshot {
+        MigrationSnapshot {
+            elapsed_time_seconds: 1.0e13,
+            substep_count: 128,
+            bodies: vec![
+                MigratedBody {
+                    id: "inner".into(), mass_kg: 5.972e24,
+                    initial_semi_major_axis_m: 1.0 * 1.495978707e11,
+                    semi_major_axis_m: 0.95 * 1.495978707e11,
+                    eccentricity: 0.015, inclination_rad: 0.002,
+                    migration_regime: "type-I".into(), migration_timescale_seconds: 1.0e12,
+                    migration_rate_m_per_second: -1.0, gap_opening_parameter: 12.0,
+                },
+                MigratedBody {
+                    id: "outer".into(), mass_kg: 8.0e24,
+                    initial_semi_major_axis_m: 1.8 * 1.495978707e11,
+                    semi_major_axis_m: 1.72 * 1.495978707e11,
+                    eccentricity: 0.025, inclination_rad: 0.006,
+                    migration_regime: "type-I".into(), migration_timescale_seconds: 1.0e12,
+                    migration_rate_m_per_second: -0.8, gap_opening_parameter: 9.0,
+                },
+            ],
+            initial_orbital_angular_momentum_kg_m2_per_second: 0.0,
+            final_orbital_angular_momentum_kg_m2_per_second: 0.0,
+            gas_disk_mass_kg: 0.0,
+            caveats: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn migration_handoff_is_deterministic_and_conserves_isolated_nbody_invariants() {
+        let migration = migration_fixture();
+        let first = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "migration-nbody-test", 90.0 * 86_400.0,
+            86_400.0, 512,
+        ).unwrap();
+        let repeated = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "migration-nbody-test", 90.0 * 86_400.0,
+            86_400.0, 512,
+        ).unwrap();
+        assert_eq!(first.orbital_elements, repeated.orbital_elements);
+        assert_eq!(first.integration.bodies, repeated.integration.bodies);
+        assert_eq!(first.integration.steps_completed, first.integration.elapsed_time_seconds as u64 / first.time_step_seconds as u64);
+        assert!(first.integration.relative_energy_error < 2.0e-5,
+            "energy drift {}", first.integration.relative_energy_error);
+
+        let l0 = first.integration.initial_angular_momentum_kg_m2_per_second;
+        let l1 = first.integration.final_angular_momentum_kg_m2_per_second;
+        let l_scale = (l0.iter().map(|v| v * v).sum::<f64>()).sqrt();
+        let l_error = (l1.iter().zip(l0.iter()).map(|(a,b)| (a-b).powi(2)).sum::<f64>()).sqrt() / l_scale;
+        assert!(l_error < 1.0e-10, "angular momentum drift {l_error}");
+
+        let p0 = first.integration.initial_linear_momentum_kg_m_per_second;
+        let p1 = first.integration.final_linear_momentum_kg_m_per_second;
+        let p_scale: f64 = first.initial_state.bodies.iter().map(|body| {
+            body.mass_kg * body.velocity_m_per_second.iter().map(|v| v*v).sum::<f64>().sqrt()
+        }).sum();
+        let p_error = (p1.iter().zip(p0.iter()).map(|(a,b)| (a-b).powi(2)).sum::<f64>()).sqrt() / p_scale;
+        assert!(p_error < 1.0e-10, "linear momentum drift {p_error}");
+    }
+
+    #[test]
+    fn different_master_seeds_change_phases_but_not_migrated_orbit_geometry() {
+        let migration = migration_fixture();
+        let first = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "phase-seed-a", 10.0 * 86_400.0, 86_400.0, 128,
+        ).unwrap();
+        let second = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "phase-seed-b", 10.0 * 86_400.0, 86_400.0, 128,
+        ).unwrap();
+        assert_ne!(first.orbital_elements[0].mean_anomaly_rad, second.orbital_elements[0].mean_anomaly_rad);
+        for (a,b) in first.orbital_elements.iter().zip(second.orbital_elements.iter()) {
+            assert_eq!(a.semi_major_axis_m, b.semi_major_axis_m);
+            assert_eq!(a.mass_kg, b.mass_kg);
+            assert_eq!(a.eccentricity, b.eccentricity);
+        }
+    }
+
+    #[test]
+    fn rejects_integrations_that_exceed_pair_evaluation_budget() {
+        let migration = migration_fixture();
+        let error = integrate_migrated_system(
+            &migration, "star", 1.98847e30, "budget", 1.0e15, 1.0, 512,
+        ).unwrap_err();
+        assert!(error.contains("computational budget"));
+    }
+}
