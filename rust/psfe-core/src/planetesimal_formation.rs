@@ -4,7 +4,7 @@
 //! hydrodynamics calculation. It identifies candidate annuli and requests a
 //! bounded conversion fraction; the disk solver performs the conservative transfer.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::f64::consts::PI;
 
 const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
