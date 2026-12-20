@@ -151,7 +151,18 @@ pub fn transition_to_post_impact_state(
     let remnant_mass = impact.remnant_mass_kg + reaccreted_mass;
     let debris_mass = impact.debris_mass_kg;
     let ledger_tolerance = scale_mass * 1e-10;
-    if !remnant_mass.is_finite() || remnant_mass <= 0.0
+    let debris_components = [
+        satellite_ledger.unbound_debris_mass_kg,
+        satellite_ledger.reaccreted_mass_kg,
+        satellite_ledger.ring_mass_kg,
+        satellite_ledger.satellite_mass_kg,
+        satellite_ledger.residual_debris_mass_kg,
+        satellite_ledger.unstable_debris_mass_kg,
+    ];
+    if debris_components.iter().any(|mass| !mass.is_finite() || *mass < 0.0)
+        || !satellite_ledger.bound_debris_mass_kg.is_finite()
+        || satellite_ledger.bound_debris_mass_kg < 0.0
+        || !remnant_mass.is_finite() || remnant_mass <= 0.0
         || !debris_mass.is_finite() || debris_mass < 0.0
         || !reaccreted_mass.is_finite() || reaccreted_mass < 0.0
         || !satellite_mass.is_finite() || satellite_mass < 0.0
@@ -159,6 +170,11 @@ pub fn transition_to_post_impact_state(
         || (impact.remnant_mass_kg + debris_mass - pair_mass).abs() > ledger_tolerance
         || (satellite_ledger.initial_debris_mass_kg - debris_mass).abs() > ledger_tolerance
         || (debris_mass - reaccreted_mass - satellite_mass - unresolved_mass).abs() > ledger_tolerance
+        || (satellite_ledger.bound_debris_mass_kg - reaccreted_mass - satellite_mass
+            - satellite_ledger.ring_mass_kg - satellite_ledger.residual_debris_mass_kg
+            - satellite_ledger.unstable_debris_mass_kg).abs() > ledger_tolerance
+        || (satellite_ledger.initial_debris_mass_kg - satellite_ledger.bound_debris_mass_kg
+            - satellite_ledger.unbound_debris_mass_kg).abs() > ledger_tolerance
         || (satellite_ledger.mass_conservation_error_kg).abs() > ledger_tolerance {
         return Err("Impact and satellite-debris ledgers do not close against the colliding pair mass.".into());
     }
@@ -170,7 +186,7 @@ pub fn transition_to_post_impact_state(
             || !finite_vector(satellite.position_m) || !finite_vector(satellite.velocity_m_per_second) {
             return Err("Explicit satellite body must have a unique non-empty ID, finite state and mass matching the impact satellite ledger.".into());
         }
-        if ids.contains(satellite.id.as_str()) && satellite.id != event.body_a_id && satellite.id != event.body_b_id {
+        if ids.contains(satellite.id.as_str()) {
             return Err("Satellite body ID conflicts with an unaffected pre-impact body.".into());
         }
         if satellite.id == input.remnant_id {
@@ -233,7 +249,7 @@ pub fn transition_to_post_impact_state(
     let unresolved_momentum = scale(com_velocity, unresolved_mass);
     let after_angular = angular_momentum(&bodies);
     let after_energy = energy(&bodies);
-    let mass_after = bodies.iter().map(|body| body.mass_kg).sum::<f64>() + debris_mass;
+    let mass_after = bodies.iter().map(|body| body.mass_kg).sum::<f64>() + unresolved_mass;
     let mass_error = before_mass - mass_after;
     let momentum_error = sub(before_momentum, add(resolved_momentum, unresolved_momentum));
     let unresolved_angular = sub(before_angular, after_angular);
@@ -348,6 +364,40 @@ mod tests {
         assert!(transition_to_post_impact_state(&request).is_err());
         let mut request = input();
         request.remnant_radius_m = f64::NAN;
+        assert!(transition_to_post_impact_state(&request).is_err());
+    }
+
+    #[test]
+    fn materializes_only_explicit_satellite_and_closes_all_mass_ledgers() {
+        let mut request = input();
+        let debris = &mut request.impact.impact_and_satellite.satellite_formation;
+        debris.bound_debris_mass_kg = 0.8;
+        debris.unbound_debris_mass_kg = 0.2;
+        debris.reaccreted_mass_kg = 0.1;
+        debris.ring_mass_kg = 0.1;
+        debris.satellite_mass_kg = 0.3;
+        debris.residual_debris_mass_kg = 0.3;
+        debris.unstable_debris_mass_kg = 0.0;
+        request.satellite_body = Some(NBody {
+            id: "impact-moon".into(),
+            mass_kg: 0.3,
+            position_m: [0.0, 2.0, 0.0],
+            velocity_m_per_second: [0.0, 3.0, 0.0],
+        });
+        let result = transition_to_post_impact_state(&request).unwrap();
+        assert_eq!(result.bodies.len(), 3);
+        assert_eq!(result.satellite_id.as_deref(), Some("impact-moon"));
+        assert!((result.remnant_mass_kg - 9.1).abs() < 1e-12);
+        assert!((result.unresolved_debris_mass_kg - 0.6).abs() < 1e-12);
+        assert!(result.mass_conservation_error_kg.abs() < 1e-12);
+        assert!(result.linear_momentum_conservation_error_kg_m_per_second.iter().all(|v| v.abs() < 1e-12));
+    }
+
+    #[test]
+    fn positive_satellite_ledger_requires_explicit_cartesian_state() {
+        let mut request = input();
+        request.impact.impact_and_satellite.satellite_formation.satellite_mass_kg = 0.1;
+        request.impact.impact_and_satellite.satellite_formation.residual_debris_mass_kg = 0.4;
         assert!(transition_to_post_impact_state(&request).is_err());
     }
 
