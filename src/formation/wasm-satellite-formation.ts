@@ -62,8 +62,14 @@ export function runRustSatellitePhysicsInWorker(request: WorkerRequest): Promise
       callback();
     };
     worker.onmessage = (event: MessageEvent<{ ok: true; response: WorkerResult } | { ok: false; error: string }>) => {
-      if (event.data.ok) finish(() => resolve(event.data.response.result));
-      else finish(() => reject(new Error(event.data.error)));
+      const response = event.data;
+      if (response.ok) {
+        const result = response.response.result;
+        finish(() => resolve(result));
+      } else {
+        const message = response.error;
+        finish(() => reject(new Error(message)));
+      }
     };
     worker.onerror = event => finish(() => reject(new Error(event.message || "PSFE Rust satellite worker failed.")));
     worker.postMessage(request);
