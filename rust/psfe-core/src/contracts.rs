@@ -17,6 +17,9 @@ pub struct FormationRequest {
     pub star: StellarInput,
     pub disk: DiskInput,
     pub scenario: ScenarioInput,
+    /// Explicit collision events supplied by an upstream encounter detector or caller.
+    #[serde(default)]
+    pub impact_events: Vec<crate::impact::GiantImpactInput>,
     #[serde(default)]
     pub solvers: SolverSettings,
 }
@@ -99,6 +102,7 @@ pub enum FormationStage {
     GasAccretion,
     OrbitalMigration,
     NBodyEncounters,
+    GiantImpactFormation,
     StellarEvolution,
     PlanetaryEvolution,
     SatelliteSystems,
@@ -278,6 +282,7 @@ mod tests {
                 encounter_integration_seconds: 1e8,
                 maximum_embryos: 48,
             },
+            impact_events: Vec::new(),
             solvers: SolverSettings::default(),
         }
     }
