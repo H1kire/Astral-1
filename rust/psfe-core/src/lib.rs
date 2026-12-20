@@ -96,18 +96,18 @@ mod wasm_api {
         }
         let input: Request = serde_json::from_str(input_json)
             .map_err(|error| JsValue::from_str(&format!("Invalid orbital integration input: {error}")))?;
-        let n_body_input = crate::orbital_state::build_n_body_input(
+        let initial_state = crate::orbital_state::build_barycentric_initial_state(
             &input.star_id,
             input.stellar_mass_kg,
             &input.planets,
-            input.time_step_seconds,
-            input.steps,
         ).map_err(|error| JsValue::from_str(&error))?;
-        let initial_state = crate::orbital_state::NBodyInitialState {
-            bodies: n_body_input.bodies.clone(),
-            total_mass_kg: n_body_input.bodies.iter().map(|body| body.mass_kg).sum(),
-            barycentric_position_m: [0.0; 3],
-            barycentric_velocity_m_per_second: [0.0; 3],
+        if !input.time_step_seconds.is_finite() || input.time_step_seconds <= 0.0 || input.steps == 0 {
+            return Err(JsValue::from_str("N-body timestep must be finite and positive and steps must be non-zero."));
+        }
+        let n_body_input = crate::n_body::NBodyInput {
+            bodies: initial_state.bodies.clone(),
+            time_step_seconds: input.time_step_seconds,
+            steps: input.steps,
         };
         let integration = crate::n_body::integrate_n_body(&n_body_input)
             .map_err(|error| JsValue::from_str(&error))?;
