@@ -1,7 +1,7 @@
 # PSFE TypeScript → Rust migration audit
 Audit date: 2026-12-20
 Branch: `тест`
-Audited head: `711cd8b0bfb912fe76ad5b152008bc702daeaf05`
+Audited head before Stage 8A commit: `3dffaf1e9341f9b7ad19bee4368b838534ffd674`
 
 ## Purpose and migration rule
 
