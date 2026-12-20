@@ -140,8 +140,8 @@ pub struct AccretionResult { pub total_requested_mass_kg: f64, pub total_accrete
 #[derive(Clone)]
 struct Cell { inner: f64, outer: f64, centre: f64, area: f64, width: f64 }
 struct Fields {
-    temperature: Vec<f64>, sound: Vec<f64>, viscosity: Vec<f64>, pressure_gradient: Vec<f64>,
-    gas_flux: Vec<f64>, gas_velocity: Vec<f64>, dust_velocity: Vec<f64>,
+    temperature: Vec<f64>, viscosity: Vec<f64>, pressure_gradient: Vec<f64>,
+    gas_flux: Vec<f64>, dust_velocity: Vec<f64>,
     dust_diffusivity: Vec<f64>, gas_pressure_velocity: Vec<f64>,
     gas_viscous_factor: Vec<f64>, toomre_q: Vec<f64>,
 }
@@ -394,7 +394,7 @@ impl RadialDiskEvolution {
             let mass_velocity=0.5*(self.gas[edge-1]*gas_velocity[edge-1]+self.gas[edge]*gas_velocity[edge]);
             gas_flux[edge]=-2.0*PI*self.edges[edge]*mass_velocity;
         }
-        Fields {temperature,sound,viscosity,pressure_gradient,gas_flux,gas_velocity,dust_velocity,
+        Fields {temperature,viscosity,pressure_gradient,gas_flux,dust_velocity,
             dust_diffusivity,gas_pressure_velocity,gas_viscous_factor,toomre_q}
     }
     fn stable_dt(&self,f:&Fields)->f64 {
