@@ -132,6 +132,29 @@ fn sample_disk(radius: f64, centres: &[f64], gas: &[f64], temperature: &[f64], s
     DiskSample { sigma, sound_speed: sound, omega, scale_height: h, density_slope: slope }
 }
 
+/// Linear wave damping for low-eccentricity, low-inclination Type-I bodies.
+/// The coefficients follow the standard locally isothermal wave-timescale
+/// scaling; they are not applied to gap-opening Type-II bodies.
+fn type_i_damping_timescales(
+    body_mass_kg: f64,
+    radius: f64,
+    sample: &DiskSample,
+    stellar_mass_kg: f64,
+) -> Option<(f64, f64)> {
+    if sample.sigma <= 0.0 || body_mass_kg <= 0.0 {
+        return None;
+    }
+    let aspect = sample.scale_height / radius;
+    let wave_time = (stellar_mass_kg / body_mass_kg)
+        * (stellar_mass_kg / (sample.sigma * radius * radius).max(1.0))
+        * aspect.powi(4)
+        / sample.omega;
+    if !wave_time.is_finite() || wave_time <= 0.0 {
+        return None;
+    }
+    Some((wave_time / 0.780, wave_time / 0.544))
+}
+
 fn migration_rate(
     body: &MigrationBodyInput,
     radius: f64,
@@ -234,7 +257,29 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
         let before: Vec<f64> = bodies.iter().map(|b| b.semi_major_axis_m).collect();
         for (index, body) in bodies.iter_mut().enumerate() {
             let source = &input.bodies[index];
-            let (rate, _, _, _) = migration_rate(source, before[index], input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            let (rate, _, _, gap) = migration_rate(source, before[index], input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            // Apply linear eccentricity/inclination damping only while the body
+            // remains in the Type-I regime. The disk snapshot is frozen.
+            if gap >= input.gap_opening_threshold {
+                let sample = sample_disk(
+                    before[index],
+                    &centres,
+                    &input.gas_surface_density_kg_m2,
+                    &input.temperature_k,
+                    input.stellar_mass_kg,
+                );
+                if let Some((eccentricity_time, inclination_time)) =
+                    type_i_damping_timescales(
+                        body.mass_kg,
+                        before[index],
+                        &sample,
+                        input.stellar_mass_kg,
+                    )
+                {
+                    body.eccentricity *= (-dt / eccentricity_time).exp();
+                    body.inclination_rad *= (-dt / inclination_time).exp();
+                }
+            }
             let exponent = (rate * dt / before[index]).clamp(-20.0, 20.0);
             let predicted = (before[index] * exponent.exp()).clamp(input.inner_radius_m, input.outer_radius_m);
             let (predicted_rate, _, _, _) = migration_rate(source, predicted, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
@@ -275,7 +320,8 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
         caveats: vec![
             "Migration uses a frozen radial gas snapshot; disk feedback and time-dependent depletion during migration are not coupled.".into(),
             "Type-I/Type-II torques and the inner-edge trap are reduced-order prescriptions, not a hydrodynamic planet-disk interaction solution.".into(),
-            "Mean-motion resonance capture, resonant-angle dynamics, eccentricity/inclination damping, and N-body encounters are not included in this stage.".into(),
+            "Type-I eccentricity and inclination damping use linear wave-timescale closures; they are applied only to non-gap-opening bodies and are not valid for highly eccentric or inclined orbits.".into(),
+            "Mean-motion resonance capture, resonant-angle dynamics, and N-body encounters are not included in this stage.".into(),
         ],
     })
 }
@@ -315,6 +361,17 @@ mod tests {
         assert_eq!(body.inclination_rad, value.bodies[0].inclination_rad);
         assert_eq!(body.migration_regime, "type-I");
     }
+    #[test]
+    fn type_i_gas_damping_reduces_eccentricity_and_inclination() {
+        let value = input();
+        let result = evolve_orbital_migration(&value).unwrap();
+        let body = &result.bodies[0];
+        assert!(body.eccentricity < value.bodies[0].eccentricity);
+        assert!(body.inclination_rad < value.bodies[0].inclination_rad);
+        assert!(body.eccentricity >= 0.0);
+        assert!(body.inclination_rad >= 0.0);
+    }
+
     #[test]
     fn empty_gas_profile_produces_no_migration() {
         let mut value = input();
