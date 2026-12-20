@@ -626,7 +626,7 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 7);
+        assert_eq!(result.diagnostics.len(), 8);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
@@ -634,6 +634,7 @@ mod tests {
         assert_eq!(result.diagnostics[4].stage, FormationStage::SolidAccretion);
         assert_eq!(result.diagnostics[5].stage, FormationStage::GasAccretion);
         assert_eq!(result.diagnostics[6].stage, FormationStage::OrbitalMigration);
+        assert_eq!(result.diagnostics[7].stage, FormationStage::NBodyEncounters);
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
         assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
@@ -649,6 +650,12 @@ mod tests {
                 || result.stage_snapshots[6]["skipped"] == true,
             "enabled migration must either produce a snapshot or report an explicit skip"
         );
+        assert_eq!(result.stage_snapshots[7]["stage"], "n-body-encounters");
+        assert!(
+            result.stage_snapshots[7].get("snapshot").is_some()
+                || result.stage_snapshots[7]["skipped"] == true,
+            "enabled encounters must run from migration output or report an explicit skip"
+        );
         assert!(result.diagnostics[0]
             .conservation
             .as_ref()
@@ -662,6 +669,22 @@ mod tests {
                 .unwrap()
                 .initial_mass_kg
                 .unwrap());
+    }
+
+    #[test]
+    fn pipeline_respects_n_body_encounter_opt_out_setting() {
+        let mut value = request();
+        value.solvers.enable_encounters = false;
+        let result = run_formation_pipeline(&value).unwrap();
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.stage == FormationStage::NBodyEncounters
+        }));
+        assert!(!result.stage_snapshots.iter().any(|snapshot| {
+            snapshot["stage"] == "n-body-encounters"
+        }));
+        assert!(result.caveats.iter().any(|caveat| {
+            caveat.contains("disabled by SolverSettings.enableEncounters")
+        }));
     }
 
     #[test]
