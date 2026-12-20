@@ -278,10 +278,12 @@ pub fn evolve_star_to_endpoint(
         initial_effective_temperature_k,
         final_effective_temperature_k,
         main_sequence_lifetime_seconds,
-        time_since_main_sequence_seconds,
     ];
-    if values.iter().any(|value| !value.is_finite() || *value <= 0.0) {
-        return Err("Stellar evolution produced a non-finite or non-positive physical value.".into());
+    if values.iter().any(|value| !value.is_finite() || *value <= 0.0)
+        || !time_since_main_sequence_seconds.is_finite()
+        || time_since_main_sequence_seconds < 0.0
+    {
+        return Err("Stellar evolution produced a non-finite or invalid physical value.".into());
     }
 
     Ok(StellarEvolutionSnapshot {
