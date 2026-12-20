@@ -252,6 +252,39 @@ mod tests {
     }
 
     #[test]
+    fn leapfrog_orbit_error_converges_when_timestep_is_halved() {
+        let base = circular_binary();
+        let separation = 1.0e7_f64;
+        let omega = (G * (2.0e24) / separation.powi(3)).sqrt();
+        let period = 2.0 * std::f64::consts::PI / omega;
+        let initial = base.bodies[1].position_m;
+        let relative_position_error = |input: &NBodyInput| {
+            let result = integrate_n_body(input).unwrap();
+            let final_position = result.bodies[1].position_m;
+            let distance = ((final_position[0] - initial[0]).powi(2)
+                + (final_position[1] - initial[1]).powi(2)
+                + (final_position[2] - initial[2]).powi(2)).sqrt();
+            distance / separation
+        };
+
+        // Both runs cover exactly ten binary periods; only temporal resolution changes.
+        let mut coarse = base.clone();
+        coarse.time_step_seconds = period / 250.0;
+        coarse.steps = 2_500;
+        let mut fine = base;
+        fine.time_step_seconds = period / 500.0;
+        fine.steps = 5_000;
+
+        let coarse_error = relative_position_error(&coarse);
+        let fine_error = relative_position_error(&fine);
+        assert!(coarse_error.is_finite() && fine_error.is_finite());
+        assert!(
+            fine_error < coarse_error * 0.4,
+            "halving timestep should substantially reduce phase error: coarse={coarse_error}, fine={fine_error}"
+        );
+    }
+
+    #[test]
     fn leapfrog_controls_energy_and_angular_momentum_drift() {
         let result = integrate_n_body(&circular_binary()).unwrap();
         assert!(result.relative_energy_error < 1e-4, "energy error {}", result.relative_energy_error);
