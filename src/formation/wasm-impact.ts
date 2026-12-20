@@ -1,0 +1,98 @@
+/** Typed opt-in browser bridge for the Rust giant-impact/debris solver. */
+export interface RustImpactBody {
+  massKg: number;
+  radiusM: number;
+}
+export interface RustGiantImpactRequest {
+  id: string;
+  target: RustImpactBody;
+  impactor: RustImpactBody;
+  relativeSpeedMps: number;
+  impactParameterFraction: number;
+  disruptionSpecificEnergyJPerKg: number;
+  parentSemiMajorAxisM: number;
+  stellarMassKg: number;
+  debrisBulkDensityKgM3: number;
+  ejectaSpeedFractionOfEscape?: number | null;
+}
+export interface RustImpactOutcome {
+  id: string;
+  totalMassBeforeKg: number;
+  reducedMassKg: number;
+  mutualEscapeSpeedMps: number;
+  impactSpecificEnergyJPerKg: number;
+  disruptionEnergyRatio: number;
+  impactAngularMomentumKgM2PerSecond: number;
+  remnantMassKg: number;
+  debrisMassKg: number;
+  boundDebrisFraction: number;
+  unboundDebrisMassKg: number;
+  specificOrbitalEnergyJPerKg: number;
+  specificAngularMomentumM2PerSecond: number;
+  circularizationRadiusM: number | null;
+  outcome: "low-energy-merger" | "partial-disruption" | "catastrophic-disruption";
+  modelFidelity: "REDUCED_ORDER_NOT_SPH";
+  caveats: string[];
+}
+export interface RustImpactDebrisSatellite {
+  id: string;
+  massKg: number;
+  physicalRadiusM: number;
+  semiMajorAxisM: number;
+  orbitalPeriodSeconds: number;
+  specificOrbitalAngularMomentumM2PerSecond: number;
+  origin: "giant-impact-debris";
+}
+export interface RustImpactDebrisSnapshot {
+  id: string;
+  hillRadiusM: number;
+  stableOuterRadiusM: number;
+  fluidRocheLimitM: number;
+  circularizationRadiusM: number | null;
+  initialDebrisMassKg: number;
+  boundDebrisMassKg: number;
+  unboundDebrisMassKg: number;
+  reaccretedMassKg: number;
+  ringMassKg: number;
+  satelliteMassKg: number;
+  residualDebrisMassKg: number;
+  unstableDebrisMassKg: number;
+  massConservationErrorKg: number;
+  satellite: RustImpactDebrisSatellite | null;
+  caveats: string[];
+}
+export interface RustGiantImpactResult {
+  impact: RustImpactOutcome;
+  satelliteFormation: RustImpactDebrisSnapshot;
+}
+
+/** Run the opt-in Rust implementation in a dedicated worker, not on the UI thread. */
+export function runRustGiantImpactInWorker(
+  request: RustGiantImpactRequest
+): Promise<RustGiantImpactResult> {
+  if (typeof Worker === "undefined") {
+    return Promise.reject(new Error("Web Workers are unavailable in this environment."));
+  }
+  const worker = new Worker(new URL("./psfe-impact.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+    worker.onmessage = (event: MessageEvent<
+      | { ok: true; result: RustGiantImpactResult }
+      | { ok: false; error: string }
+    >) => {
+      const response = event.data;
+      if (response.ok) finish(() => resolve(response.result));
+      else finish(() => reject(new Error(response.error)));
+    };
+    worker.onerror = event => {
+      finish(() => reject(new Error(event.message || "PSFE Rust impact worker failed.")));
+    };
+    worker.postMessage(request);
+  });
+}
