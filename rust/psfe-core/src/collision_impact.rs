@@ -51,7 +51,7 @@ pub fn resolve_collision_with_impact_closure(
         )
     } else {
         return Err("targetBodyId must match one of the two bodies in the collision candidate.".into());
-    }
+    };
     if event.body_a_id == event.body_b_id
         || event.body_a_id.trim().is_empty()
         || event.body_b_id.trim().is_empty()
