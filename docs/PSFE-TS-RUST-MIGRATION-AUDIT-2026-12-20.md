@@ -140,5 +140,5 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 ## 2026-12-21 update — satellite tidal evolution
 
 - Added `satellite_tides.rs`, porting the TypeScript constant-Q equilibrium tide raised on the parent, including the 0.25 moment-of-inertia default, 512 integration steps, bounded step count, synchronization root solve, Roche/Hill terminal events, full history frames, mechanical-energy dissipation and exact equal/opposite angular-momentum transfer.
-- Added WASM JSON entry point and Rust tests for angular-momentum closure, history cardinality and invalid Roche/Hill/step settings.
+- Added WASM JSON entry point, typed TypeScript bridge, dedicated browser Worker and Rust tests for angular-momentum closure, history cardinality and invalid Roche/Hill/step settings.
 - This is an opt-in standalone stage; it is not yet wired into the Rust full-system pipeline or browser Worker. The circular, coplanar, parent-only tide assumptions are retained and documented.
