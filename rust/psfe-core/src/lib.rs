@@ -20,6 +20,7 @@ pub mod rng;
 pub mod impact;
 pub mod collision;
 pub mod collision_impact;
+pub mod post_impact;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -173,6 +174,18 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize collision-impact closure result: {error}")))
+    }
+
+    /// Build a deterministic post-impact N-body state from an explicit impact closure.
+    /// Unresolved debris remains in a separate mass/momentum/energy ledger.
+    #[wasm_bindgen]
+    pub fn transition_to_post_impact_state_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::post_impact::PostImpactTransitionInput = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid post-impact transition input: {error}")))?;
+        let result = crate::post_impact::transition_to_post_impact_state(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize post-impact state: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
