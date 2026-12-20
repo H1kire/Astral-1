@@ -100,6 +100,47 @@ fn validate(input: &NBodyInput) -> Result<(), String> {
     Ok(())
 }
 
+/// Require each fixed step to resolve the fastest pairwise encounter timescale.
+/// The minimum predicted separation along the linear drift segment is used so a
+/// fast pair cannot pass through periapsis between two endpoint checks.
+fn validate_pair_step_resolution(bodies: &[NBody], time_step_seconds: f64) -> Result<(), String> {
+    const MAX_STEP_TO_DYNAMICAL_TIME: f64 = 0.05;
+    for i in 0..bodies.len() {
+        for j in (i + 1)..bodies.len() {
+            let delta = subtract(bodies[j].position_m, bodies[i].position_m);
+            let relative_velocity = subtract(bodies[j].velocity_m_per_second, bodies[i].velocity_m_per_second);
+            let speed_squared = dot(relative_velocity, relative_velocity);
+            let closest_time = if time_step_seconds > 0.0 && speed_squared > 0.0 {
+                (-dot(delta, relative_velocity) / speed_squared).clamp(0.0, time_step_seconds)
+            } else {
+                0.0
+            };
+            let closest_delta = [
+                delta[0] + relative_velocity[0] * closest_time,
+                delta[1] + relative_velocity[1] * closest_time,
+                delta[2] + relative_velocity[2] * closest_time,
+            ];
+            let closest_distance_squared = dot(closest_delta, closest_delta);
+            let pair_mass = bodies[i].mass_kg + bodies[j].mass_kg;
+            if !closest_distance_squared.is_finite() || closest_distance_squared <= 0.0 {
+                return Err(format!(
+                    "N-body pair '{}'/'{}' reaches a singular separation during the timestep; reduce the timestep or add collision handling.",
+                    bodies[i].id, bodies[j].id
+                ));
+            }
+            let dynamical_time = (closest_distance_squared.powf(1.5) / (G * pair_mass)).sqrt();
+            if !dynamical_time.is_finite() || dynamical_time <= 0.0
+                || time_step_seconds > MAX_STEP_TO_DYNAMICAL_TIME * dynamical_time {
+                return Err(format!(
+                    "N-body timestep is under-resolved for pair '{}'/'{}': step {:.6e} s exceeds 5% of the predicted pair dynamical time {:.6e} s; reduce the timestep.",
+                    bodies[i].id, bodies[j].id, time_step_seconds, dynamical_time
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn accelerations(bodies: &[NBody]) -> Result<Vec<[f64; 3]>, String> {
     let mut result = vec![[0.0; 3]; bodies.len()];
     for i in 0..bodies.len() {
@@ -175,6 +216,12 @@ pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
         for (body, acceleration) in bodies.iter_mut().zip(a0.iter()) {
             for axis in 0..3 {
                 body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+            }
+        }
+        // Check the predicted closest approach over this drift, not only its endpoints.
+        validate_pair_step_resolution(&bodies, input.time_step_seconds)?;
+        for body in bodies.iter_mut() {
+            for axis in 0..3 {
                 body.position_m[axis] += input.time_step_seconds * body.velocity_m_per_second[axis];
             }
         }
@@ -411,6 +458,18 @@ mod tests {
         let mut input = three_body_planetary_system();
         input.steps = 4_000_000;
         assert!(integrate_n_body(&input).unwrap_err().contains("computational budget"));
+    }
+
+    #[test]
+    fn rejects_a_fixed_step_that_does_not_resolve_pair_dynamical_time() {
+        let mut input = circular_binary();
+        let separation = 1.0e7_f64;
+        let omega = (G * (2.0e24) / separation.powi(3)).sqrt();
+        let period = 2.0 * std::f64::consts::PI / omega;
+        input.time_step_seconds = period / 40.0;
+        input.steps = 1;
+        let error = integrate_n_body(&input).unwrap_err();
+        assert!(error.contains("under-resolved"), "unexpected error: {error}");
     }
 
     #[test]
