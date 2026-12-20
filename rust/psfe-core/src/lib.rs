@@ -24,6 +24,7 @@ pub mod post_impact;
 pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
 pub mod stellar_evolution;
+pub mod planetary_physics;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -296,6 +297,31 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize stellar-evolution snapshot: {error}")))
+    }
+
+    #[wasm_bindgen]
+    pub fn create_body_material_inventory_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_physics::BodyMaterialInventoryInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid material inventory input: {e}")))?;
+        let result = crate::planetary_physics::create_body_material_inventory(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize material inventory: {e}")))
+    }
+    #[wasm_bindgen]
+    pub fn build_celestial_body_structure_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_physics::CelestialBodyStructureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid body-structure input: {e}")))?;
+        let result = crate::planetary_physics::build_celestial_body_structure(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize body structure: {e}")))
+    }
+    #[wasm_bindgen]
+    pub fn model_planetary_interior_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_physics::InteriorModelInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid interior-model input: {e}")))?;
+        let result = crate::planetary_physics::model_planetary_interior(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize interior model: {e}")))
+    }
+    #[wasm_bindgen]
+    pub fn evolve_planetary_thermal_state_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_physics::PlanetaryThermalEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid thermal-evolution input: {e}")))?;
+        let result = crate::planetary_physics::evolve_planetary_thermal_state(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize thermal evolution: {e}")))
     }
 
 }
