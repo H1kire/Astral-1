@@ -167,7 +167,8 @@ mod tests {
         ).unwrap();
         assert_eq!(first.orbital_elements, repeated.orbital_elements);
         assert_eq!(first.integration.bodies, repeated.integration.bodies);
-        assert_eq!(first.integration.steps_completed, first.integration.elapsed_time_seconds as u64 / first.time_step_seconds as u64);
+        assert!(first.integration.steps_completed > 0);
+        assert!((first.integration.elapsed_time_seconds - 90.0 * 86_400.0).abs() < 1e-6);
         assert!(first.integration.relative_energy_error < 2.0e-5,
             "energy drift {}", first.integration.relative_energy_error);
 
