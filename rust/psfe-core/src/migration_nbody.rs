@@ -113,7 +113,7 @@ pub fn integrate_migrated_system(
             "Orbital phases are reproducibly sampled as independent uniform angles from a dedicated seed stream; they are not predicted by migration or resonance dynamics.".into(),
             "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
             "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
-            "The fixed timestep is bounded by the requested resolution of the shortest initial orbital period; close encounters can still require finer resolution.".into(),
+            "A pairwise closest-approach guard rejects drift steps exceeding 5% of the estimated pair dynamical time; it is a conservative fixed-step safety check, not adaptive integration or a guarantee for arbitrary nonlinear encounters.".into(),
             format!("Orbital phase stream: migration-nbody-orbital-phases-v1; master seed is supplied by the formation request."),
             format!("Reference period scale: {:.6} years; configured resolution: {} steps per shortest orbit.", shortest_period / SECONDS_PER_YEAR, steps_per_shortest_orbit),
         ],
@@ -202,6 +202,36 @@ mod tests {
             assert_eq!(a.mass_kg, b.mass_kg);
             assert_eq!(a.eccentricity, b.eccentricity);
         }
+    }
+
+    #[test]
+    fn migration_handoff_position_error_converges_with_orbital_resolution() {
+        let migration = migration_fixture();
+        let run = |resolution| integrate_migrated_system(
+            &migration, "star", 1.98847e30, "handoff-convergence", 90.0 * 86_400.0,
+            10.0 * 86_400.0, resolution,
+        ).unwrap();
+        let coarse = run(256);
+        let fine = run(512);
+        let reference = run(1024);
+        let au = 1.495978707e11;
+        let error = |candidate: &MigrationNBodyResult| {
+            candidate.integration.bodies.iter().zip(reference.integration.bodies.iter())
+                .map(|(a, b)| {
+                    let dx = a.position_m[0] - b.position_m[0];
+                    let dy = a.position_m[1] - b.position_m[1];
+                    let dz = a.position_m[2] - b.position_m[2];
+                    (dx * dx + dy * dy + dz * dz).sqrt() / au
+                })
+                .fold(0.0_f64, f64::max)
+        };
+        let coarse_error = error(&coarse);
+        let fine_error = error(&fine);
+        assert!(coarse_error.is_finite() && fine_error.is_finite());
+        assert!(fine_error < coarse_error * 0.6,
+            "migration-to-N-body handoff should converge as orbital resolution increases: coarse={coarse_error}, fine={fine_error}");
+        assert_eq!(coarse.integration.elapsed_time_seconds, fine.integration.elapsed_time_seconds);
+        assert_eq!(fine.integration.elapsed_time_seconds, reference.integration.elapsed_time_seconds);
     }
 
     #[test]
