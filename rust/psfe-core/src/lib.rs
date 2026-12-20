@@ -17,6 +17,7 @@ pub mod n_body;
 pub mod orbital_state;
 pub mod migration_nbody;
 pub mod rng;
+pub mod impact;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -122,6 +123,17 @@ mod wasm_api {
             ]
         }))
         .map_err(|error| JsValue::from_str(&format!("Could not serialize orbital integration result: {error}")))
+    }
+
+    /// Run the reduced-order giant-impact and impact-debris satellite model.
+    #[wasm_bindgen]
+    pub fn simulate_giant_impact_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::impact::GiantImpactInput = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid giant-impact input: {error}")))?;
+        let result = crate::impact::simulate_giant_impact_and_satellite(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize giant-impact result: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
