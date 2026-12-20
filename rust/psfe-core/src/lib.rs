@@ -13,6 +13,7 @@ pub mod embryo_seeding;
 pub mod solid_accretion;
 pub mod gas_accretion;
 pub mod orbital_migration;
+pub mod n_body;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
@@ -44,6 +45,18 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize formation result: {error}")))
+    }
+
+
+    /// Integrate an isolated Newtonian point-mass system using leapfrog.
+    #[wasm_bindgen]
+    pub fn integrate_n_body_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::n_body::NBodyInput = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid N-body input: {error}")))?;
+        let result = crate::n_body::integrate_n_body(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize N-body result: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
