@@ -14,6 +14,7 @@ pub mod solid_accretion;
 pub mod gas_accretion;
 pub mod orbital_migration;
 pub mod n_body;
+pub mod orbital_state;
 pub mod rng;
 
 #[cfg(feature = "wasm")]
@@ -57,6 +58,27 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize N-body result: {error}")))
+    }
+
+    /// Convert explicit Keplerian orbital elements into barycentric Cartesian N-body state.
+    #[wasm_bindgen]
+    pub fn build_n_body_initial_state_json(input_json: &str) -> Result<String, JsValue> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            star_id: String,
+            stellar_mass_kg: f64,
+            planets: Vec<crate::orbital_state::OrbitalElementsInput>,
+        }
+        let input: Request = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid orbital-state input: {error}")))?;
+        let result = crate::orbital_state::build_barycentric_initial_state(
+            &input.star_id,
+            input.stellar_mass_kg,
+            &input.planets,
+        ).map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize N-body initial state: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
