@@ -292,3 +292,54 @@ export function transitionRustPostImpactStateInWorker(
     worker.postMessage(request);
   });
 }
+
+
+/** Continue only a post-impact state whose full mass is already in resolved bodies. */
+export interface RustPostImpactContinuationRequest {
+  transition: RustPostImpactTransitionResult;
+  timeStepSeconds: number;
+  steps: number;
+}
+
+export interface RustPostImpactContinuationResult {
+  integration: RustNBodySnapshot;
+  totalMassBeforeKg: number;
+  totalMassAfterKg: number;
+  massConservationErrorKg: number;
+  linearMomentumBeforeKgMPerSecond: [number, number, number];
+  linearMomentumAfterKgMPerSecond: [number, number, number];
+  linearMomentumConservationErrorKgMPerSecond: [number, number, number];
+  unresolvedDebrisMassKg: number;
+  caveats: string[];
+}
+
+/** Run validated post-impact N-body continuation in a dedicated WASM worker. */
+export function continueRustPostImpactNBodyInWorker(
+  request: RustPostImpactContinuationRequest
+): Promise<RustPostImpactContinuationResult> {
+  if (typeof Worker === "undefined") {
+    return Promise.reject(new Error("Web Workers are unavailable in this environment."));
+  }
+  const worker = new Worker(new URL("./psfe-post-impact-continuation.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+    worker.onmessage = (event: MessageEvent<
+      | { ok: true; result: RustPostImpactContinuationResult }
+      | { ok: false; error: string }
+    >) => {
+      const response = event.data;
+      if (response.ok) finish(() => resolve(response.result));
+      else finish(() => reject(new Error(response.error)));
+    };
+    worker.onerror = event => {
+      finish(() => reject(new Error(event.message || "PSFE post-impact continuation worker failed.")));
+    };
+    worker.postMessage(request);
+  });
+}
