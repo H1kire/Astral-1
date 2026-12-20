@@ -18,6 +18,7 @@ pub mod orbital_state;
 pub mod migration_nbody;
 pub mod rng;
 pub mod impact;
+pub mod collision;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -123,6 +124,17 @@ mod wasm_api {
             ]
         }))
         .map_err(|error| JsValue::from_str(&format!("Could not serialize orbital integration result: {error}")))
+    }
+
+    /// Detect swept-sphere collision candidates for one resolved N-body drift segment.
+    #[wasm_bindgen]
+    pub fn detect_swept_collision_candidates_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::collision::SweptCollisionInput = serde_json::from_str(input_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid collision-detection input: {error}")))?;
+        let result = crate::collision::detect_swept_collision_candidates(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize collision candidates: {error}")))
     }
 
     /// Run the reduced-order giant-impact and impact-debris satellite model.
