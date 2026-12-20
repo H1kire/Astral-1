@@ -3,7 +3,7 @@
 //! This is an intentionally bounded first Rust port: it migrates embryo semimajor
 //! axes through a supplied disk snapshot. Resonance capture and coupled disk
 //! feedback remain separate follow-up stages.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 const G: f64 = 6.67430e-11;
@@ -38,7 +38,7 @@ pub struct OrbitalMigrationInput {
     pub inner_edge_trap_strength: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MigratedBody {
     pub id: String,
@@ -53,7 +53,7 @@ pub struct MigratedBody {
     pub gap_opening_parameter: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationSnapshot {
     pub elapsed_time_seconds: f64,
