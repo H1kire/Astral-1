@@ -228,6 +228,7 @@ export interface RustPostImpactTransitionRequest {
   impact: RustCollisionImpactClosureResult;
   remnantId: string;
   remnantRadiusM: number;
+  satelliteBody?: RustCollisionAwareNBodyRequest["bodies"][number]["body"] | null;
 }
 
 export interface RustCollisionImpactClosureResult {
