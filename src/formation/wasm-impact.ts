@@ -96,3 +96,69 @@ export function runRustGiantImpactInWorker(
     worker.postMessage(request);
   });
 }
+
+
+/** One physical body supplied to the swept-sphere collision candidate detector. */
+export interface RustCollisionBody {
+  body: {
+    id: string;
+    massKg: number;
+    positionM: [number, number, number];
+    velocityMPerSecond: [number, number, number];
+  };
+  physicalRadiusM: number;
+}
+
+export interface RustSweptCollisionRequest {
+  bodies: RustCollisionBody[];
+  driftDurationSeconds: number;
+}
+
+export interface RustCollisionCandidate {
+  bodyAId: string;
+  bodyBId: string;
+  bodyAMassKg: number;
+  bodyBMassKg: number;
+  bodyARadiusM: number;
+  bodyBRadiusM: number;
+  contactTimeSeconds: number;
+  relativeSpeedMPerSecond: number;
+  impactParameterFraction: number;
+}
+
+export interface RustSweptCollisionResult {
+  driftDurationSeconds: number;
+  candidates: RustCollisionCandidate[];
+  caveats: string[];
+}
+
+/** Detect candidate contacts for one already timestep-resolved drift segment. */
+export function detectRustSweptCollisionsInWorker(
+  request: RustSweptCollisionRequest
+): Promise<RustSweptCollisionResult> {
+  if (typeof Worker === "undefined") {
+    return Promise.reject(new Error("Web Workers are unavailable in this environment."));
+  }
+  const worker = new Worker(new URL("./psfe-collision.worker.ts", import.meta.url), { type: "module" });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+    worker.onmessage = (event: MessageEvent<
+      | { ok: true; result: RustSweptCollisionResult }
+      | { ok: false; error: string }
+    >) => {
+      const response = event.data;
+      if (response.ok) finish(() => resolve(response.result));
+      else finish(() => reject(new Error(response.error)));
+    };
+    worker.onerror = event => {
+      finish(() => reject(new Error(event.message || "PSFE collision worker failed.")));
+    };
+    worker.postMessage(request);
+  });
+}
