@@ -368,6 +368,45 @@ mod tests {
     }
 
     #[test]
+    fn hierarchical_three_body_solution_converges_when_timestep_is_halved() {
+        let base = three_body_planetary_system();
+        let au = 1.495978707e11;
+        let duration_seconds = 4.0 * 365.0 * 86_400.0;
+
+        let integrate_at_resolution = |time_step_seconds: f64| {
+            let mut input = base.clone();
+            input.time_step_seconds = time_step_seconds;
+            input.steps = (duration_seconds / time_step_seconds).round() as u64;
+            integrate_n_body(&input).unwrap()
+        };
+
+        // Use a finer run as a numerical reference; all runs cover the same duration.
+        let coarse = integrate_at_resolution(2.0 * 86_400.0);
+        let fine = integrate_at_resolution(86_400.0);
+        let reference = integrate_at_resolution(43_200.0);
+
+        let normalized_planet_position_error = |result: &NBodySnapshot| {
+            (1..=2)
+                .map(|index| {
+                    let delta = subtract(
+                        result.bodies[index].position_m,
+                        reference.bodies[index].position_m,
+                    );
+                    dot(delta, delta).sqrt() / au
+                })
+                .fold(0.0_f64, f64::max)
+        };
+
+        let coarse_error = normalized_planet_position_error(&coarse);
+        let fine_error = normalized_planet_position_error(&fine);
+        assert!(coarse_error.is_finite() && fine_error.is_finite());
+        assert!(
+            fine_error < coarse_error * 0.5,
+            "halving the timestep should reduce hierarchical three-body position error: coarse={coarse_error}, fine={fine_error}"
+        );
+    }
+
+    #[test]
     fn rejects_requests_over_the_pair_evaluation_budget() {
         let mut input = three_body_planetary_system();
         input.steps = 4_000_000;
