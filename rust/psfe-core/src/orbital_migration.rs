@@ -328,6 +328,7 @@ mod tests {
         let mut coarse = input();
         coarse.duration_seconds = 2.0e6 * 365.25 * 86400.0;
         coarse.maximum_time_step_seconds = 2.0e9;
+        coarse.maximum_substeps = 100_000;
         let coarse_result = evolve_orbital_migration(&coarse).unwrap();
 
         let mut fine = coarse.clone();
