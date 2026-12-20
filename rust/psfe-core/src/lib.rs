@@ -30,6 +30,7 @@ pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
 pub mod satellite_interactions;
+pub mod satellite_tides;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -420,6 +421,15 @@ mod wasm_api {
         let input: crate::satellite_interactions::RingEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid ring evolution input: {e}")))?;
         let result = crate::satellite_interactions::evolve_planetary_ring(&input).map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize ring evolution result: {e}")))
+    }
+
+
+    /// Evolve a circular satellite orbit and parent spin under constant-Q equilibrium tides.
+    #[wasm_bindgen]
+    pub fn evolve_satellite_tides_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_tides::SatelliteTidalEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid satellite tidal input: {e}")))?;
+        let result = crate::satellite_tides::evolve_satellite_tides(&input).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite tidal snapshot: {e}")))
     }
 
 }

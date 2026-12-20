@@ -59,7 +59,7 @@ Status meanings:
 | `impact-satellite-formation.ts` | `impact.rs` | Partial: reduced-order impact debris/satellite outcome exists; parity and full coupling remain. |
 | `satellite-formation.ts` | `satellite_formation.rs` | Partial: deterministic 1-D CPD oligarchic formation is ported with Roche/Hill limits, mutual-Hill spacing, optional exponential migration and no fixed moon-count ceiling; CPD hydrodynamic formation and full parity/integration remain. |
 | `satellite-capture.ts` | `satellite_interactions.rs` | Partial: fixed-angular-momentum dissipative capture, Roche/Hill rejection and captured-moon diagnostics ported. |
-| `satellite-tidal-evolution.ts` | — | Missing. |
+| `satellite-tidal-evolution.ts` | `satellite_tides.rs` | Partial: constant-Q parent tide, circular orbit, synchronization/Roche/Hill stopping, angular-momentum ledger and history ported; multi-moon and satellite-raised tides remain absent. |
 | `circumplanetary-disk-formation.ts` | — | Missing. |
 | `circumplanetary-disk-accretion.ts` | `satellite_formation.rs` | Partial: finite incoming-mass routing to disk/planet/escape is ported; capture fractions remain explicit caller-supplied closures. |
 | `circumplanetary-disk-evolution.ts` | `satellite_formation.rs` | Partial: conservative rate-integrated accretion/photoevaporation/stripping/transfer ledger is ported; rates remain upstream inputs. |
@@ -135,3 +135,10 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Added Rust tests for Roche/Hill constraints, mass conservation, deterministic multi-moon formation, no artificial moon cap, inward migration into the ring reservoir, CPD accretion/evolution ledgers and invalid input rejection.
 - Added three WASM JSON exports plus a typed TypeScript adapter and dedicated Worker. The new Rust functions are opt-in and are not yet wired into the production TypeScript formation-engine stage graph.
 - **Not included in this batch:** CPD radial gas/solid profile generation from circumstellar disk snapshots, 2-D CPD hydrodynamics, satellite capture, tidal evolution, ring spreading/viscous evolution and system-wide capacity estimates. These remain separate audited modules.
+
+
+## 2026-12-21 update — satellite tidal evolution
+
+- Added `satellite_tides.rs`, porting the TypeScript constant-Q equilibrium tide raised on the parent, including the 0.25 moment-of-inertia default, 512 integration steps, bounded step count, synchronization root solve, Roche/Hill terminal events, full history frames, mechanical-energy dissipation and exact equal/opposite angular-momentum transfer.
+- Added WASM JSON entry point and Rust tests for angular-momentum closure, history cardinality and invalid Roche/Hill/step settings.
+- This is an opt-in standalone stage; it is not yet wired into the Rust full-system pipeline or browser Worker. The circular, coplanar, parent-only tide assumptions are retained and documented.
