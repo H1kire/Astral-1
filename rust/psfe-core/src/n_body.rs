@@ -1,0 +1,283 @@
+//! Direct Newtonian N-body gravity using a fixed-step kick-drift-kick leapfrog.
+//!
+//! This module is deliberately independent from the disk-migration closure.
+//! It provides a conservative gravitational integrator foundation; disk forces,
+//! collision handling, adaptive stepping and resonance diagnostics are separate
+//! future layers. No gravitational softening is applied.
+
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+const MIN_BODIES: usize = 2;
+const MAX_BODIES: usize = 128;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NBody {
+    pub id: String,
+    pub mass_kg: f64,
+    pub position_m: [f64; 3],
+    pub velocity_m_per_second: [f64; 3],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NBodyInput {
+    pub bodies: Vec<NBody>,
+    pub time_step_seconds: f64,
+    pub steps: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NBodySnapshot {
+    pub elapsed_time_seconds: f64,
+    pub steps_completed: u64,
+    pub bodies: Vec<NBody>,
+    pub initial_energy_j: f64,
+    pub final_energy_j: f64,
+    pub relative_energy_error: f64,
+    pub initial_angular_momentum_kg_m2_per_second: [f64; 3],
+    pub final_angular_momentum_kg_m2_per_second: [f64; 3],
+    pub initial_linear_momentum_kg_m_per_second: [f64; 3],
+    pub final_linear_momentum_kg_m_per_second: [f64; 3],
+    pub caveats: Vec<String>,
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn validate(input: &NBodyInput) -> Result<(), String> {
+    if !(MIN_BODIES..=MAX_BODIES).contains(&input.bodies.len()) {
+        return Err("N-body integration requires 2..=128 bodies.".into());
+    }
+    if !input.time_step_seconds.is_finite() || input.time_step_seconds <= 0.0 {
+        return Err("N-body timestep must be finite and positive.".into());
+    }
+    if input.steps == 0 || !(input.time_step_seconds * input.steps as f64).is_finite() {
+        return Err("N-body step count must be positive and total duration finite.".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for body in &input.bodies {
+        if body.id.trim().is_empty() || !ids.insert(body.id.as_str()) {
+            return Err("N-body IDs must be non-empty and unique.".into());
+        }
+        if !body.mass_kg.is_finite() || body.mass_kg <= 0.0 {
+            return Err("N-body masses must be finite and positive.".into());
+        }
+        if body.position_m.iter().chain(body.velocity_m_per_second.iter()).any(|v| !v.is_finite()) {
+            return Err("N-body positions and velocities must be finite.".into());
+        }
+    }
+    for i in 0..input.bodies.len() {
+        for j in (i + 1)..input.bodies.len() {
+            let delta = subtract(input.bodies[j].position_m, input.bodies[i].position_m);
+            if dot(delta, delta) <= 0.0 {
+                return Err("N-body positions must not coincide; point-mass collisions are singular.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn accelerations(bodies: &[NBody]) -> Result<Vec<[f64; 3]>, String> {
+    let mut result = vec![[0.0; 3]; bodies.len()];
+    for i in 0..bodies.len() {
+        for j in (i + 1)..bodies.len() {
+            let delta = subtract(bodies[j].position_m, bodies[i].position_m);
+            let r2 = dot(delta, delta);
+            if !r2.is_finite() || r2 <= 0.0 {
+                return Err("N-body integration encountered a singular or invalid separation.".into());
+            }
+            let inverse_r3 = 1.0 / (r2 * r2.sqrt());
+            let scale_i = G * bodies[j].mass_kg * inverse_r3;
+            let scale_j = G * bodies[i].mass_kg * inverse_r3;
+            for axis in 0..3 {
+                result[i][axis] += delta[axis] * scale_i;
+                result[j][axis] -= delta[axis] * scale_j;
+            }
+        }
+    }
+    if result.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("N-body acceleration became non-finite; reduce the timestep or inspect close encounters.".into());
+    }
+    Ok(result)
+}
+
+fn energy(bodies: &[NBody]) -> f64 {
+    let kinetic: f64 = bodies.iter().map(|b| 0.5 * b.mass_kg * dot(b.velocity_m_per_second, b.velocity_m_per_second)).sum();
+    let mut potential = 0.0;
+    for i in 0..bodies.len() {
+        for j in (i + 1)..bodies.len() {
+            let delta = subtract(bodies[j].position_m, bodies[i].position_m);
+            potential -= G * bodies[i].mass_kg * bodies[j].mass_kg / dot(delta, delta).sqrt();
+        }
+    }
+    kinetic + potential
+}
+
+fn angular_momentum(bodies: &[NBody]) -> [f64; 3] {
+    let mut total = [0.0; 3];
+    for body in bodies {
+        let momentum = [
+            body.mass_kg * body.velocity_m_per_second[0],
+            body.mass_kg * body.velocity_m_per_second[1],
+            body.mass_kg * body.velocity_m_per_second[2],
+        ];
+        let value = cross(body.position_m, momentum);
+        for axis in 0..3 { total[axis] += value[axis]; }
+    }
+    total
+}
+
+fn linear_momentum(bodies: &[NBody]) -> [f64; 3] {
+    let mut total = [0.0; 3];
+    for body in bodies {
+        for axis in 0..3 {
+            total[axis] += body.mass_kg * body.velocity_m_per_second[axis];
+        }
+    }
+    total
+}
+
+/// Integrate an isolated Newtonian point-mass system with kick-drift-kick leapfrog.
+/// The caller must choose a timestep resolving the shortest orbital/encounter timescale.
+pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {
+    validate(input)?;
+    let mut bodies = input.bodies.clone();
+    let initial_energy = energy(&bodies);
+    let initial_angular_momentum = angular_momentum(&bodies);
+    let initial_linear_momentum = linear_momentum(&bodies);
+    let half_dt = 0.5 * input.time_step_seconds;
+
+    for _ in 0..input.steps {
+        let a0 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a0.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+                body.position_m[axis] += input.time_step_seconds * body.velocity_m_per_second[axis];
+            }
+        }
+        let a1 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a1.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+            }
+        }
+        if bodies.iter().any(|b| b.position_m.iter().chain(b.velocity_m_per_second.iter()).any(|v| !v.is_finite())) {
+            return Err("N-body state became non-finite; reduce the timestep.".into());
+        }
+    }
+
+    let final_energy = energy(&bodies);
+    let relative_energy_error = (final_energy - initial_energy).abs() / initial_energy.abs().max(1.0);
+    Ok(NBodySnapshot {
+        elapsed_time_seconds: input.time_step_seconds * input.steps as f64,
+        steps_completed: input.steps,
+        bodies,
+        initial_energy_j: initial_energy,
+        final_energy_j: final_energy,
+        relative_energy_error,
+        initial_angular_momentum_kg_m2_per_second: initial_angular_momentum,
+        final_angular_momentum_kg_m2_per_second: angular_momentum(&bodies),
+        initial_linear_momentum_kg_m_per_second: initial_linear_momentum,
+        final_linear_momentum_kg_m_per_second: linear_momentum(&bodies),
+        caveats: vec![
+            "This is an isolated Newtonian point-mass model; no disk forces, relativity, tides, collisions, fragmentation or physical radii are included.".into(),
+            "Fixed-step leapfrog is symplectic for the conservative system, but accuracy depends on resolving the shortest orbital and encounter timescales.".into(),
+            "No gravitational softening is used; close approaches can require much smaller timesteps and collision handling is not implemented.".into(),
+            "This module does not yet predict mean-motion resonance capture; resonant angles and disk-driven migration coupling are future stages.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn circular_binary() -> NBodyInput {
+        let m = 1.0e24;
+        let separation = 1.0e7;
+        let omega = (G * (2.0 * m) / separation.powi(3)).sqrt();
+        let period = 2.0 * std::f64::consts::PI / omega;
+        NBodyInput {
+            bodies: vec![
+                NBody {
+                    id: "primary".into(), mass_kg: m,
+                    position_m: [-0.5 * separation, 0.0, 0.0],
+                    velocity_m_per_second: [0.0, -0.5 * omega * separation, 0.0],
+                },
+                NBody {
+                    id: "secondary".into(), mass_kg: m,
+                    position_m: [0.5 * separation, 0.0, 0.0],
+                    velocity_m_per_second: [0.0, 0.5 * omega * separation, 0.0],
+                },
+            ],
+            time_step_seconds: period / 500.0,
+            steps: 5000,
+        }
+    }
+
+    #[test]
+    fn circular_binary_returns_near_initial_phase_after_ten_periods() {
+        let input = circular_binary();
+        let initial = input.bodies[1].position_m;
+        let result = integrate_n_body(&input).unwrap();
+        let final_position = result.bodies[1].position_m;
+        let separation = (initial[0] * initial[0] + initial[1] * initial[1]).sqrt();
+        let error = ((final_position[0] - initial[0]).powi(2) + (final_position[1] - initial[1]).powi(2)).sqrt() / separation;
+        assert!(error < 2e-3, "relative phase/position error {error}");
+    }
+
+    #[test]
+    fn leapfrog_controls_energy_and_angular_momentum_drift() {
+        let result = integrate_n_body(&circular_binary()).unwrap();
+        assert!(result.relative_energy_error < 1e-4, "energy error {}", result.relative_energy_error);
+        let l0 = result.initial_angular_momentum_kg_m2_per_second;
+        let l1 = result.final_angular_momentum_kg_m2_per_second;
+        let l_error = ((l1[0]-l0[0]).powi(2)+(l1[1]-l0[1]).powi(2)+(l1[2]-l0[2]).powi(2)).sqrt()
+            / (l0[0]*l0[0]+l0[1]*l0[1]+l0[2]*l0[2]).sqrt();
+        assert!(l_error < 1e-10, "angular momentum error {l_error}");
+    }
+
+    #[test]
+    fn isolated_gravity_preserves_total_linear_momentum() {
+        let result = integrate_n_body(&circular_binary()).unwrap();
+        let p0 = result.initial_linear_momentum_kg_m_per_second;
+        let p1 = result.final_linear_momentum_kg_m_per_second;
+        for axis in 0..3 { assert!((p1[axis] - p0[axis]).abs() < 1e8); }
+    }
+
+    #[test]
+    fn rejects_coincident_point_masses_and_duplicate_ids() {
+        let mut input = circular_binary();
+        input.bodies[1].position_m = input.bodies[0].position_m;
+        assert!(integrate_n_body(&input).is_err());
+        let mut input = circular_binary();
+        input.bodies[1].id = input.bodies[0].id.clone();
+        assert!(integrate_n_body(&input).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_timestep_and_non_finite_state() {
+        let mut input = circular_binary();
+        input.time_step_seconds = 0.0;
+        assert!(integrate_n_body(&input).is_err());
+        let mut input = circular_binary();
+        input.bodies[0].velocity_m_per_second[0] = f64::NAN;
+        assert!(integrate_n_body(&input).is_err());
+    }
+}
