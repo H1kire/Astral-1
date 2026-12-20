@@ -37,6 +37,7 @@ use crate::solid_accretion::{
 use crate::orbital_migration::{
     evolve_orbital_migration, MigrationBodyInput, OrbitalMigrationInput,
 };
+use crate::migration_nbody::integrate_migrated_system;
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -430,11 +431,85 @@ pub fn run_formation_pipeline(
             })), caveats)
         };
 
+    // Direct gravity starts from the migrated orbital architecture. Random orbital
+    // phases are reproducible and isolated from all other PSFE RNG streams.
+    let (encounter_diagnostics, encounter_stage_snapshot, encounter_caveats) =
+        if !request.solvers.enable_encounters {
+            (None, None, vec![
+                "N-body encounters were disabled by SolverSettings.enableEncounters.".into(),
+            ])
+        } else if let Some(migration_snapshot_value) = migration_stage_snapshot.as_ref()
+            .and_then(|value| value.get("snapshot")) {
+            let migration_snapshot: crate::orbital_migration::MigrationSnapshot =
+                serde_json::from_value(migration_snapshot_value.clone())
+                    .map_err(|error| format!("Could not decode migration snapshot for N-body hand-off: {error}"))?;
+            let encounter_started = Instant::now();
+            let encounter = integrate_migrated_system(
+                &migration_snapshot,
+                &request.star.id,
+                request.star.mass_kg,
+                &request.seed,
+                request.scenario.encounter_integration_seconds,
+                request.solvers.maximum_time_step_seconds,
+                128,
+            )?;
+            let elapsed_ms = encounter_started.elapsed().as_secs_f64() * 1000.0;
+            let diagnostic = StageDiagnostics {
+                stage: FormationStage::NBodyEncounters,
+                wall_time_milliseconds: elapsed_ms,
+                step_count: encounter.integration.steps_completed,
+                mesh_cell_count: Some(encounter.integration.bodies.len() as u64),
+                conservation: Some(ConservationDiagnostics {
+                    initial_mass_kg: Some(encounter.initial_state.total_mass_kg),
+                    final_mass_kg: Some(encounter.initial_state.total_mass_kg),
+                    mass_boundary_loss_kg: Some(0.0),
+                    mass_residual_kg: Some(0.0),
+                    angular_momentum_residual: Some(
+                        (encounter.integration.final_angular_momentum_kg_m2_per_second.iter()
+                            .zip(encounter.integration.initial_angular_momentum_kg_m2_per_second.iter())
+                            .map(|(a,b)| (a-b).powi(2)).sum::<f64>()).sqrt()
+                    ),
+                    energy_residual_j: Some(
+                        encounter.integration.final_energy_j - encounter.integration.initial_energy_j
+                    ),
+                }),
+                warnings: Vec::new(),
+                caveats: encounter.caveats.clone(),
+            };
+            let caveats = encounter.caveats.clone();
+            (Some(diagnostic), Some(serde_json::json!({
+                "stage": "n-body-encounters",
+                "snapshot": encounter,
+            })), caveats)
+        } else if request.solvers.enable_migration {
+            let diagnostic = StageDiagnostics {
+                stage: FormationStage::NBodyEncounters,
+                wall_time_milliseconds: 0.0,
+                step_count: 0,
+                mesh_cell_count: None,
+                conservation: None,
+                warnings: vec!["N-body integration was skipped because migration produced no usable system snapshot.".into()],
+                caveats: vec!["The N-body stage requires at least one migrated planet.".into()],
+            };
+            (Some(diagnostic), Some(serde_json::json!({
+                "stage": "n-body-encounters",
+                "skipped": true,
+                "reason": "no-migrated-system",
+            })), Vec::new())
+        } else {
+            (None, None, vec![
+                "N-body integration requires the orbital architecture produced by the migration stage; migration is disabled.".into(),
+            ])
+        };
+
     let mut diagnostics = vec![
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
         embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics,
     ];
     if let Some(diagnostic) = migration_diagnostics {
+        diagnostics.push(diagnostic);
+    }
+    if let Some(diagnostic) = encounter_diagnostics {
         diagnostics.push(diagnostic);
     }
     let mut stage_snapshots = vec![
@@ -474,16 +549,20 @@ pub fn run_formation_pipeline(
     if let Some(snapshot) = migration_stage_snapshot {
         stage_snapshots.push(snapshot);
     }
+    if let Some(snapshot) = encounter_stage_snapshot {
+        stage_snapshots.push(snapshot);
+    }
 
     let mut pipeline_caveats = vec![
         "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
         "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
         "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
         "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-        "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; orbital migration is now an optional frozen-disk snapshot stage, while N-body encounters, stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
+        "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; orbital migration is now an optional frozen-disk snapshot stage, while stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
     ];
     pipeline_caveats.extend(migration_caveats);
+    pipeline_caveats.extend(encounter_caveats);
 
     Ok(FormationResultEnvelope {
         schema_version: PSFE_SCHEMA_VERSION,
