@@ -112,5 +112,16 @@ mod tests{
  #[test]fn atmosphere_mass_ledger_closes(){let x=evolve_planetary_atmosphere(&input()).unwrap();assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);assert_eq!(x.history.len(),65);}
  #[test]fn finite_disk_gas_and_envelope_cap_are_respected(){let mut i=input();i.disk_gas_available_kg=1e22;i.maximum_envelope_to_core_mass_ratio=Some(0.01);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.gas_captured_kg<=i.solid_mass_kg*0.01+1e-6);}
  #[test]fn impact_presence_is_distinct_from_zero_energy(){let mut i=input();i.impact_energy_j=Some(0.0);let x=evolve_planetary_atmosphere(&i).unwrap();assert_eq!(x.mass_stripped_by_impact_kg,0.0);}
+ 
+ #[test]fn weaker_xuv_retains_more_atmosphere(){
+  let mut strong=input();strong.xuv_saturated_luminosity_w=1e26;
+  let mut weak=input();weak.xuv_saturated_luminosity_w=1e20;
+  assert!(evolve_planetary_atmosphere(&weak).unwrap().atmospheric_mass_kg>evolve_planetary_atmosphere(&strong).unwrap().atmospheric_mass_kg);
+ }
+ #[test]fn impact_stripping_is_bounded_and_conservative(){
+  let mut i=input();i.impact_energy_j=Some(1e30);i.impact_coupling_efficiency=Some(0.5);
+  let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.mass_stripped_by_impact_kg>0.0);
+  assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);
+ }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
