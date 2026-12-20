@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 const G: f64 = 6.67430e-11;
 const MIN_BODIES: usize = 2;
 const MAX_BODIES: usize = 128;
+// Bound total pair evaluations so untrusted WASM inputs cannot monopolize the browser.
+const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +71,11 @@ fn validate(input: &NBodyInput) -> Result<(), String> {
     }
     if input.steps == 0 || !(input.time_step_seconds * input.steps as f64).is_finite() {
         return Err("N-body step count must be positive and total duration finite.".into());
+    }
+    let body_count = input.bodies.len() as u64;
+    let pair_count = body_count * (body_count - 1) / 2;
+    if input.steps > MAX_PAIR_EVALUATIONS / pair_count {
+        return Err(format!("N-body request exceeds the computational budget of {} pair evaluations.", MAX_PAIR_EVALUATIONS));
     }
     let mut ids = std::collections::HashSet::new();
     for body in &input.bodies {
