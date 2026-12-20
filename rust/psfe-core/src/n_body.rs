@@ -160,6 +160,66 @@ fn validate_pair_step_resolution(bodies: &[NBody], time_step_seconds: f64) -> Re
     Ok(())
 }
 
+/// Collision-aware counterpart of the point-mass close-approach guard.
+/// When the swept detector finds a contact, the relevant minimum separation is
+/// the physical contact radius, not the singular point-mass centre crossing.
+fn validate_collision_pair_step_resolution(
+    bodies: &[NBody],
+    physical_radii_m: &[f64],
+    time_step_seconds: f64,
+) -> Result<(), String> {
+    const MAX_STEP_TO_DYNAMICAL_TIME: f64 = 0.05;
+    if physical_radii_m.len() != bodies.len() {
+        return Err("Collision radii count must match the N-body state.".into());
+    }
+    for i in 0..bodies.len() {
+        if !physical_radii_m[i].is_finite() || physical_radii_m[i] <= 0.0 {
+            return Err(format!("Physical radius for '{}' must be finite and positive.", bodies[i].id));
+        }
+        for j in (i + 1)..bodies.len() {
+            let delta = subtract(bodies[j].position_m, bodies[i].position_m);
+            let relative_velocity = subtract(
+                bodies[j].velocity_m_per_second,
+                bodies[i].velocity_m_per_second,
+            );
+            let speed_squared = dot(relative_velocity, relative_velocity);
+            let closest_time = if speed_squared > 0.0 {
+                (-dot(delta, relative_velocity) / speed_squared)
+                    .clamp(0.0, time_step_seconds)
+            } else {
+                0.0
+            };
+            let closest_delta = [
+                delta[0] + relative_velocity[0] * closest_time,
+                delta[1] + relative_velocity[1] * closest_time,
+                delta[2] + relative_velocity[2] * closest_time,
+            ];
+            let closest_distance_squared = dot(closest_delta, closest_delta);
+            let contact_radius = physical_radii_m[i] + physical_radii_m[j];
+            let resolved_distance_squared = closest_distance_squared
+                .max(contact_radius * contact_radius);
+            let pair_mass = bodies[i].mass_kg + bodies[j].mass_kg;
+            if !resolved_distance_squared.is_finite() || resolved_distance_squared <= 0.0 {
+                return Err(format!(
+                    "Collision-aware N-body pair '{}'/'{}' has invalid closest approach.",
+                    bodies[i].id, bodies[j].id
+                ));
+            }
+            let dynamical_time = (resolved_distance_squared.powf(1.5)
+                / (G * pair_mass)).sqrt();
+            if !dynamical_time.is_finite() || dynamical_time <= 0.0
+                || time_step_seconds > MAX_STEP_TO_DYNAMICAL_TIME * dynamical_time
+            {
+                return Err(format!(
+                    "Collision-aware N-body timestep is under-resolved for pair '{}'/'{}': step {:.6e} s exceeds 5% of the estimated encounter dynamical time {:.6e} s; reduce the timestep.",
+                    bodies[i].id, bodies[j].id, time_step_seconds, dynamical_time
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn accelerations(bodies: &[NBody]) -> Result<Vec<[f64; 3]>, String> {
     let mut result = vec![[0.0; 3]; bodies.len()];
     for i in 0..bodies.len() {
@@ -314,8 +374,6 @@ pub fn integrate_n_body_with_collision_detection(
                 body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
             }
         }
-        validate_pair_step_resolution(&bodies, input.time_step_seconds)?;
-
         let collision_bodies = input.bodies.iter().zip(&bodies).map(|(physical, state)| {
             crate::collision::CollisionBody {
                 body: state.clone(),
@@ -327,6 +385,11 @@ pub fn integrate_n_body_with_collision_detection(
                 bodies: collision_bodies,
                 drift_duration_seconds: input.time_step_seconds,
             },
+        )?;
+        validate_collision_pair_step_resolution(
+            &bodies,
+            &input.bodies.iter().map(|item| item.physical_radius_m).collect::<Vec<_>>(),
+            input.time_step_seconds,
         )?;
 
         if let Some(first) = detected.candidates.first().cloned() {
