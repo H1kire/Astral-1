@@ -195,7 +195,7 @@ pub fn transition_to_post_impact_state(
     } else if satellite_body.is_some() {
         return Err("A satellite body was supplied although the impact satellite ledger has zero satellite mass.".into());
     }
-    if input.pre_impact_bodies.len() - 1 + usize::from(satellite_body.is_some()) > MAX_BODIES {
+    if input.pre_impact_bodies.len() - 1 + if satellite_body.is_some() { 1 } else { 0 } > MAX_BODIES {
         return Err("Post-impact body count exceeds the N-body limit.".into());
     }
 
