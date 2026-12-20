@@ -188,6 +188,19 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&format!("Could not serialize post-impact state: {error}")))
     }
 
+    /// Continue a fully resolved post-impact state with isolated Newtonian N-body gravity.
+    /// Rejects any remaining unresolved debris instead of silently dropping its mass.
+    #[wasm_bindgen]
+    pub fn continue_post_impact_nbody_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::post_impact::PostImpactContinuationInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid post-impact continuation input: {error}")))?;
+        let result = crate::post_impact::continue_post_impact_nbody(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize post-impact continuation result: {error}")))
+    }
+
     /// Generate deterministic stellar-cluster initial conditions from JSON.
     /// This function runs inside the caller's WebAssembly instance; it makes
     /// no network requests and has no server dependency.
