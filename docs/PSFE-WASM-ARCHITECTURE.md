@@ -192,13 +192,13 @@ Contract rules:
 - The Rust pipeline orchestrates these stages and exposes an incomplete result envelope; it is not yet a complete star-system generator.
 - Opt-in browser Workers exist for the Rust pipeline and giant-impact calculation. They do not replace the production TypeScript formation engine.
 - Giant-impact and impact-debris satellite formation are implemented as reduced-order closures. The Rust pipeline accepts explicit `impactEvents`, records a dedicated `giant-impact-formation` snapshot and mass ledger, and does not infer collision events from the current N-body solver.
-- The N-body solver currently integrates point masses; it does not yet perform physical-radius collision detection or feed collision events automatically into the impact stage.
+- Rust now exposes a swept-sphere collision-candidate kernel for one constant-velocity drift segment, with physical radii, contact time, relative speed, impact-parameter fraction, deterministic ordering, input validation and a dedicated opt-in WASM Worker. It is not yet called from the N-body integrator: the caller must invoke it after each resolved half-kick and before committing a drift. It reports candidates only; it does not resolve simultaneous multi-body contacts, merge/fragment bodies or feed events automatically into Giant Impact Formation.
 - Production formation and full-run parity still rely on the TypeScript reference implementation. No full Rust/WASM cutover has been completed; old TypeScript solvers must remain available.
 
 ## Next implementation batches
 
-1. Add collision-radius state and robust collision-event detection to the Rust encounter path, including timestep/geometry validation and deterministic event ordering.
-2. Couple detected collision events to the reduced-order impact/debris module without fabricating impacts when no collision occurs.
+1. Integrate the new swept-sphere collision-candidate kernel into each resolved N-body drift, with event-time handling and deterministic collision-state transitions.
+2. Couple resolved collision events to the reduced-order impact/debris module using explicit physical closure inputs; do not invent disruption thresholds or impact properties.
 3. Improve impact model validation and compare its outputs against published SPH/hydrodynamic reference cases before treating it as calibrated physics.
 4. Continue porting remaining stellar, planetary, atmosphere, satellite and late-evolution stages into Rust, with conservation and convergence tests.
 5. Build a repeatable TS/Rust intermediate-stage parity suite; only consider runtime cutover after the complete pipeline and browser Worker pass it.
