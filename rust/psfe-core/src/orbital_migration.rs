@@ -159,25 +159,36 @@ struct DiskSample {
     density_slope: f64,
 }
 
-fn sample_disk(radius: f64, centres: &[f64], gas: &[f64], temperature: &[f64], stellar_mass: f64) -> DiskSample {
-    let sigma = interpolate_log_profile(radius, centres, gas);
+fn sample_disk(
+    radius: f64,
+    edges: &[f64],
+    centres: &[f64],
+    gas: &[f64],
+    temperature: &[f64],
+    stellar_mass: f64,
+) -> DiskSample {
+    // TypeScript localGasFractionAtRadius() locates one finite-volume cell and
+    // multiplies its live Sigma by the analytic reference Sigma at the body
+    // radius. The factors cancel, leaving this cell's piecewise-constant Sigma.
+    let cell = edges.partition_point(|edge| *edge <= radius)
+        .saturating_sub(1).min(gas.len() - 1);
+    let sigma = gas[cell];
+    // Temperature, scale height and Omega come from the static analytic disk
+    // stateAt(radius), while only gas Sigma evolves with the live disk clock.
     let temp = interpolate_log_profile(radius, centres, temperature);
     let sound = (KB * temp / (MU * MP)).sqrt();
     let omega = (G * stellar_mass / radius.powi(3)).sqrt();
     let h = sound / omega;
-    // Use the local bracketing annuli only. At the clamped profile edges
-    // the extrapolated profile is constant, so its logarithmic slope is zero.
-    let slope = if radius <= centres[0] || radius >= centres[centres.len() - 1] {
+    // Match TypeScript's cell-centered reconstruction exactly: use the cells
+    // immediately inside/outside the planet's containing finite-volume cell.
+    let inner_cell = cell.saturating_sub(1);
+    let outer_cell = (cell + 1).min(gas.len() - 1);
+    let slope = if inner_cell == outer_cell
+        || gas[inner_cell] <= 0.0 || gas[outer_cell] <= 0.0 {
         0.0
     } else {
-        let upper = centres.partition_point(|r| *r < radius).min(centres.len() - 1);
-        let lower = upper - 1;
-        if gas[lower] > 0.0 && gas[upper] > 0.0 {
-            -(gas[upper].ln() - gas[lower].ln())
-                / (centres[upper].ln() - centres[lower].ln())
-        } else {
-            0.0
-        }
+        -(gas[outer_cell].ln() - gas[inner_cell].ln())
+            / (centres[outer_cell].ln() - centres[inner_cell].ln())
     };
     DiskSample { sigma, sound_speed: sound, omega, scale_height: h, density_slope: slope }
 }
@@ -209,11 +220,12 @@ fn migration_rate(
     body: &MigrationBodyInput,
     radius: f64,
     input: &OrbitalMigrationInput,
+    edges: &[f64],
     centres: &[f64],
     gas: &[f64],
     temperature: &[f64],
 ) -> (f64, f64, &'static str, f64) {
-    let sample = sample_disk(radius, centres, gas, temperature, input.stellar_mass_kg);
+    let sample = sample_disk(radius, edges, centres, gas, temperature, input.stellar_mass_kg);
     let aspect = sample.scale_height / radius;
     let hill = radius * (body.mass_kg / (3.0 * input.stellar_mass_kg)).cbrt();
     let mass_ratio = body.mass_kg / input.stellar_mass_kg;
@@ -237,7 +249,7 @@ fn migration_rate(
         (-radius / t, t, "type-I")
     };
     // A reduced-order inner truncation-edge trap. It is not an MHD cavity model.
-    let edge_sample = sample_disk(input.inner_radius_m, centres, gas, temperature, input.stellar_mass_kg);
+    let edge_sample = sample_disk(input.inner_radius_m, edges, centres, gas, temperature, input.stellar_mass_kg);
     let trap_width = edge_sample.scale_height.max(input.inner_radius_m * 1e-4);
     let trap_radius = (input.inner_radius_m + 2.0 * trap_width).min(input.outer_radius_m);
     let offset = (radius - trap_radius) / trap_width;
@@ -343,7 +355,7 @@ pub fn evolve_orbital_migration_from_state(
         let mut rates = vec![0.0; bodies.len()];
         for (index, body) in bodies.iter_mut().enumerate() {
             let source = &input.bodies[index];
-            let (rate, _, _, gap) = migration_rate(source, before[index], input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            let (rate, _, _, gap) = migration_rate(source, before[index], input, &input.radial_edges_m, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
             rates[index] = rate;
             // Apply linear eccentricity/inclination damping only while the body
             // remains in the Type-I regime. The disk snapshot is frozen.
@@ -369,7 +381,7 @@ pub fn evolve_orbital_migration_from_state(
             }
             let exponent = (rate * dt / before[index]).clamp(-20.0, 20.0);
             let predicted = (before[index] * exponent.exp()).clamp(input.inner_radius_m, input.outer_radius_m);
-            let (predicted_rate, _, _, _) = migration_rate(source, predicted, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            let (predicted_rate, _, _, _) = migration_rate(source, predicted, input, &input.radial_edges_m, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
             let mut next = predicted;
             let (low_rate, high_rate) = if before[index] < predicted { (rate, predicted_rate) } else { (predicted_rate, rate) };
             if predicted != before[index] && low_rate > 0.0 && high_rate < 0.0 {
@@ -377,7 +389,7 @@ pub fn evolve_orbital_migration_from_state(
                 let mut high = before[index].max(predicted);
                 for _ in 0..40 {
                     let mid = (low * high).sqrt();
-                    let (mid_rate, _, _, _) = migration_rate(source, mid, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+                    let (mid_rate, _, _, _) = migration_rate(source, mid, input, &input.radial_edges_m, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
                     if mid_rate > 0.0 { low = mid; } else { high = mid; }
                 }
                 next = (low * high).sqrt();

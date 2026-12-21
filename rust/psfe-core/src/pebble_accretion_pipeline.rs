@@ -350,12 +350,15 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         // sinks have been allocated from the current pre-migration annuli.
         if let Some(options) = migration_options.filter(|_| !states.is_empty()) {
             let live_disk = disk.snapshot();
+            let reference_temperature = live_disk.radial_edges_m.windows(2)
+                .map(|edge| disk.reference_temperature_components_at((edge[0] * edge[1]).sqrt()).map(|state| state.1))
+                .collect::<Result<Vec<_>, _>>()?;
             let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
                 stellar_mass_kg, alpha_viscosity,
                 inner_radius_m: options.inner_radius_m, outer_radius_m: options.outer_radius_m,
                 radial_edges_m: live_disk.radial_edges_m.clone(),
                 gas_surface_density_kg_m2: live_disk.gas_surface_density_kg_m2.clone(),
-                temperature_k: live_disk.temperature_k.clone(),
+                temperature_k: reference_temperature,
                 bodies: states.iter().map(|body| MigrationBodyInput {
                     id: body.id.clone(), mass_kg: body.core_mass_kg + body.envelope_mass_kg,
                     semi_major_axis_m: body.semi_major_axis_m,

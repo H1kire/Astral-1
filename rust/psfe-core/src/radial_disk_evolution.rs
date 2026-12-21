@@ -343,6 +343,15 @@ impl RadialDiskEvolution {
         Ok(disk_temperature(radius_m, &self.disk, self.accretion_rate))
     }
 
+    /// Reference-disk temperature (fixed initial accretion rate), matching TypeScript DiskModel.stateAt().
+    pub fn reference_temperature_components_at(&self, radius_m: f64) -> Result<(f64, f64), String> {
+        positive(radius_m, "radiusM")?;
+        if radius_m < self.disk.inner_radius_m || radius_m > self.disk.outer_radius_m {
+            return Err("radiusM must lie inside the disk boundaries.".into());
+        }
+        Ok(disk_temperature(radius_m, &self.disk, self.disk.accretion_rate_kg_per_second))
+    }
+
     /// Pressure-supported gas orbital velocity, matching TypeScript DiskModel.stateAt().
     pub fn gas_orbital_velocity_at(&self, radius_m: f64) -> Result<f64, String> {
         let (_, temperature) = self.temperature_components_at(radius_m)?;
