@@ -48,6 +48,10 @@ pub struct FormationRequest {
     /// Optional explicit impact closure parameters keyed by target body.
     #[serde(default)]
     pub collision_impact_settings: Vec<CollisionImpactSettings>,
+    /// Optional explicitly parameterized satellite capture, ring and tidal lifecycle stages.
+    /// The main formation pipeline owns circumplanetary-disk satellite formation.
+    #[serde(default)]
+    pub satellite_lifecycle: Option<crate::satellite_system_pipeline::SatelliteSystemPipelineInput>,
     #[serde(default)]
     pub solvers: SolverSettings,
 }
@@ -135,6 +139,7 @@ pub enum FormationStage {
     StellarEvolution,
     PlanetaryEvolution,
     SatelliteSystems,
+    SatelliteLifecycle,
     Finalization,
 }
 
@@ -249,6 +254,11 @@ impl FormationRequest {
             }
             positive(*radius_m, &format!("collisionRadiiM.{body_id}"))?;
         }
+        if let Some(lifecycle) = self.satellite_lifecycle.as_ref() {
+            if lifecycle.circumplanetary_formation.is_some() {
+                return Err("satelliteLifecycle.circumplanetaryFormation must be omitted; the main PSFE pipeline derives it from the evolved disk.".into());
+            }
+        }
         for settings in &self.collision_impact_settings {
             if settings.target_body_id.trim().is_empty() {
                 return Err("Collision impact target body ID must not be empty.".into());
@@ -350,6 +360,7 @@ mod tests {
             small_body_regions: Vec::new(),
             collision_radii_m: BTreeMap::new(),
             collision_impact_settings: Vec::new(),
+            satellite_lifecycle: None,
             solvers: SolverSettings::default(),
         }
     }
