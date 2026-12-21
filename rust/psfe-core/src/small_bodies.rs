@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 const DEFAULT_SIZE_BIN_COUNT: usize = 8;
 const FOUR_PI_OVER_THREE: f64 = 4.0 * PI / 3.0;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Composition {
     pub silicates: f64,
@@ -27,7 +27,7 @@ pub enum ReservoirKind {
     DetachedCometReservoir,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RegionInput {
     pub id: String,
