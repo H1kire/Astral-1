@@ -51,14 +51,17 @@ fn solve_eccentric_anomaly(mean_anomaly: f64, eccentricity: f64) -> Result<f64, 
 }
 
 fn rotate_perifocal(vector: [f64; 3], node: f64, inclination: f64, periapsis: f64) -> [f64; 3] {
+    // Match TypeScript encounter-dynamics.ts: Astral-1's reference plane is XZ
+    // and its north-pole axis is +Y (not the conventional +Z orbital normal).
     let (sin_w, cos_w) = periapsis.sin_cos();
     let (sin_i, cos_i) = inclination.sin_cos();
     let (sin_o, cos_o) = node.sin_cos();
-    let x1 = cos_w * vector[0] - sin_w * vector[1];
-    let y1 = sin_w * vector[0] + cos_w * vector[1];
-    let y2 = cos_i * y1 - sin_i * vector[2];
-    let z2 = sin_i * y1 + cos_i * vector[2];
-    [cos_o * x1 - sin_o * y2, sin_o * x1 + cos_o * y2, z2]
+    let x = (cos_o * cos_w - sin_o * sin_w * cos_i) * vector[0]
+        + (-cos_o * sin_w - sin_o * cos_w * cos_i) * vector[1];
+    let y = sin_w * sin_i * vector[0] + cos_w * sin_i * vector[1];
+    let z = (sin_o * cos_w + cos_o * sin_w * cos_i) * vector[0]
+        + (-sin_o * sin_w + cos_o * cos_w * cos_i) * vector[1];
+    [x, y, z]
 }
 
 /// Build a ready-to-run N-body request from explicit Keplerian elements.
@@ -284,6 +287,38 @@ mod tests {
         assert_eq!(input.bodies.len(), 2);
         assert!(build_n_body_input("star", 1.98847e30, &[planet()], 0.0, 42).is_err());
         assert!(build_n_body_input("star", 1.98847e30, &[planet()], 3600.0, 0).is_err());
+    }
+
+    #[test]
+    fn orbital_plane_matches_astral_xz_reference() {
+        let mut world = planet();
+        world.inclination_rad = 0.0;
+        world.longitude_ascending_node_rad = 0.0;
+        world.argument_periapsis_rad = 0.0;
+        world.mean_anomaly_rad = 0.0;
+        let state = build_barycentric_initial_state("star", 1.98847e30, &[world]).unwrap();
+        let star = &state.bodies[0];
+        let body = &state.bodies[1];
+        let r = [
+            body.position_m[0] - star.position_m[0],
+            body.position_m[1] - star.position_m[1],
+            body.position_m[2] - star.position_m[2],
+        ];
+        let v = [
+            body.velocity_m_per_second[0] - star.velocity_m_per_second[0],
+            body.velocity_m_per_second[1] - star.velocity_m_per_second[1],
+            body.velocity_m_per_second[2] - star.velocity_m_per_second[2],
+        ];
+        let h = [
+            r[1] * v[2] - r[2] * v[1],
+            r[2] * v[0] - r[0] * v[2],
+            r[0] * v[1] - r[1] * v[0],
+        ];
+        let h_norm = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+        assert!(r[1].abs() < 1e-8);
+        assert!(v[1].abs() < 1e-12);
+        assert!(h[1] < 0.0);
+        assert!(((-h[1] / h_norm).acos()).abs() < 1e-12);
     }
 
     #[test]
