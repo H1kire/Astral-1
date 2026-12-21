@@ -28,6 +28,7 @@ pub struct PebbleAccretionBodyResult {
     pub initial_envelope_mass_kg: f64,
     pub envelope_mass_kg: f64,
     pub captured_gas_mass_kg: f64,
+    pub requested_gas_mass_kg: f64,
     pub final_kelvin_helmholtz_timescale_seconds: f64,
     pub final_gap_supply_reduction_factor: f64,
     pub final_accretion_rate_gas_kg_per_second: f64,
@@ -99,6 +100,7 @@ pub fn evolve_pebble_accretion(
         pebble_accreted_mass_kg: 0.0, pebble_isolation_mass_kg: 0.0,
         final_stokes_number: 0.0, final_accretion_rate_kg_per_second: 0.0,
         initial_envelope_mass_kg: 0.0, envelope_mass_kg: 0.0, captured_gas_mass_kg: 0.0,
+        requested_gas_mass_kg: 0.0,
         final_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
         final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
     }).collect();
@@ -176,6 +178,7 @@ pub fn evolve_pebble_accretion(
             let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
             let requested = kh_demand.min(supply_rate * dt);
             requested_gas_mass_kg += requested;
+            state.requested_gas_mass_kg += requested;
             gas_requests.push(GasAccretionRequest {
                 id: state.id.clone(), radius_m: state.semi_major_axis_m,
                 requested_mass_kg: requested,
