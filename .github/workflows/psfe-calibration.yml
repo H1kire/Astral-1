@@ -6,6 +6,7 @@ on:
       - ".github/workflows/psfe-calibration.yml"
       - "src/formation/**"
       - "tests/psfe-calibration.test.ts"
+      - "tests/psfe-seed-parity-reference.test.ts"
       - "tests/psfe-migration-sensitivity.test.ts"
       - "tests/psfe-seeding-mode-sensitivity.test.ts"
       - "tests/psfe-stellar-population.test.ts"
