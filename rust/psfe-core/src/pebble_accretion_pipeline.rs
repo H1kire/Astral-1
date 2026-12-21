@@ -202,41 +202,6 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
 
     for _ in 0..step_count {
         disk.advance(dt)?;
-        if let Some(options) = migration_options.filter(|_| !states.is_empty()) {
-            let live_disk = disk.snapshot();
-            let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
-                stellar_mass_kg, alpha_viscosity,
-                inner_radius_m: options.inner_radius_m, outer_radius_m: options.outer_radius_m,
-                radial_edges_m: live_disk.radial_edges_m.clone(),
-                gas_surface_density_kg_m2: live_disk.gas_surface_density_kg_m2.clone(),
-                temperature_k: live_disk.temperature_k.clone(),
-                bodies: states.iter().map(|body| MigrationBodyInput {
-                    id: body.id.clone(), mass_kg: body.core_mass_kg + body.envelope_mass_kg,
-                    semi_major_axis_m: body.semi_major_axis_m,
-                    eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
-                }).collect(),
-                duration_seconds: dt,
-                maximum_time_step_seconds: options.maximum_time_step_seconds.min((dt / 4.0).max(1.0)),
-                maximum_substeps: options.maximum_substeps,
-                gap_opening_threshold: options.gap_opening_threshold,
-                inner_edge_trap_strength: options.inner_edge_trap_strength,
-                migration_traps: options.migration_traps.clone(),
-            }, migration_state.as_ref())?;
-            for migrated in &migration.bodies {
-                if let Some(body) = states.iter_mut().find(|body| body.id == migrated.id) {
-                    body.semi_major_axis_m = migrated.semi_major_axis_m;
-                    body.eccentricity = migrated.eccentricity;
-                    body.inclination_rad = migrated.inclination_rad;
-                }
-            }
-            if options.enable_planet_gap_feedback {
-                disk.apply_planet_gap_feedback(
-                    &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
-                    alpha_viscosity, dt,
-                )?;
-            }
-            migration_state = Some(migration);
-        }
         let snapshot = disk.snapshot();
         let unperturbed_pressure_gradient = snapshot.radial_edges_m.windows(2)
             .map(|edge| disk.unperturbed_pressure_gradient_at((edge[0] * edge[1]).sqrt()))
@@ -354,6 +319,44 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             let accepted = gas_by_id.get(&state.id).copied().unwrap_or(0.0);
             state.envelope_mass_kg += accepted;
             state.captured_gas_mass_kg += accepted;
+        }
+
+        // Match TypeScript operator splitting: migrate only after pebble and gas
+        // sinks have been allocated from the current pre-migration annuli.
+        if let Some(options) = migration_options.filter(|_| !states.is_empty()) {
+            let live_disk = disk.snapshot();
+            let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
+                stellar_mass_kg, alpha_viscosity,
+                inner_radius_m: options.inner_radius_m, outer_radius_m: options.outer_radius_m,
+                radial_edges_m: live_disk.radial_edges_m.clone(),
+                gas_surface_density_kg_m2: live_disk.gas_surface_density_kg_m2.clone(),
+                temperature_k: live_disk.temperature_k.clone(),
+                bodies: states.iter().map(|body| MigrationBodyInput {
+                    id: body.id.clone(), mass_kg: body.core_mass_kg + body.envelope_mass_kg,
+                    semi_major_axis_m: body.semi_major_axis_m,
+                    eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
+                }).collect(),
+                duration_seconds: dt,
+                maximum_time_step_seconds: options.maximum_time_step_seconds.min((dt / 4.0).max(1.0)),
+                maximum_substeps: options.maximum_substeps,
+                gap_opening_threshold: options.gap_opening_threshold,
+                inner_edge_trap_strength: options.inner_edge_trap_strength,
+                migration_traps: options.migration_traps.clone(),
+            }, migration_state.as_ref())?;
+            for migrated in &migration.bodies {
+                if let Some(body) = states.iter_mut().find(|body| body.id == migrated.id) {
+                    body.semi_major_axis_m = migrated.semi_major_axis_m;
+                    body.eccentricity = migrated.eccentricity;
+                    body.inclination_rad = migrated.inclination_rad;
+                }
+            }
+            if options.enable_planet_gap_feedback {
+                disk.apply_planet_gap_feedback(
+                    &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
+                    alpha_viscosity, dt,
+                )?;
+            }
+            migration_state = Some(migration);
         }
         gas_wall_time_milliseconds += gas_step_started.elapsed().as_secs_f64() * 1000.0;
         for diagnostic in plan.diagnostics {
