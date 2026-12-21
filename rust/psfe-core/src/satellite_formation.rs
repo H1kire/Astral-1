@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 const G: f64 = 6.67430e-11;
+// Suppress false local maxima caused only by cross-runtime floating-point noise.
+const LOCAL_MASS_PEAK_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 fn positive(value: f64, name: &str) -> Result<(), String> {
     if !value.is_finite() || value <= 0.0 { return Err(format!("{name} must be finite and positive.")); }
@@ -264,7 +266,11 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         if mass * efficiency < minimum_mass { continue; }
         let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
         let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
-        if mass >= previous && mass > next { candidate_indices.push(index); }
+        let tolerance = mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
+            * LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
+        if mass + tolerance >= previous && mass > next + tolerance {
+            candidate_indices.push(index);
+        }
     }
     let mut ranked: Vec<Candidate> = candidate_indices.iter().map(|index| {
         let inner = i.radial_edges_m[*index].max(roche);

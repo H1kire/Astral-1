@@ -172,7 +172,9 @@ export function formSatellitesFromCircumplanetaryDisk(
     if (mass * settings.satelliteAccretionEfficiency < settings.minimumSatelliteMassKg) continue;
     const previous = stableCellMasses[index - 1] ?? -1;
     const next = stableCellMasses[index + 1] ?? -1;
-    if (mass >= previous && mass > next) candidateIndices.push(index);
+    const tolerance = Math.max(Math.abs(mass), Math.abs(previous), Math.abs(next), 1) *
+      LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
+    if (mass + tolerance >= previous && mass > next + tolerance) candidateIndices.push(index);
   }
 
   const rankedCandidates = candidateIndices
