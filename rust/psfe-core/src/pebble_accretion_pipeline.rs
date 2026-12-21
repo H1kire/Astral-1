@@ -80,6 +80,23 @@ pub struct PebbleAccretionBodyResult {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PebbleMigrationHistoryBody {
+    pub id: String,
+    pub semi_major_axis_m: f64,
+    pub core_mass_kg: f64,
+    pub envelope_mass_kg: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PebbleMigrationHistoryPoint {
+    pub step_index: u64,
+    pub elapsed_time_seconds: f64,
+    pub bodies: Vec<PebbleMigrationHistoryBody>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PebbleAccretionPipelineResult {
     pub wall_time_milliseconds: f64,
     pub gas_wall_time_milliseconds: f64,
@@ -104,6 +121,7 @@ pub struct PebbleAccretionPipelineResult {
     pub bodies: Vec<PebbleAccretionBodyResult>,
     pub final_disk_snapshot: crate::radial_disk_evolution::DiskEvolutionSnapshot,
     pub migration_snapshot: Option<MigrationSnapshot>,
+    pub migration_history: Vec<PebbleMigrationHistoryPoint>,
     pub caveats: Vec<String>,
 }
 
@@ -201,8 +219,9 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
     let mut global_flow_rejected_demand_kg = 0.0;
     let mut global_flow_limited_step_count = 0_u64;
     let mut peak_inward_disk_flow_rate_kg_per_second: f64 = 0.0;
+    let mut migration_history = Vec::with_capacity(step_count);
 
-    for _ in 0..step_count {
+    for step_index in 0..step_count {
         disk.advance(dt)?;
         let snapshot = disk.snapshot();
         // TypeScript keeps the DustGrowthSnapshot Stokes profile fixed for
@@ -366,6 +385,16 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             }
             migration_state = Some(migration);
         }
+        migration_history.push(PebbleMigrationHistoryPoint {
+            step_index: (step_index + 1) as u64,
+            elapsed_time_seconds: (step_index + 1) as f64 * dt,
+            bodies: states.iter().map(|body| PebbleMigrationHistoryBody {
+                id: body.id.clone(),
+                semi_major_axis_m: body.semi_major_axis_m,
+                core_mass_kg: body.core_mass_kg,
+                envelope_mass_kg: body.envelope_mass_kg,
+            }).collect(),
+        });
         gas_wall_time_milliseconds += gas_step_started.elapsed().as_secs_f64() * 1000.0;
         for diagnostic in plan.diagnostics {
             if let Some(state) = states.iter_mut().find(|state| state.id == diagnostic.body_id) {
@@ -406,6 +435,7 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         gas_mass_conservation_error_kg, dust_mass_conservation_error_kg,
         mass_boundary_loss_kg: captured_pebble_mass_kg + other_dust_boundary_loss_kg,
         bodies: states, final_disk_snapshot, migration_snapshot: migration_state,
+        migration_history,
         caveats: vec![
             "The radial disk advances before each pebble-demand batch; embryos share finite annular dust inventory.".into(),
             "Pebble isolation uses the bounded analytic fit and live cell pressure gradient, not a resolved multi-fluid streaming-instability solver.".into(),
