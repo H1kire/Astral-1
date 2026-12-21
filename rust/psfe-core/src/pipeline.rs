@@ -320,11 +320,6 @@ pub fn run_formation_pipeline(
         }),
         warnings: Vec::new(), caveats: result.caveats.clone(),
     });
-    let pebble_core_mass_by_id: std::collections::HashMap<String, f64> =
-        pebble_accretion_result.as_ref().map(|result| result.bodies.iter()
-            .map(|body| (body.id.clone(), body.core_mass_kg)).collect()
-        ).unwrap_or_default();
-
     let gas_accretion_started = Instant::now();
     let gas_mass_before_accretion_kg = pebble_accretion_result.as_ref()
         .map(|result| result.initial_disk_gas_mass_kg)
@@ -399,7 +394,7 @@ pub fn run_formation_pipeline(
         conservation: Some(ConservationDiagnostics {
             initial_mass_kg: Some(gas_mass_before_accretion_kg),
             final_mass_kg: Some(gas_disk_summary.gas_mass_kg),
-            mass_boundary_loss_kg: Some(gas_transfer.total_accreted_mass_kg),
+            mass_boundary_loss_kg: Some(gas_accretion_snapshot.accreted_gas_mass_kg),
             mass_residual_kg: Some(
                 pebble_accretion_result.as_ref()
                     .map(|result| result.gas_mass_conservation_error_kg)
@@ -869,6 +864,14 @@ mod tests {
             .find(|item| item.stage == FormationStage::PebbleAccretion)
             .expect("residual lifetime must execute pebble accretion");
         assert!(diagnostic.step_count > 0);
+        let gas_diagnostic = result.diagnostics.iter()
+            .find(|item| item.stage == FormationStage::GasAccretion)
+            .expect("gas capture must be part of the residual disk coupling");
+        let gas_residual = gas_diagnostic.conservation.as_ref()
+            .unwrap().mass_residual_kg.unwrap();
+        let gas_initial = gas_diagnostic.conservation.as_ref()
+            .unwrap().initial_mass_kg.unwrap();
+        assert!(gas_residual.abs() <= gas_initial.max(1.0) * 2e-9);
         let snapshot = result.stage_snapshots.iter()
             .find(|item| item["stage"] == "pebble-accretion")
             .expect("pebble stage snapshot must be archived");
