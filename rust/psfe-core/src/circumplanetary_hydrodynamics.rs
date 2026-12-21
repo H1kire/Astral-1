@@ -45,7 +45,7 @@ pub fn evolve_circumplanetary_hydrodynamics(i:&CircumplanetaryHydroInput)->Resul
  let initial=mass(&i.radial_edges_m,&sigma);let sink=i.photoevaporation_rate_kg_m2_s.clone().unwrap_or_else(||vec![0.0;n]);
  let inner=i.planet_accretion_inner_boundary.unwrap_or(true);let limit=i.maximum_time_steps.unwrap_or(500_000);
  if limit==0||limit>MAX_STEPS{return Err(format!("maximumTimeSteps must be 1..={MAX_STEPS}"))}
- let(mut t,mut steps,mut acc,mut photo,mut maxdt)=(0.0,0usize,0.0,0.0,0.0);let mut flux=vec![0.0;n+1];
+ let(mut t,mut steps,mut acc,mut photo,mut maxdt):(f64,usize,f64,f64,f64)=(0.0,0,0.0,0.0,0.0);let mut flux=vec![0.0;n+1];
  while t<i.duration_seconds{
   if steps>=limit{return Err(format!("CPD hydro exceeded maximumTimeSteps={limit}"))}
   let mut dt=i.duration_seconds-t;
