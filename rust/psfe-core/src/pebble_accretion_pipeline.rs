@@ -146,7 +146,7 @@ pub fn evolve_pebble_accretion_with_migration(
 
     for _ in 0..step_count {
         disk.advance(dt)?;
-        if let Some(options) = migration_options {
+        if let Some(options) = migration_options.filter(|_| !states.is_empty()) {
             let live_disk = disk.snapshot();
             let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
                 stellar_mass_kg, alpha_viscosity,
