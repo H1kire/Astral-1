@@ -3,10 +3,16 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use std::time::Instant;
 use crate::pebble_accretion::{create_pebble_accretion_requests, PebbleAccretionRequestInput, PebbleCouplingBodyState};
-use crate::radial_disk_evolution::{DustTransferRequest, RadialDiskEvolution};
+use crate::radial_disk_evolution::{DustTransferRequest, GasAccretionRequest, RadialDiskEvolution};
+
+const G: f64 = 6.6743e-11;
+const KB: f64 = 1.380649e-23;
+const MP: f64 = 1.67262192369e-27;
+const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
+const MAXIMUM_ENVELOPE_TO_CORE_RATIO: f64 = 20.0;
 
 #[derive(Clone, Debug)]
-pub struct PebbleAccretionBodyInput { pub id: String, pub semi_major_axis_m: f64, pub core_mass_kg: f64 }
+pub struct PebbleAccretionBodyInput { pub id: String, pub semi_major_axis_m: f64, pub core_mass_kg: f64, pub kelvin_helmholtz_timescale_seconds: f64 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +25,12 @@ pub struct PebbleAccretionBodyResult {
     pub pebble_isolation_mass_kg: f64,
     pub final_stokes_number: f64,
     pub final_accretion_rate_kg_per_second: f64,
+    pub initial_envelope_mass_kg: f64,
+    pub envelope_mass_kg: f64,
+    pub captured_gas_mass_kg: f64,
+    pub final_kelvin_helmholtz_timescale_seconds: f64,
+    pub final_gap_supply_reduction_factor: f64,
+    pub final_accretion_rate_gas_kg_per_second: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -30,6 +42,9 @@ pub struct PebbleAccretionPipelineResult {
     pub initial_disk_dust_mass_kg: f64,
     pub final_disk_dust_mass_kg: f64,
     pub captured_pebble_mass_kg: f64,
+    pub requested_gas_mass_kg: f64,
+    pub captured_gas_mass_kg: f64,
+    pub gas_mass_conservation_error_kg: f64,
     pub dust_mass_conservation_error_kg: f64,
     pub mass_boundary_loss_kg: f64,
     pub bodies: Vec<PebbleAccretionBodyResult>,
@@ -65,7 +80,9 @@ pub fn evolve_pebble_accretion(
             return Err("Pebble coupling body IDs must be non-empty and unique.".into());
         }
         if !body.semi_major_axis_m.is_finite() || body.semi_major_axis_m <= 0.0
-            || !body.core_mass_kg.is_finite() || body.core_mass_kg <= 0.0 {
+            || !body.core_mass_kg.is_finite() || body.core_mass_kg <= 0.0
+            || !body.kelvin_helmholtz_timescale_seconds.is_finite()
+            || body.kelvin_helmholtz_timescale_seconds <= 0.0 {
             return Err("Pebble coupling body radii and core masses must be finite and positive.".into());
         }
     }
@@ -81,7 +98,11 @@ pub fn evolve_pebble_accretion(
         initial_core_mass_kg: body.core_mass_kg, core_mass_kg: body.core_mass_kg,
         pebble_accreted_mass_kg: 0.0, pebble_isolation_mass_kg: 0.0,
         final_stokes_number: 0.0, final_accretion_rate_kg_per_second: 0.0,
+        initial_envelope_mass_kg: 0.0, envelope_mass_kg: 0.0, captured_gas_mass_kg: 0.0,
+        final_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
+        final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
     }).collect();
+    let mut requested_gas_mass_kg = 0.0;
 
     for _ in 0..step_count {
         disk.advance(dt)?;
@@ -117,6 +138,57 @@ pub fn evolve_pebble_accretion(
             state.core_mass_kg += accepted;
             state.pebble_accreted_mass_kg += accepted;
         }
+        // Gas-envelope growth uses the same live disk clock and finite local
+        // annulus as pebble accretion. All embryos request simultaneously.
+        let gas_snapshot = disk.snapshot();
+        let mut gas_requests = Vec::with_capacity(states.len());
+        for state in &mut states {
+            let cell = gas_snapshot.radial_edges_m.windows(2).position(|edge|
+                state.semi_major_axis_m >= edge[0] && state.semi_major_axis_m < edge[1]
+            ).unwrap_or(gas_snapshot.radial_edges_m.len().saturating_sub(2));
+            let sigma = gas_snapshot.gas_surface_density_kg_m2[cell];
+            let temperature = gas_snapshot.temperature_k[cell];
+            let mean_molecular_mass = mean_molecular_weight * MP;
+            let sound_speed = (KB * temperature / mean_molecular_mass).sqrt();
+            let omega = (G * stellar_mass_kg / state.semi_major_axis_m.powi(3)).sqrt();
+            let scale_height = sound_speed / omega;
+            let aspect_ratio = scale_height / state.semi_major_axis_m;
+            let flux = 0.5 * (gas_snapshot.gas_radial_flux_kg_per_second[cell]
+                + gas_snapshot.gas_radial_flux_kg_per_second[cell + 1]).max(0.0);
+            let planet_mass = state.core_mass_kg + state.envelope_mass_kg;
+            let mass_ratio = planet_mass / stellar_mass_kg;
+            let gap_parameter = mass_ratio.powi(2)
+                / (alpha_viscosity * aspect_ratio.max(1e-6).powi(5));
+            let gap_reduction = 1.0 / (1.0 + 0.04 * gap_parameter);
+            state.final_gap_supply_reduction_factor = gap_reduction;
+            let gap_sigma = sigma * gap_reduction;
+            let hill_radius = state.semi_major_axis_m * (mass_ratio / 3.0).cbrt();
+            let hill_to_height = hill_radius / scale_height;
+            let machida_3d = 0.83 * omega * gap_sigma * scale_height.powi(2)
+                * hill_to_height.powf(4.5);
+            let machida_2d = 0.14 * omega * gap_sigma * scale_height.powi(2);
+            let supply_rate = machida_3d.min(machida_2d).min(flux).max(0.0);
+            state.final_accretion_rate_gas_kg_per_second = supply_rate;
+            let kh = state.final_kelvin_helmholtz_timescale_seconds
+                .max(1.0e4 * SECONDS_PER_YEAR);
+            let envelope_room = (state.core_mass_kg * MAXIMUM_ENVELOPE_TO_CORE_RATIO
+                - state.envelope_mass_kg).max(0.0);
+            let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
+            let requested = kh_demand.min(supply_rate * dt);
+            requested_gas_mass_kg += requested;
+            gas_requests.push(GasAccretionRequest {
+                id: state.id.clone(), radius_m: state.semi_major_axis_m,
+                requested_mass_kg: requested,
+            });
+        }
+        let gas_allocation = disk.accrete_gas_at_radii(gas_requests)?;
+        let gas_by_id: HashMap<String, f64> = gas_allocation.allocations.into_iter()
+            .map(|allocation| (allocation.id, allocation.accreted_mass_kg)).collect();
+        for state in &mut states {
+            let accepted = gas_by_id.get(&state.id).copied().unwrap_or(0.0);
+            state.envelope_mass_kg += accepted;
+            state.captured_gas_mass_kg += accepted;
+        }
         for diagnostic in plan.diagnostics {
             if let Some(state) = states.iter_mut().find(|state| state.id == diagnostic.body_id) {
                 state.pebble_isolation_mass_kg = diagnostic.pebble_isolation_mass_kg;
@@ -129,6 +201,12 @@ pub fn evolve_pebble_accretion(
     let final_disk_snapshot = disk.snapshot();
     let final_summary = disk.summary();
     let captured_pebble_mass_kg = final_summary.planet_accreted_dust_kg - initial_summary.planet_accreted_dust_kg;
+    let captured_gas_mass_kg = final_summary.planet_accreted_gas_kg - initial_summary.planet_accreted_gas_kg;
+    let other_gas_boundary_loss_kg =
+        (final_summary.accreted_gas_kg - initial_summary.accreted_gas_kg)
+        + (final_summary.photoevaporated_gas_kg - initial_summary.photoevaporated_gas_kg);
+    let gas_mass_conservation_error_kg = initial_summary.gas_mass_kg
+        - final_summary.gas_mass_kg - captured_gas_mass_kg - other_gas_boundary_loss_kg;
     let other_dust_boundary_loss_kg =
         (final_summary.accreted_dust_kg - initial_summary.accreted_dust_kg)
         + (final_summary.photoevaporated_dust_kg - initial_summary.photoevaporated_dust_kg);
@@ -139,13 +217,15 @@ pub fn evolve_pebble_accretion(
         wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
         elapsed_time_seconds: duration_seconds, step_count: step_count as u64,
         initial_disk_dust_mass_kg, final_disk_dust_mass_kg: final_summary.dust_mass_kg,
-        captured_pebble_mass_kg, dust_mass_conservation_error_kg,
+        captured_pebble_mass_kg, requested_gas_mass_kg, captured_gas_mass_kg,
+        gas_mass_conservation_error_kg, dust_mass_conservation_error_kg,
         mass_boundary_loss_kg: captured_pebble_mass_kg + other_dust_boundary_loss_kg,
         bodies: states, final_disk_snapshot,
         caveats: vec![
             "The radial disk advances before each pebble-demand batch; embryos share finite annular dust inventory.".into(),
             "Pebble isolation uses the bounded analytic fit and live cell pressure gradient, not a resolved multi-fluid streaming-instability solver.".into(),
-            "This stage is time-coupled to radial disk evolution; envelope accretion and orbital migration remain separate stages.".into(),
+            "Pebble and pre-runaway gas-envelope accretion are time-coupled to the same live disk clock; migration remains a separate frozen-disk stage.".into(),
+            "Gas capture follows the TypeScript local-annulus prescription with Machida 3D/2D limits, Kelvin–Helmholtz demand, gap depletion and finite shared annular inventory; it does not yet include shared-throughput mode or migration feedback.".into(),
         ],
     })
 }
