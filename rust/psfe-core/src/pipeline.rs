@@ -1362,6 +1362,51 @@ pub fn run_formation_pipeline(
         crate::stellar_evolution::StellarMassLossRegime::Adiabatic => "adiabatic-expansion-applied",
         crate::stellar_evolution::StellarMassLossRegime::Impulsive => "impulsive-mass-loss-orbit-not-resolved",
     };
+    // The TypeScript encounter solver starts from post-processed final planet
+    // masses, not the earlier gas-coupling masses. Re-run the deterministic
+    // N-body handoff with those masses for the final osculating elements.
+    // Collision-stopped systems keep the collision-aware encounter result.
+    let final_orbit_stage_snapshot = if request.solvers.enable_encounters {
+        let collision_halted = encounter_stage_snapshot.as_ref()
+            .and_then(|stage| stage.get("collisionDetection"))
+            .and_then(|collision| collision.get("haltedByCollision"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if !collision_halted {
+            if let Some(migration_value) = migration_stage_snapshot.as_ref()
+                .and_then(|stage| stage.get("snapshot")) {
+                let mut final_migration: crate::orbital_migration::MigrationSnapshot =
+                    serde_json::from_value(migration_value.clone())
+                        .map_err(|error| format!("Could not decode final migration state for post-processing N-body handoff: {error}"))?;
+                for migrated in &mut final_migration.bodies {
+                    if let Some(physical) = planetary_post_processing.bodies.iter()
+                        .find(|body| body.id == migrated.id) {
+                        migrated.mass_kg = physical.final_mass_kg;
+                    }
+                }
+                let final_encounter = integrate_migrated_system(
+                    &final_migration,
+                    &request.star.id,
+                    request.star.mass_kg,
+                    &request.seed,
+                    request.scenario.encounter_integration_seconds,
+                    request.solvers.maximum_time_step_seconds.min(1.0e10),
+                    128,
+                )?;
+                Some(serde_json::json!({
+                    "stage": "final-n-body-orbit",
+                    "snapshot": final_encounter,
+                }))
+            } else {
+                encounter_stage_snapshot.clone()
+            }
+        } else {
+            encounter_stage_snapshot.clone()
+        }
+    } else {
+        encounter_stage_snapshot.clone()
+    };
+
     let final_planets = planetary_post_processing.bodies.iter().map(|body| {
         let mut moons = satellite_systems.planets.iter()
             .find(|system| system.parent_id == body.id)
@@ -1374,7 +1419,7 @@ pub fn run_formation_pipeline(
         // post-encounter Cartesian state, while physical post-processing above
         // intentionally remains based on the pre-encounter migrated orbit.
         let final_orbit = nbody_osculating_orbit(
-            encounter_stage_snapshot.as_ref(), &request.star.id, &body.id,
+            final_orbit_stage_snapshot.as_ref(), &request.star.id, &body.id,
         );
         let pre_stellar_axis = final_orbit.and_then(|orbit| orbit.semi_major_axis_m)
             .unwrap_or(body.semi_major_axis_m);
