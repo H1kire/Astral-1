@@ -1338,7 +1338,12 @@ pub fn run_formation_pipeline(
             eccentricity: body.eccentricity,
             satellite_bulk_density_kg_m3: None,
         }).collect(),
-        disk_lifetime_seconds: request.scenario.disk_lifetime_seconds.max(1.0),
+        // TypeScript uses the elapsed live gas-coupling interval, not the
+        // configured full disk lifetime, as the CPD evolution duration.
+        disk_lifetime_seconds: pebble_accretion_result.as_ref()
+            .map(|result| result.elapsed_time_seconds)
+            .unwrap_or(request.scenario.solid_growth_duration_seconds)
+            .max(1.0),
         minimum_satellite_mass_kg: Some(1.0e16),
         solid_capture_efficiency: None,
     })?;
