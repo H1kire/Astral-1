@@ -39,7 +39,7 @@ use crate::orbital_migration::{
 };
 use crate::migration_nbody::integrate_migrated_system;
 use crate::impact::{simulate_giant_impact_and_satellite, GiantImpactSatelliteResult};
-use crate::pebble_accretion_pipeline::{evolve_pebble_accretion, PebbleAccretionBodyInput, PebbleAccretionPipelineResult};
+use crate::pebble_accretion_pipeline::{evolve_pebble_accretion_with_migration, LiveMigrationOptions, PebbleAccretionBodyInput, PebbleAccretionPipelineResult};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -292,18 +292,29 @@ pub fn run_formation_pipeline(
     ).max(0.0);
     let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
         if remaining_disk_lifetime_seconds > 0.0 {
-            Some(evolve_pebble_accretion(
+            Some(evolve_pebble_accretion_with_migration(
                 &mut disk, request.star.mass_kg, request.disk.alpha_viscosity,
                 DEFAULT_MEAN_MOLECULAR_WEIGHT,
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
                     core_mass_kg: embryo.final_mass_kg,
+                    eccentricity: 0.0, inclination_rad: 0.0,
                     kelvin_helmholtz_timescale_seconds:
                         default_kelvin_helmholtz_normalization_seconds()
                             / (embryo.final_mass_kg / default_reference_core_mass_kg()).powi(3),
                 }).collect::<Vec<_>>(),
                 remaining_disk_lifetime_seconds,
                 25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
+                if request.solvers.enable_migration {
+                    Some(&LiveMigrationOptions {
+                        inner_radius_m: request.disk.inner_radius_m,
+                        outer_radius_m: request.disk.outer_radius_m,
+                        maximum_time_step_seconds: request.solvers.maximum_time_step_seconds,
+                        maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
+                        gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
+                        inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+                    })
+                } else { None },
             )?)
         } else { None };
     let pebble_accretion_diagnostics = pebble_accretion_result.as_ref().map(|result| StageDiagnostics {
@@ -440,6 +451,25 @@ pub fn run_formation_pipeline(
                 "skipped": true,
                 "reason": "no-seeded-embryos",
             })), Vec::new())
+        } else if let Some(migration) = pebble_accretion_result.as_ref()
+            .and_then(|result| result.migration_snapshot.clone()) {
+            let migration_mesh_cell_count = disk.snapshot().radial_edges_m.len().saturating_sub(1) as u64;
+            let caveats = migration.caveats.clone();
+            let diagnostic = StageDiagnostics {
+                stage: FormationStage::OrbitalMigration,
+                wall_time_milliseconds: pebble_accretion_result.as_ref()
+                    .map(|result| result.wall_time_milliseconds).unwrap_or(0.0),
+                step_count: migration.substep_count,
+                mesh_cell_count: Some(migration_mesh_cell_count),
+                conservation: None,
+                warnings: Vec::new(),
+                caveats: caveats.clone(),
+            };
+            (Some(diagnostic), Some(serde_json::json!({
+                "stage": "orbital-migration",
+                "snapshot": migration,
+                "coupling": "live-disk-pebble-gas-migration-gap-feedback",
+            })), caveats)
         } else {
             let migration_started = Instant::now();
             let migration_disk_snapshot = disk.snapshot();
@@ -477,7 +507,7 @@ pub fn run_formation_pipeline(
             let migration_elapsed_ms = migration_started.elapsed().as_secs_f64() * 1000.0;
             let mut caveats = migration.caveats.clone();
             caveats.push(
-                "Migration uses the residual gas profile after the radial disk has already advanced through its configured lifetime; it is not time-coupled to disk dispersal or accretion.".into()
+                "This standalone fallback is used only when no residual live-disk coupling interval was available; migration is not coupled to disk dispersal in this fallback.".into()
             );
             caveats.push(
                 "Seeded embryos currently have no eccentricity/inclination fields; this stage initializes their migration as circular and coplanar.".into()
