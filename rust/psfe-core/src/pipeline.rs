@@ -376,6 +376,9 @@ pub fn run_formation_pipeline(
         maximum_embryos: request.scenario.maximum_embryos,
         minimum_seed_mass_kg: default_minimum_seed_mass_kg(),
         target_seed_mass_kg: default_target_seed_mass_kg(),
+        maximum_cell_mass_fraction: 0.2,
+        minimum_spacing_mutual_hill_radii: 8.0,
+        stellar_mass_kg: request.star.mass_kg,
     })?;
     let embryo_elapsed_ms = embryo_started.elapsed().as_secs_f64() * 1000.0;
     let embryo_diagnostics = StageDiagnostics {
