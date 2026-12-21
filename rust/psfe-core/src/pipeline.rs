@@ -71,6 +71,110 @@ const DEFAULT_GAP_OPENING_THRESHOLD: f64 = 1.0;
 
 const DEFAULT_INNER_EDGE_TRAP_STRENGTH: f64 = 4.0;
 
+const BOLTZMANN: f64 = 1.380649e-23;
+const PROTON_MASS: f64 = 1.67262192369e-27;
+const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
+
+/// TypeScript-compatible FNV-1a seed hash used by deterministic zonal flows.
+fn hash_seed(seed: &str) -> u32 {
+    let mut hash = 2_166_136_261_u32;
+    for byte in seed.bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    hash
+}
+
+fn disk_temperature_at(radius_m: f64, disk: &DiskModelParameters) -> f64 {
+    let irradiation_fourth = disk.irradiation_factor * disk.stellar_luminosity_w
+        / (4.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * radius_m.powi(2));
+    let boundary = (1.0 - (disk.stellar_radius_m / radius_m).sqrt()).max(0.0);
+    let viscous_fourth = if disk.accretion_rate_kg_per_second > 0.0 {
+        3.0 * 6.67430e-11 * disk.stellar_mass_kg * disk.accretion_rate_kg_per_second
+            * boundary
+            / (8.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * radius_m.powi(3))
+    } else { 0.0 };
+    (irradiation_fourth.max(0.0) + viscous_fourth.max(0.0)).powf(0.25)
+}
+
+fn gas_scale_height_at(radius_m: f64, disk: &DiskModelParameters) -> f64 {
+    let temperature = disk_temperature_at(radius_m, disk);
+    let sound_speed = (BOLTZMANN * temperature
+        / (disk.mean_molecular_weight * PROTON_MASS)).sqrt();
+    let omega = (6.67430e-11 * disk.stellar_mass_kg / radius_m.powi(3)).sqrt();
+    sound_speed / omega
+}
+
+/// Reproduce the reference engine's condensation-front and seed-dependent
+/// turbulent zonal-flow pressure structures; no planetary orbits are injected.
+fn derive_physical_pressure_bumps(
+    disk: &DiskModelParameters,
+    seed: &str,
+) -> Result<Vec<crate::radial_disk_evolution::PressureBump>, String> {
+    if seed.trim().is_empty() {
+        return Err("Pressure-bump generation requires a non-empty formation seed.".into());
+    }
+    let inner = disk.inner_radius_m;
+    let outer = disk.outer_radius_m;
+    let inner_temperature = disk_temperature_at(inner, disk);
+    let outer_temperature = disk_temperature_at(outer, disk);
+    let log_span = (outer / inner).ln();
+    let log_cell_ratio = log_span / 128.0;
+    let minimum_width_factor = 2.0 * (log_cell_ratio.exp() - 1.0);
+    let turbulence_amplitude = (0.25 + 0.1 * (1.0 / disk.alpha_viscosity).log10()).min(0.9);
+    let fronts = [
+        (170.0, 1.0), (90.0, 0.9), (70.0, 0.85), (30.0, 0.75), (20.0, 0.7),
+    ];
+    let mut bumps = Vec::new();
+    for (temperature_k, relative_amplitude) in fronts {
+        if temperature_k >= inner_temperature || temperature_k <= outer_temperature {
+            continue;
+        }
+        let mut low = inner;
+        let mut high = outer;
+        for _ in 0..64 {
+            let middle = (low * high).sqrt();
+            if disk_temperature_at(middle, disk) > temperature_k {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        let radius = (low * high).sqrt();
+        let width = (2.5 * gas_scale_height_at(radius, disk))
+            .max(minimum_width_factor * radius);
+        bumps.push(crate::radial_disk_evolution::PressureBump {
+            radius_m: radius,
+            width_m: width,
+            amplitude: turbulence_amplitude * relative_amplitude,
+        });
+    }
+
+    let count = ((log_span * 1.5).round() as usize).clamp(6, 9);
+    let mut state = hash_seed(&format!("{seed}|zonal-flow"));
+    let mut random = || -> f64 {
+        state ^= state.wrapping_shl(13);
+        state ^= state >> 17;
+        state ^= state.wrapping_shl(5);
+        state as f64 / 4_294_967_296.0
+    };
+    let amplitude_base = (0.35 + 0.1 * (1.0 / disk.alpha_viscosity).log10()).min(0.95);
+    for ordinal in 0..count {
+        let jitter = (random() - 0.5) * 0.3;
+        let fraction = ((ordinal as f64 + 0.5 + jitter) / count as f64).clamp(0.03, 0.97);
+        let radius = inner * (fraction * log_span).exp();
+        let width = (1.5 * gas_scale_height_at(radius, disk))
+            .max(minimum_width_factor * radius);
+        bumps.push(crate::radial_disk_evolution::PressureBump {
+            radius_m: radius,
+            width_m: width,
+            amplitude: amplitude_base * (0.8 + 0.4 * random()),
+        });
+    }
+    bumps.sort_by(|a, b| a.radius_m.total_cmp(&b.radius_m));
+    Ok(bumps)
+}
+
 /// Copy the final orbit from the executed tidal lifecycle back into the
 /// canonical formed-moon records used by the final planetary system.
 fn apply_tidal_lifecycle_to_satellites(
@@ -136,6 +240,11 @@ pub fn run_formation_pipeline(
 
     // Resolve an initial inner-orbit interval in 2-D, then hand its azimuthal
     // averages to the long-timescale conservative 1-D radial disk solver.
+    let mut disk_input = disk_input;
+    // Match TypeScript's physical condensation fronts and deterministic zonal
+    // flows. These structures concentrate dust; they are not hand-placed orbits.
+    disk_input.options.pressure_bumps =
+        derive_physical_pressure_bumps(&disk_input.disk, &request.seed)?;
     let mut disk = RadialDiskEvolution::new(disk_input.clone())?;
     let pre_hydro_snapshot = disk.snapshot();
     let mut hydrodynamics_diagnostics: Option<StageDiagnostics> = None;
