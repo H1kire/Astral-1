@@ -52,6 +52,7 @@ use crate::circumplanetary_formation::{
 use crate::polar_hydrodynamics::{
     PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
 };
+use crate::small_bodies::{build_reservoirs, ReservoirInput};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -406,6 +407,51 @@ pub fn run_formation_pipeline(
         warnings: Vec::new(),
         caveats: solid_accretion.caveats.clone(),
     };
+
+    // Convert the actual post-accretion planetesimal inventory into optional,
+    // explicitly configured asteroid/comet reservoirs. No retention fractions,
+    // compositions or belt boundaries are invented by the pipeline.
+    let small_body_started = Instant::now();
+    let small_body_reservoirs = if request.small_body_regions.is_empty() {
+        None
+    } else {
+        let radial_edges_m = grown_snapshot.radial_edges_m.clone();
+        let residual_solid_surface_density_kg_m2 =
+            solid_accretion.remaining_mass_by_cell_kg.iter().enumerate()
+                .map(|(index, mass)| {
+                    let inner = radial_edges_m[index];
+                    let outer = radial_edges_m[index + 1];
+                    mass / (std::f64::consts::PI * (outer * outer - inner * inner))
+                })
+                .collect::<Vec<_>>();
+        Some(build_reservoirs(&ReservoirInput {
+            id: format!("{}-small-body-reservoirs", request.scenario.id),
+            radial_edges_m,
+            residual_solid_surface_density_kg_m2,
+            regions: request.small_body_regions.clone(),
+            ejected_bodies: None,
+        })?)
+    };
+    let small_body_diagnostics = small_body_reservoirs.as_ref().map(|reservoirs| {
+        StageDiagnostics {
+            stage: FormationStage::SmallBodyReservoirs,
+            wall_time_milliseconds: small_body_started.elapsed().as_secs_f64() * 1000.0,
+            step_count: reservoirs.reservoirs.len() as u64,
+            mesh_cell_count: Some(grown_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
+            conservation: Some(ConservationDiagnostics {
+                initial_mass_kg: Some(reservoirs.initial_residual_disk_mass_kg),
+                final_mass_kg: Some(
+                    reservoirs.retained_reservoir_mass_kg + reservoirs.unassigned_disk_mass_kg
+                ),
+                mass_boundary_loss_kg: Some(reservoirs.dynamically_cleared_mass_kg),
+                mass_residual_kg: Some(reservoirs.mass_conservation_error_kg),
+                angular_momentum_residual: None,
+                energy_residual_j: None,
+            }),
+            warnings: Vec::new(),
+            caveats: reservoirs.caveats.clone(),
+        }
+    });
 
     // Advance the residual disk lifetime through the live pebble/dust sink.
     let remaining_disk_lifetime_seconds = (
@@ -902,6 +948,7 @@ pub fn run_formation_pipeline(
             },
             "planets": final_planets,
             "satelliteSystems": satellite_systems,
+            "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
             "planetaryPostProcessing": planetary_post_processing
         }))
@@ -964,6 +1011,7 @@ pub fn run_formation_pipeline(
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
         embryo_diagnostics, solid_accretion_diagnostics,
     ]);
+    if let Some(diagnostic) = small_body_diagnostics { diagnostics.push(diagnostic); }
     if let Some(diagnostic) = pebble_accretion_diagnostics { diagnostics.push(diagnostic); }
     diagnostics.push(gas_accretion_diagnostics);
     if let Some(diagnostic) = migration_diagnostics {
@@ -1011,6 +1059,12 @@ pub fn run_formation_pipeline(
             "snapshot": solid_accretion,
         }),
     ]);
+    if let Some(reservoirs) = small_body_reservoirs.as_ref() {
+        stage_snapshots.push(serde_json::json!({
+            "stage": "small-body-reservoirs",
+            "snapshot": reservoirs,
+        }));
+    }
     if let Some(result) = pebble_accretion_result {
         stage_snapshots.push(serde_json::json!({ "stage": "pebble-accretion", "snapshot": result }));
     }
@@ -1117,6 +1171,7 @@ mod tests {
                 encounter_integration_seconds: 1e6,
                 maximum_embryos: 32,
             },
+            small_body_regions: Vec::new(),
             solvers: SolverSettings {
                 maximum_time_step_seconds: 1e7,
                 ..SolverSettings::default()
@@ -1192,6 +1247,43 @@ mod tests {
         let snapshot = result.stage_snapshots.iter()
             .find(|item| item["stage"] == "giant-impact-formation").unwrap();
         assert_eq!(snapshot["snapshot"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pipeline_connects_configured_small_body_regions_to_residual_planetesimals() {
+        let mut value = request();
+        value.small_body_regions.push(crate::small_bodies::RegionInput {
+            id: "test-asteroid-belt".into(),
+            kind: crate::small_bodies::ReservoirKind::AsteroidBelt,
+            inner_radius_m: 2.0 * 1.495978707e11,
+            outer_radius_m: 4.0 * 1.495978707e11,
+            retention_fraction: 0.7,
+            bulk_density_kg_m3: 2500.0,
+            minimum_body_radius_m: 10.0,
+            maximum_body_radius_m: 1.0e5,
+            differential_size_exponent: 3.5,
+            size_bin_count: Some(8),
+            composition: crate::small_bodies::Composition {
+                silicates: 0.55,
+                carbonaceous: 0.25,
+                water_ice: 0.05,
+                metals: 0.15,
+            },
+        });
+
+        let result = run_formation_pipeline(&value).unwrap();
+        let diagnostic = result.diagnostics.iter()
+            .find(|item| item.stage == FormationStage::SmallBodyReservoirs)
+            .expect("configured small-body stage must execute");
+        let snapshot = result.stage_snapshots.iter()
+            .find(|item| item["stage"] == "small-body-reservoirs")
+            .expect("small-body stage output must be archived");
+        assert_eq!(snapshot["snapshot"]["reservoirs"].as_array().unwrap().len(), 1);
+        assert!(snapshot["snapshot"]["initialResidualDiskMassKg"].as_f64().unwrap() >= 0.0);
+        let conservation = diagnostic.conservation.as_ref().unwrap();
+        let initial = conservation.initial_mass_kg.unwrap();
+        let residual = conservation.mass_residual_kg.unwrap();
+        assert!(residual.abs() <= initial.max(1.0) * 1e-10);
     }
 
     #[test]
