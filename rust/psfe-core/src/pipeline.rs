@@ -697,6 +697,9 @@ pub fn run_formation_pipeline(
             })), caveats)
         };
 
+    // A detected contact is converted only when the caller supplied material and
+    // orbital closure parameters for an explicitly selected target body.
+    let mut detected_impact_closures: Vec<crate::collision_impact::CollisionImpactClosureResult> = Vec::new();
     // Direct gravity starts from the migrated orbital architecture. Random orbital
     // phases are reproducible and isolated from all other PSFE RNG streams.
     let (encounter_diagnostics, encounter_stage_snapshot, encounter_caveats) =
@@ -752,9 +755,29 @@ pub fn run_formation_pipeline(
             if let Some(result) = &collision_detection {
                 encounter_caveats.extend(result.integration.caveats.clone());
                 if result.halted_by_collision {
-                    encounter_caveats.push(
-                        "A physical-radius contact was detected and the N-body integration halted at first contact. The event is reported but not converted into a giant-impact outcome because disruption energy and debris material parameters were not supplied.".into()
-                    );
+                    if let Some(collision) = result.first_collision.as_ref() {
+                        if let Some(settings) = request.collision_impact_settings.iter().find(|settings| {
+                            settings.target_body_id == collision.body_a_id
+                                || settings.target_body_id == collision.body_b_id
+                        }) {
+                            let closure = crate::collision_impact::resolve_collision_with_impact_closure(
+                                &crate::collision_impact::CollisionImpactClosureInput {
+                                    collision: collision.clone(),
+                                    target_body_id: settings.target_body_id.clone(),
+                                    disruption_specific_energy_j_per_kg: settings.disruption_specific_energy_j_per_kg,
+                                    parent_semi_major_axis_m: settings.parent_semi_major_axis_m,
+                                    stellar_mass_kg: request.star.mass_kg,
+                                    debris_bulk_density_kg_m3: settings.debris_bulk_density_kg_m3,
+                                    ejecta_speed_fraction_of_escape: settings.ejecta_speed_fraction_of_escape,
+                                },
+                            )?;
+                            detected_impact_closures.push(closure);
+                        } else {
+                            encounter_caveats.push(
+                                "A physical-radius contact was detected, but no matching collisionImpactSettings entry was supplied; no impact outcome was inferred.".into()
+                            );
+                        }
+                    }
                 }
             } else {
                 encounter_caveats.push(
@@ -788,6 +811,7 @@ pub fn run_formation_pipeline(
                 "stage": "n-body-encounters",
                 "snapshot": encounter,
                 "collisionDetection": collision_detection,
+                "detectedImpactClosures": detected_impact_closures,
             })), caveats)
         } else if request.solvers.enable_migration {
             let diagnostic = StageDiagnostics {
@@ -816,6 +840,9 @@ pub fn run_formation_pipeline(
     let mut impact_results: Vec<GiantImpactSatelliteResult> = Vec::with_capacity(request.impact_events.len());
     for event in &request.impact_events {
         impact_results.push(simulate_giant_impact_and_satellite(event)?);
+    }
+    for closure in &detected_impact_closures {
+        impact_results.push(closure.impact_and_satellite.clone());
     }
     let impact_elapsed_ms = impact_started.elapsed().as_secs_f64() * 1000.0;
     let impact_diagnostics = if impact_results.is_empty() {
@@ -847,8 +874,8 @@ pub fn run_formation_pipeline(
             }),
             warnings: Vec::new(),
             caveats: vec![
-                "Impact events are explicit inputs; the current Rust N-body integrator does not detect physical-radius collisions.".into(),
-                "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics.".into(),
+                "Giant-impact outcomes are produced from explicit events and from N-body contacts only when physical radii and matching caller-supplied collision impact settings are available.".into(),
+                "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics; post-impact N-body reintegration is not yet performed.".into(),
             ],
         })
     };
@@ -1215,6 +1242,7 @@ mod tests {
             },
             small_body_regions: Vec::new(),
             collision_radii_m: std::collections::BTreeMap::new(),
+            collision_impact_settings: Vec::new(),
             solvers: SolverSettings {
                 maximum_time_step_seconds: 1e7,
                 ..SolverSettings::default()
