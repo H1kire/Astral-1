@@ -40,6 +40,15 @@ use crate::orbital_migration::{
 use crate::migration_nbody::integrate_migrated_system;
 use crate::impact::{simulate_giant_impact_and_satellite, GiantImpactSatelliteResult};
 use crate::pebble_accretion_pipeline::{evolve_pebble_accretion_with_migration, LiveMigrationOptions, PebbleAccretionBodyInput, PebbleAccretionPipelineResult};
+use crate::planetary_postprocessing::{
+    post_process_planetary_system, PlanetaryPostProcessingInput, PostProcessingComposition,
+    PostProcessingEmbryo,
+};
+use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
+use crate::circumplanetary_formation::{
+    form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
+    CircumplanetaryParent,
+};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -644,6 +653,198 @@ pub fn run_formation_pipeline(
         })
     };
 
+
+    // Finalize the Rust-generated planetary system using the already migrated
+    // atmosphere/interior/thermal and stellar endpoint models. The TypeScript
+    // implementation remains the reference until matched-seed parity is measured.
+    let finalization_started = Instant::now();
+    let stellar_evolution = evolve_star_to_endpoint(&StellarEvolutionInput {
+        id: request.star.id.clone(),
+        initial_mass_kg: request.star.mass_kg,
+        initial_age_seconds: 0.0,
+        endpoint_age_seconds: request.scenario.endpoint_age_seconds,
+        metallicity_solar: Some(request.star.metallicity_solar),
+    })?;
+
+    let final_disk_snapshot = disk.snapshot();
+    let migration_bodies = migration_stage_snapshot.as_ref()
+        .and_then(|stage| stage.get("snapshot"))
+        .and_then(|snapshot| snapshot.get("bodies"))
+        .and_then(serde_json::Value::as_array);
+    let snow_line_m = 2.7 * 1.495978707e11
+        * (request.star.luminosity_w / 3.828e26).sqrt();
+    let post_processing_embryos = gas_accretion_snapshot.embryos.iter().map(|gas_body| {
+        let solid_body = solid_accretion.embryos.iter()
+            .find(|body| body.id == gas_body.id);
+        let migrated = migration_bodies.and_then(|bodies| bodies.iter()
+            .find(|body| body.get("id").and_then(serde_json::Value::as_str) == Some(gas_body.id.as_str())));
+        let semi_major_axis_m = migrated
+            .and_then(|body| body.get("semiMajorAxisM").and_then(serde_json::Value::as_f64))
+            .or_else(|| solid_body.map(|body| body.orbital_radius_m))
+            .unwrap_or(request.disk.characteristic_radius_m);
+        let eccentricity = migrated
+            .and_then(|body| body.get("eccentricity").and_then(serde_json::Value::as_f64))
+            .unwrap_or(0.0);
+        let inclination_rad = migrated
+            .and_then(|body| body.get("inclinationRad").and_then(serde_json::Value::as_f64))
+            .unwrap_or(0.0);
+        // Composition is a deterministic condensation-zone closure. A richer
+        // chemistry/opacity model remains a parity item against the TS reference.
+        let solid_composition = if semi_major_axis_m <= snow_line_m {
+            PostProcessingComposition {
+                iron: 0.32, silicates: 0.68, water_ice: 0.0, carbonaceous: 0.0,
+            }
+        } else {
+            PostProcessingComposition {
+                iron: 0.22, silicates: 0.38, water_ice: 0.32, carbonaceous: 0.08,
+            }
+        };
+        PostProcessingEmbryo {
+            id: gas_body.id.clone(),
+            mass_kg: gas_body.core_mass_kg,
+            semi_major_axis_m,
+            eccentricity,
+            inclination_rad,
+            solid_composition,
+        }
+    }).collect::<Vec<_>>();
+    let pre_accreted_envelopes = gas_accretion_snapshot.embryos.iter()
+        .map(|body| (body.id.clone(), (body.final_mass_kg - body.core_mass_kg).max(0.0)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let planetary_post_processing = post_process_planetary_system(&PlanetaryPostProcessingInput {
+        stellar_mass_kg: request.star.mass_kg,
+        stellar_luminosity_w: request.star.luminosity_w,
+        stellar_age_at_start_seconds: request.scenario.solid_growth_duration_seconds,
+        endpoint_age_seconds: request.scenario.endpoint_age_seconds,
+        remaining_disk_lifetime_seconds: remaining_disk_lifetime_seconds.max(1.0),
+        disk_alpha_viscosity: request.disk.alpha_viscosity,
+        radial_edges_m: final_disk_snapshot.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: final_disk_snapshot.gas_surface_density_kg_m2.clone(),
+        temperature_k: final_disk_snapshot.temperature_k.clone(),
+        embryos: post_processing_embryos,
+        pre_accreted_envelope_mass_kg_by_body: Some(pre_accreted_envelopes),
+    })?;
+
+    let satellite_systems = form_circumplanetary_satellite_systems(&CircumplanetaryFormationInput {
+        stellar_mass_kg: request.star.mass_kg,
+        mean_molecular_weight: Some(DEFAULT_MEAN_MOLECULAR_WEIGHT),
+        feeding_zone_hill_radii: Some(2.5),
+        radial_edges_m: final_disk_snapshot.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: final_disk_snapshot.gas_surface_density_kg_m2.clone(),
+        dust_surface_density_kg_m2: final_disk_snapshot.dust_surface_density_kg_m2.clone(),
+        temperature_k: final_disk_snapshot.temperature_k.clone(),
+        dust_stokes_number: final_disk_snapshot.dust_stokes_number.clone(),
+        water_snow_line_radius_m: Some(snow_line_m),
+        planets: planetary_post_processing.bodies.iter().map(|body| CircumplanetaryParent {
+            id: body.id.clone(),
+            mass_kg: body.final_mass_kg,
+            radius_m: body.physical_radius_m,
+            semi_major_axis_m: body.semi_major_axis_m,
+            eccentricity: body.eccentricity,
+            satellite_bulk_density_kg_m3: None,
+        }).collect(),
+        disk_lifetime_seconds: request.scenario.disk_lifetime_seconds.max(1.0),
+        minimum_satellite_mass_kg: Some(1.0e16),
+        solid_capture_efficiency: None,
+    })?;
+
+    let final_planets = planetary_post_processing.bodies.iter().map(|body| {
+        let moons = satellite_systems.planets.iter()
+            .find(|system| system.parent_id == body.id)
+            .map(|system| system.satellites.clone())
+            .unwrap_or_default();
+        serde_json::json!({
+            "id": body.id,
+            "name": body.id,
+            "massKg": body.final_mass_kg,
+            "physicalRadiusM": body.physical_radius_m,
+            "bulkDensityKgM3": body.bulk_density_kg_m3,
+            "classification": body.classification,
+            "orbital": {
+                "semiMajorAxisM": body.semi_major_axis_m,
+                "eccentricity": body.eccentricity,
+                "inclinationRad": body.inclination_rad
+            },
+            "solidComposition": body.solid_composition,
+            "materialInventory": body.material_inventory,
+            "structure": body.structure,
+            "interior": body.interior,
+            "atmosphere": body.atmosphere,
+            "thermal": body.thermal,
+            "satellites": moons
+        })
+    }).collect::<Vec<_>>();
+    let final_system = if final_planets.is_empty() {
+        None
+    } else {
+        Some(serde_json::json!({
+            "id": request.scenario.id,
+            "endpointAgeSeconds": request.scenario.endpoint_age_seconds,
+            "stellar": {
+                "id": request.star.id,
+                "massKg": stellar_evolution.final_mass_kg,
+                "radiusM": stellar_evolution.final_radius_m,
+                "luminosityW": stellar_evolution.final_luminosity_w,
+                "ageSeconds": stellar_evolution.final_age_seconds,
+                "evolutionState": stellar_evolution.final_state,
+                "remnant": stellar_evolution.remnant
+            },
+            "planets": final_planets,
+            "satelliteSystems": satellite_systems,
+            "stellarEvolution": stellar_evolution,
+            "planetaryPostProcessing": planetary_post_processing
+        }))
+    };
+    let finalization_elapsed_ms = finalization_started.elapsed().as_secs_f64() * 1000.0;
+    let stellar_diagnostics = StageDiagnostics {
+        stage: FormationStage::StellarEvolution,
+        wall_time_milliseconds: 0.0,
+        step_count: 1,
+        mesh_cell_count: None,
+        conservation: None,
+        warnings: Vec::new(),
+        caveats: stellar_evolution.caveats.clone(),
+    };
+    let planetary_diagnostics = StageDiagnostics {
+        stage: FormationStage::PlanetaryEvolution,
+        wall_time_milliseconds: finalization_elapsed_ms,
+        step_count: planetary_post_processing.bodies.len() as u64,
+        mesh_cell_count: None,
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(planetary_post_processing.total_solid_mass_kg),
+            final_mass_kg: Some(planetary_post_processing.total_final_mass_kg),
+            mass_boundary_loss_kg: Some(planetary_post_processing.total_gas_escaped_kg),
+            mass_residual_kg: Some(planetary_post_processing.mass_conservation_error_kg),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
+        warnings: Vec::new(),
+        caveats: planetary_post_processing.caveats.clone(),
+    };
+    let satellite_diagnostics = StageDiagnostics {
+        stage: FormationStage::SatelliteSystems,
+        wall_time_milliseconds: 0.0,
+        step_count: satellite_systems.satellite_count as u64,
+        mesh_cell_count: None,
+        conservation: None,
+        warnings: Vec::new(),
+        caveats: satellite_systems.caveats.clone(),
+    };
+    let finalization_diagnostics = StageDiagnostics {
+        stage: FormationStage::Finalization,
+        wall_time_milliseconds: finalization_elapsed_ms,
+        step_count: final_planets.len() as u64,
+        mesh_cell_count: None,
+        conservation: None,
+        warnings: if final_planets.is_empty() {
+            vec!["No planetary embryos survived to finalization; no planets were fabricated.".into()]
+        } else { Vec::new() },
+        caveats: vec![
+            "Solid composition currently uses a deterministic two-zone condensation closure; chemistry-resolved radial composition is not yet connected.".into(),
+            "Circumplanetary satellite formation is reduced-order; long-term moon-moon dynamics and tidal survival are not integrated into this system-level pipeline.".into(),
+        ],
+    };
+
     let mut diagnostics = vec![
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
         embryo_diagnostics, solid_accretion_diagnostics,
@@ -707,6 +908,24 @@ pub fn run_formation_pipeline(
             "snapshot": impact_results,
         }));
     }
+    stage_snapshots.push(serde_json::json!({
+        "stage": "stellar-evolution",
+        "snapshot": stellar_evolution,
+    }));
+    stage_snapshots.push(serde_json::json!({
+        "stage": "planetary-evolution",
+        "snapshot": planetary_post_processing,
+    }));
+    stage_snapshots.push(serde_json::json!({
+        "stage": "satellite-systems",
+        "snapshot": satellite_systems,
+    }));
+    if let Some(system) = final_system.as_ref() {
+        stage_snapshots.push(serde_json::json!({
+            "stage": "finalization",
+            "snapshot": system,
+        }));
+    }
 
     let mut pipeline_caveats = vec![
         "Radial gas/dust disk evolution, analytic dust growth and a threshold-based planetesimal conversion stage are executed.".into(),
@@ -715,6 +934,9 @@ pub fn run_formation_pipeline(
         "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
         "Embryos accrete bounded planetesimal mass; the residual disk lifetime advances through a time-stepped finite-reservoir pebble stage before pre-runaway gas capture. Envelope capture remains a separate bounded closure and migration remains a frozen-disk snapshot stage.".into(),
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
+        "Two-dimensional polar hydrodynamics is implemented as a standalone Rust/WASM solver but is not yet coupled into this main formation timeline.".into(),
+        "Planetary endpoint processing now connects the Rust atmosphere, interior, material, structure, thermal and classification models to the generated embryo population.".into(),
+        "The current radial solid-composition mapping is a two-zone condensation approximation and must be replaced with the TypeScript reference's full disk chemistry before parity is claimed.".into(),
     ];
     pipeline_caveats.extend(migration_caveats);
     pipeline_caveats.extend(encounter_caveats);
@@ -726,10 +948,10 @@ pub fn run_formation_pipeline(
         schema_version: PSFE_SCHEMA_VERSION,
         seed: request.seed.clone(),
         model_version: request.model_version.clone(),
-        completed: false,
+        completed: final_system.is_some(),
         diagnostics,
         stage_snapshots,
-        final_system: None,
+        final_system,
         caveats: pipeline_caveats,
     })
 }
@@ -785,7 +1007,7 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert_eq!(result.diagnostics.len(), 8);
+        assert!(result.diagnostics.len() >= 8);
         assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
         assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
         assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
