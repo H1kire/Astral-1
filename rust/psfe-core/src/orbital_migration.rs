@@ -468,6 +468,38 @@ mod tests {
         }
     }
     #[test]
+    fn continued_disk_coupling_retains_active_resonance_lock() {
+        let mut seed = input();
+        let au = 1.495978707e11;
+        seed.bodies.push(MigrationBodyInput {
+            id: "outer-embryo".into(), mass_kg: 8.0 * 5.9722e24,
+            semi_major_axis_m: au * 1.5_f64.powf(2.0 / 3.0),
+            eccentricity: 0.0, inclination_rad: 0.0,
+        });
+        seed.duration_seconds = 1.0e5;
+        let mut previous = evolve_orbital_migration(&seed).unwrap();
+        previous.bodies[0].semi_major_axis_m = au;
+        previous.bodies[1].semi_major_axis_m = au * 1.5_f64.powf(2.0 / 3.0);
+        previous.active_resonances = vec![ActiveMigrationResonance {
+            inner_body_id: "embryo-1".into(),
+            outer_body_id: "outer-embryo".into(),
+            period_ratio: 1.5,
+        }];
+        let mut next = seed.clone();
+        next.duration_seconds = 1.0e5;
+        next.bodies[0].semi_major_axis_m = previous.bodies[0].semi_major_axis_m;
+        next.bodies[1].semi_major_axis_m = previous.bodies[1].semi_major_axis_m;
+        let continued = evolve_orbital_migration_from_state(&next, Some(&previous)).unwrap();
+        assert_eq!(continued.active_resonances.len(), 1);
+        assert_eq!(continued.resonance_captures.len(), previous.resonance_captures.len());
+        let inner = continued.bodies.iter().find(|body| body.id == "embryo-1").unwrap();
+        let outer = continued.bodies.iter().find(|body| body.id == "outer-embryo").unwrap();
+        let ratio = period_ratio(inner.semi_major_axis_m, outer.semi_major_axis_m);
+        assert!((ratio - 1.5).abs() < 1e-8, "resonance ratio drifted to {ratio}");
+        assert!((continued.elapsed_time_seconds - previous.elapsed_time_seconds - next.duration_seconds).abs() < 1e-6);
+    }
+
+    #[test]
     fn type_i_migration_moves_low_mass_body_inward_without_changing_mass_or_shape() {
         let value = input();
         let result = evolve_orbital_migration(&value).unwrap();
