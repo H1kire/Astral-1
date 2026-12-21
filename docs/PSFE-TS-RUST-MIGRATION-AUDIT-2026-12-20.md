@@ -142,3 +142,15 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Added `satellite_tides.rs`, porting the TypeScript constant-Q equilibrium tide raised on the parent, including the 0.25 moment-of-inertia default, 512 integration steps, bounded step count, synchronization root solve, Roche/Hill terminal events, full history frames, mechanical-energy dissipation and exact equal/opposite angular-momentum transfer.
 - Added WASM JSON entry point, typed TypeScript bridge, dedicated browser Worker and Rust tests for angular-momentum closure, history cardinality and invalid Roche/Hill/step settings.
 - This is an opt-in standalone stage; it is not yet wired into the Rust full-system pipeline or browser Worker. The circular, coplanar, parent-only tide assumptions are retained and documented.
+
+
+## 2026-12-21 update — circumplanetary supply and system capacity
+
+- Added \`circumplanetary_formation.rs\` as a Rust counterpart for \`circumplanetary-disk-formation.ts\`: it consumes the live circumstellar gas/solid/temperature/Stokes profiles, allocates shared annuli across planetary feeding zones, computes the Hill-cross-section geometry and bounded aerodynamic capture closure, derives a Hill-shear angular-momentum CPD profile, and hands the resulting profile into the existing Rust satellite-formation kernel.
+- The stage reports per-planet gas/solid supply, incoming Stokes number, geometry and drag fractions, captured/circularized/uncircularized reservoirs, satellite outcomes, and explicit reduced-order caveats. It retains valid zero-satellite outcomes and does not impose a moon-count ceiling.
+- The same module ports \`satellite-system-capacity.ts\`: residual solids are shared across overlapping feeding zones without double counting; Roche/Hill stable widths, mass-budget counts, mutual-Hill orbital packing, configurable mass thresholds and system upper bounds are returned. This is an optimistic capacity bound, not a prediction of actual moon counts.
+- Added two WASM JSON entry points, a typed TypeScript bridge and a dedicated browser Worker. Native Rust tests cover capacity mass accounting, zero residual solids, profile validation, overlapping CPD feeding zones and satellite result cardinality.
+- These are opt-in Rust/WASM stages. The main TypeScript formation engine still owns production orchestration; CPD gas hydrodynamics, resolved pebble trajectories, CPD viscosity/fragmentation, moon-moon N-body evolution and full TS/Rust numerical parity remain outstanding.
+
+
+- Conservation correction: review of the TypeScript CPD annulus allocator showed that overlapping feeding-zone overlap fractions could sum above one for a single physical annulus. The TypeScript reference and Rust port now normalize weighted overlap against the larger of the cell area and total weighted overlap. This preserves the intended one-cell/one-reservoir accounting while retaining proportional sharing and leaves non-overlapping material unallocated.

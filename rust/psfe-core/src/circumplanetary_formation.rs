@@ -1,0 +1,375 @@
+//! Reduced-order circumplanetary supply and optimistic system-wide satellite capacity.
+//! The CPD model allocates each circumstellar annulus once across overlapping
+//! feeding zones, then applies explicit Hill-flow/Stokes capture closures.
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+const KB: f64 = 1.380649e-23;
+const MP: f64 = 1.67262192369e-27;
+const SQRT_TWO_PI: f64 = 2.5066282746310002;
+
+fn positive(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v <= 0.0 { return Err(format!("{name} must be finite and positive.")); }
+    Ok(())
+}
+fn non_negative(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v < 0.0 { return Err(format!("{name} must be finite and non-negative.")); }
+    Ok(())
+}
+fn annular_mass(sigma: f64, inner: f64, outer: f64) -> f64 {
+    if outer <= inner { 0.0 } else { std::f64::consts::PI * sigma * (outer * outer - inner * inner) }
+}
+fn nearest_cell(edges: &[f64], radius: f64) -> usize {
+    if radius <= edges[0] { return 0; }
+    if radius >= edges[edges.len()-1] { return edges.len()-2; }
+    let mut low=0usize; let mut high=edges.len()-1;
+    while low+1<high { let mid=(low+high)/2; if edges[mid] <= radius { low=mid; } else { high=mid; } }
+    low
+}
+fn aerodynamic_capture_efficiency(stokes: f64) -> f64 {
+    if stokes <= 0.0 { 0.0 } else { (4.0*stokes/(1.0+stokes).powi(2)).min(1.0) }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CircumplanetaryParent {
+    pub id: String, pub mass_kg: f64, pub radius_m: f64, pub semi_major_axis_m: f64,
+    pub eccentricity: f64, pub satellite_bulk_density_kg_m3: Option<f64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CircumplanetaryFormationInput {
+    pub stellar_mass_kg: f64, pub mean_molecular_weight: Option<f64>,
+    pub feeding_zone_hill_radii: Option<f64>, pub radial_edges_m: Vec<f64>,
+    pub gas_surface_density_kg_m2: Vec<f64>, pub dust_surface_density_kg_m2: Vec<f64>,
+    pub temperature_k: Vec<f64>, pub dust_stokes_number: Vec<f64>,
+    pub water_snow_line_radius_m: Option<f64>, pub planets: Vec<CircumplanetaryParent>,
+    pub disk_lifetime_seconds: f64, pub minimum_satellite_mass_kg: Option<f64>,
+    pub solid_capture_efficiency: Option<f64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CircumplanetaryPlanetResult {
+    pub parent_id: String, pub status: String, pub feeding_zone_gas_mass_kg: f64,
+    pub feeding_zone_solid_mass_kg: f64, pub mean_incoming_stokes_number: f64,
+    pub hill_capture_geometry_fraction: f64, pub aerodynamic_capture_fraction: f64,
+    pub captured_gas_mass_kg: f64, pub captured_solid_mass_kg: f64,
+    pub circularized_solid_mass_kg: f64, pub uncircularized_solid_mass_kg: f64,
+    pub satellite_count: usize, pub satellites: Vec<crate::satellite_formation::FormedSatellite>,
+    pub formation: Option<crate::satellite_formation::SatelliteFormationSnapshot>,
+    pub assumptions: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CircumplanetaryFormationResult {
+    pub status: String, pub total_feeding_zone_solid_mass_kg: f64,
+    pub total_captured_solid_mass_kg: f64, pub total_satellite_mass_kg: f64,
+    pub satellite_count: usize, pub planets: Vec<CircumplanetaryPlanetResult>,
+    pub caveats: Vec<String>,
+}
+
+struct ParentWork {
+    parent: CircumplanetaryParent, hill: f64, zone_inner: f64, zone_outer: f64,
+    gas_mass: f64, solid_mass: f64, stokes_mass: f64,
+}
+fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
+    solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
+    let cells=96usize;
+    let edges: Vec<f64>=(0..=cells).map(|i| inner*(outer/inner).powf(i as f64/cells as f64)).collect();
+    let mut masses=vec![0.0;cells]; let samples=4096usize; let mut circularized=0.0;
+    for sample in 0..samples {
+        let impact=hill*(((sample as f64+0.5)/samples as f64).sqrt());
+        let specific=omega*impact.powi(2);
+        let radius=specific.powi(2)/(G*parent_mass);
+        if radius < inner || radius >= outer { continue; }
+        let mut low=0usize; let mut high=cells;
+        while low+1<high { let mid=(low+high)/2; if edges[mid]<=radius {low=mid;} else {high=mid;} }
+        let portion=solid_mass/samples as f64; masses[low]+=portion; circularized+=portion;
+    }
+    let sigma=masses.iter().enumerate().map(|(i,m)| m/(std::f64::consts::PI*(edges[i+1].powi(2)-edges[i].powi(2)))).collect();
+    (edges,sigma,circularized)
+}
+
+pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput) -> Result<CircumplanetaryFormationResult,String> {
+    positive(i.stellar_mass_kg,"stellarMassKg")?; positive(i.disk_lifetime_seconds,"diskLifetimeSeconds")?;
+    let mu=i.mean_molecular_weight.unwrap_or(2.34); let feeding=i.feeding_zone_hill_radii.unwrap_or(2.5);
+    positive(mu,"meanMolecularWeight")?; positive(feeding,"feedingZoneHillRadii")?;
+    if let Some(v)=i.solid_capture_efficiency { if !v.is_finite() || !(0.0..=1.0).contains(&v) {return Err("solidCaptureEfficiency must be between 0 and 1.".into());} }
+    let n=i.radial_edges_m.len();
+    if n<2 || i.gas_surface_density_kg_m2.len()!=n-1 || i.dust_surface_density_kg_m2.len()!=n-1
+        || i.temperature_k.len()!=n-1 || i.dust_stokes_number.len()!=n-1 {
+        return Err("Circumstellar disk profiles must match the radial grid.".into());
+    }
+    for (idx,e) in i.radial_edges_m.iter().enumerate() { positive(*e,&format!("radialEdgesM[{idx}]"))?; if idx>0 && *e<=i.radial_edges_m[idx-1] {return Err("radialEdgesM must be strictly increasing.".into());} }
+    for (idx,v) in i.gas_surface_density_kg_m2.iter().enumerate(){non_negative(*v,&format!("gasSurfaceDensityKgM2[{idx}]"))?;}
+    for (idx,v) in i.dust_surface_density_kg_m2.iter().enumerate(){non_negative(*v,&format!("dustSurfaceDensityKgM2[{idx}]"))?;}
+    for (idx,v) in i.temperature_k.iter().enumerate(){positive(*v,&format!("temperatureK[{idx}]"))?;}
+    for (idx,v) in i.dust_stokes_number.iter().enumerate(){non_negative(*v,&format!("dustStokesNumber[{idx}]"))?;}
+    let mut parents=Vec::with_capacity(i.planets.len());
+    for p in &i.planets {
+        if p.id.trim().is_empty(){return Err("Planet IDs must not be empty.".into());}
+        positive(p.mass_kg,&format!("{}.massKg",p.id))?; positive(p.radius_m,&format!("{}.radiusM",p.id))?;
+        positive(p.semi_major_axis_m,&format!("{}.semiMajorAxisM",p.id))?;
+        if !p.eccentricity.is_finite() || !(0.0..1.0).contains(&p.eccentricity){return Err(format!("{}.eccentricity must be in [0, 1).",p.id));}
+        let hill=p.semi_major_axis_m*(p.mass_kg/(3.0*i.stellar_mass_kg)).cbrt();
+        let half=feeding*hill;
+        parents.push(ParentWork{parent:p.clone(),hill,zone_inner:i.radial_edges_m[0].max(p.semi_major_axis_m-half),
+            zone_outer:i.radial_edges_m[n-1].min(p.semi_major_axis_m+half),gas_mass:0.0,solid_mass:0.0,stokes_mass:0.0});
+    }
+    // Each cell's material is partitioned among overlapping feeding zones; it is never duplicated.
+    for cell in 0..n-1 {
+        let ci=i.radial_edges_m[cell]; let co=i.radial_edges_m[cell+1];
+        let cell_area=annular_mass(1.0,ci,co);
+        if cell_area<=0.0 {continue;}
+        let mut contributors=Vec::new(); let mut total_weight=0.0;
+        for (idx,p) in parents.iter().enumerate() {
+            let inner=ci.max(p.zone_inner); let outer=co.min(p.zone_outer);
+            if outer<=inner {continue;}
+            let centre=0.5*(inner+outer);
+            let distance=(centre-p.parent.semi_major_axis_m).abs()/(p.hill*feeding).max(1.0);
+            let weight=(1.0-distance).max(0.0);
+            if weight>0.0 { let overlap=annular_mass(1.0,inner,outer); contributors.push((idx,overlap,weight)); total_weight+=overlap*weight; }
+        }
+        if total_weight<=0.0 {continue;}
+        for (idx,overlap,weight) in contributors {
+            let share=(overlap*weight)/cell_area.max(total_weight);
+            let gas=annular_mass(i.gas_surface_density_kg_m2[cell],ci,co)*share;
+            let dust=annular_mass(i.dust_surface_density_kg_m2[cell],ci,co)*share;
+            parents[idx].gas_mass+=gas; parents[idx].solid_mass+=dust;
+            parents[idx].stokes_mass+=dust*i.dust_stokes_number[cell];
+        }
+    }
+    let mut systems=Vec::with_capacity(parents.len());
+    for p in parents {
+        let cell=nearest_cell(&i.radial_edges_m,p.parent.semi_major_axis_m);
+        let omega=(G*i.stellar_mass_kg/p.parent.semi_major_axis_m.powi(3)).sqrt();
+        let sound=(KB*i.temperature_k[cell]/(mu*MP)).sqrt();
+        let scale_height=sound/omega;
+        let geometry=(p.hill/(SQRT_TWO_PI*scale_height)).min(1.0);
+        let mean_stokes=if p.solid_mass>0.0 {p.stokes_mass/p.solid_mass}else{0.0};
+        let drag=i.solid_capture_efficiency.unwrap_or_else(||aerodynamic_capture_efficiency(mean_stokes));
+        let captured_gas=p.gas_mass*geometry;
+        let captured_solid=p.solid_mass*geometry*drag;
+        let satellite_density=p.parent.satellite_bulk_density_kg_m3.unwrap_or_else(||{
+            if i.water_snow_line_radius_m.map(|r|p.parent.semi_major_axis_m>r).unwrap_or(false){1800.0}else{3000.0}
+        });
+        positive(satellite_density,"satelliteBulkDensityKgM3")?;
+        let parent_density=p.parent.mass_kg/((4.0/3.0)*std::f64::consts::PI*p.parent.radius_m.powi(3));
+        let roche=2.44*p.parent.radius_m*(parent_density/satellite_density).cbrt();
+        let stable=0.35*p.hill*(1.0-p.parent.eccentricity);
+        let inner=(1.05*p.parent.radius_m).max(1.02*roche);
+        let outer=stable.min(p.hill/3.0);
+        let common_assumptions=vec![
+            "Hill-cross-section geometry and bounded Stokes-coupling capture are reduced-order closures, not resolved CPD trajectories.".into(),
+            "Circularization radii use Hill-shear specific angular momentum.".into(),
+            "Long-term moon-moon collisions, resonances, tides and billion-year survival are not integrated by this formation stage.".into()
+        ];
+        if outer<=inner || captured_solid<=0.0 {
+            systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if outer>inner{"no-captured-solids"}else{"no-stable-circumplanetary-region"}.into(),
+                feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
+                hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+                captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:0.0,uncircularized_solid_mass_kg:captured_solid,
+                satellite_count:0,satellites:vec![],formation:None,assumptions:common_assumptions});
+            continue;
+        }
+        let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.hill,inner,outer,captured_solid,omega);
+        if circularized<=0.0 {
+            systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:"no-captured-solids".into(),
+                feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
+                hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+                captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:0.0,uncircularized_solid_mass_kg:captured_solid,
+                satellite_count:0,satellites:vec![],formation:None,assumptions:common_assumptions});
+            continue;
+        }
+        let formation=crate::satellite_formation::form_satellites_from_circumplanetary_disk(&crate::satellite_formation::SatelliteDiskInput{
+            id:p.parent.id.clone(),parent_mass_kg:p.parent.mass_kg,parent_radius_m:p.parent.radius_m,
+            parent_semi_major_axis_m:p.parent.semi_major_axis_m,stellar_mass_kg:i.stellar_mass_kg,
+            satellite_bulk_density_kg_m3:satellite_density,radial_edges_m:edges,solid_surface_density_kg_m2:sigma,
+            disk_lifetime_seconds:i.disk_lifetime_seconds,evolution_duration_seconds:i.disk_lifetime_seconds,
+            satellite_accretion_efficiency:Some(0.35),minimum_satellite_mass_kg:Some(i.minimum_satellite_mass_kg.unwrap_or(1e16)),
+            mutual_hill_spacing_factor:Some(5.0),migration_timescale_seconds:None
+        })?;
+        let count=formation.satellites.len();
+        systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if count>0{"modeled"}else{"no-captured-solids"}.into(),
+            feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
+            hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+            captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:circularized,
+            uncircularized_solid_mass_kg:captured_solid-circularized,satellite_count:count,
+            satellites:formation.satellites.clone(),formation:Some(formation),assumptions:common_assumptions});
+    }
+    let feeding_mass: f64=systems.iter().map(|p|p.feeding_zone_solid_mass_kg).sum();
+    let captured_mass: f64=systems.iter().map(|p|p.captured_solid_mass_kg).sum();
+    let satellite_mass: f64=systems.iter().flat_map(|p|p.satellites.iter()).map(|s|s.mass_kg).sum();
+    let count=systems.iter().map(|p|p.satellite_count).sum();
+    Ok(CircumplanetaryFormationResult{status:"reduced-order-formation-not-long-term-survival".into(),
+        total_feeding_zone_solid_mass_kg:feeding_mass,total_captured_solid_mass_kg:captured_mass,
+        total_satellite_mass_kg:satellite_mass,satellite_count:count,planets:systems,
+        caveats:vec![
+            "Only residual circumstellar gas and solids in the supplied snapshot are available; previously accreted material is excluded.".into(),
+            "The Hill-cross-section and drag closures are approximate and do not resolve pebble trajectories, CPD viscosity or fragmentation.".into(),
+            "Satellite formation uses a deterministic 1D annular oligarchic proxy, not a resolved hydrodynamic or moonlet-collision calculation.".into()
+        ]})
+}
+
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteCapacityPlanetInput { pub id:String,pub mass_kg:f64,pub radius_m:f64,pub semi_major_axis_m:f64,pub eccentricity:f64 }
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteCapacityInput {
+    pub stellar_mass_kg:f64,pub satellite_bulk_density_kg_m3:f64,pub radial_edges_m:Vec<f64>,
+    pub residual_dust_surface_density_kg_m2:Vec<f64>,pub planets:Vec<SatelliteCapacityPlanetInput>,
+    pub feeding_zone_hill_radii:Option<f64>,pub mutual_hill_spacing_factor:Option<f64>,
+    pub minimum_satellite_masses_kg:Option<Vec<f64>>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteCapacityPacking {
+    pub minimum_satellite_mass_kg:f64,pub mass_budget_count:usize,pub orbital_packing_count:usize,pub maximum_count:usize,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct PlanetSatelliteCapacity {
+    pub planet_id:String,pub hill_radius_m:f64,pub fluid_roche_limit_m:f64,pub stable_outer_radius_m:f64,
+    pub feeding_zone_inner_radius_m:f64,pub feeding_zone_outer_radius_m:f64,
+    pub optimistic_local_solid_reservoir_kg:f64,pub stable_orbital_width_m:f64,
+    pub packing_capacity_by_threshold:Vec<SatelliteCapacityPacking>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteCapacityThresholdResult {
+    pub minimum_satellite_mass_kg:f64,pub minimum_satellite_radius_m:f64,
+    pub per_planet_counts:std::collections::BTreeMap<String,usize>,pub system_maximum_count:usize,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteSystemCapacityResult {
+    pub status:String,pub residual_disk_solid_mass_kg:f64,pub allocated_feeding_zone_solid_mass_kg:f64,
+    pub unallocated_residual_solid_mass_kg:f64,pub planets:Vec<PlanetSatelliteCapacity>,
+    pub thresholds:Vec<SatelliteCapacityThresholdResult>,pub assumptions:Vec<String>,
+}
+fn orbital_packing_count(inner:f64,outer:f64,parent_mass:f64,satellite_mass:f64,spacing:f64)->usize{
+    if outer<=inner{return 0;}
+    let ratio=(2.0*satellite_mass/(3.0*parent_mass)).cbrt();
+    let half=0.5*spacing*ratio;
+    if half>=1.0{return 1;}
+    let radial=(1.0+half)/(1.0-half);
+    if radial<=1.0{return 1;}
+    ((outer/inner).ln()/(radial.ln())).floor().max(0.0) as usize+1
+}
+pub fn estimate_satellite_system_capacity(i:&SatelliteCapacityInput)->Result<SatelliteSystemCapacityResult,String>{
+    positive(i.stellar_mass_kg,"stellarMassKg")?;positive(i.satellite_bulk_density_kg_m3,"satelliteBulkDensityKgM3")?;
+    let feeding=i.feeding_zone_hill_radii.unwrap_or(2.5);let spacing=i.mutual_hill_spacing_factor.unwrap_or(5.0);
+    positive(feeding,"feedingZoneHillRadii")?;positive(spacing,"mutualHillSpacingFactor")?;
+    if i.radial_edges_m.len()<2 || i.residual_dust_surface_density_kg_m2.len()!=i.radial_edges_m.len()-1{
+        return Err("Radial edges must contain exactly one more value than dust surface-density cells.".into());
+    }
+    for (idx,e) in i.radial_edges_m.iter().enumerate(){positive(*e,&format!("radialEdgesM[{idx}]"))?;if idx>0&&*e<=i.radial_edges_m[idx-1]{return Err("radialEdgesM must be strictly increasing.".into());}}
+    for (idx,s) in i.residual_dust_surface_density_kg_m2.iter().enumerate(){non_negative(*s,&format!("residualDustSurfaceDensityKgM2[{idx}]"))?;}
+    let thresholds=i.minimum_satellite_masses_kg.clone().unwrap_or_else(||vec![1e16,1e18,1e20,1e22]);
+    if thresholds.is_empty(){return Err("At least one satellite mass threshold is required.".into());}
+    for (idx,m) in thresholds.iter().enumerate(){positive(*m,&format!("minimumSatelliteMassesKg[{idx}]"))?;if thresholds[..idx].contains(m){return Err("Satellite mass thresholds must be unique.".into());}}
+    let mut geometry=Vec::new();
+    for p in &i.planets{
+        if p.id.trim().is_empty(){return Err("Planet IDs must not be empty.".into());}
+        positive(p.mass_kg,&format!("{}.massKg",p.id))?;positive(p.radius_m,&format!("{}.radiusM",p.id))?;positive(p.semi_major_axis_m,&format!("{}.semiMajorAxisM",p.id))?;
+        if !p.eccentricity.is_finite()||!(0.0..1.0).contains(&p.eccentricity){return Err(format!("{}.eccentricity must be in [0, 1).",p.id));}
+        let hill=p.semi_major_axis_m*(p.mass_kg/(3.0*i.stellar_mass_kg)).cbrt();
+        let density=p.mass_kg/((4.0/3.0)*std::f64::consts::PI*p.radius_m.powi(3));
+        let roche=2.44*p.radius_m*(density/i.satellite_bulk_density_kg_m3).cbrt();
+        let stable=0.4*hill*(1.0-p.eccentricity);
+        geometry.push((p.clone(),hill,roche,stable,
+            i.radial_edges_m[0].max(p.semi_major_axis_m-feeding*hill),
+            i.radial_edges_m[i.radial_edges_m.len()-1].min(p.semi_major_axis_m+feeding*hill)));
+    }
+    let mut allocated=vec![0.0;geometry.len()];let mut total_mass=0.0;
+    for cell in 0..i.residual_dust_surface_density_kg_m2.len(){
+        let inner=i.radial_edges_m[cell];let outer=i.radial_edges_m[cell+1];let sigma=i.residual_dust_surface_density_kg_m2[cell];
+        let mass=annular_mass(sigma,inner,outer);total_mass+=mass;if mass==0.0{continue;}
+        let weights:Vec<f64>=geometry.iter().map(|g|annular_mass(sigma,inner.max(g.4),outer.min(g.5))).collect();
+        let sum:f64=weights.iter().sum();if sum<=0.0{continue;}
+        let scale=(mass/sum).min(1.0);
+        for idx in 0..weights.len(){allocated[idx]+=weights[idx]*scale;}
+    }
+    let mut planets=Vec::new();
+    for (idx,g) in geometry.iter().enumerate(){
+        let p=&g.0;let stable_inner=p.radius_m.max(g.2);let width=(g.3-stable_inner).max(0.0);
+        let mut packing=Vec::new();
+        for m in &thresholds{
+            let budget=(allocated[idx]/(*m)).floor().max(0.0) as usize;
+            let orbital=orbital_packing_count(stable_inner,g.3,p.mass_kg,*m,spacing);
+            packing.push(SatelliteCapacityPacking{minimum_satellite_mass_kg:*m,mass_budget_count:budget,
+                orbital_packing_count:orbital,maximum_count:budget.min(orbital)});
+        }
+        planets.push(PlanetSatelliteCapacity{planet_id:p.id.clone(),hill_radius_m:g.1,fluid_roche_limit_m:g.2,
+            stable_outer_radius_m:g.3,feeding_zone_inner_radius_m:g.4,feeding_zone_outer_radius_m:g.5,
+            optimistic_local_solid_reservoir_kg:allocated[idx],stable_orbital_width_m:width,packing_capacity_by_threshold:packing});
+    }
+    let mut threshold_results=Vec::new();
+    for (tidx,m) in thresholds.iter().enumerate(){
+        let mut counts=std::collections::BTreeMap::new();let mut sum=0usize;
+        for p in &planets{let c=p.packing_capacity_by_threshold[tidx].maximum_count;counts.insert(p.planet_id.clone(),c);sum+=c;}
+        threshold_results.push(SatelliteCapacityThresholdResult{minimum_satellite_mass_kg:*m,
+            minimum_satellite_radius_m:(3.0*(*m)/(4.0*std::f64::consts::PI*i.satellite_bulk_density_kg_m3)).cbrt(),
+            per_planet_counts:counts,system_maximum_count:sum});
+    }
+    let allocated_total:f64=allocated.iter().sum();
+    Ok(SatelliteSystemCapacityResult{status:"upper-bound-only".into(),residual_disk_solid_mass_kg:total_mass,
+        allocated_feeding_zone_solid_mass_kg:allocated_total,unallocated_residual_solid_mass_kg:(total_mass-allocated_total).max(0.0),
+        planets,thresholds:threshold_results,assumptions:vec![
+            "Feeding-zone solids are an optimistic 100% capture upper bound, not a prediction of formed moons.".into(),
+            "Overlapping zones share each annulus once; already accreted solids are excluded by the supplied residual profile.".into(),
+            "Orbital packing assumes circular coplanar mutual-Hill spacing and a first-order 0.4(1-e) Hill boundary.".into(),
+            "Capture trajectories, CPD gas dynamics, moonlet collisions, resonances, tides and long-term N-body stability are not modeled here.".into()
+        ]})
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test] fn capacity_matches_mass_budget_and_no_double_count(){
+  let i=SatelliteCapacityInput{stellar_mass_kg:1.98847e30,satellite_bulk_density_kg_m3:3000.0,
+   radial_edges_m:vec![1e10,2e10,3e10,4e10,5e10],residual_dust_surface_density_kg_m2:vec![100.0;4],
+   planets:vec![
+    SatelliteCapacityPlanetInput{id:"inner".into(),mass_kg:5.9722e24,radius_m:6.371e6,semi_major_axis_m:2.5e10,eccentricity:0.01},
+    SatelliteCapacityPlanetInput{id:"outer".into(),mass_kg:1.898e27,radius_m:7.1492e7,semi_major_axis_m:4.5e10,eccentricity:0.02}],
+   feeding_zone_hill_radii:None,mutual_hill_spacing_factor:None,minimum_satellite_masses_kg:None};
+  let r=estimate_satellite_system_capacity(&i).unwrap();
+  assert_eq!(r.status,"upper-bound-only");assert_eq!(r.thresholds.len(),4);
+  assert!(r.allocated_feeding_zone_solid_mass_kg<=r.residual_disk_solid_mass_kg*(1.0+1e-12));
+  assert!(r.thresholds[0].system_maximum_count>=r.thresholds[1].system_maximum_count);
+ }
+ #[test] fn capacity_zero_when_no_residual_solids(){
+  let i=SatelliteCapacityInput{stellar_mass_kg:1e30,satellite_bulk_density_kg_m3:3000.0,radial_edges_m:vec![1e10,2e10],
+   residual_dust_surface_density_kg_m2:vec![0.0],planets:vec![],feeding_zone_hill_radii:None,
+   mutual_hill_spacing_factor:None,minimum_satellite_masses_kg:None};
+  let r=estimate_satellite_system_capacity(&i).unwrap();assert_eq!(r.residual_disk_solid_mass_kg,0.0);
+  assert!(r.thresholds.iter().all(|x|x.system_maximum_count==0));
+ }
+ #[test] fn cpd_formation_rejects_misaligned_profiles(){
+  let i=CircumplanetaryFormationInput{stellar_mass_kg:1e30,mean_molecular_weight:None,feeding_zone_hill_radii:None,
+   radial_edges_m:vec![1e10,2e10],gas_surface_density_kg_m2:vec![],dust_surface_density_kg_m2:vec![1.0],
+   temperature_k:vec![100.0],dust_stokes_number:vec![0.1],water_snow_line_radius_m:None,planets:vec![],
+   disk_lifetime_seconds:1e6,minimum_satellite_mass_kg:None,solid_capture_efficiency:None};
+  assert!(form_circumplanetary_satellite_systems(&i).is_err());
+ }
+
+ #[test] fn cpd_feeding_zones_partition_shared_annuli_and_preserve_zero_moon_outcomes(){
+  let i=CircumplanetaryFormationInput{
+   stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:vec![1.0e10,2.0e10,3.0e10,4.0e10,5.0e10,6.0e10,7.0e10],
+   gas_surface_density_kg_m2:vec![1.0e4;6],dust_surface_density_kg_m2:vec![100.0;6],
+   temperature_k:vec![100.0;6],dust_stokes_number:vec![0.1;6],water_snow_line_radius_m:None,
+   planets:vec![
+    CircumplanetaryParent{id:"p1".into(),mass_kg:1.898e27,radius_m:7.1492e7,semi_major_axis_m:3.5e10,eccentricity:0.01,satellite_bulk_density_kg_m3:None},
+    CircumplanetaryParent{id:"p2".into(),mass_kg:5.0e26,radius_m:5.0e7,semi_major_axis_m:3.8e10,eccentricity:0.02,satellite_bulk_density_kg_m3:None}],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e18),solid_capture_efficiency:Some(0.5)
+  };
+  let result=form_circumplanetary_satellite_systems(&i).unwrap();
+  let total_disk: f64=(0..6).map(|c|annular_mass(100.0,i.radial_edges_m[c],i.radial_edges_m[c+1])).sum();
+  assert!(result.total_feeding_zone_solid_mass_kg<=total_disk*(1.0+1e-10));
+  assert_eq!(result.planets.len(),2);
+  assert!(result.planets.iter().all(|p|p.satellite_count==p.satellites.len()));
+ }
+
+}

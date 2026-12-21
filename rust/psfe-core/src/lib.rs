@@ -31,6 +31,7 @@ pub mod planetary_postprocessing;
 pub mod satellite_formation;
 pub mod satellite_interactions;
 pub mod satellite_tides;
+pub mod circumplanetary_formation;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -430,6 +431,27 @@ mod wasm_api {
         let input: crate::satellite_tides::SatelliteTidalEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid satellite tidal input: {e}")))?;
         let result = crate::satellite_tides::evolve_satellite_tides(&input).map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite tidal snapshot: {e}")))
+    }
+
+
+    /// Build circumplanetary disks from the live circumstellar gas/solid snapshot and form satellites.
+    #[wasm_bindgen]
+    pub fn form_circumplanetary_satellite_systems_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::circumplanetary_formation::CircumplanetaryFormationInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid CPD formation input: {e}")))?;
+        let result = crate::circumplanetary_formation::form_circumplanetary_satellite_systems(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize CPD formation result: {e}")))
+    }
+
+    /// Estimate optimistic system-wide satellite capacity without treating it as a moon-count prediction.
+    #[wasm_bindgen]
+    pub fn estimate_satellite_system_capacity_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::circumplanetary_formation::SatelliteCapacityInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid satellite-capacity input: {e}")))?;
+        let result = crate::circumplanetary_formation::estimate_satellite_system_capacity(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-capacity result: {e}")))
     }
 
 }

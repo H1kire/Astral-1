@@ -212,10 +212,13 @@ export function formCircumplanetarySatelliteSystems(
     }).filter((value): value is { index: number; overlap: number; weight: number } =>
       value !== null && value.weight > 0
     );
-    const weightTotal = contributors.reduce((sum, item) => sum + item.weight, 0);
-    if (weightTotal <= 0) continue;
+    const weightedOverlapTotal = contributors.reduce((sum, item) => sum + item.overlap * item.weight, 0);
+    if (weightedOverlapTotal <= 0) continue;
+    const cellArea = annularMass(1, cellInner, cellOuter);
     for (const item of contributors) {
-      const fraction = item.weight / weightTotal;
+      // Shared feeding zones may overlap beyond one cell; normalize against the
+      // larger of the physical cell area and total weighted overlap to conserve mass.
+      const fraction = (item.overlap * item.weight) / Math.max(cellArea, weightedOverlapTotal);
       const parent = parents[item.index];
       parent.gasMassKg += annularMass(gas[cell], cellInner, cellOuter) *
         (item.overlap / annularMass(1, cellInner, cellOuter)) * fraction;
