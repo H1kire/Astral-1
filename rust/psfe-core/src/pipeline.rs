@@ -627,7 +627,10 @@ pub fn run_formation_pipeline(
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
                     core_mass_kg: embryo.final_mass_kg,
-                    eccentricity: 0.0, inclination_rad: 0.0,
+                    // Preserve the embryo's dynamically stirred state from solid accretion;
+                    // TypeScript forwards these values into live disk migration.
+                    eccentricity: embryo.eccentricity,
+                    inclination_rad: embryo.inclination_rad,
                     // TypeScript reference: 1e7 yr * (Mcore / 5 Mearth)^-3
                     // = 1.25e9 yr * (Mcore / Mearth)^-3.
                     kelvin_helmholtz_timescale_seconds:
