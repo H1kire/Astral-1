@@ -1018,8 +1018,8 @@ pub fn run_formation_pipeline(
                 request.star.mass_kg,
                 &request.seed,
                 request.scenario.encounter_integration_seconds,
-                request.solvers.maximum_time_step_seconds,
-                128,
+                1.0e6,
+                100_000,
             )?;
             // Physical collision radii are never inferred from mass alone. The star
             // radius is already part of StellarInput; every planet radius must be
@@ -1404,8 +1404,8 @@ pub fn run_formation_pipeline(
                     request.star.mass_kg,
                     &request.seed,
                     request.scenario.encounter_integration_seconds,
-                    request.solvers.maximum_time_step_seconds.min(1.0e10),
-                    128,
+                    1.0e6,
+                    100_000,
                 )?;
                 Some(serde_json::json!({
                     "stage": "final-n-body-orbit",
