@@ -165,6 +165,8 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
 
     let started = Instant::now();
     let initial_summary = disk.summary();
+    let initial_snapshot = disk.snapshot();
+    let initial_dust_growth_stokes_number = initial_snapshot.dust_stokes_number.clone();
     let initial_disk_dust_mass_kg = initial_summary.dust_mass_kg;
     let nominal_steps = (duration_seconds / coupling_step_seconds).ceil().max(1.0) as usize;
     let step_count = nominal_steps.min(maximum_steps);
@@ -207,7 +209,7 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         // the whole gas/pebble coupling run. Only the live dust surface density
         // evolves; recomputing Stokes from each depleted disk snapshot changes
         // per-embryo capture weights and breaks matched-seed parity.
-        let transport_stokes_number = grown_snapshot.dust_stokes_number.iter()
+        let transport_stokes_number = initial_dust_growth_stokes_number.iter()
             .map(|value| value.min(coupling_options.maximum_transport_stokes_number))
             .collect::<Vec<_>>();
         let plan = create_pebble_accretion_requests(&PebbleAccretionRequestInput {
