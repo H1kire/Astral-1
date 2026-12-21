@@ -377,7 +377,8 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
             }
         }
         // Resonant pairs share subsequent disk-driven angular-momentum changes.
-        for lock in &active_resonances {
+        let mut retained_locks = Vec::with_capacity(active_resonances.len());
+        for lock in active_resonances.drain(..) {
             let inner_index = bodies.iter().position(|body| body.id == lock.inner_body_id);
             let outer_index = bodies.iter().position(|body| body.id == lock.outer_body_id);
             if let (Some(i), Some(o)) = (inner_index, outer_index) {
@@ -386,9 +387,14 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
                     bodies[i].semi_major_axis_m = inner_a;
                     bodies[o].semi_major_axis_m = outer_a;
                     projection_error += error;
+                    retained_locks.push(lock);
+                } else {
+                    locked_body_ids.remove(&lock.inner_body_id);
+                    locked_body_ids.remove(&lock.outer_body_id);
                 }
             }
         }
+        active_resonances = retained_locks;
         elapsed += dt;
         steps += 1;
     }
@@ -417,7 +423,6 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
             "Migration uses a frozen radial gas snapshot; disk feedback and time-dependent depletion during migration are not coupled.".into(),
             "Type-I/Type-II torques and the inner-edge trap are reduced-order prescriptions, not a hydrodynamic planet-disk interaction solution.".into(),
             "Type-I eccentricity and inclination damping use linear wave-timescale closures; they are applied only to non-gap-opening bodies and are not valid for highly eccentric or inclined orbits.".into(),
-            "Mean-motion resonance capture, resonant-angle dynamics, and N-body encounters are not included in this stage.".into(),
         ],
     })
 }
@@ -541,6 +546,37 @@ mod tests {
         value.bodies[0].eccentricity = 1.0;
         assert!(evolve_orbital_migration(&value).is_err());
     }
+    #[test]
+    fn resonant_pair_projection_preserves_angular_momentum_and_period_ratio() {
+        let mut value = input();
+        let base = value.bodies[0].clone();
+        let mut inner = MigratedBody {
+            id: "inner".into(), mass_kg: 2.0e25,
+            initial_semi_major_axis_m: 1.0 * 1.495978707e11,
+            semi_major_axis_m: 1.0 * 1.495978707e11,
+            eccentricity: 0.02, inclination_rad: 0.003,
+            migration_regime: "type-I".into(), migration_timescale_seconds: 1.0e12,
+            migration_rate_m_per_second: 0.0, gap_opening_parameter: 2.0,
+        };
+        let mut outer = inner.clone();
+        outer.id = "outer".into();
+        outer.mass_kg = 3.0e25;
+        outer.initial_semi_major_axis_m = 1.8 * 1.495978707e11;
+        outer.semi_major_axis_m = outer.initial_semi_major_axis_m;
+        let before = angular_momentum(&[inner.clone(), outer.clone()], value.stellar_mass_kg);
+        let (inner_a, outer_a, reported_error) =
+            project_resonant_pair(&inner, &outer, 1.5, value.stellar_mass_kg);
+        assert!(inner_a > 0.0 && outer_a > inner_a);
+        let expected = 1.5_f64.powf(2.0 / 3.0);
+        assert!(((outer_a / inner_a) - expected).abs() < 1.0e-12);
+        inner.semi_major_axis_m = inner_a;
+        outer.semi_major_axis_m = outer_a;
+        let after = angular_momentum(&[inner, outer], value.stellar_mass_kg);
+        assert!((after - before).abs() / before < 1.0e-12);
+        assert!(reported_error.abs() / before < 1.0e-12);
+        value.bodies[0] = base;
+    }
+
     #[test]
     fn mesh_profile_mismatch_is_rejected() {
         let mut value = input();
