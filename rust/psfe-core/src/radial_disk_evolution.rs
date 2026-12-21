@@ -707,6 +707,27 @@ mod tests {
         }
     }
     #[test]
+    fn planet_gap_feedback_redistributes_gas_and_dust_without_losing_mass() {
+        let mut disk = RadialDiskEvolution::new(input()).unwrap();
+        let before = disk.summary();
+        let before_snapshot = disk.snapshot();
+        let (gas_redistributed, dust_redistributed) = disk.apply_planet_gap_feedback(
+            &[(2.0 * 1.495978707e11, 30.0 * 5.9722e24)],
+            1e-3,
+        ).unwrap();
+        let after = disk.summary();
+        let after_snapshot = disk.snapshot();
+        assert!(gas_redistributed > 0.0);
+        assert!(dust_redistributed > 0.0);
+        assert!((before.gas_mass_kg - after.gas_mass_kg).abs() <= before.gas_mass_kg * 2e-12);
+        assert!((before.dust_mass_kg - after.dust_mass_kg).abs() <= before.dust_mass_kg * 2e-12);
+        assert_ne!(before_snapshot.gas_surface_density_kg_m2, after_snapshot.gas_surface_density_kg_m2);
+        assert_ne!(before_snapshot.dust_surface_density_kg_m2, after_snapshot.dust_surface_density_kg_m2);
+        assert!(after.gas_mass_conservation_error_kg.abs() <= after.initial_gas_mass_kg * 2e-9);
+        assert!(after.dust_mass_conservation_error_kg.abs() <= after.initial_dust_mass_kg * 2e-9);
+    }
+
+    #[test]
     fn radial_mesh_initializes_positive_profiles_and_mass_ledger(){
         let s=RadialDiskEvolution::new(input()).unwrap();let snap=s.snapshot();let sum=s.summary();
         assert_eq!(snap.gas_surface_density_kg_m2.len(),128);
