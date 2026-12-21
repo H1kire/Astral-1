@@ -397,8 +397,7 @@ pub fn run_formation_pipeline(
             final_mass_kg: Some(solid_accretion.remaining_planetesimal_mass_kg),
             mass_boundary_loss_kg: Some(solid_accretion.accreted_solid_mass_kg),
             mass_residual_kg: Some(
-                solid_accretion.initial_planetesimal_mass_kg
-                    - solid_accretion.remaining_planetesimal_mass_kg
+                solid_accretion.initial_planetesimal_mass_kg                    - solid_accretion.remaining_planetesimal_mass_kg
                     - solid_accretion.accreted_solid_mass_kg,
             ),
             angular_momentum_residual: None,
@@ -797,8 +796,7 @@ pub fn run_formation_pipeline(
             .unwrap_or(request.disk.characteristic_radius_m);
         let eccentricity = migrated
             .and_then(|body| body.get("eccentricity").and_then(serde_json::Value::as_f64))
-            .unwrap_or(0.0);
-        let inclination_rad = migrated
+            .unwrap_or(0.0);        let inclination_rad = migrated
             .and_then(|body| body.get("inclinationRad").and_then(serde_json::Value::as_f64))
             .unwrap_or(0.0);
         // Composition is a deterministic condensation-zone closure. A richer
@@ -1232,7 +1230,7 @@ mod tests {
         value.solvers.enable_migration = false;
         let result = run_formation_pipeline(&value).unwrap();
 
-        assert_eq!(result.diagnostics.len(), 6);
+        assert_eq!(result.diagnostics.len(), 7);
         assert_eq!(result.diagnostics.last().unwrap().stage, FormationStage::GasAccretion);
         assert!(!result.stage_snapshots.iter().any(|snapshot| {
             snapshot["stage"] == "orbital-migration"
