@@ -457,11 +457,11 @@ pub fn run_formation_pipeline(
                 radial_edges_m: migration_disk_snapshot.radial_edges_m,
                 gas_surface_density_kg_m2: migration_disk_snapshot.gas_surface_density_kg_m2,
                 temperature_k: migration_disk_snapshot.temperature_k,
-                bodies: gas_plan.requests.iter().zip(&gas_accretion_snapshot.embryos)
-                    .map(|(request, embryo)| MigrationBodyInput {
+                bodies: solid_accretion.embryos.iter().zip(&gas_accretion_snapshot.embryos)
+                    .map(|(solid_embryo, embryo)| MigrationBodyInput {
                         id: embryo.id.clone(),
                         mass_kg: embryo.final_mass_kg,
-                        semi_major_axis_m: request.orbital_radius_m,
+                        semi_major_axis_m: solid_embryo.orbital_radius_m,
                         // The current seeding contract has no e/i state. Until
                         // that contract is extended, migration starts circular
                         // and coplanar rather than inventing orbital dispersion.
