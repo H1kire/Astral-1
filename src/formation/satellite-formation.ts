@@ -58,6 +58,8 @@ export interface SatelliteFormationSnapshot {
   caveats: readonly string[];
 }
 
+const LOCAL_MASS_PEAK_RELATIVE_TOLERANCE = 1e-12;
+
 const DEFAULTS = {
   satelliteAccretionEfficiency: 0.35,
   minimumSatelliteMassKg: 1e16,

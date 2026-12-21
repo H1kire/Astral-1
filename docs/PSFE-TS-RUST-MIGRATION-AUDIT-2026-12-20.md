@@ -163,3 +163,10 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Added a source-separated satellite mass ledger and an explicit warning that independently supplied CPD, capture and ring reservoirs must not double-count the same physical material. CPD accretion/depletion results remain separately reported and are not silently injected into a radial disk profile.
 - Added a single WASM JSON entry point, typed browser bridge and dedicated Worker. Rust tests cover empty/zero-satellite systems, rejected capture retention and invalid tidal references.
 - This is a composed opt-in Rust lifecycle. It does not yet replace the TypeScript production orchestrator, solve eccentricity damping, resolve three-body capture, or couple CPD gas hydrodynamics and moon N-body evolution.
+
+
+## 2026-12-21 correction — TypeScript local-peak tolerance declaration
+
+- The first CI run after aligning the TypeScript/Rust local-annulus peak comparison failed because the TypeScript comparison referenced `LOCAL_MASS_PEAK_RELATIVE_TOLERANCE` without declaring the constant in `satellite-formation.ts`.
+- Declared the shared relative tolerance as `1e-12` next to the TypeScript satellite-formation defaults. The Rust side already declares the matching `1.0e-12` constant.
+- This was a runtime reference error, not a physical-model or Rust/WASM compilation failure. The 17 downstream test failures were cascading failures from this single missing declaration; the next CI run must confirm the full test suite and physical validation.
