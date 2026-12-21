@@ -53,7 +53,10 @@ use crate::polar_hydrodynamics::{
     PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
 };
 use crate::small_bodies::{build_reservoirs, ReservoirInput};
-use crate::satellite_system_pipeline::{run_satellite_system_pipeline, SatelliteSystemPipelineResult};
+use crate::satellite_system_pipeline::{
+    run_satellite_system_pipeline_with_seeded_satellites, SatelliteLifecycleRecord,
+    SatelliteSystemPipelineResult,
+};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -1039,11 +1042,30 @@ pub fn run_formation_pipeline(
         solid_capture_efficiency: None,
     })?;
 
-    // Optional satellite interactions execute in the same formation run.
-    // Circumplanetary formation is owned by the evolved PSFE disk above.
+    // Seed the optional lifecycle with the moons actually formed from the evolved
+    // circumplanetary disk. Their physical state is not reconstructed from caller
+    // settings; explicit inputs supply only additional parent/tidal parameters.
+    let generated_satellite_records = satellite_systems.planets.iter()
+        .flat_map(|planet| planet.satellites.iter().map(move |moon| SatelliteLifecycleRecord {
+            id: moon.id.clone(),
+            parent_id: planet.parent_id.clone(),
+            mass_kg: moon.mass_kg,
+            physical_radius_m: moon.physical_radius_m,
+            initial_semi_major_axis_m: moon.semi_major_axis_m,
+            final_semi_major_axis_m: moon.semi_major_axis_m,
+            eccentricity: moon.eccentricity,
+            origin: moon.origin.clone(),
+            tidal_evolution_index: None,
+        }))
+        .collect::<Vec<_>>();
+
+    // Optional capture, ring and tidal stages now operate in the same lifecycle
+    // graph as the moons generated above; no second CPD source is created.
     let satellite_lifecycle_result: Option<SatelliteSystemPipelineResult> =
         request.satellite_lifecycle.as_ref()
-            .map(run_satellite_system_pipeline)
+            .map(|lifecycle| run_satellite_system_pipeline_with_seeded_satellites(
+                lifecycle, &generated_satellite_records,
+            ))
             .transpose()?;
 
     let adiabatic_orbit_expansion_factor = stellar_evolution
