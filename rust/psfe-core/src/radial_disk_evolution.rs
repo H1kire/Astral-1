@@ -598,8 +598,10 @@ impl RadialDiskEvolution {
         &mut self,
         planets: &[(f64, f64)],
         alpha_viscosity: f64,
+        duration_seconds: f64,
     ) -> Result<(f64, f64), String> {
         positive(alpha_viscosity, "gap-feedback alpha viscosity")?;
+        positive(duration_seconds, "gap-feedback duration")?;
         if planets.iter().any(|(radius, mass)| !radius.is_finite() || *radius <= self.edges[0]
             || *radius >= self.edges[CELLS] || !mass.is_finite() || *mass <= 0.0) {
             return Err("Planet gap-feedback inputs must have positive finite masses and radii inside the disk.".into());
@@ -619,6 +621,9 @@ impl RadialDiskEvolution {
             let hill = radius * (mass_ratio / 3.0).cbrt();
             let gap_parameter = mass_ratio.powi(2) / (alpha_viscosity * aspect.powi(5));
             let gap_depth = (1.0 / (1.0 + 0.04 * gap_parameter)).clamp(0.01, 1.0);
+            let opening_timescale = aspect.powi(5)
+                / (mass_ratio.powi(2) * omega).max(1e-30);
+            let relaxation = (1.0 - (-duration_seconds / opening_timescale).exp()).clamp(0.0, 1.0);
             let width = (2.5 * hill).max(1.5 * scale_height).max(self.cells[cell].width);
             let mut redistribution_weights = vec![0.0; CELLS];
             for i in 0..CELLS {
@@ -636,7 +641,7 @@ impl RadialDiskEvolution {
             let mut next_dust = self.dust.clone();
             for i in 0..CELLS {
                 let normalized = (self.cells[i].centre - radius) / width;
-                let carve = (1.0 - gap_depth) * (-0.5 * normalized * normalized).exp();
+                let carve = relaxation * (1.0 - gap_depth) * (-0.5 * normalized * normalized).exp();
                 let gas_delta = self.gas[i] * carve;
                 let dust_delta = self.dust[i] * carve;
                 next_gas[i] -= gas_delta;
@@ -713,7 +718,7 @@ mod tests {
         let before_snapshot = disk.snapshot();
         let (gas_redistributed, dust_redistributed) = disk.apply_planet_gap_feedback(
             &[(2.0 * 1.495978707e11, 30.0 * 5.9722e24)],
-            1e-3,
+            1e-3, 1.0e9,
         ).unwrap();
         let after = disk.summary();
         let after_snapshot = disk.snapshot();
