@@ -62,7 +62,7 @@ fn emit_rust_report_for_reference_seed() {
     let report = json!({
         "engine": "rust",
         "seed": result.seed,
-        "seedAffectsSolver": false,
+        "seedAffectsSolver": true,
         "completed": result.completed,
         "input": {
             "star": request.star,
@@ -86,6 +86,15 @@ fn emit_rust_report_for_reference_seed() {
         },
         "planets": planets,
         "stellar": result.final_system.as_ref().and_then(|s| s.get("stellar")).cloned(),
+        "stageSnapshots": result.stage_snapshots.iter()
+            .filter(|snapshot| {
+                matches!(
+                    snapshot.get("stage").and_then(serde_json::Value::as_str),
+                    Some("embryo-seeding" | "solid-accretion" | "pebble-accretion" | "orbital-migration")
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>(),
         "diagnostics": result.diagnostics,
         "caveats": result.caveats,
     });
