@@ -290,6 +290,16 @@ pub fn run_formation_pipeline(
     let remaining_disk_lifetime_seconds = (
         request.scenario.disk_lifetime_seconds - request.scenario.solid_growth_duration_seconds
     ).max(0.0);
+    let live_migration_options = if request.solvers.enable_migration {
+        Some(LiveMigrationOptions {
+            inner_radius_m: request.disk.inner_radius_m,
+            outer_radius_m: request.disk.outer_radius_m,
+            maximum_time_step_seconds: request.solvers.maximum_time_step_seconds,
+            maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
+            gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
+            inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+        })
+    } else { None };
     let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
         if remaining_disk_lifetime_seconds > 0.0 {
             Some(evolve_pebble_accretion_with_migration(
@@ -305,16 +315,7 @@ pub fn run_formation_pipeline(
                 }).collect::<Vec<_>>(),
                 remaining_disk_lifetime_seconds,
                 25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
-                if request.solvers.enable_migration {
-                    Some(&LiveMigrationOptions {
-                        inner_radius_m: request.disk.inner_radius_m,
-                        outer_radius_m: request.disk.outer_radius_m,
-                        maximum_time_step_seconds: request.solvers.maximum_time_step_seconds,
-                        maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
-                        gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
-                        inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
-                    })
-                } else { None },
+                live_migration_options.as_ref(),
             )?)
         } else { None };
     let pebble_accretion_diagnostics = pebble_accretion_result.as_ref().map(|result| StageDiagnostics {
