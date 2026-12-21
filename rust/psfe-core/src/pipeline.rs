@@ -811,7 +811,7 @@ pub fn run_formation_pipeline(
                 "stage": "n-body-encounters",
                 "snapshot": encounter,
                 "collisionDetection": collision_detection,
-                "detectedImpactClosures": detected_impact_closures,
+                "detectedImpactClosures": detected_impact_closures.clone(),
             })), caveats)
         } else if request.solvers.enable_migration {
             let diagnostic = StageDiagnostics {
