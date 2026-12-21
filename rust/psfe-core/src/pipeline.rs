@@ -297,7 +297,7 @@ pub fn run_formation_pipeline(
                 DEFAULT_MEAN_MOLECULAR_WEIGHT,
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
-                    core_mass_kg: pebble_core_mass_by_id.get(&embryo.id).copied().unwrap_or(embryo.final_mass_kg),
+                    core_mass_kg: embryo.final_mass_kg,
                 }).collect::<Vec<_>>(),
                 remaining_disk_lifetime_seconds,
                 25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
@@ -305,7 +305,7 @@ pub fn run_formation_pipeline(
         } else { None };
     let pebble_accretion_diagnostics = pebble_accretion_result.as_ref().map(|result| StageDiagnostics {
         stage: FormationStage::PebbleAccretion,
-        wall_time_milliseconds: 0.0,
+        wall_time_milliseconds: result.wall_time_milliseconds,
         step_count: result.step_count,
         mesh_cell_count: Some(result.final_disk_snapshot.dust_surface_density_kg_m2.len() as u64),
         conservation: Some(ConservationDiagnostics {
@@ -327,7 +327,7 @@ pub fn run_formation_pipeline(
         embryos: solid_accretion.embryos.iter().map(|embryo| GasAccretionEmbryoInput {
             id: embryo.id.clone(),
             orbital_radius_m: embryo.orbital_radius_m,
-            core_mass_kg: embryo.final_mass_kg,
+            core_mass_kg: pebble_core_mass_by_id.get(&embryo.id).copied().unwrap_or(embryo.final_mass_kg),
         }).collect(),
         duration_seconds: request.scenario.embryo_accretion_duration_seconds,
         kelvin_helmholtz_normalization_seconds:

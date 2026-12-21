@@ -1,6 +1,7 @@
 //! Time-stepped pebble accretion coupled to the live Rust radial disk reservoir.
 use std::collections::{HashMap, HashSet};
 use serde::Serialize;
+use std::time::Instant;
 use crate::pebble_accretion::{create_pebble_accretion_requests, PebbleAccretionRequestInput, PebbleCouplingBodyState};
 use crate::radial_disk_evolution::{DustTransferRequest, RadialDiskEvolution};
 
@@ -23,6 +24,7 @@ pub struct PebbleAccretionBodyResult {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PebbleAccretionPipelineResult {
+    pub wall_time_milliseconds: f64,
     pub elapsed_time_seconds: f64,
     pub step_count: u64,
     pub initial_disk_dust_mass_kg: f64,
@@ -68,6 +70,7 @@ pub fn evolve_pebble_accretion(
         }
     }
 
+    let started = Instant::now();
     let initial_summary = disk.summary();
     let initial_disk_dust_mass_kg = initial_summary.dust_mass_kg;
     let nominal_steps = (duration_seconds / coupling_step_seconds).ceil().max(1.0) as usize;
@@ -133,6 +136,7 @@ pub fn evolve_pebble_accretion(
         - final_summary.dust_mass_kg - captured_pebble_mass_kg - other_dust_boundary_loss_kg;
 
     Ok(PebbleAccretionPipelineResult {
+        wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
         elapsed_time_seconds: duration_seconds, step_count: step_count as u64,
         initial_disk_dust_mass_kg, final_disk_dust_mass_kg: final_summary.dust_mass_kg,
         captured_pebble_mass_kg, dust_mass_conservation_error_kg,
