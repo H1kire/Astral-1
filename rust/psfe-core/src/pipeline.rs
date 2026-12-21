@@ -325,11 +325,14 @@ pub fn run_formation_pipeline(
         pressure_gradient: grown_snapshot.pressure_gradient.clone(),
         alpha_viscosity: request.disk.alpha_viscosity,
         duration_seconds: request.scenario.solid_growth_duration_seconds,
-        midplane_metallicity_threshold: 0.02,
-        minimum_stokes_number: 1e-3,
+        // Match the TypeScript streaming-instability calibration for the
+        // reference engine: lower Stokes/metallicity thresholds and dust-ring
+        // shoulders down to a pressure slope of -5.
+        midplane_metallicity_threshold: 0.015,
+        minimum_stokes_number: 5e-5,
         maximum_stokes_number: 1.0,
-        conversion_timescale_seconds: default_conversion_timescale_seconds(),
-        minimum_pressure_gradient: -0.5,
+        conversion_timescale_seconds: 1.0e6 * 365.25 * 24.0 * 60.0 * 60.0,
+        minimum_pressure_gradient: -5.0,
     })?;
     let transfer_requests = planetesimal_model.cells.iter().enumerate()
         .filter(|(_, cell)| cell.requested_planetesimal_mass_kg > 0.0)
