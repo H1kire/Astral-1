@@ -9,6 +9,17 @@ use std::collections::BTreeMap;
 
 pub const PSFE_SCHEMA_VERSION: u32 = 1;
 
+/// Caller-supplied material/orbital closure parameters for detected collisions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollisionImpactSettings {
+    pub target_body_id: String,
+    pub disruption_specific_energy_j_per_kg: f64,
+    pub parent_semi_major_axis_m: f64,
+    pub debris_bulk_density_kg_m3: f64,
+    pub ejecta_speed_fraction_of_escape: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FormationRequest {
@@ -28,6 +39,9 @@ pub struct FormationRequest {
     /// The stellar radius is taken from `star`; planet radii must be supplied by the caller.
     #[serde(default)]
     pub collision_radii_m: BTreeMap<String, f64>,
+    /// Optional explicit impact closure parameters keyed by target body.
+    #[serde(default)]
+    pub collision_impact_settings: Vec<CollisionImpactSettings>,
     #[serde(default)]
     pub solvers: SolverSettings,
 }
@@ -229,6 +243,19 @@ impl FormationRequest {
             }
             positive(*radius_m, &format!("collisionRadiiM.{body_id}"))?;
         }
+        for settings in &self.collision_impact_settings {
+            if settings.target_body_id.trim().is_empty() {
+                return Err("Collision impact target body ID must not be empty.".into());
+            }
+            positive(settings.disruption_specific_energy_j_per_kg, "collisionImpactSettings.disruptionSpecificEnergyJPerKg")?;
+            positive(settings.parent_semi_major_axis_m, "collisionImpactSettings.parentSemiMajorAxisM")?;
+            positive(settings.debris_bulk_density_kg_m3, "collisionImpactSettings.debrisBulkDensityKgM3")?;
+            if let Some(fraction) = settings.ejecta_speed_fraction_of_escape {
+                if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+                    return Err("collisionImpactSettings.ejectaSpeedFractionOfEscape must be in [0, 1].".into());
+                }
+            }
+        }
         if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
             return Err("maximumEmbryos must be in [1, 128].".into());
         }
@@ -300,6 +327,7 @@ mod tests {
             impact_events: Vec::new(),
             small_body_regions: Vec::new(),
             collision_radii_m: BTreeMap::new(),
+            collision_impact_settings: Vec::new(),
             solvers: SolverSettings::default(),
         }
     }
