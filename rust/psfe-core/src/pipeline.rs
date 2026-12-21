@@ -1144,13 +1144,16 @@ pub fn run_formation_pipeline(
             .unwrap_or(0.0);
         // Composition is a deterministic condensation-zone closure. A richer
         // chemistry/opacity model remains a parity item against the TS reference.
-        let solid_composition = if semi_major_axis_m <= snow_line_m {
+        // Match ProtoplanetaryDisk.stateAt().composition.solids exactly:
+        // inside the water snow line: 25% iron, 56.25% silicates, 18.75% carbonaceous;
+        // outside: 20% iron, 45% silicates, 20% water ice, 15% carbonaceous.
+        let solid_composition = if semi_major_axis_m < snow_line_m {
             PostProcessingComposition {
-                iron: 0.32, silicates: 0.68, water_ice: 0.0, carbonaceous: 0.0,
+                iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
             }
         } else {
             PostProcessingComposition {
-                iron: 0.22, silicates: 0.38, water_ice: 0.32, carbonaceous: 0.08,
+                iron: 0.20, silicates: 0.45, water_ice: 0.20, carbonaceous: 0.15,
             }
         };
         PostProcessingEmbryo {
