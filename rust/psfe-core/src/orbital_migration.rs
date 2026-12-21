@@ -55,6 +55,24 @@ pub struct MigratedBody {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ActiveMigrationResonance {
+    pub inner_body_id: String,
+    pub outer_body_id: String,
+    pub period_ratio: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResonanceCapture {
+    pub inner_body_id: String,
+    pub outer_body_id: String,
+    pub period_ratio: f64,
+    pub resonance: String,
+    pub captured_at_seconds: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MigrationSnapshot {
     pub elapsed_time_seconds: f64,
     pub substep_count: u64,
@@ -62,6 +80,9 @@ pub struct MigrationSnapshot {
     pub initial_orbital_angular_momentum_kg_m2_per_second: f64,
     pub final_orbital_angular_momentum_kg_m2_per_second: f64,
     pub gas_disk_mass_kg: f64,
+    pub resonance_captures: Vec<ResonanceCapture>,
+    pub active_resonances: Vec<ActiveMigrationResonance>,
+    pub resonance_projection_angular_momentum_error_kg_m2_per_second: f64,
     pub caveats: Vec<String>,
 }
 
@@ -99,6 +120,27 @@ fn interpolate_log_profile(radius: f64, radii: &[f64], values: &[f64]) -> f64 {
 fn angular_momentum(bodies: &[MigratedBody], stellar_mass: f64) -> f64 {
     bodies.iter().map(|b| b.mass_kg * (G * stellar_mass * b.semi_major_axis_m).sqrt()
         * (1.0 - b.eccentricity * b.eccentricity).sqrt() * b.inclination_rad.cos()).sum()
+}
+
+fn period_ratio(inner_a: f64, outer_a: f64) -> f64 { (outer_a / inner_a).powf(1.5) }
+
+fn project_resonant_pair(inner: &MigratedBody, outer: &MigratedBody, target_ratio: f64, stellar_mass: f64) -> (f64, f64, f64) {
+    let before = angular_momentum(std::slice::from_ref(inner), stellar_mass)
+        + angular_momentum(std::slice::from_ref(outer), stellar_mass);
+    let ratio_a = target_ratio.powf(2.0 / 3.0);
+    let factor = (G * stellar_mass).sqrt();
+    let denominator = factor * (
+        inner.mass_kg * (1.0 - inner.eccentricity.powi(2)).sqrt() * inner.inclination_rad.cos()
+        + outer.mass_kg * ratio_a.sqrt() * (1.0 - outer.eccentricity.powi(2)).sqrt() * outer.inclination_rad.cos()
+    );
+    if !denominator.is_finite() || denominator <= 0.0 { return (f64::NAN, f64::NAN, f64::NAN); }
+    let inner_a = (before / denominator).powi(2);
+    let outer_a = inner_a * ratio_a;
+    let projected = factor * inner_a.sqrt() * (
+        inner.mass_kg * (1.0 - inner.eccentricity.powi(2)).sqrt() * inner.inclination_rad.cos()
+        + outer.mass_kg * ratio_a.sqrt() * (1.0 - outer.eccentricity.powi(2)).sqrt() * outer.inclination_rad.cos()
+    );
+    (inner_a, outer_a, projected - before)
 }
 
 struct DiskSample {
@@ -249,15 +291,21 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
         });
     }
     let initial_l = angular_momentum(&bodies, input.stellar_mass_kg);
+    let mut active_resonances: Vec<ActiveMigrationResonance> = Vec::new();
+    let mut resonance_captures: Vec<ResonanceCapture> = Vec::new();
+    let mut locked_body_ids: HashSet<String> = HashSet::new();
+    let mut projection_error = 0.0;
     let mut elapsed = 0.0;
     let mut steps = 0usize;
     while elapsed < input.duration_seconds {
         if steps >= input.maximum_substeps { return Err("Orbital migration exceeded maximumSubsteps.".into()); }
         let dt = input.maximum_time_step_seconds.min(input.duration_seconds - elapsed);
         let before: Vec<f64> = bodies.iter().map(|b| b.semi_major_axis_m).collect();
+        let mut rates = vec![0.0; bodies.len()];
         for (index, body) in bodies.iter_mut().enumerate() {
             let source = &input.bodies[index];
             let (rate, _, _, gap) = migration_rate(source, before[index], input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+            rates[index] = rate;
             // Apply linear eccentricity/inclination damping only while the body
             // remains in the Type-I regime. The disk snapshot is frozen.
             if gap >= input.gap_opening_threshold {
@@ -297,6 +345,50 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
             }
             body.semi_major_axis_m = next;
         }
+        // First-order resonance capture is a secular lock, matching the TypeScript
+        // model's angular-momentum-preserving projection (not phase-resolved dynamics).
+        let mut ordered: Vec<usize> = (0..bodies.len()).collect();
+        ordered.sort_by(|a, b| bodies[*a].semi_major_axis_m.total_cmp(&bodies[*b].semi_major_axis_m));
+        for pair in ordered.windows(2) {
+            let (inner_index, outer_index) = (pair[0], pair[1]);
+            let inner_id = bodies[inner_index].id.clone();
+            let outer_id = bodies[outer_index].id.clone();
+            if locked_body_ids.contains(&inner_id) || locked_body_ids.contains(&outer_id) { continue; }
+            let previous_ratio = period_ratio(before[inner_index], before[outer_index]);
+            let current_ratio = period_ratio(bodies[inner_index].semi_major_axis_m, bodies[outer_index].semi_major_axis_m);
+            let inner_rate = rates[inner_index] / before[inner_index];
+            let outer_rate = rates[outer_index] / before[outer_index];
+            if !(outer_rate < inner_rate && current_ratio <= previous_ratio) { continue; }
+            let targets = [(2.0, "2:1"), (1.5, "3:2"), (4.0 / 3.0, "4:3"), (1.25, "5:4")];
+            let target = targets.iter().find(|(ratio, _)|
+                previous_ratio > *ratio && current_ratio <= *ratio * 1.02 && current_ratio >= *ratio * 0.98
+            );
+            if let Some((ratio, label)) = target {
+                let (inner_a, outer_a, error) = project_resonant_pair(&bodies[inner_index], &bodies[outer_index], *ratio, input.stellar_mass_kg);
+                if inner_a.is_finite() && outer_a.is_finite() && inner_a >= input.inner_radius_m && outer_a <= input.outer_radius_m {
+                    bodies[inner_index].semi_major_axis_m = inner_a;
+                    bodies[outer_index].semi_major_axis_m = outer_a;
+                    projection_error += error;
+                    locked_body_ids.insert(inner_id.clone());
+                    locked_body_ids.insert(outer_id.clone());
+                    active_resonances.push(ActiveMigrationResonance { inner_body_id: inner_id.clone(), outer_body_id: outer_id.clone(), period_ratio: *ratio });
+                    resonance_captures.push(ResonanceCapture { inner_body_id: inner_id, outer_body_id: outer_id, period_ratio: *ratio, resonance: (*label).into(), captured_at_seconds: elapsed + dt });
+                }
+            }
+        }
+        // Resonant pairs share subsequent disk-driven angular-momentum changes.
+        for lock in &active_resonances {
+            let inner_index = bodies.iter().position(|body| body.id == lock.inner_body_id);
+            let outer_index = bodies.iter().position(|body| body.id == lock.outer_body_id);
+            if let (Some(i), Some(o)) = (inner_index, outer_index) {
+                let (inner_a, outer_a, error) = project_resonant_pair(&bodies[i], &bodies[o], lock.period_ratio, input.stellar_mass_kg);
+                if inner_a.is_finite() && outer_a.is_finite() && inner_a >= input.inner_radius_m && outer_a <= input.outer_radius_m {
+                    bodies[i].semi_major_axis_m = inner_a;
+                    bodies[o].semi_major_axis_m = outer_a;
+                    projection_error += error;
+                }
+            }
+        }
         elapsed += dt;
         steps += 1;
     }
@@ -317,7 +409,11 @@ pub fn evolve_orbital_migration(input: &OrbitalMigrationInput) -> Result<Migrati
         initial_orbital_angular_momentum_kg_m2_per_second: initial_l,
         final_orbital_angular_momentum_kg_m2_per_second: final_l,
         gas_disk_mass_kg: gas_disk_mass,
+        resonance_captures,
+        active_resonances,
+        resonance_projection_angular_momentum_error_kg_m2_per_second: projection_error,
         caveats: vec![
+            "First-order resonance capture uses a secular angular-momentum projection; resonant angles and phase-resolved N-body dynamics are not integrated.".into(),
             "Migration uses a frozen radial gas snapshot; disk feedback and time-dependent depletion during migration are not coupled.".into(),
             "Type-I/Type-II torques and the inner-edge trap are reduced-order prescriptions, not a hydrodynamic planet-disk interaction solution.".into(),
             "Type-I eccentricity and inclination damping use linear wave-timescale closures; they are applied only to non-gap-opening bodies and are not valid for highly eccentric or inclined orbits.".into(),
