@@ -12,6 +12,26 @@ const MP: f64 = 1.67262192369e-27;
 const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 const MAXIMUM_ENVELOPE_TO_CORE_RATIO: f64 = 20.0;
 
+#[derive(Clone, Debug)]
+pub struct PebbleAccretionBodyInput {
+    pub id: String,
+    pub semi_major_axis_m: f64,
+    pub core_mass_kg: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub kelvin_helmholtz_timescale_seconds: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct LiveMigrationOptions {
+    pub inner_radius_m: f64,
+    pub outer_radius_m: f64,
+    pub maximum_time_step_seconds: f64,
+    pub maximum_substeps: usize,
+    pub gap_opening_threshold: f64,
+    pub inner_edge_trap_strength: f64,
+}
+
 
 
 #[derive(Clone, Debug, Serialize)]
