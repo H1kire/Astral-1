@@ -784,7 +784,7 @@ pub fn run_formation_pipeline(
                                 let satellite_state_supplied = settings.post_impact_satellite_body.is_some();
                                 if satellite_requires_state != satellite_state_supplied {
                                     encounter_caveats.push(
-                                        "Post-impact transition was not materialized: the impact closure formed a satellite, but no explicit postImpactSatelliteBody Cartesian state was supplied.".into()
+                                        "Post-impact transition was not materialized: postImpactSatelliteBody must be supplied exactly when the satellite ledger contains a non-zero resolved satellite mass.".into()
                                     );
                                 } else {
                                     let remnant_id = format!("{}-{}-remnant", collision.body_a_id, collision.body_b_id);
