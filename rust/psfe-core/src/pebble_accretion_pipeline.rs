@@ -39,6 +39,7 @@ pub struct PebbleAccretionBodyResult {
 #[serde(rename_all = "camelCase")]
 pub struct PebbleAccretionPipelineResult {
     pub wall_time_milliseconds: f64,
+    pub gas_wall_time_milliseconds: f64,
     pub elapsed_time_seconds: f64,
     pub step_count: u64,
     pub initial_disk_gas_mass_kg: f64,
@@ -109,6 +110,7 @@ pub fn evolve_pebble_accretion(
         final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
     }).collect();
     let mut requested_gas_mass_kg = 0.0;
+    let mut gas_wall_time_milliseconds = 0.0;
 
     for _ in 0..step_count {
         disk.advance(dt)?;
@@ -146,6 +148,7 @@ pub fn evolve_pebble_accretion(
         }
         // Gas-envelope growth uses the same live disk clock and finite local
         // annulus as pebble accretion. All embryos request simultaneously.
+        let gas_step_started = Instant::now();
         let gas_snapshot = disk.snapshot();
         let mut gas_requests = Vec::with_capacity(states.len());
         for state in &mut states {
@@ -198,6 +201,7 @@ pub fn evolve_pebble_accretion(
             state.envelope_mass_kg += accepted;
             state.captured_gas_mass_kg += accepted;
         }
+        gas_wall_time_milliseconds += gas_step_started.elapsed().as_secs_f64() * 1000.0;
         for diagnostic in plan.diagnostics {
             if let Some(state) = states.iter_mut().find(|state| state.id == diagnostic.body_id) {
                 state.pebble_isolation_mass_kg = diagnostic.pebble_isolation_mass_kg;
@@ -224,6 +228,7 @@ pub fn evolve_pebble_accretion(
 
     Ok(PebbleAccretionPipelineResult {
         wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
+        gas_wall_time_milliseconds,
         elapsed_time_seconds: duration_seconds, step_count: step_count as u64,
         initial_disk_gas_mass_kg: initial_summary.gas_mass_kg,
         final_disk_gas_mass_kg: final_summary.gas_mass_kg,
