@@ -50,14 +50,14 @@ pub fn evolve_circumplanetary_hydrodynamics(i:&CircumplanetaryHydroInput)->Resul
   if steps>=limit{return Err(format!("CPD hydro exceeded maximumTimeSteps={limit}"))}
   let mut dt=i.duration_seconds-t;
   for k in 0..n{let dr=i.radial_edges_m[k+1]-i.radial_edges_m[k];if nu[k]>0.0{dt=dt.min(0.10*dr*dr/nu[k])}
-   let a=area(i.radial_edges_m[k],i.radial_edges_m[k+1]);let m=sigma[k]*a;let loss=sink[k]*a;if loss>0.0{dt=dt.min(0.2*m/loss)}}
+   let a=area(i.radial_edges_m[k],i.radial_edges_m[k+1]);let m=sigma[k]*a;let loss=sink[k]*a;if loss>0.0&&m>0.0{dt=dt.min(0.2*m/loss)}}
   if inner&&nu[0]>0.0{let q=sigma[0]*nu[0]*r[0].sqrt();let f=6.0*std::f64::consts::PI*i.radial_edges_m[0].sqrt()*q/(r[0]-i.radial_edges_m[0]);if f>0.0{dt=dt.min(0.2*sigma[0]*area(i.radial_edges_m[0],i.radial_edges_m[1])/f)}}
   if !dt.is_finite()||dt<=0.0{return Err("Invalid adaptive CPD timestep.".into())}
   flux.fill(0.0);
   if inner{let q=sigma[0]*nu[0]*r[0].sqrt();flux[0]=6.0*std::f64::consts::PI*i.radial_edges_m[0].sqrt()*q/(r[0]-i.radial_edges_m[0])}
   for e in 1..n{let q0=sigma[e-1]*nu[e-1]*r[e-1].sqrt();let q1=sigma[e]*nu[e]*r[e].sqrt();flux[e]=6.0*std::f64::consts::PI*i.radial_edges_m[e].sqrt()*(q1-q0)/(r[e]-r[e-1])}
   let mut next=sigma.clone();
-  for k in 0..n{let a=area(i.radial_edges_m[k],i.radial_edges_m[k+1]);let loss=sink[k]*a;let m=sigma[k]*a+dt*(flux[k+1]-flux[k]-loss);
+  for k in 0..n{let a=area(i.radial_edges_m[k],i.radial_edges_m[k+1]);let loss=(sink[k]*a).min(sigma[k]*a/dt);let m=sigma[k]*a+dt*(flux[k+1]-flux[k]-loss);
    if m < -initial.max(1.0)*1e-12{return Err(format!("Negative CPD cell mass at index {k}; reduce timestep."))}
    next[k]=m.max(0.0)/a;photo+=dt*loss}
   acc+=dt*flux[0];sigma=next;t+=dt;steps+=1;maxdt=maxdt.max(dt);
