@@ -700,6 +700,8 @@ pub fn run_formation_pipeline(
     // A detected contact is converted only when the caller supplied material and
     // orbital closure parameters for an explicitly selected target body.
     let mut detected_impact_closures: Vec<crate::collision_impact::CollisionImpactClosureResult> = Vec::new();
+    let mut detected_post_impact_transitions: Vec<crate::post_impact::PostImpactTransitionResult> = Vec::new();
+    let mut detected_post_impact_continuations: Vec<crate::post_impact::PostImpactContinuationResult> = Vec::new();
     // Direct gravity starts from the migrated orbital architecture. Random orbital
     // phases are reproducible and isolated from all other PSFE RNG streams.
     let (encounter_diagnostics, encounter_stage_snapshot, encounter_caveats) =
@@ -771,7 +773,65 @@ pub fn run_formation_pipeline(
                                     ejecta_speed_fraction_of_escape: settings.ejecta_speed_fraction_of_escape,
                                 },
                             )?;
-                            detected_impact_closures.push(closure);
+                            detected_impact_closures.push(closure.clone());
+
+                            // Materialize the post-impact state only when the caller supplies
+                            // the remnant radius and, when needed, an explicit satellite Cartesian state.
+                            if let Some(remnant_radius_m) = settings.post_impact_remnant_radius_m {
+                                let satellite_mass = closure.impact_and_satellite.satellite_formation.satellite_mass_kg;
+                                let has_satellite_state = settings.post_impact_satellite_body.is_some();
+                                if satellite_mass > 0.0 && !has_satellite_state {
+                                    encounter_caveats.push(
+                                        "Post-impact transition was not materialized: the impact closure formed a satellite, but no explicit postImpactSatelliteBody Cartesian state was supplied.".into()
+                                    );
+                                } else {
+                                    let remnant_id = format!("{}-{}-remnant", collision.body_a_id, collision.body_b_id);
+                                    let transition = crate::post_impact::transition_to_post_impact_state(
+                                        &crate::post_impact::PostImpactTransitionInput {
+                                            pre_impact_bodies: encounter.integration.bodies.clone(),
+                                            impact: closure.clone(),
+                                            remnant_id,
+                                            remnant_radius_m,
+                                            satellite_body: settings.post_impact_satellite_body.clone(),
+                                        },
+                                    )?;
+                                    let unresolved_mass = transition.unresolved_debris_mass_kg;
+                                    let mass_tolerance = transition.total_mass_before_kg.abs().max(1.0) * 1.0e-10;
+                                    detected_post_impact_transitions.push(transition.clone());
+
+                                    if unresolved_mass <= mass_tolerance {
+                                        let remaining_seconds = (
+                                            request.scenario.encounter_integration_seconds
+                                                - encounter.integration.elapsed_time_seconds
+                                        ).max(0.0);
+                                        let remaining_steps = (remaining_seconds / encounter.time_step_seconds).floor() as u64;
+                                        if remaining_steps > 0 {
+                                            let continuation = crate::post_impact::continue_post_impact_nbody(
+                                                &crate::post_impact::PostImpactContinuationInput {
+                                                    transition,
+                                                    time_step_seconds: encounter.time_step_seconds,
+                                                    steps: remaining_steps,
+                                                },
+                                            )?;
+                                            encounter.integration = continuation.integration.clone();
+                                            detected_post_impact_continuations.push(continuation);
+                                        } else {
+                                            encounter_caveats.push(
+                                                "Post-impact state was built, but no complete N-body timestep remained in the requested encounter interval.".into()
+                                            );
+                                        }
+                                    } else {
+                                        encounter_caveats.push(format!(
+                                            "Post-impact state was built with {:.6e} kg unresolved debris; N-body continuation is withheld because the current solver cannot gravitationally evolve that debris ledger.",
+                                            unresolved_mass
+                                        ));
+                                    }
+                                }
+                            } else {
+                                encounter_caveats.push(
+                                    "Giant-impact closure was computed, but post-impact state materialization requires explicit collisionImpactSettings.postImpactRemnantRadiusM.".into()
+                                );
+                            }
                         } else {
                             encounter_caveats.push(
                                 "A physical-radius contact was detected, but no matching collisionImpactSettings entry was supplied; no impact outcome was inferred.".into()
@@ -812,6 +872,8 @@ pub fn run_formation_pipeline(
                 "snapshot": encounter,
                 "collisionDetection": collision_detection,
                 "detectedImpactClosures": detected_impact_closures.clone(),
+                "postImpactTransitions": detected_post_impact_transitions.clone(),
+                "postImpactContinuations": detected_post_impact_continuations.clone(),
             })), caveats)
         } else if request.solvers.enable_migration {
             let diagnostic = StageDiagnostics {
@@ -875,7 +937,8 @@ pub fn run_formation_pipeline(
             warnings: Vec::new(),
             caveats: vec![
                 "Giant-impact outcomes are produced from explicit events and from N-body contacts only when physical radii and matching caller-supplied collision impact settings are available.".into(),
-                "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics; post-impact N-body reintegration is not yet performed.".into(),
+                "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics.".into(),
+                "Post-impact remnant states are materialized only with an explicit remnant radius; formed satellites require caller-supplied Cartesian states. N-body continuation runs only when the entire debris ledger is resolved; unresolved debris remains explicit and is not silently dropped.".into(),
             ],
         })
     };
