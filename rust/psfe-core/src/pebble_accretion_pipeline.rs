@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::time::Instant;
 use crate::pebble_accretion::{create_pebble_accretion_requests, PebbleAccretionRequestInput, PebbleCouplingBodyState};
 use crate::radial_disk_evolution::{DustTransferRequest, GasAccretionRequest, RadialDiskEvolution};
+use crate::orbital_migration::{evolve_orbital_migration_from_state, MigrationBodyInput, MigrationSnapshot, OrbitalMigrationInput};
 
 const G: f64 = 6.6743e-11;
 const KB: f64 = 1.380649e-23;
@@ -11,14 +12,15 @@ const MP: f64 = 1.67262192369e-27;
 const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 const MAXIMUM_ENVELOPE_TO_CORE_RATIO: f64 = 20.0;
 
-#[derive(Clone, Debug)]
-pub struct PebbleAccretionBodyInput { pub id: String, pub semi_major_axis_m: f64, pub core_mass_kg: f64, pub kelvin_helmholtz_timescale_seconds: f64 }
+
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PebbleAccretionBodyResult {
     pub id: String,
     pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
     pub initial_core_mass_kg: f64,
     pub core_mass_kg: f64,
     pub pebble_accreted_mass_kg: f64,
@@ -54,20 +56,26 @@ pub struct PebbleAccretionPipelineResult {
     pub mass_boundary_loss_kg: f64,
     pub bodies: Vec<PebbleAccretionBodyResult>,
     pub final_disk_snapshot: crate::radial_disk_evolution::DiskEvolutionSnapshot,
+    pub migration_snapshot: Option<MigrationSnapshot>,
     pub caveats: Vec<String>,
 }
 
 /// Advance the residual disk lifetime while embryos accrete from live annuli.
 /// Nominal interval and step ceiling follow the TypeScript coupling defaults.
 pub fn evolve_pebble_accretion(
-    disk: &mut RadialDiskEvolution,
-    stellar_mass_kg: f64,
-    alpha_viscosity: f64,
-    mean_molecular_weight: f64,
-    bodies: &[PebbleAccretionBodyInput],
-    duration_seconds: f64,
-    coupling_step_seconds: f64,
-    maximum_steps: usize,
+    disk: &mut RadialDiskEvolution, stellar_mass_kg: f64, alpha_viscosity: f64,
+    mean_molecular_weight: f64, bodies: &[PebbleAccretionBodyInput],
+    duration_seconds: f64, coupling_step_seconds: f64, maximum_steps: usize,
+) -> Result<PebbleAccretionPipelineResult, String> {
+    evolve_pebble_accretion_with_migration(disk, stellar_mass_kg, alpha_viscosity,
+        mean_molecular_weight, bodies, duration_seconds, coupling_step_seconds, maximum_steps, None)
+}
+
+pub fn evolve_pebble_accretion_with_migration(
+    disk: &mut RadialDiskEvolution, stellar_mass_kg: f64, alpha_viscosity: f64,
+    mean_molecular_weight: f64, bodies: &[PebbleAccretionBodyInput],
+    duration_seconds: f64, coupling_step_seconds: f64, maximum_steps: usize,
+    migration_options: Option<&LiveMigrationOptions>,
 ) -> Result<PebbleAccretionPipelineResult, String> {
     for (name, value) in [
         ("stellarMassKg", stellar_mass_kg), ("alphaViscosity", alpha_viscosity),
@@ -86,6 +94,8 @@ pub fn evolve_pebble_accretion(
         }
         if !body.semi_major_axis_m.is_finite() || body.semi_major_axis_m <= 0.0
             || !body.core_mass_kg.is_finite() || body.core_mass_kg <= 0.0
+            || !body.eccentricity.is_finite() || !(0.0..1.0).contains(&body.eccentricity)
+            || !body.inclination_rad.is_finite() || !(0.0..std::f64::consts::FRAC_PI_2).contains(&body.inclination_rad)
             || !body.kelvin_helmholtz_timescale_seconds.is_finite()
             || body.kelvin_helmholtz_timescale_seconds <= 0.0 {
             return Err("Pebble coupling body radii and core masses must be finite and positive.".into());
@@ -100,6 +110,7 @@ pub fn evolve_pebble_accretion(
     let dt = duration_seconds / step_count as f64;
     let mut states: Vec<PebbleAccretionBodyResult> = bodies.iter().map(|body| PebbleAccretionBodyResult {
         id: body.id.clone(), semi_major_axis_m: body.semi_major_axis_m,
+        eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
         initial_core_mass_kg: body.core_mass_kg, core_mass_kg: body.core_mass_kg,
         pebble_accreted_mass_kg: 0.0, pebble_isolation_mass_kg: 0.0,
         final_stokes_number: 0.0, final_accretion_rate_kg_per_second: 0.0,
@@ -111,9 +122,42 @@ pub fn evolve_pebble_accretion(
     }).collect();
     let mut requested_gas_mass_kg = 0.0;
     let mut gas_wall_time_milliseconds = 0.0;
+    let mut migration_state: Option<MigrationSnapshot> = None;
 
     for _ in 0..step_count {
         disk.advance(dt)?;
+        if let Some(options) = migration_options {
+            let live_disk = disk.snapshot();
+            let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
+                stellar_mass_kg, alpha_viscosity,
+                inner_radius_m: options.inner_radius_m, outer_radius_m: options.outer_radius_m,
+                radial_edges_m: live_disk.radial_edges_m.clone(),
+                gas_surface_density_kg_m2: live_disk.gas_surface_density_kg_m2.clone(),
+                temperature_k: live_disk.temperature_k.clone(),
+                bodies: states.iter().map(|body| MigrationBodyInput {
+                    id: body.id.clone(), mass_kg: body.core_mass_kg + body.envelope_mass_kg,
+                    semi_major_axis_m: body.semi_major_axis_m,
+                    eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
+                }).collect(),
+                duration_seconds: dt,
+                maximum_time_step_seconds: options.maximum_time_step_seconds.min((dt / 8.0).max(1.0)),
+                maximum_substeps: options.maximum_substeps,
+                gap_opening_threshold: options.gap_opening_threshold,
+                inner_edge_trap_strength: options.inner_edge_trap_strength,
+            }, migration_state.as_ref())?;
+            for migrated in &migration.bodies {
+                if let Some(body) = states.iter_mut().find(|body| body.id == migrated.id) {
+                    body.semi_major_axis_m = migrated.semi_major_axis_m;
+                    body.eccentricity = migrated.eccentricity;
+                    body.inclination_rad = migrated.inclination_rad;
+                }
+            }
+            disk.apply_planet_gap_feedback(
+                &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
+                alpha_viscosity,
+            )?;
+            migration_state = Some(migration);
+        }
         let snapshot = disk.snapshot();
         let plan = create_pebble_accretion_requests(&PebbleAccretionRequestInput {
             stellar_mass_kg, mean_molecular_weight, alpha_viscosity,
@@ -236,12 +280,13 @@ pub fn evolve_pebble_accretion(
         captured_pebble_mass_kg, requested_gas_mass_kg, captured_gas_mass_kg,
         gas_mass_conservation_error_kg, dust_mass_conservation_error_kg,
         mass_boundary_loss_kg: captured_pebble_mass_kg + other_dust_boundary_loss_kg,
-        bodies: states, final_disk_snapshot,
+        bodies: states, final_disk_snapshot, migration_snapshot: migration_state,
         caveats: vec![
             "The radial disk advances before each pebble-demand batch; embryos share finite annular dust inventory.".into(),
             "Pebble isolation uses the bounded analytic fit and live cell pressure gradient, not a resolved multi-fluid streaming-instability solver.".into(),
-            "Pebble and pre-runaway gas-envelope accretion are time-coupled to the same live disk clock; migration remains a separate frozen-disk stage.".into(),
-            "Gas capture follows the TypeScript local-annulus prescription with Machida 3D/2D limits, Kelvin–Helmholtz demand, gap depletion and finite shared annular inventory; it does not yet include shared-throughput mode or migration feedback.".into(),
+            "Pebble accretion, gas-envelope growth, orbital migration and planet-driven gap feedback advance on the same live disk clock; migration state and active first-order resonance locks persist between coupling intervals.".into(),
+            "Planet-driven gas and dust gaps use a conservative reduced-order torque closure that redistributes displaced material to neighbouring shoulders; it is not a resolved 2D hydrodynamic planet-disk calculation.".into(),
+            "Gas capture follows the TypeScript local-annulus prescription with Machida 3D/2D limits, Kelvin–Helmholtz demand, gap depletion and finite shared annular inventory; shared-throughput mode remains a separate closure.".into(),
         ],
     })
 }
