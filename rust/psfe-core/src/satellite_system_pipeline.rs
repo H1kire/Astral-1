@@ -21,26 +21,26 @@ use crate::satellite_tides::{
     evolve_satellite_tides, SatelliteTidalEvolutionInput, SatelliteTidalEvolutionSnapshot,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteCaptureRequest {
     pub parent_id: String,
     pub input: SatelliteCaptureInput,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncounterCaptureRequest {
     pub parent_id: String,
     pub planetary: bool,
     pub input: EncounterCaptureInput,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RingEvolutionRequest {
     pub parent_id: String,
     pub input: RingEvolutionInput,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemPipelineInput {
     #[serde(default)]
@@ -59,7 +59,7 @@ pub struct SatelliteSystemPipelineInput {
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionInput>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteLifecycleRecord {
     pub id: String,
@@ -72,7 +72,7 @@ pub struct SatelliteLifecycleRecord {
     pub origin: String,
     pub tidal_evolution_index: Option<usize>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemMassLedger {
     pub circumplanetary_formed_satellite_mass_kg: f64,
@@ -83,7 +83,7 @@ pub struct SatelliteSystemMassLedger {
     pub satellite_count: usize,
     pub mass_sources_require_independent_inputs: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemPipelineResult {
     pub status: String,
