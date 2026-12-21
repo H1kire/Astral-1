@@ -387,7 +387,25 @@ mod tests {
         encoded.as_object_mut().unwrap().remove("impactEvents");
         let decoded: FormationRequest = serde_json::from_value(encoded).unwrap();
         assert!(decoded.impact_events.is_empty());
+        assert!(decoded.collision_radii_m.is_empty());
+        assert!(decoded.collision_impact_settings.is_empty());
         assert!(decoded.validate().is_ok());
+    }
+
+    #[test]
+    fn collision_impact_settings_require_explicit_physical_parameters() {
+        let mut value = request();
+        value.collision_impact_settings.push(CollisionImpactSettings {
+            target_body_id: "embryo-a".into(),
+            disruption_specific_energy_j_per_kg: 1.0e6,
+            parent_semi_major_axis_m: 1.0e11,
+            debris_bulk_density_kg_m3: 2500.0,
+            ejecta_speed_fraction_of_escape: Some(0.5),
+        });
+        assert!(value.validate().is_ok());
+
+        value.collision_impact_settings[0].disruption_specific_energy_j_per_kg = 0.0;
+        assert!(value.validate().unwrap_err().contains("disruptionSpecificEnergy"));
     }
 
     #[test]
