@@ -15,7 +15,7 @@ const TAU: f64 = 2.0 * std::f64::consts::PI;
 const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
 const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
 const MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD: u32 = 128;
-const MAX_STEP_TO_PAIR_DYNAMICAL_TIME: f64 = 0.05;
+const MAX_STEP_TO_PAIR_DYNAMICAL_TIME: f64 = 0.04;
 const G: f64 = 6.67430e-11;
 
 #[derive(Clone, Debug, Serialize)]
@@ -153,7 +153,7 @@ pub fn integrate_migrated_system(
             "Orbital phases are reproducibly sampled as independent uniform angles from a dedicated seed stream; they are not predicted by migration or resonance dynamics.".into(),
             "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
             "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
-            "The hand-off preflights the initial pair dynamical timescale and limits the fixed timestep to at most 5% of the tightest initial pair timescale; the runtime closest-approach guard remains authoritative because later encounters can become tighter.".into(),
+            "The hand-off preflights the initial pair dynamical timescale and limits the fixed timestep to 4% of the tightest initial pair timescale, leaving margin below the runtime 5% closest-approach guard because later encounters can become tighter.".into(),
             format!("Orbital phase stream: migration-nbody-orbital-phases-v1; master seed is supplied by the formation request."),
             format!("Reference period scale: {:.6} years; configured resolution: {} steps per shortest orbit.", shortest_period / SECONDS_PER_YEAR, steps_per_shortest_orbit),
         ],
@@ -297,6 +297,7 @@ mod tests {
         assert!(result.minimum_pair_dynamical_time_seconds.is_finite());
         assert!(result.pair_guard_time_step_limit_seconds > 0.0);
         assert!(result.time_step_seconds <= result.pair_guard_time_step_limit_seconds);
+        assert!(result.time_step_seconds <= 0.04 * result.minimum_pair_dynamical_time_seconds);
         assert_eq!(result.limiting_pair_ids.len(), 2);
         assert!(result.limiting_pair_ids.iter().any(|id| id == "star"));
     }
