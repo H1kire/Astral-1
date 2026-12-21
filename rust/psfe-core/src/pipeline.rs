@@ -1038,11 +1038,20 @@ pub fn run_formation_pipeline(
         solid_capture_efficiency: None,
     })?;
 
+    let adiabatic_orbit_expansion_factor = stellar_evolution
+        .adiabatic_orbit_expansion_factor
+        .unwrap_or(1.0);
+    let orbital_mass_loss_status = match stellar_evolution.mass_loss_regime {
+        crate::stellar_evolution::StellarMassLossRegime::None => "no-stellar-mass-loss",
+        crate::stellar_evolution::StellarMassLossRegime::Adiabatic => "adiabatic-expansion-applied",
+        crate::stellar_evolution::StellarMassLossRegime::Impulsive => "impulsive-mass-loss-orbit-not-resolved",
+    };
     let final_planets = planetary_post_processing.bodies.iter().map(|body| {
         let moons = satellite_systems.planets.iter()
             .find(|system| system.parent_id == body.id)
             .map(|system| system.satellites.clone())
             .unwrap_or_default();
+        let final_semi_major_axis_m = body.semi_major_axis_m * adiabatic_orbit_expansion_factor;
         serde_json::json!({
             "id": body.id,
             "name": body.id,
@@ -1051,7 +1060,9 @@ pub fn run_formation_pipeline(
             "bulkDensityKgM3": body.bulk_density_kg_m3,
             "classification": body.classification,
             "orbital": {
-                "semiMajorAxisM": body.semi_major_axis_m,
+                "preStellarMassLossSemiMajorAxisM": body.semi_major_axis_m,
+                "semiMajorAxisM": final_semi_major_axis_m,
+                "stellarMassLossResponse": orbital_mass_loss_status,
                 "eccentricity": body.eccentricity,
                 "inclinationRad": body.inclination_rad
             },
@@ -1077,7 +1088,9 @@ pub fn run_formation_pipeline(
                 "luminosityW": stellar_evolution.final_luminosity_w,
                 "ageSeconds": stellar_evolution.final_age_seconds,
                 "evolutionState": stellar_evolution.final_state,
-                "remnant": stellar_evolution.remnant
+                "remnant": stellar_evolution.remnant,
+                "adiabaticOrbitExpansionFactor": stellar_evolution.adiabatic_orbit_expansion_factor,
+                "massLossRegime": stellar_evolution.mass_loss_regime
             },
             "planets": final_planets,
             "satelliteSystems": satellite_systems,
