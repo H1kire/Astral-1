@@ -616,6 +616,7 @@ pub fn run_formation_pipeline(
             gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
             inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
             migration_traps: physical_migration_traps.clone(),
+            enable_planet_gap_feedback: false,
         })
     } else { None };
     let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =

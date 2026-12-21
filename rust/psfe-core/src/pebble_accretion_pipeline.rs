@@ -31,6 +31,8 @@ pub struct LiveMigrationOptions {
     pub gap_opening_threshold: f64,
     pub inner_edge_trap_strength: f64,
     pub migration_traps: Vec<MigrationTrap>,
+    /// Optional conservative disk-gap feedback; disabled in TS-parity mode.
+    pub enable_planet_gap_feedback: bool,
 }
 
 
@@ -227,10 +229,12 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
                     body.inclination_rad = migrated.inclination_rad;
                 }
             }
-            disk.apply_planet_gap_feedback(
-                &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
-                alpha_viscosity, dt,
-            )?;
+            if options.enable_planet_gap_feedback {
+                disk.apply_planet_gap_feedback(
+                    &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
+                    alpha_viscosity, dt,
+                )?;
+            }
             migration_state = Some(migration);
         }
         let snapshot = disk.snapshot();
@@ -395,7 +399,7 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             "The radial disk advances before each pebble-demand batch; embryos share finite annular dust inventory.".into(),
             "Pebble isolation uses the bounded analytic fit and live cell pressure gradient, not a resolved multi-fluid streaming-instability solver.".into(),
             "Pebble accretion, gas-envelope growth, orbital migration and planet-driven gap feedback advance on the same live disk clock; migration state and active first-order resonance locks persist between coupling intervals.".into(),
-            "Planet-driven gas and dust gaps use a conservative reduced-order torque closure that redistributes displaced material to neighbouring shoulders; it is not a resolved 2D hydrodynamic planet-disk calculation.".into(),
+            "Conservative planet-driven gap feedback is an optional reduced-order extension and is disabled in TypeScript-parity mode; the local gas-accretion gap-depletion factor remains active.".into(),
             "Gas capture follows the TypeScript Machida 3D/2D and Kelvin–Helmholtz closure; when enabled, all embryos share one global inward-flow budget before finite-annulus allocation.".into(),
         ],
     })
@@ -447,6 +451,7 @@ mod tests {
                 gap_opening_threshold: 1.0,
                 inner_edge_trap_strength: 4.0,
                 migration_traps: Vec::new(),
+                enable_planet_gap_feedback: false,
             }),
         ).unwrap();
         let migration = result.migration_snapshot.expect("live migration snapshot");
