@@ -341,7 +341,7 @@ pub fn run_formation_pipeline(
             }).collect(),
             caveats: vec![
                 "Gas envelopes grew inside the live pebble/disk coupling loop; no second post-coupling gas sink was applied.".into(),
-                "The coupled gas model uses local annular supply and the TypeScript Machida/Kelvin–Helmholtz prescription; shared-throughput mode and migration feedback remain incomplete.".into(),
+                "The coupled gas model uses local annular supply and the TypeScript Machida/Kelvin–Helmholtz prescription; shared-throughput mode and live migration feedback remain incomplete; first-order resonance capture is available in the standalone migration stage.".into(),
             ],
         }
     } else {
@@ -415,9 +415,9 @@ pub fn run_formation_pipeline(
         caveats: gas_accretion_snapshot.caveats.clone(),
     };
 
-    // Migration is deliberately a post-disk, frozen-snapshot closure for now.
-    // It is opt-in through the versioned SolverSettings contract and does not
-    // feed orbital angular-momentum exchange back into the disk solver.
+    // Migration remains a post-disk, frozen-snapshot closure for now.
+    // The Rust migration kernel now captures and maintains first-order resonances,
+    // but this stage still does not feed migration back into the live disk loop.
     let (migration_diagnostics, migration_stage_snapshot, migration_caveats) =
         if !request.solvers.enable_migration {
             (None, None, vec![
