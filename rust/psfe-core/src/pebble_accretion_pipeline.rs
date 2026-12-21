@@ -346,8 +346,10 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             for migrated in &migration.bodies {
                 if let Some(body) = states.iter_mut().find(|body| body.id == migrated.id) {
                     body.semi_major_axis_m = migrated.semi_major_axis_m;
-                    body.eccentricity = migrated.eccentricity;
-                    body.inclination_rad = migrated.inclination_rad;
+                    // The TypeScript coupling consumes migration's eccentricity/inclination
+                    // damping for the current interval but does not persist those fields in
+                    // the body state. Preserve the pre-coupling values for parity.
+
                 }
             }
             if options.enable_planet_gap_feedback {
