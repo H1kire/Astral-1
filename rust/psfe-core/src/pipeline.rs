@@ -105,8 +105,8 @@ fn nbody_osculating_orbit(
         .get("integration")?
         .get("bodies")?
         .as_array()?;
-    let star = bodies.iter().find(|body| body.get("id")?.as_str() == Some(star_id))?;
-    let planet = bodies.iter().find(|body| body.get("id")?.as_str() == Some(planet_id))?;
+    let star = bodies.iter().find(|body| body.get("id").and_then(serde_json::Value::as_str) == Some(star_id))?;
+    let planet = bodies.iter().find(|body| body.get("id").and_then(serde_json::Value::as_str) == Some(planet_id))?;
     let star_mass = star.get("massKg")?.as_f64()?;
     let planet_mass = planet.get("massKg")?.as_f64()?;
     let star_position = json_vec3(star, "positionM")?;
