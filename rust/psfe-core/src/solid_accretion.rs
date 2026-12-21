@@ -154,9 +154,6 @@ pub fn accrete_solids(input: &SolidAccretionInput) -> Result<SolidAccretionSnaps
     if cell_count == 0 || input.radial_edges_m.len() != cell_count + 1 {
         return Err("Solid accretion requires n planetesimal cells and n+1 radial edges.".into());
     }
-    if input.embryos.is_empty() {
-        return Err("At least one embryo seed is required.".into());
-    }
     if input.embryos.len() > 128 {
         return Err("Solid accretion supports at most 128 embryos.".into());
     }
