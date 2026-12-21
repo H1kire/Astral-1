@@ -114,7 +114,7 @@ pub fn seed_embryos(input: &EmbryoSeedingInput) -> Result<EmbryoSeedingSnapshot,
         if !isolated { continue; }
         remaining[cell_index] -= seed_mass;
         embryos.push(EmbryoSeed {
-            id: format!("embryo-seed-{}", embryos.len()),
+            id: format!("embryo-{:03}", cell_index + 1),
             source_cell_index: cell_index,
             orbital_radius_m: orbital_radius,
             mass_kg: seed_mass,
@@ -171,6 +171,7 @@ mod tests {
         let result = seed_embryos(&input()).unwrap();
         assert_eq!(result.embryos.len(), 2);
         assert_eq!(result.embryos[0].source_cell_index, 0);
+        assert_eq!(result.embryos[0].id, "embryo-001");
         assert!(result.embryos.iter().all(|seed| seed.mass_kg <= 1.0e25));
         assert!(result.remaining_mass_by_cell_kg.iter().all(|mass| *mass >= 0.0));
     }
