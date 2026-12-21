@@ -362,6 +362,7 @@ pub fn evolve_orbital_migration_from_state(
             if gap >= input.gap_opening_threshold {
                 let sample = sample_disk(
                     before[index],
+                    &input.radial_edges_m,
                     &centres,
                     &input.gas_surface_density_kg_m2,
                     &input.temperature_k,
@@ -451,7 +452,7 @@ pub fn evolve_orbital_migration_from_state(
     }
     for (index, body) in bodies.iter_mut().enumerate() {
         let source = &input.bodies[index];
-        let (rate, timescale, regime, gap) = migration_rate(source, body.semi_major_axis_m, input, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
+        let (rate, timescale, regime, gap) = migration_rate(source, body.semi_major_axis_m, input, &input.radial_edges_m, &centres, &input.gas_surface_density_kg_m2, &input.temperature_k);
         body.migration_rate_m_per_second = rate;
         body.migration_timescale_seconds = timescale;
         body.migration_regime = regime.into();
