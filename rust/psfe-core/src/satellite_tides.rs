@@ -3,16 +3,16 @@ use serde::{Deserialize,Serialize};
 const G:f64=6.67430e-11;
 fn pos(v:f64,n:&str)->Result<(),String>{if !v.is_finite()||v<=0.0{Err(format!("{n} must be finite and positive."))}else{Ok(())}}
 fn nonneg(v:f64,n:&str)->Result<(),String>{if !v.is_finite()||v<0.0{Err(format!("{n} must be finite and non-negative."))}else{Ok(())}}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteTidalEvolutionInput{pub id:String,pub parent_mass_kg:f64,pub parent_radius_m:f64,pub parent_semi_major_axis_m:f64,pub stellar_mass_kg:f64,pub parent_spin_angular_velocity_rad_per_second:f64,#[serde(default)]pub parent_moment_of_inertia_factor:Option<f64>,pub satellite_mass_kg:f64,pub satellite_radius_m:f64,pub satellite_semi_major_axis_m:f64,pub satellite_bulk_density_kg_m3:f64,pub love_number_k2:f64,pub tidal_quality_factor_q:f64,pub evolution_duration_seconds:f64,#[serde(default)]pub integration_steps:Option<usize>}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteTidalHistoryFrame{pub elapsed_time_seconds:f64,pub semi_major_axis_m:f64,pub parent_spin_angular_velocity_rad_per_second:f64,pub mean_motion_rad_per_second:f64,pub tidal_torque_nm:f64,pub orbital_angular_momentum_kg_m2_per_second:f64,pub parent_spin_angular_momentum_kg_m2_per_second:f64,pub total_angular_momentum_kg_m2_per_second:f64,pub total_mechanical_energy_j:f64}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="kebab-case")]
 pub enum TidalEvolutionTerminalEvent{Synchronized,RocheLimit,HillStabilityLimit,Completed}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteTidalEvolutionSnapshot{pub id:String,pub initial_semi_major_axis_m:f64,pub final_semi_major_axis_m:f64,pub initial_parent_spin_angular_velocity_rad_per_second:f64,pub final_parent_spin_angular_velocity_rad_per_second:f64,pub initial_orbital_angular_momentum_kg_m2_per_second:f64,pub final_orbital_angular_momentum_kg_m2_per_second:f64,pub initial_total_angular_momentum_kg_m2_per_second:f64,pub final_total_angular_momentum_kg_m2_per_second:f64,pub angular_momentum_conservation_error_kg_m2_per_second:f64,pub initial_mechanical_energy_j:f64,pub final_mechanical_energy_j:f64,pub dissipated_mechanical_energy_j:f64,pub fluid_roche_limit_m:f64,pub stable_outer_radius_m:f64,pub final_orbital_period_seconds:f64,pub terminal_event:TidalEvolutionTerminalEvent,pub integration_step_count:usize,pub history:Vec<SatelliteTidalHistoryFrame>,pub caveats:Vec<String>}
 fn n(m:f64,a:f64)->f64{(G*m/a.powi(3)).sqrt()}
