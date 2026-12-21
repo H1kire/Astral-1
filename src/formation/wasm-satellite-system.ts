@@ -43,7 +43,13 @@ export interface RustCircumplanetaryFormationResult {
     feedingZoneSolidMassKg: number;
     capturedSolidMassKg: number;
     satelliteCount: number;
-    satellites: Array<{ id: string; massKg: number; semiMajorAxisM: number }>;
+    satellites: Array<{ id: string; massKg: number; semiMajorAxisM: number; sourceAnnulusIndex: number }>;
+    formation: {
+      candidateAnnulusCount: number;
+      rejectedByHillSpacingCount: number;
+      migratedIntoRingCount: number;
+      satellites: Array<{ id: string; massKg: number; semiMajorAxisM: number; sourceAnnulusIndex: number }>;
+    } | null;
   }>;
   caveats: string[];
 }

@@ -115,6 +115,20 @@ describe("PSFE Rust satellite-system lifecycle WASM", () => {
     const typescript = formCircumplanetarySatelliteSystems(input);
     const rust = runRustCircumplanetaryFormation(input);
     const relativeError = (a: number, b: number) => Math.abs(a - b) / Math.max(1, Math.abs(a));
+    console.log("PSFE_CPD_PARITY_DIAGNOSTIC", JSON.stringify({
+      typescript: {
+        satelliteCount: typescript.satelliteCount,
+        candidateAnnulusCount: typescript.planets[0].formation?.candidateAnnulusCount,
+        rejectedByHillSpacingCount: typescript.planets[0].formation?.rejectedByHillSpacingCount,
+        sourceAnnulusIndices: typescript.planets[0].satellites.map(moon => moon.sourceAnnulusIndex)
+      },
+      rust: {
+        satelliteCount: rust.satelliteCount,
+        candidateAnnulusCount: rust.planets[0].formation?.candidateAnnulusCount,
+        rejectedByHillSpacingCount: rust.planets[0].formation?.rejectedByHillSpacingCount,
+        sourceAnnulusIndices: rust.planets[0].satellites.map(moon => moon.sourceAnnulusIndex)
+      }
+    }));
     expect(rust.status).toBe(typescript.status);
     expect(rust.satelliteCount).toBe(typescript.satelliteCount);
     expect(relativeError(rust.totalFeedingZoneSolidMassKg, typescript.totalFeedingZoneSolidMassKg)).toBeLessThan(1e-10);
