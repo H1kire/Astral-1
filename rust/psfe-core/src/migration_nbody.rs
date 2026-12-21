@@ -122,7 +122,7 @@ pub fn integrate_migrated_system(
         }
     }
     let pair_guard_time_step_limit_seconds =
-        MAX_STEP_TO_PAIR_DYNAMICAL_TIME * minimum_pair_dynamical_time_seconds;
+        DEFAULT_TIMESTEP_SAFETY_FACTOR * minimum_pair_dynamical_time_seconds;
     let integration = integrate_n_body_adaptive(
         &initial_state.bodies,
         duration_seconds,
