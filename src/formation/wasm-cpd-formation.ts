@@ -63,7 +63,7 @@ export function runRustCircumplanetaryPhysicsInWorker(request: Request): Promise
       callback();
     };
     worker.onmessage = (event: MessageEvent<{ ok: true; result: unknown } | { ok: false; error: string }>) => {
-      if (event.data.ok) finish(() => resolve(event.data.result));
+      if ("result" in event.data) finish(() => resolve(event.data.result));
       else finish(() => reject(new Error(event.data.error)));
     };
     worker.onerror = event => finish(() => reject(new Error(event.message || "PSFE Rust CPD worker failed.")));
