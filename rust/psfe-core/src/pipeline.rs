@@ -49,6 +49,9 @@ use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
     CircumplanetaryParent,
 };
+use crate::polar_hydrodynamics::{
+    PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
+};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -103,9 +106,116 @@ pub fn run_formation_pipeline(
         initial: RadialDiskInitial::default(),
     };
 
+    // Resolve an initial inner-orbit interval in 2-D, then hand its azimuthal
+    // averages to the long-timescale conservative 1-D radial disk solver.
+    let mut disk = RadialDiskEvolution::new(disk_input.clone())?;
+    let pre_hydro_snapshot = disk.snapshot();
+    let mut hydrodynamics_diagnostics: Option<StageDiagnostics> = None;
+    let mut hydrodynamics_snapshot: Option<serde_json::Value> = None;
+    let initial_snapshot;
     let started = Instant::now();
-    let mut disk = RadialDiskEvolution::new(disk_input)?;
-    let initial_snapshot = disk.advance(request.scenario.solid_growth_duration_seconds)?;
+
+    if request.solvers.enable_hydrodynamics {
+        let radial_cells = pre_hydro_snapshot.gas_surface_density_kg_m2.len();
+        let azimuthal_cells = request.solvers.azimuthal_cells;
+        let radii = pre_hydro_snapshot.radial_edges_m.windows(2)
+            .map(|edge| (edge[0] * edge[1]).sqrt())
+            .collect::<Vec<_>>();
+        let keplerian_velocity = radii.iter()
+            .map(|radius| (6.67430e-11 * request.star.mass_kg / radius).sqrt())
+            .collect::<Vec<_>>();
+        let inner_orbital_period = 2.0 * std::f64::consts::PI
+            * (request.disk.inner_radius_m.powi(3)
+                / (6.67430e-11 * request.star.mass_kg)).sqrt();
+        let hydro_duration = request.scenario.solid_growth_duration_seconds
+            .min(inner_orbital_period);
+
+        let hydro_config = PolarHydroConfig {
+            radial_cells,
+            azimuthal_cells,
+            inner_radius_m: request.disk.inner_radius_m,
+            outer_radius_m: request.disk.outer_radius_m,
+            stellar_mass_kg: request.star.mass_kg,
+            adiabatic_index: 1.4,
+            cfl: request.solvers.cfl.min(0.25),
+            density_floor_kg_m2: 1e-12,
+            pressure_floor_pa: 1e-12,
+            maximum_time_step_seconds: request.solvers.maximum_time_step_seconds,
+            alpha_viscosity: request.disk.alpha_viscosity,
+            cooling_time_orbits: 10.0,
+            irradiation_temperature_k: pre_hydro_snapshot.temperature_k
+                .iter().copied().sum::<f64>() / radial_cells as f64,
+            irradiation_temperature_profile_k: pre_hydro_snapshot.temperature_k.clone(),
+            dust_stokes_number: request.disk.dust_stokes_number.unwrap_or(0.01),
+            gas_to_dust_ratio: request.disk.gas_to_dust_ratio,
+        };
+        let hydro_initial = PolarHydroInitial {
+            surface_density_kg_m2: pre_hydro_snapshot.gas_surface_density_kg_m2[0],
+            temperature_k: pre_hydro_snapshot.temperature_k[0],
+            surface_density_profile_kg_m2: pre_hydro_snapshot.gas_surface_density_kg_m2.clone(),
+            temperature_profile_k: pre_hydro_snapshot.temperature_k.clone(),
+            radial_velocity_m_per_second: 0.0,
+            azimuthal_velocity_m_per_second: keplerian_velocity[0],
+            radial_velocity_profile_m_per_second: vec![0.0; radial_cells],
+            azimuthal_velocity_profile_m_per_second: keplerian_velocity.clone(),
+            dust_surface_density_profile_kg_m2: pre_hydro_snapshot.dust_surface_density_kg_m2.clone(),
+            dust_radial_velocity_profile_m_per_second: pre_hydro_snapshot.dust_radial_velocity_m_per_second.clone(),
+            dust_azimuthal_velocity_profile_m_per_second: keplerian_velocity,
+            mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
+        };
+        let mut hydro = PolarProtoplanetaryHydro::new(hydro_config, hydro_initial)?;
+        let hydro_diagnostics = hydro.advance(hydro_duration)?;
+        let hydro_snapshot = hydro.snapshot()?;
+        hydrodynamics_diagnostics = Some(StageDiagnostics {
+            stage: FormationStage::DiskHydrodynamics,
+            wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
+            step_count: hydro_diagnostics.substeps as u64,
+            mesh_cell_count: Some((radial_cells * azimuthal_cells) as u64),
+            conservation: Some(ConservationDiagnostics {
+                initial_mass_kg: Some(hydro_diagnostics.initial_gas_mass_kg + hydro_diagnostics.initial_dust_mass_kg),
+                final_mass_kg: Some(hydro_diagnostics.gas_mass_kg + hydro_diagnostics.dust_mass_kg),
+                mass_boundary_loss_kg: Some(
+                    hydro_diagnostics.inner_boundary_mass_loss_kg
+                    + hydro_diagnostics.outer_boundary_mass_loss_kg
+                    + hydro_diagnostics.inner_dust_boundary_mass_loss_kg
+                    + hydro_diagnostics.outer_dust_boundary_mass_loss_kg,
+                ),
+                mass_residual_kg: Some(
+                    hydro_diagnostics.mass_conservation_error_kg
+                    + hydro_diagnostics.dust_mass_conservation_error_kg,
+                ),
+                angular_momentum_residual: None,
+                energy_residual_j: Some(hydro_diagnostics.energy_budget_residual_j),
+            }),
+            warnings: Vec::new(),
+            caveats: vec![
+                "The 2-D polar solver resolves the initial inner-orbit interval; its azimuthal averages are handed to the long-timescale 1-D radial solver.".into(),
+                "This is a staged 2-D-to-1-D handoff, not a fully coupled 2-D planet-disc calculation throughout the disk lifetime.".into(),
+            ],
+        });
+        hydrodynamics_snapshot = Some(serde_json::json!({
+            "snapshot": hydro_snapshot,
+            "diagnostics": hydro_diagnostics,
+            "handoffDurationSeconds": hydro_duration,
+        }));
+
+        let mut continued_input = disk_input;
+        continued_input.initial = RadialDiskInitial {
+            gas_surface_density_kg_m2: hydro_snapshot.radial_average_surface_density_kg_m2,
+            dust_surface_density_kg_m2: hydro_snapshot.radial_average_dust_surface_density_kg_m2,
+            dust_stokes_number: pre_hydro_snapshot.dust_stokes_number.clone(),
+        };
+        disk = RadialDiskEvolution::new(continued_input)?;
+        let remaining_duration = (request.scenario.solid_growth_duration_seconds - hydro_duration).max(0.0);
+        initial_snapshot = if remaining_duration > 0.0 {
+            disk.advance(remaining_duration)?
+        } else {
+            disk.snapshot()
+        };
+    } else {
+        initial_snapshot = disk.advance(request.scenario.solid_growth_duration_seconds)?;
+    }
+
     let radial_summary = disk.summary();
     let radial_elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
@@ -845,10 +955,14 @@ pub fn run_formation_pipeline(
         ],
     };
 
-    let mut diagnostics = vec![
+    let mut diagnostics = Vec::new();
+    if let Some(diagnostic) = hydrodynamics_diagnostics {
+        diagnostics.push(diagnostic);
+    }
+    diagnostics.extend([
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
         embryo_diagnostics, solid_accretion_diagnostics,
-    ];
+    ]);
     if let Some(diagnostic) = pebble_accretion_diagnostics { diagnostics.push(diagnostic); }
     diagnostics.push(gas_accretion_diagnostics);
     if let Some(diagnostic) = migration_diagnostics {
@@ -860,7 +974,14 @@ pub fn run_formation_pipeline(
     if let Some(diagnostic) = impact_diagnostics {
         diagnostics.push(diagnostic);
     }
-    let mut stage_snapshots = vec![
+    let mut stage_snapshots = Vec::new();
+    if let Some(snapshot) = hydrodynamics_snapshot {
+        stage_snapshots.push(serde_json::json!({
+            "stage": "disk-hydrodynamics",
+            "snapshot": snapshot,
+        }));
+    }
+    stage_snapshots.extend([
         serde_json::json!({
             "stage": RADIAL_DISK_STAGE_ID,
             "snapshot": initial_snapshot,
@@ -888,7 +1009,7 @@ pub fn run_formation_pipeline(
             "stage": "solid-accretion",
             "snapshot": solid_accretion,
         }),
-    ];
+    ]);
     if let Some(result) = pebble_accretion_result {
         stage_snapshots.push(serde_json::json!({ "stage": "pebble-accretion", "snapshot": result }));
     }
@@ -934,7 +1055,7 @@ pub fn run_formation_pipeline(
         "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
         "Embryos accrete bounded planetesimal mass; the residual disk lifetime advances through a time-stepped finite-reservoir pebble stage. Pebble accretion, envelope growth, orbital migration, resonance state and reduced-order planet-gap feedback are advanced in the same live-disk coupling intervals when a residual disk lifetime and embryos are available. A frozen-snapshot migration fallback is used only when that live interval is unavailable.".into(),
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
-        "Two-dimensional polar hydrodynamics is implemented as a standalone Rust/WASM solver but is not yet coupled into this main formation timeline.".into(),
+        "When enabled, 2-D polar hydrodynamics now runs inside the formation timeline for an initial inner-orbit interval and hands azimuthally averaged gas/dust profiles to the long-timescale 1-D radial solver; full-lifetime 2-D coupling remains future work.".into(),
         "Planetary endpoint processing now connects the Rust atmosphere, interior, material, structure, thermal and classification models to the generated embryo population.".into(),
         "The current radial solid-composition mapping is a two-zone condensation approximation and must be replaced with the TypeScript reference's full disk chemistry before parity is claimed.".into(),
     ];
@@ -1007,51 +1128,44 @@ mod tests {
         let result = run_formation_pipeline(&request()).unwrap();
         assert!(!result.completed);
         assert!(result.final_system.is_none());
-        assert!(result.diagnostics.len() >= 8);
-        assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
-        assert_eq!(result.diagnostics[1].stage, FormationStage::DustGrowth);
-        assert_eq!(result.diagnostics[2].stage, FormationStage::PlanetesimalFormation);
-        assert_eq!(result.diagnostics[3].stage, FormationStage::EmbryoSeeding);
-        assert_eq!(result.diagnostics[4].stage, FormationStage::SolidAccretion);
-        assert_eq!(result.diagnostics[5].stage, FormationStage::GasAccretion);
-        assert_eq!(result.diagnostics[6].stage, FormationStage::OrbitalMigration);
-        assert_eq!(result.diagnostics[7].stage, FormationStage::NBodyEncounters);
-        assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128));
-        assert_eq!(result.stage_snapshots[0]["stage"], RADIAL_DISK_STAGE_ID);
-        assert_eq!(result.stage_snapshots[1]["stage"], "dust-growth");
-        assert_eq!(result.stage_snapshots[1]["snapshot"]["cells"].as_array().unwrap().len(), 128);
-        assert_eq!(result.stage_snapshots[2]["stage"], "planetesimal-formation");
-        assert_eq!(result.stage_snapshots[2]["model"]["cells"].as_array().unwrap().len(), 128);
-        assert_eq!(result.stage_snapshots[3]["stage"], "embryo-seeding");
-        assert_eq!(result.stage_snapshots[4]["stage"], "solid-accretion");
-        assert_eq!(result.stage_snapshots[5]["stage"], "gas-accretion");
-        assert_eq!(result.stage_snapshots[6]["stage"], "orbital-migration");
-        assert!(
-            result.stage_snapshots[6].get("snapshot").is_some()
-                || result.stage_snapshots[6]["skipped"] == true,
-            "enabled migration must either produce a snapshot or report an explicit skip"
-        );
-        assert_eq!(result.stage_snapshots[7]["stage"], "n-body-encounters");
+        assert!(result.diagnostics.len() >= 9);
+        assert_eq!(result.diagnostics[0].stage, FormationStage::DiskHydrodynamics);
+        assert_eq!(result.diagnostics[1].stage, FormationStage::RadialDiskEvolution);
+        assert_eq!(result.diagnostics[2].stage, FormationStage::DustGrowth);
+        assert_eq!(result.diagnostics[3].stage, FormationStage::PlanetesimalFormation);
+        assert_eq!(result.diagnostics[4].stage, FormationStage::EmbryoSeeding);
+        assert_eq!(result.diagnostics[5].stage, FormationStage::SolidAccretion);
+        assert_eq!(result.diagnostics[6].stage, FormationStage::GasAccretion);
+        assert_eq!(result.diagnostics[7].stage, FormationStage::OrbitalMigration);
+        assert_eq!(result.diagnostics[8].stage, FormationStage::NBodyEncounters);
+        assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128 * 16));
+        assert_eq!(result.diagnostics[1].mesh_cell_count, Some(128));
+        assert_eq!(result.stage_snapshots[0]["stage"], "disk-hydrodynamics");
+        assert_eq!(result.stage_snapshots[1]["stage"], RADIAL_DISK_STAGE_ID);
+        assert_eq!(result.stage_snapshots[2]["stage"], "dust-growth");
+        assert_eq!(result.stage_snapshots[2]["snapshot"]["cells"].as_array().unwrap().len(), 128);
+        assert_eq!(result.stage_snapshots[3]["stage"], "planetesimal-formation");
+        assert_eq!(result.stage_snapshots[3]["model"]["cells"].as_array().unwrap().len(), 128);
+        assert_eq!(result.stage_snapshots[4]["stage"], "embryo-seeding");
+        assert_eq!(result.stage_snapshots[5]["stage"], "solid-accretion");
+        assert_eq!(result.stage_snapshots[6]["stage"], "gas-accretion");
+        assert_eq!(result.stage_snapshots[7]["stage"], "orbital-migration");
         assert!(
             result.stage_snapshots[7].get("snapshot").is_some()
                 || result.stage_snapshots[7]["skipped"] == true,
+            "enabled migration must either produce a snapshot or report an explicit skip"
+        );
+        assert_eq!(result.stage_snapshots[8]["stage"], "n-body-encounters");
+        assert!(
+            result.stage_snapshots[8].get("snapshot").is_some()
+                || result.stage_snapshots[8]["skipped"] == true,
             "enabled encounters must run from migration output or report an explicit skip"
         );
-        assert!(result.diagnostics[0]
-            .conservation
-            .as_ref()
-            .unwrap()
-            .mass_residual_kg
-            .unwrap()
-            .abs()
-            < 1e-8 * result.diagnostics[0]
-                .conservation
-                .as_ref()
-                .unwrap()
-                .initial_mass_kg
-                .unwrap());
+        assert!(result.diagnostics[0].conservation.as_ref().unwrap()
+            .mass_residual_kg.unwrap().abs()
+            < 1e-8 * result.diagnostics[0].conservation.as_ref().unwrap()
+                .initial_mass_kg.unwrap());
     }
-
     #[test]
     fn pipeline_runs_explicit_impact_events_and_closes_mass_budget() {
         let mut value = request();
