@@ -49,8 +49,11 @@ export function runRustSatelliteSystemPipelineInWorker(
       callback();
     };
     worker.onmessage = (event: MessageEvent<{ result?: RustSatelliteSystemPipelineResult; error?: string }>) => {
-      if (typeof event.data.error === "string") finish(() => reject(new Error(event.data.error)));
-      else if (event.data.result) finish(() => resolve(event.data.result));
+      const response = event.data;
+      const result = response.result;
+      const error = response.error;
+      if (typeof error === "string") finish(() => reject(new Error(error)));
+      else if (result !== undefined) finish(() => resolve(result));
       else finish(() => reject(new Error("Rust satellite pipeline returned an empty response.")));
     };
     worker.onerror = event => finish(() => reject(new Error(event.message || "PSFE Rust satellite worker failed.")));
