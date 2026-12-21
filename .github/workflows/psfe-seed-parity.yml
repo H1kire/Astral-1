@@ -33,6 +33,8 @@ jobs:
         run: |
           set -o pipefail
           npx vitest run --pool=threads --maxWorkers=1 --minWorkers=1 --reporter=dot tests/psfe-seed-parity-reference.test.ts 2>&1 | tee -a psfe-seed-parity.log
+      - name: Enforce PSFE numerical parity tolerances
+        run: node scripts/compare-psfe-seed-parity.mjs psfe-seed-parity.log
       - name: Upload matched-seed comparison source reports
         if: always()
         uses: actions/upload-artifact@v4

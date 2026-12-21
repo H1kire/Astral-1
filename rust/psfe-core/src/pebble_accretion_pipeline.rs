@@ -456,7 +456,8 @@ mod tests {
         ).unwrap();
         let migration = result.migration_snapshot.expect("live migration snapshot");
         assert!((migration.elapsed_time_seconds - 2.0e9).abs() < 1e-6);
-        assert!(migration.substep_count >= 16);
+        // 2.0e9 s at <= 2.5e8 s per migration substep requires at least 8 substeps.
+        assert!(migration.substep_count >= 8);
         assert_eq!(migration.bodies.len(), 1);
         assert!(result.bodies[0].semi_major_axis_m.is_finite());
         assert!(result.bodies[0].semi_major_axis_m > 0.0);
