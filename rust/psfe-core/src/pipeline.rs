@@ -78,6 +78,88 @@ const BOLTZMANN: f64 = 1.380649e-23;
 const PROTON_MASS: f64 = 1.67262192369e-27;
 const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
 
+#[derive(Clone, Copy)]
+struct OsculatingOrbit {
+    semi_major_axis_m: Option<f64>,
+    eccentricity: f64,
+    inclination_rad: f64,
+}
+
+fn json_vec3(value: &serde_json::Value, key: &str) -> Option<[f64; 3]> {
+    let values = value.get(key)?.as_array()?;
+    if values.len() != 3 { return None; }
+    Some([
+        values[0].as_f64()?,
+        values[1].as_f64()?,
+        values[2].as_f64()?,
+    ])
+}
+
+fn nbody_osculating_orbit(
+    encounter_stage: Option<&serde_json::Value>,
+    star_id: &str,
+    planet_id: &str,
+) -> Option<OsculatingOrbit> {
+    let bodies = encounter_stage?
+        .get("snapshot")?
+        .get("integration")?
+        .get("bodies")?
+        .as_array()?;
+    let star = bodies.iter().find(|body| body.get("id")?.as_str() == Some(star_id))?;
+    let planet = bodies.iter().find(|body| body.get("id")?.as_str() == Some(planet_id))?;
+    let star_mass = star.get("massKg")?.as_f64()?;
+    let planet_mass = planet.get("massKg")?.as_f64()?;
+    let star_position = json_vec3(star, "positionM")?;
+    let planet_position = json_vec3(planet, "positionM")?;
+    let star_velocity = json_vec3(star, "velocityMPerSecond")?;
+    let planet_velocity = json_vec3(planet, "velocityMPerSecond")?;
+    let r = [
+        planet_position[0] - star_position[0],
+        planet_position[1] - star_position[1],
+        planet_position[2] - star_position[2],
+    ];
+    let v = [
+        planet_velocity[0] - star_velocity[0],
+        planet_velocity[1] - star_velocity[1],
+        planet_velocity[2] - star_velocity[2],
+    ];
+    let radius = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    if !radius.is_finite() || radius <= 0.0 { return None; }
+    let mu = 6.67430e-11 * (star_mass + planet_mass);
+    let h = [
+        r[1] * v[2] - r[2] * v[1],
+        r[2] * v[0] - r[0] * v[2],
+        r[0] * v[1] - r[1] * v[0],
+    ];
+    let h_squared = h[0] * h[0] + h[1] * h[1] + h[2] * h[2];
+    let h_magnitude = h_squared.sqrt();
+    let speed_squared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    let specific_energy = 0.5 * speed_squared - mu / radius;
+    let v_cross_h = [
+        v[1] * h[2] - v[2] * h[1],
+        v[2] * h[0] - v[0] * h[2],
+        v[0] * h[1] - v[1] * h[0],
+    ];
+    let e_vector = [
+        v_cross_h[0] / mu - r[0] / radius,
+        v_cross_h[1] / mu - r[1] / radius,
+        v_cross_h[2] / mu - r[2] / radius,
+    ];
+    let eccentricity = (e_vector[0] * e_vector[0]
+        + e_vector[1] * e_vector[1]
+        + e_vector[2] * e_vector[2]).sqrt();
+    let inclination_rad = if h_magnitude > 0.0 {
+        (-h[1] / h_magnitude).clamp(-1.0, 1.0).acos()
+    } else { 0.0 };
+    Some(OsculatingOrbit {
+        semi_major_axis_m: if specific_energy < 0.0 {
+            Some(-mu / (2.0 * specific_energy))
+        } else { None },
+        eccentricity,
+        inclination_rad,
+    })
+}
+
 /// TypeScript-compatible FNV-1a seed hash used by deterministic zonal flows.
 fn hash_seed(seed: &str) -> u32 {
     let mut hash = 2_166_136_261_u32;
@@ -1288,8 +1370,20 @@ pub fn run_formation_pipeline(
         apply_tidal_lifecycle_to_satellites(
             &body.id, body.final_mass_kg, &mut moons, satellite_lifecycle_result.as_ref(),
         );
+        // TypeScript final planets use osculating elements derived from the
+        // post-encounter Cartesian state, while physical post-processing above
+        // intentionally remains based on the pre-encounter migrated orbit.
+        let final_orbit = nbody_osculating_orbit(
+            encounter_stage_snapshot.as_ref(), &request.star.id, &body.id,
+        );
+        let pre_stellar_axis = final_orbit.and_then(|orbit| orbit.semi_major_axis_m)
+            .unwrap_or(body.semi_major_axis_m);
         let final_semi_major_axis_m = adiabatic_orbit_expansion_factor
-            .map(|factor| body.semi_major_axis_m * factor);
+            .map(|factor| pre_stellar_axis * factor);
+        let final_eccentricity = final_orbit.map(|orbit| orbit.eccentricity)
+            .unwrap_or(body.eccentricity);
+        let final_inclination_rad = final_orbit.map(|orbit| orbit.inclination_rad)
+            .unwrap_or(body.inclination_rad);
         serde_json::json!({
             "id": body.id,
             "name": body.id,
@@ -1298,11 +1392,11 @@ pub fn run_formation_pipeline(
             "bulkDensityKgM3": body.bulk_density_kg_m3,
             "classification": body.classification,
             "orbital": {
-                "preStellarMassLossSemiMajorAxisM": body.semi_major_axis_m,
+                "preStellarMassLossSemiMajorAxisM": pre_stellar_axis,
                 "semiMajorAxisM": final_semi_major_axis_m,
                 "stellarMassLossResponse": orbital_mass_loss_status,
-                "eccentricity": body.eccentricity,
-                "inclinationRad": body.inclination_rad
+                "eccentricity": final_eccentricity,
+                "inclinationRad": final_inclination_rad
             },
             "solidComposition": body.solid_composition,
             "materialInventory": body.material_inventory,
