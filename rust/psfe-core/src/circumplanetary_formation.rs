@@ -30,13 +30,13 @@ fn aerodynamic_capture_efficiency(stokes: f64) -> f64 {
     if stokes <= 0.0 { 0.0 } else { (4.0*stokes/(1.0+stokes).powi(2)).min(1.0) }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CircumplanetaryParent {
     pub id: String, pub mass_kg: f64, pub radius_m: f64, pub semi_major_axis_m: f64,
     pub eccentricity: f64, pub satellite_bulk_density_kg_m3: Option<f64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CircumplanetaryFormationInput {
     pub stellar_mass_kg: f64, pub mean_molecular_weight: Option<f64>,
@@ -47,7 +47,7 @@ pub struct CircumplanetaryFormationInput {
     pub disk_lifetime_seconds: f64, pub minimum_satellite_mass_kg: Option<f64>,
     pub solid_capture_efficiency: Option<f64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CircumplanetaryPlanetResult {
     pub parent_id: String, pub status: String, pub feeding_zone_gas_mass_kg: f64,
@@ -59,7 +59,7 @@ pub struct CircumplanetaryPlanetResult {
     pub formation: Option<crate::satellite_formation::SatelliteFormationSnapshot>,
     pub assumptions: Vec<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CircumplanetaryFormationResult {
     pub status: String, pub total_feeding_zone_solid_mass_kg: f64,
@@ -212,10 +212,10 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         ]})
 }
 
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCapacityPlanetInput { pub id:String,pub mass_kg:f64,pub radius_m:f64,pub semi_major_axis_m:f64,pub eccentricity:f64 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCapacityInput {
     pub stellar_mass_kg:f64,pub satellite_bulk_density_kg_m3:f64,pub radial_edges_m:Vec<f64>,
@@ -223,12 +223,12 @@ pub struct SatelliteCapacityInput {
     pub feeding_zone_hill_radii:Option<f64>,pub mutual_hill_spacing_factor:Option<f64>,
     pub minimum_satellite_masses_kg:Option<Vec<f64>>,
 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCapacityPacking {
     pub minimum_satellite_mass_kg:f64,pub mass_budget_count:usize,pub orbital_packing_count:usize,pub maximum_count:usize,
 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct PlanetSatelliteCapacity {
     pub planet_id:String,pub hill_radius_m:f64,pub fluid_roche_limit_m:f64,pub stable_outer_radius_m:f64,
@@ -236,13 +236,13 @@ pub struct PlanetSatelliteCapacity {
     pub optimistic_local_solid_reservoir_kg:f64,pub stable_orbital_width_m:f64,
     pub packing_capacity_by_threshold:Vec<SatelliteCapacityPacking>,
 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCapacityThresholdResult {
     pub minimum_satellite_mass_kg:f64,pub minimum_satellite_radius_m:f64,
     pub per_planet_counts:std::collections::BTreeMap<String,usize>,pub system_maximum_count:usize,
 }
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteSystemCapacityResult {
     pub status:String,pub residual_disk_solid_mass_kg:f64,pub allocated_feeding_zone_solid_mass_kg:f64,
