@@ -782,14 +782,55 @@ pub fn run_formation_pipeline(
                 "skipped": true,
                 "reason": "no-seeded-embryos",
             })), Vec::new())
-        } else if let Some(migration) = pebble_accretion_result.as_ref()
-            .and_then(|result| result.migration_snapshot.clone()) {
-            let migration_mesh_cell_count = disk.snapshot().radial_edges_m.len().saturating_sub(1) as u64;
-            let caveats = migration.caveats.clone();
+        } else if let Some(live_migration) = pebble_accretion_result.as_ref()
+            .and_then(|result| result.migration_snapshot.as_ref()) {
+            // TypeScript performs a final full-disk-lifetime migration pass after
+            // dispersing the gas disk (initialGasFraction = 0). It keeps the
+            // semimajor axes from live coupling and carries forward the embryo
+            // eccentricity/inclination from solid accretion into the N-body handoff.
+            let migration_started = Instant::now();
+            let migration_disk_snapshot = disk.snapshot();
+            let migration_mesh_cell_count =
+                migration_disk_snapshot.radial_edges_m.len().saturating_sub(1) as u64;
+            let migration_bodies = live_migration.bodies.iter().map(|migrated| {
+                let source = solid_accretion.embryos.iter()
+                    .find(|embryo| embryo.id == migrated.id)
+                    .ok_or_else(|| format!("Missing solid-accretion orbital state for {}.", migrated.id))?;
+                Ok(MigrationBodyInput {
+                    id: migrated.id.clone(),
+                    mass_kg: migrated.mass_kg,
+                    semi_major_axis_m: migrated.semi_major_axis_m,
+                    eccentricity: source.eccentricity,
+                    inclination_rad: source.inclination_rad,
+                })
+            }).collect::<Result<Vec<_>, String>>()?;
+            let migration_duration_seconds = request.scenario.disk_lifetime_seconds;
+            let migration = evolve_orbital_migration(&OrbitalMigrationInput {
+                stellar_mass_kg: request.star.mass_kg,
+                alpha_viscosity: request.disk.alpha_viscosity,
+                inner_radius_m: request.disk.inner_radius_m,
+                outer_radius_m: request.disk.outer_radius_m,
+                radial_edges_m: migration_disk_snapshot.radial_edges_m,
+                // The reference's final migration call explicitly sets
+                // initialGasFraction to zero after disk dispersal.
+                gas_surface_density_kg_m2: vec![0.0; migration_mesh_cell_count as usize],
+                temperature_k: migration_disk_snapshot.temperature_k,
+                bodies: migration_bodies,
+                duration_seconds: migration_duration_seconds,
+                maximum_time_step_seconds: request.solvers.maximum_time_step_seconds.min(1.0e10),
+                maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
+                gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
+                inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+                migration_traps: physical_migration_traps.clone(),
+            })?;
+            let migration_elapsed_ms = migration_started.elapsed().as_secs_f64() * 1000.0;
+            let mut caveats = migration.caveats.clone();
+            caveats.push(
+                "Final orbital migration mirrors the TypeScript post-dispersal pass: the live-coupling semimajor axes are retained while the cleared gas disk applies no further gas torque.".into()
+            );
             let diagnostic = StageDiagnostics {
                 stage: FormationStage::OrbitalMigration,
-                wall_time_milliseconds: pebble_accretion_result.as_ref()
-                    .map(|result| result.wall_time_milliseconds).unwrap_or(0.0),
+                wall_time_milliseconds: migration_elapsed_ms,
                 step_count: migration.substep_count,
                 mesh_cell_count: Some(migration_mesh_cell_count),
                 conservation: None,
@@ -799,7 +840,8 @@ pub fn run_formation_pipeline(
             (Some(diagnostic), Some(serde_json::json!({
                 "stage": "orbital-migration",
                 "snapshot": migration,
-                "coupling": "live-disk-pebble-gas-migration-gap-feedback",
+                "coupling": "post-dispersal-zero-gas-migration",
+                "liveDiskCouplingSnapshot": live_migration,
             })), caveats)
         } else {
             let migration_started = Instant::now();
