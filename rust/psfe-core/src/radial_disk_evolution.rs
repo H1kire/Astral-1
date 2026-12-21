@@ -211,6 +211,7 @@ fn solve_tridiagonal(lower: &[f64], diagonal: &[f64], upper: &[f64], rhs: &[f64]
 
 pub struct RadialDiskEvolution {
     disk: DiskModelParameters,
+    gas_normalization: f64,
     options: DiskEvolutionOptions,
     edges: Vec<f64>,
     cells: Vec<Cell>,
@@ -317,7 +318,7 @@ impl RadialDiskEvolution {
         let mass = |v:&[f64]| v.iter().zip(&cells).map(|(s,c)|s*c.area).sum::<f64>();
         let initial_gas=mass(&gas); let initial_dust=mass(&dust);
         let initial_accretion_rate=d.accretion_rate_kg_per_second;
-        Ok(Self { disk:input.disk, options:input.options, edges, cells, gas,dust,stokes,
+        Ok(Self { disk:input.disk, gas_normalization:gas_norm, options:input.options, edges, cells, gas,dust,stokes,
             initial_gas,initial_dust,elapsed:0.0,accreted_gas:0.0,accreted_dust:0.0,
             wind_gas:0.0,wind_dust:0.0,planet_gas:0.0,planetesimal_dust:0.0,
             planet_dust:0.0,accretion_rate:initial_accretion_rate })
@@ -543,6 +544,38 @@ impl RadialDiskEvolution {
             return Err("Dust Stokes profile must contain 128 finite values in (0, 1].".into());
         }
         self.stokes=values;Ok(())
+    }
+
+    /// TypeScript ProtoplanetaryDisk::stateAt pressure gradient, evaluated on
+    /// the unperturbed analytic profile rather than live zonal/condensation bumps.
+    pub fn unperturbed_pressure_gradient_at(&self, radius_m: f64) -> Result<f64, String> {
+        if !radius_m.is_finite() || radius_m < self.disk.inner_radius_m
+            || radius_m > self.disk.outer_radius_m {
+            return Err("Unperturbed pressure-gradient radius must lie inside the disk.".into());
+        }
+        let pressure_at = |radius: f64| {
+            let (_, temperature) = disk_temperature(
+                radius, &self.disk, self.disk.accretion_rate_kg_per_second,
+            );
+            let sound_speed = (KB * temperature
+                / (self.disk.mean_molecular_weight * MP)).sqrt();
+            let omega = (G * self.disk.stellar_mass_kg / radius.powi(3)).sqrt();
+            let surface_density = self.gas_normalization * shape(
+                radius, self.disk.characteristic_radius_m,
+                self.disk.surface_density_exponent,
+            );
+            surface_density * sound_speed * omega / (2.0 * PI).sqrt()
+        };
+        let epsilon = 1.0e-3;
+        let lower_radius = (radius_m * (1.0 - epsilon)).max(self.disk.inner_radius_m);
+        let upper_radius = (radius_m * (1.0 + epsilon)).min(self.disk.outer_radius_m);
+        if lower_radius == upper_radius { return Ok(0.0); }
+        let lower = pressure_at(lower_radius);
+        let upper = pressure_at(upper_radius);
+        if lower <= 0.0 || upper <= 0.0 || !lower.is_finite() || !upper.is_finite() {
+            return Err("Unperturbed midplane pressure is not finite and positive.".into());
+        }
+        Ok((upper.ln() - lower.ln()) / (upper_radius.ln() - lower_radius.ln()))
     }
     pub fn accrete_gas_at_radii(&mut self,requests:Vec<GasAccretionRequest>)->Result<AccretionResult,String>{
         let mut ids=std::collections::HashSet::new();

@@ -22,6 +22,13 @@ pub struct MigrationBodyInput {
 }
 
 #[derive(Clone, Debug)]
+pub struct MigrationTrap {
+    pub radius_m: f64,
+    pub width_m: f64,
+    pub strength: f64,
+}
+
+#[derive(Clone, Debug)]
 pub struct OrbitalMigrationInput {
     pub stellar_mass_kg: f64,
     pub alpha_viscosity: f64,
@@ -36,6 +43,7 @@ pub struct OrbitalMigrationInput {
     pub maximum_substeps: usize,
     pub gap_opening_threshold: f64,
     pub inner_edge_trap_strength: f64,
+    pub migration_traps: Vec<MigrationTrap>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -233,11 +241,18 @@ fn migration_rate(
     let trap_width = edge_sample.scale_height.max(input.inner_radius_m * 1e-4);
     let trap_radius = (input.inner_radius_m + 2.0 * trap_width).min(input.outer_radius_m);
     let offset = (radius - trap_radius) / trap_width;
-    let trap = if offset.abs() <= 4.0 {
-        -offset * (-0.5 * offset * offset).exp() * input.inner_edge_trap_strength
-            * if regime == "type-II" { 0.75 } else { 1.0 } * radius / timescale
+    let regime_scale = if regime == "type-II" { 0.75 } else { 1.0 };
+    let inner_trap = if offset.abs() <= 4.0 {
+        -offset * (-0.5 * offset * offset).exp()
+            * input.inner_edge_trap_strength * regime_scale * radius / timescale
     } else { 0.0 };
-    let rate = base + trap;
+    let mut rate = base + inner_trap;
+    for trap in &input.migration_traps {
+        let trap_offset = (radius - trap.radius_m) / trap.width_m;
+        if trap_offset.abs() > 4.0 { continue; }
+        let restoring_shape = -trap_offset * (-0.5 * trap_offset * trap_offset).exp();
+        rate += restoring_shape * trap.strength * regime_scale * radius / timescale;
+    }
     let effective_time = if rate.abs() > 0.0 { radius / rate.abs() } else { timescale };
     (rate, effective_time, regime, gap)
 }
@@ -260,6 +275,14 @@ pub fn evolve_orbital_migration_from_state(
     positive(input.gap_opening_threshold, "gap opening threshold")?;
     if !input.inner_edge_trap_strength.is_finite() || input.inner_edge_trap_strength < 0.0 || input.inner_edge_trap_strength > 10.0 {
         return Err("Inner-edge trap strength must be in [0, 10].".into());
+    }
+    for (index, trap) in input.migration_traps.iter().enumerate() {
+        positive(trap.radius_m, &format!("migrationTraps[{index}].radiusM"))?;
+        positive(trap.width_m, &format!("migrationTraps[{index}].widthM"))?;
+        if trap.radius_m < input.inner_radius_m || trap.radius_m > input.outer_radius_m
+            || !trap.strength.is_finite() || !(0.0..=20.0).contains(&trap.strength) {
+            return Err(format!("migrationTraps[{index}] is outside its valid range."));
+        }
     }
     if input.maximum_substeps == 0 || input.bodies.is_empty() || input.bodies.len() > MAX_BODIES {
         return Err("Migration requires 1..=128 bodies and a positive maximumSubsteps.".into());
@@ -465,6 +488,7 @@ mod tests {
             maximum_time_step_seconds: 1.0e9,
             maximum_substeps: 20_000, gap_opening_threshold: 1.0,
             inner_edge_trap_strength: 4.0,
+            migration_traps: Vec::new(),
         }
     }
     #[test]

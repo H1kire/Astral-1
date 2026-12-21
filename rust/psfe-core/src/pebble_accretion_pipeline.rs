@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::time::Instant;
 use crate::pebble_accretion::{create_pebble_accretion_requests, PebbleAccretionRequestInput, PebbleCouplingBodyState};
 use crate::radial_disk_evolution::{DustTransferRequest, GasAccretionRequest, RadialDiskEvolution};
-use crate::orbital_migration::{evolve_orbital_migration_from_state, MigrationBodyInput, MigrationSnapshot, OrbitalMigrationInput};
+use crate::orbital_migration::{evolve_orbital_migration_from_state, MigrationBodyInput, MigrationSnapshot, MigrationTrap, OrbitalMigrationInput};
 
 const G: f64 = 6.6743e-11;
 const KB: f64 = 1.380649e-23;
@@ -30,9 +30,28 @@ pub struct LiveMigrationOptions {
     pub maximum_substeps: usize,
     pub gap_opening_threshold: f64,
     pub inner_edge_trap_strength: f64,
+    pub migration_traps: Vec<MigrationTrap>,
 }
 
 
+
+#[derive(Clone, Debug)]
+pub struct PebbleCouplingOptions {
+    pub maximum_transport_stokes_number: f64,
+    pub shared_throughput: bool,
+    pub global_flow_budget_fraction: f64,
+    pub runaway_accretion_exponent: f64,
+}
+impl Default for PebbleCouplingOptions {
+    fn default() -> Self {
+        Self {
+            maximum_transport_stokes_number: 0.01,
+            shared_throughput: false,
+            global_flow_budget_fraction: 1.0,
+            runaway_accretion_exponent: 0.0,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +90,12 @@ pub struct PebbleAccretionPipelineResult {
     pub captured_pebble_mass_kg: f64,
     pub requested_gas_mass_kg: f64,
     pub captured_gas_mass_kg: f64,
+    pub global_disk_flow_budget_kg: f64,
+    pub global_flow_requested_mass_kg: f64,
+    pub global_flow_rejected_demand_kg: f64,
+    pub global_flow_limited_step_count: u64,
+    pub peak_inward_disk_flow_rate_kg_per_second: f64,
+    pub shared_throughput: bool,
     pub gas_mass_conservation_error_kg: f64,
     pub dust_mass_conservation_error_kg: f64,
     pub mass_boundary_loss_kg: f64,
@@ -96,6 +121,20 @@ pub fn evolve_pebble_accretion_with_migration(
     mean_molecular_weight: f64, bodies: &[PebbleAccretionBodyInput],
     duration_seconds: f64, coupling_step_seconds: f64, maximum_steps: usize,
     migration_options: Option<&LiveMigrationOptions>,
+) -> Result<PebbleAccretionPipelineResult, String> {
+    evolve_pebble_accretion_with_migration_and_options(
+        disk, stellar_mass_kg, alpha_viscosity, mean_molecular_weight, bodies,
+        duration_seconds, coupling_step_seconds, maximum_steps, migration_options,
+        &PebbleCouplingOptions::default(),
+    )
+}
+
+pub fn evolve_pebble_accretion_with_migration_and_options(
+    disk: &mut RadialDiskEvolution, stellar_mass_kg: f64, alpha_viscosity: f64,
+    mean_molecular_weight: f64, bodies: &[PebbleAccretionBodyInput],
+    duration_seconds: f64, coupling_step_seconds: f64, maximum_steps: usize,
+    migration_options: Option<&LiveMigrationOptions>,
+    coupling_options: &PebbleCouplingOptions,
 ) -> Result<PebbleAccretionPipelineResult, String> {
     for (name, value) in [
         ("stellarMassKg", stellar_mass_kg), ("alphaViscosity", alpha_viscosity),
@@ -142,7 +181,22 @@ pub fn evolve_pebble_accretion_with_migration(
     }).collect();
     let mut requested_gas_mass_kg = 0.0;
     let mut gas_wall_time_milliseconds = 0.0;
+    if !coupling_options.maximum_transport_stokes_number.is_finite()
+        || coupling_options.maximum_transport_stokes_number <= 0.0
+        || coupling_options.maximum_transport_stokes_number > 1.0
+        || !coupling_options.global_flow_budget_fraction.is_finite()
+        || coupling_options.global_flow_budget_fraction <= 0.0
+        || coupling_options.global_flow_budget_fraction > 1.0
+        || !coupling_options.runaway_accretion_exponent.is_finite()
+        || coupling_options.runaway_accretion_exponent < 0.0 {
+        return Err("Pebble coupling options contain an invalid Stokes cap, flow budget, or runaway exponent.".into());
+    }
     let mut migration_state: Option<MigrationSnapshot> = None;
+    let mut global_disk_flow_budget_kg = 0.0;
+    let mut global_flow_requested_mass_kg = 0.0;
+    let mut global_flow_rejected_demand_kg = 0.0;
+    let mut global_flow_limited_step_count = 0_u64;
+    let mut peak_inward_disk_flow_rate_kg_per_second: f64 = 0.0;
 
     for _ in 0..step_count {
         disk.advance(dt)?;
@@ -160,10 +214,11 @@ pub fn evolve_pebble_accretion_with_migration(
                     eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
                 }).collect(),
                 duration_seconds: dt,
-                maximum_time_step_seconds: options.maximum_time_step_seconds.min((dt / 8.0).max(1.0)),
+                maximum_time_step_seconds: options.maximum_time_step_seconds.min((dt / 4.0).max(1.0)),
                 maximum_substeps: options.maximum_substeps,
                 gap_opening_threshold: options.gap_opening_threshold,
                 inner_edge_trap_strength: options.inner_edge_trap_strength,
+                migration_traps: options.migration_traps.clone(),
             }, migration_state.as_ref())?;
             for migrated in &migration.bodies {
                 if let Some(body) = states.iter_mut().find(|body| body.id == migrated.id) {
@@ -179,13 +234,19 @@ pub fn evolve_pebble_accretion_with_migration(
             migration_state = Some(migration);
         }
         let snapshot = disk.snapshot();
+        let unperturbed_pressure_gradient = snapshot.radial_edges_m.windows(2)
+            .map(|edge| disk.unperturbed_pressure_gradient_at((edge[0] * edge[1]).sqrt()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let transport_stokes_number = snapshot.dust_stokes_number.iter()
+            .map(|value| value.min(coupling_options.maximum_transport_stokes_number))
+            .collect::<Vec<_>>();
         let plan = create_pebble_accretion_requests(&PebbleAccretionRequestInput {
             stellar_mass_kg, mean_molecular_weight, alpha_viscosity,
             radial_edges_m: snapshot.radial_edges_m.clone(),
             dust_surface_density_kg_m2: snapshot.dust_surface_density_kg_m2.clone(),
             temperature_k: snapshot.temperature_k.clone(),
-            pressure_gradient: snapshot.pressure_gradient.clone(),
-            particle_stokes_number: snapshot.dust_stokes_number.clone(),
+            pressure_gradient: unperturbed_pressure_gradient,
+            particle_stokes_number: transport_stokes_number,
             bodies: states.iter().map(|body| PebbleCouplingBodyState {
                 id: body.id.clone(), semi_major_axis_m: body.semi_major_axis_m,
                 core_mass_kg: body.core_mass_kg,
@@ -215,6 +276,8 @@ pub fn evolve_pebble_accretion_with_migration(
         let gas_step_started = Instant::now();
         let gas_snapshot = disk.snapshot();
         let mut gas_requests = Vec::with_capacity(states.len());
+        let mut step_requested_gas_mass_kg = 0.0;
+        let mut step_peak_flow_rate_kg_per_second: f64 = 0.0;
         for state in &mut states {
             let cell = gas_snapshot.radial_edges_m.windows(2).position(|edge|
                 state.semi_major_axis_m >= edge[0] && state.semi_major_axis_m < edge[1]
@@ -242,8 +305,12 @@ pub fn evolve_pebble_accretion_with_migration(
             let machida_2d = 0.14 * omega * gap_sigma * scale_height.powi(2);
             let supply_rate = machida_3d.min(machida_2d).min(flux).max(0.0);
             state.final_accretion_rate_gas_kg_per_second = supply_rate;
+            step_peak_flow_rate_kg_per_second = step_peak_flow_rate_kg_per_second.max(flux);
+            let runaway_factor = 1.0 / (1.0 + state.envelope_mass_kg / state.core_mass_kg)
+                .powf(coupling_options.runaway_accretion_exponent);
             let kh = (state.initial_kelvin_helmholtz_timescale_seconds
-                * (state.initial_core_mass_kg / state.core_mass_kg).powi(3))
+                * (state.initial_core_mass_kg / state.core_mass_kg).powi(3)
+                * runaway_factor)
                 .max(1.0e4 * SECONDS_PER_YEAR);
             state.final_kelvin_helmholtz_timescale_seconds = kh;
             let envelope_room = (state.core_mass_kg * MAXIMUM_ENVELOPE_TO_CORE_RATIO
@@ -251,11 +318,30 @@ pub fn evolve_pebble_accretion_with_migration(
             let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
             let requested = kh_demand.min(supply_rate * dt);
             requested_gas_mass_kg += requested;
-            state.requested_gas_mass_kg += requested;
+            step_requested_gas_mass_kg += requested;
             gas_requests.push(GasAccretionRequest {
                 id: state.id.clone(), radius_m: state.semi_major_axis_m,
                 requested_mass_kg: requested,
             });
+        }
+        peak_inward_disk_flow_rate_kg_per_second =
+            peak_inward_disk_flow_rate_kg_per_second.max(step_peak_flow_rate_kg_per_second);
+        global_flow_requested_mass_kg += step_requested_gas_mass_kg;
+        let shared_flow_budget_kg = step_peak_flow_rate_kg_per_second
+            * dt * coupling_options.global_flow_budget_fraction;
+        global_disk_flow_budget_kg += shared_flow_budget_kg;
+        let shared_flow_scale = if coupling_options.shared_throughput && step_requested_gas_mass_kg > 0.0 {
+            (shared_flow_budget_kg / step_requested_gas_mass_kg).min(1.0)
+        } else { 1.0 };
+        if shared_flow_scale < 1.0 {
+            global_flow_limited_step_count += 1;
+            global_flow_rejected_demand_kg += step_requested_gas_mass_kg * (1.0 - shared_flow_scale);
+        }
+        for request in &mut gas_requests {
+            request.requested_mass_kg *= shared_flow_scale;
+            if let Some(state) = states.iter_mut().find(|state| state.id == request.id) {
+                state.requested_gas_mass_kg += request.requested_mass_kg;
+            }
         }
         let gas_allocation = disk.accrete_gas_at_radii(gas_requests)?;
         let gas_by_id: HashMap<String, f64> = gas_allocation.allocations.into_iter()
@@ -306,7 +392,7 @@ pub fn evolve_pebble_accretion_with_migration(
             "Pebble isolation uses the bounded analytic fit and live cell pressure gradient, not a resolved multi-fluid streaming-instability solver.".into(),
             "Pebble accretion, gas-envelope growth, orbital migration and planet-driven gap feedback advance on the same live disk clock; migration state and active first-order resonance locks persist between coupling intervals.".into(),
             "Planet-driven gas and dust gaps use a conservative reduced-order torque closure that redistributes displaced material to neighbouring shoulders; it is not a resolved 2D hydrodynamic planet-disk calculation.".into(),
-            "Gas capture follows the TypeScript local-annulus prescription with Machida 3D/2D limits, Kelvin–Helmholtz demand, gap depletion and finite shared annular inventory; shared-throughput mode remains a separate closure.".into(),
+            "Gas capture follows the TypeScript Machida 3D/2D and Kelvin–Helmholtz closure; when enabled, all embryos share one global inward-flow budget before finite-annulus allocation.".into(),
         ],
     })
 }
@@ -356,6 +442,7 @@ mod tests {
                 maximum_substeps: 128,
                 gap_opening_threshold: 1.0,
                 inner_edge_trap_strength: 4.0,
+                migration_traps: Vec::new(),
             }),
         ).unwrap();
         let migration = result.migration_snapshot.expect("live migration snapshot");

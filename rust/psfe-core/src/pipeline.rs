@@ -35,11 +35,14 @@ use crate::solid_accretion::{
     SolidAccretionEmbryoInput, SolidAccretionInput,
 };
 use crate::orbital_migration::{
-    evolve_orbital_migration, MigrationBodyInput, OrbitalMigrationInput,
+    evolve_orbital_migration, MigrationBodyInput, MigrationTrap, OrbitalMigrationInput,
 };
 use crate::migration_nbody::integrate_migrated_system;
 use crate::impact::{simulate_giant_impact_and_satellite, GiantImpactSatelliteResult};
-use crate::pebble_accretion_pipeline::{evolve_pebble_accretion_with_migration, LiveMigrationOptions, PebbleAccretionBodyInput, PebbleAccretionPipelineResult};
+use crate::pebble_accretion_pipeline::{
+    evolve_pebble_accretion_with_migration_and_options, LiveMigrationOptions,
+    PebbleAccretionBodyInput, PebbleAccretionPipelineResult, PebbleCouplingOptions,
+};
 use crate::planetary_postprocessing::{
     post_process_planetary_system, PlanetaryPostProcessingInput, PostProcessingComposition,
     PostProcessingEmbryo,
@@ -404,7 +407,7 @@ pub fn run_formation_pipeline(
         duration_seconds: request.scenario.solid_growth_duration_seconds,
         fragmentation_velocity_m_per_second: DEFAULT_FRAGMENTATION_VELOCITY_M_PER_SECOND,
     })?;
-    disk.set_dust_stokes_profile(growth.cells.iter().map(|cell| cell.stokes_number).collect())?;
+    disk.set_dust_stokes_profile(growth.cells.iter().map(|cell| cell.stokes_number.min(0.01)).collect())?;
     let grown_snapshot = disk.snapshot();
     let growth_disk_summary = disk.summary();
     let growth_elapsed_ms = growth_started.elapsed().as_secs_f64() * 1000.0;
@@ -607,11 +610,16 @@ pub fn run_formation_pipeline(
             maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
             gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
             inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+            migration_traps: disk_input.options.pressure_bumps.iter().map(|bump| MigrationTrap {
+                radius_m: bump.radius_m,
+                width_m: bump.width_m,
+                strength: (bump.amplitude * 3.0).clamp(4.0, 8.0),
+            }).collect(),
         })
     } else { None };
     let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
         if remaining_disk_lifetime_seconds > 0.0 {
-            Some(evolve_pebble_accretion_with_migration(
+            Some(evolve_pebble_accretion_with_migration_and_options(
                 &mut disk, request.star.mass_kg, request.disk.alpha_viscosity,
                 DEFAULT_MEAN_MOLECULAR_WEIGHT,
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
@@ -625,6 +633,12 @@ pub fn run_formation_pipeline(
                 remaining_disk_lifetime_seconds,
                 25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
                 live_migration_options.as_ref(),
+                &PebbleCouplingOptions {
+                    maximum_transport_stokes_number: 0.01,
+                    shared_throughput: true,
+                    global_flow_budget_fraction: 0.25,
+                    runaway_accretion_exponent: 0.0,
+                },
             )?)
         } else { None };
     let pebble_accretion_diagnostics = pebble_accretion_result.as_ref().map(|result| StageDiagnostics {
