@@ -190,6 +190,9 @@ mod tests {
             initial_orbital_angular_momentum_kg_m2_per_second: 0.0,
             final_orbital_angular_momentum_kg_m2_per_second: 0.0,
             gas_disk_mass_kg: 0.0,
+            resonance_captures: Vec::new(),
+            active_resonances: Vec::new(),
+            resonance_projection_angular_momentum_error_kg_m2_per_second: 0.0,
             caveats: Vec::new(),
         }
     }
