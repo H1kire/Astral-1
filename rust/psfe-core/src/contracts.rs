@@ -264,6 +264,19 @@ impl FormationRequest {
             if let Some(radius) = settings.post_impact_remnant_radius_m {
                 positive(radius, "collisionImpactSettings.postImpactRemnantRadiusM")?;
             }
+            if let Some(satellite) = settings.post_impact_satellite_body.as_ref() {
+                if settings.post_impact_remnant_radius_m.is_none() {
+                    return Err("postImpactSatelliteBody requires postImpactRemnantRadiusM.".into());
+                }
+                if satellite.id.trim().is_empty() {
+                    return Err("postImpactSatelliteBody.id must not be empty.".into());
+                }
+                positive(satellite.mass_kg, "collisionImpactSettings.postImpactSatelliteBody.massKg")?;
+                if satellite.position_m.iter().chain(satellite.velocity_m_per_second.iter())
+                    .any(|value| !value.is_finite()) {
+                    return Err("postImpactSatelliteBody Cartesian state must be finite.".into());
+                }
+            }
         }
         if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
             return Err("maximumEmbryos must be in [1, 128].".into());
@@ -417,6 +430,19 @@ mod tests {
 
         value.collision_impact_settings[0].disruption_specific_energy_j_per_kg = 0.0;
         assert!(value.validate().unwrap_err().contains("disruptionSpecificEnergy"));
+
+        value.collision_impact_settings[0].disruption_specific_energy_j_per_kg = 1.0e6;
+        value.collision_impact_settings[0].post_impact_satellite_body = Some(crate::n_body::NBody {
+            id: "moon".into(),
+            mass_kg: 1.0e20,
+            position_m: [1.0e8, 0.0, 0.0],
+            velocity_m_per_second: [0.0, 1.0e3, 0.0],
+        });
+        assert!(value.validate().unwrap_err().contains("requires postImpactRemnantRadiusM"));
+
+        value.collision_impact_settings[0].post_impact_remnant_radius_m = Some(6.4e6);
+        value.collision_impact_settings[0].post_impact_satellite_body.as_mut().unwrap().mass_kg = -1.0;
+        assert!(value.validate().unwrap_err().contains("postImpactSatelliteBody.massKg"));
     }
 
     #[test]
