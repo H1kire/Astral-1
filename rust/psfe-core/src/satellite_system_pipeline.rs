@@ -322,6 +322,39 @@ mod tests {
     }
 
     #[test]
+    fn generated_satellite_state_is_seeded_and_is_authoritative_for_tides() {
+        let mut input = empty_input();
+        input.tidal_evolutions.push(SatelliteTidalEvolutionInput {
+            id: "formed-moon".into(), parent_mass_kg: 5.683e26,
+            parent_radius_m: 5.823e7, parent_semi_major_axis_m: 1.43e12,
+            stellar_mass_kg: 1.989e30,
+            parent_spin_angular_velocity_rad_per_second: 1.6e-4,
+            parent_moment_of_inertia_factor: None,
+            // Deliberately stale values: the generated moon state must win.
+            satellite_mass_kg: 2.0e22, satellite_radius_m: 1.2e6,
+            satellite_semi_major_axis_m: 3.0e8,
+            satellite_bulk_density_kg_m3: 1500.0,
+            love_number_k2: 0.39, tidal_quality_factor_q: 1e4,
+            evolution_duration_seconds: 1e10, integration_steps: Some(64),
+        });
+        let seeded = vec![SatelliteLifecycleRecord {
+            id: "formed-moon".into(), parent_id: "saturn".into(),
+            mass_kg: 1.0e22, physical_radius_m: 1.0e6,
+            initial_semi_major_axis_m: 2.0e8, final_semi_major_axis_m: 2.0e8,
+            eccentricity: 0.0, origin: "circumplanetary-disk".into(),
+            tidal_evolution_index: None,
+        }];
+        let result = run_satellite_system_pipeline_with_seeded_satellites(&input, &seeded).unwrap();
+        assert_eq!(result.mass_ledger.circumplanetary_formed_satellite_mass_kg, 1.0e22);
+        assert_eq!(result.mass_ledger.satellite_count, 1);
+        assert_eq!(result.satellites[0].initial_semi_major_axis_m, 2.0e8);
+        assert_eq!(result.tidal_evolutions[0].initial_semi_major_axis_m, 2.0e8);
+        assert_eq!(result.tidal_evolutions[0].initial_orbital_angular_momentum_kg_m2_per_second,
+            1.0e22 * (6.67430e-11 * 5.683e26 * 2.0e8_f64).sqrt());
+        assert_eq!(result.satellites[0].tidal_evolution_index, Some(0));
+    }
+
+    #[test]
     fn tidal_evolution_cannot_target_an_unknown_satellite() {
         let mut input = empty_input();
         input.tidal_evolutions.push(SatelliteTidalEvolutionInput {
