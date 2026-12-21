@@ -349,9 +349,19 @@ pub fn run_formation_pipeline(
         let radii = pre_hydro_snapshot.radial_edges_m.windows(2)
             .map(|edge| (edge[0] * edge[1]).sqrt())
             .collect::<Vec<_>>();
-        let keplerian_velocity = radii.iter()
-            .map(|radius| (6.67430e-11 * request.star.mass_kg / radius).sqrt())
-            .collect::<Vec<_>>();
+        let surface_profiles = radii.iter()
+            .map(|radius| disk.surface_density_at(*radius))
+            .collect::<Result<Vec<_>, _>>()?;
+        let temperature_components = radii.iter()
+            .map(|radius| disk.temperature_components_at(*radius))
+            .collect::<Result<Vec<_>, _>>()?;
+        let gas_orbital_velocity = radii.iter()
+            .map(|radius| disk.gas_orbital_velocity_at(*radius))
+            .collect::<Result<Vec<_>, _>>()?;
+        let gas_surface_density = surface_profiles.iter().map(|profile| profile.0).collect::<Vec<_>>();
+        let dust_surface_density = surface_profiles.iter().map(|profile| profile.1).collect::<Vec<_>>();
+        let irradiation_temperature = temperature_components.iter().map(|profile| profile.0).collect::<Vec<_>>();
+        let total_temperature = temperature_components.iter().map(|profile| profile.1).collect::<Vec<_>>();
         let inner_orbital_period = 2.0 * std::f64::consts::PI
             * (request.disk.inner_radius_m.powi(3)
                 / (6.67430e-11 * request.star.mass_kg)).sqrt();
@@ -370,25 +380,24 @@ pub fn run_formation_pipeline(
             pressure_floor_pa: 1e-12,
             maximum_time_step_seconds: request.solvers.maximum_time_step_seconds,
             alpha_viscosity: request.disk.alpha_viscosity,
-            cooling_time_orbits: 10.0,
-            irradiation_temperature_k: pre_hydro_snapshot.temperature_k
-                .iter().copied().sum::<f64>() / radial_cells as f64,
-            irradiation_temperature_profile_k: pre_hydro_snapshot.temperature_k.clone(),
+            cooling_time_orbits: 1.0,
+            irradiation_temperature_k: irradiation_temperature.iter().copied().sum::<f64>() / radial_cells as f64,
+            irradiation_temperature_profile_k: irradiation_temperature,
             dust_stokes_number: request.disk.dust_stokes_number.unwrap_or(0.01),
             gas_to_dust_ratio: request.disk.gas_to_dust_ratio,
         };
         let hydro_initial = PolarHydroInitial {
-            surface_density_kg_m2: pre_hydro_snapshot.gas_surface_density_kg_m2[0],
-            temperature_k: pre_hydro_snapshot.temperature_k[0],
-            surface_density_profile_kg_m2: pre_hydro_snapshot.gas_surface_density_kg_m2.clone(),
-            temperature_profile_k: pre_hydro_snapshot.temperature_k.clone(),
+            surface_density_kg_m2: gas_surface_density[0],
+            temperature_k: total_temperature[0],
+            surface_density_profile_kg_m2: gas_surface_density,
+            temperature_profile_k: total_temperature,
             radial_velocity_m_per_second: 0.0,
-            azimuthal_velocity_m_per_second: keplerian_velocity[0],
+            azimuthal_velocity_m_per_second: gas_orbital_velocity[0],
             radial_velocity_profile_m_per_second: vec![0.0; radial_cells],
-            azimuthal_velocity_profile_m_per_second: keplerian_velocity.clone(),
-            dust_surface_density_profile_kg_m2: pre_hydro_snapshot.dust_surface_density_kg_m2.clone(),
-            dust_radial_velocity_profile_m_per_second: pre_hydro_snapshot.dust_radial_velocity_m_per_second.clone(),
-            dust_azimuthal_velocity_profile_m_per_second: keplerian_velocity,
+            azimuthal_velocity_profile_m_per_second: gas_orbital_velocity.clone(),
+            dust_surface_density_profile_kg_m2: dust_surface_density,
+            dust_radial_velocity_profile_m_per_second: vec![0.0; radial_cells],
+            dust_azimuthal_velocity_profile_m_per_second: gas_orbital_velocity,
             mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
         };
         let mut hydro = PolarProtoplanetaryHydro::new(hydro_config, hydro_initial)?;

@@ -212,6 +212,7 @@ fn solve_tridiagonal(lower: &[f64], diagonal: &[f64], upper: &[f64], rhs: &[f64]
 pub struct RadialDiskEvolution {
     disk: DiskModelParameters,
     gas_normalization: f64,
+    dust_normalization: f64,
     options: DiskEvolutionOptions,
     edges: Vec<f64>,
     cells: Vec<Cell>,
@@ -318,11 +319,63 @@ impl RadialDiskEvolution {
         let mass = |v:&[f64]| v.iter().zip(&cells).map(|(s,c)|s*c.area).sum::<f64>();
         let initial_gas=mass(&gas); let initial_dust=mass(&dust);
         let initial_accretion_rate=d.accretion_rate_kg_per_second;
-        Ok(Self { disk:input.disk, gas_normalization:gas_norm, options:input.options, edges, cells, gas,dust,stokes,
+        Ok(Self { disk:input.disk, gas_normalization:gas_norm, dust_normalization:dust_norm, options:input.options, edges, cells, gas,dust,stokes,
             initial_gas,initial_dust,elapsed:0.0,accreted_gas:0.0,accreted_dust:0.0,
             wind_gas:0.0,wind_dust:0.0,planet_gas:0.0,planetesimal_dust:0.0,
             planet_dust:0.0,accretion_rate:initial_accretion_rate })
     }
+    /// Point-sampled initial gas/dust surface density, matching TypeScript DiskModel.surfaceDensityAt().
+    pub fn surface_density_at(&self, radius_m: f64) -> Result<(f64, f64), String> {
+        positive(radius_m, "radiusM")?;
+        if radius_m < self.disk.inner_radius_m || radius_m > self.disk.outer_radius_m {
+            return Err("radiusM must lie inside the disk boundaries.".into());
+        }
+        let profile = shape(radius_m, self.disk.characteristic_radius_m, self.disk.surface_density_exponent);
+        Ok((self.gas_normalization * profile, self.dust_normalization * profile))
+    }
+
+    /// Returns (irradiation temperature, total temperature), matching TypeScript temperatureComponents().
+    pub fn temperature_components_at(&self, radius_m: f64) -> Result<(f64, f64), String> {
+        positive(radius_m, "radiusM")?;
+        if radius_m < self.disk.inner_radius_m || radius_m > self.disk.outer_radius_m {
+            return Err("radiusM must lie inside the disk boundaries.".into());
+        }
+        Ok(disk_temperature(radius_m, &self.disk, self.accretion_rate))
+    }
+
+    /// Pressure-supported gas orbital velocity, matching TypeScript DiskModel.stateAt().
+    pub fn gas_orbital_velocity_at(&self, radius_m: f64) -> Result<f64, String> {
+        let (_, temperature) = self.temperature_components_at(radius_m)?;
+        let sound_speed = (KB * temperature /
+            (self.disk.mean_molecular_weight * MP)).sqrt();
+        let angular_frequency = (G * self.disk.stellar_mass_kg / radius_m.powi(3)).sqrt();
+        let keplerian = (G * self.disk.stellar_mass_kg / radius_m).sqrt();
+        let epsilon = 1e-3;
+        let lower = (radius_m * (1.0 - epsilon)).max(self.disk.inner_radius_m);
+        let upper = (radius_m * (1.0 + epsilon)).min(self.disk.outer_radius_m);
+        let pressure_at = |radius: f64| {
+            let (_, local_temperature) = disk_temperature(radius, &self.disk, self.accretion_rate);
+            let local_sound = (KB * local_temperature /
+                (self.disk.mean_molecular_weight * MP)).sqrt();
+            let local_omega = (G * self.disk.stellar_mass_kg / radius.powi(3)).sqrt();
+            let local_scale_height = local_sound / local_omega;
+            let local_surface = self.gas_normalization
+                * shape(radius, self.disk.characteristic_radius_m, self.disk.surface_density_exponent);
+            let midplane_density = local_surface / ((2.0 * PI).sqrt() * local_scale_height);
+            midplane_density * local_sound * local_sound
+        };
+        let pressure_gradient = if lower == upper { 0.0 } else {
+            (pressure_at(upper).ln() - pressure_at(lower).ln()) /
+                (upper.ln() - lower.ln())
+        };
+        let correction = 1.0 + pressure_gradient * (sound_speed / keplerian).powi(2);
+        if !correction.is_finite() || correction <= 0.0 {
+            return Err("Disk pressure gradient produced a non-physical orbital velocity.".into());
+        }
+        let _ = angular_frequency;
+        Ok(keplerian * correction.sqrt())
+    }
+
     fn mass(&self, values:&[f64])->f64 {
         values.iter().zip(&self.cells).map(|(s,c)|s*c.area).sum()
     }
