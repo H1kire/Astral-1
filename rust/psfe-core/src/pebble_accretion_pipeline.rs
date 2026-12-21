@@ -276,7 +276,8 @@ mod tests {
         let mut disk = test_disk();
         let result = evolve_pebble_accretion(&mut disk, 1.98847e30, 1e-3, 2.34,
             &[PebbleAccretionBodyInput { id: "embryo-1".into(),
-                semi_major_axis_m: 2.0 * 1.495978707e11, core_mass_kg: 5.9722e24 }],
+                semi_major_axis_m: 2.0 * 1.495978707e11, core_mass_kg: 5.9722e24,
+                kelvin_helmholtz_timescale_seconds: 1.0e6 * SECONDS_PER_YEAR }],
             2.0e9, 1.0e9, 8).unwrap();
         assert_eq!(result.step_count, 2);
         assert_eq!(result.bodies.len(), 1);
