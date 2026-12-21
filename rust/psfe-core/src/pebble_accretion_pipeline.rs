@@ -174,7 +174,7 @@ pub fn evolve_pebble_accretion_with_migration(
             }
             disk.apply_planet_gap_feedback(
                 &states.iter().map(|body| (body.semi_major_axis_m, body.core_mass_kg + body.envelope_mass_kg)).collect::<Vec<_>>(),
-                alpha_viscosity,
+                alpha_viscosity, dt,
             )?;
             migration_state = Some(migration);
         }
