@@ -5,6 +5,7 @@
 //! JSON is only used at the API boundary and for archived stage payloads.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const PSFE_SCHEMA_VERSION: u32 = 1;
 
@@ -23,6 +24,10 @@ pub struct FormationRequest {
     /// Optional physical region definitions for residual planetesimal reservoirs.
     #[serde(default)]
     pub small_body_regions: Vec<crate::small_bodies::RegionInput>,
+    /// Optional measured/modelled physical radii for collision-aware N-body encounters.
+    /// The stellar radius is taken from `star`; planet radii must be supplied by the caller.
+    #[serde(default)]
+    pub collision_radii_m: BTreeMap<String, f64>,
     #[serde(default)]
     pub solvers: SolverSettings,
 }
@@ -218,6 +223,12 @@ impl FormationRequest {
             self.scenario.encounter_integration_seconds,
             "encounter integration duration",
         )?;
+        for (body_id, radius_m) in &self.collision_radii_m {
+            if body_id.trim().is_empty() {
+                return Err("Collision-radius body IDs must not be empty.".into());
+            }
+            positive(*radius_m, &format!("collisionRadiiM.{body_id}"))?;
+        }
         if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
             return Err("maximumEmbryos must be in [1, 128].".into());
         }
@@ -288,6 +299,7 @@ mod tests {
             },
             impact_events: Vec::new(),
             small_body_regions: Vec::new(),
+            collision_radii_m: BTreeMap::new(),
             solvers: SolverSettings::default(),
         }
     }
