@@ -388,8 +388,12 @@ pub fn run_formation_pipeline(
         gas_accretion_started.elapsed().as_secs_f64() * 1000.0;
     let gas_accretion_diagnostics = StageDiagnostics {
         stage: FormationStage::GasAccretion,
-        wall_time_milliseconds: gas_accretion_elapsed_ms,
-        step_count: gas_accretion_snapshot.embryos.len() as u64,
+        wall_time_milliseconds: pebble_accretion_result.as_ref()
+            .map(|result| result.gas_wall_time_milliseconds)
+            .unwrap_or(gas_accretion_elapsed_ms),
+        step_count: pebble_accretion_result.as_ref()
+            .map(|result| result.step_count)
+            .unwrap_or(gas_accretion_snapshot.embryos.len() as u64),
         mesh_cell_count: Some(grown_snapshot.gas_surface_density_kg_m2.len() as u64),
         conservation: Some(ConservationDiagnostics {
             initial_mass_kg: Some(gas_mass_before_accretion_kg),
