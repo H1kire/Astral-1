@@ -33,6 +33,7 @@ pub mod satellite_formation;
 pub mod satellite_interactions;
 pub mod satellite_tides;
 pub mod circumplanetary_formation;
+pub mod circumplanetary_hydrodynamics;
 pub mod satellite_system_pipeline;
 
 #[cfg(feature = "wasm")]
@@ -467,6 +468,19 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-system pipeline result: {e}")))
+    }
+
+
+    /// Evolve a viscous, axisymmetric circumplanetary gas disk.
+    #[wasm_bindgen]
+    pub fn evolve_circumplanetary_hydrodynamics_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::circumplanetary_hydrodynamics::CircumplanetaryHydroInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid CPD hydro input: {e}")))?;
+        let result = crate::circumplanetary_hydrodynamics::evolve_circumplanetary_hydrodynamics(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize CPD hydro result: {e}")))
     }
 
 }
