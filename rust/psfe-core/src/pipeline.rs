@@ -53,6 +53,7 @@ use crate::polar_hydrodynamics::{
     PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
 };
 use crate::small_bodies::{build_reservoirs, ReservoirInput};
+use crate::satellite_system_pipeline::{run_satellite_system_pipeline, SatelliteSystemPipelineResult};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -1038,6 +1039,13 @@ pub fn run_formation_pipeline(
         solid_capture_efficiency: None,
     })?;
 
+    // Optional satellite interactions execute in the same formation run.
+    // Circumplanetary formation is owned by the evolved PSFE disk above.
+    let satellite_lifecycle_result: Option<SatelliteSystemPipelineResult> =
+        request.satellite_lifecycle.as_ref()
+            .map(run_satellite_system_pipeline)
+            .transpose()?;
+
     let adiabatic_orbit_expansion_factor = stellar_evolution
         .adiabatic_orbit_expansion_factor;
     let orbital_mass_loss_status = match stellar_evolution.mass_loss_regime {
@@ -1094,6 +1102,7 @@ pub fn run_formation_pipeline(
             },
             "planets": final_planets,
             "satelliteSystems": satellite_systems,
+            "satelliteLifecycle": satellite_lifecycle_result,
             "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
             "planetaryPostProcessing": planetary_post_processing
@@ -1134,6 +1143,19 @@ pub fn run_formation_pipeline(
         warnings: Vec::new(),
         caveats: satellite_systems.caveats.clone(),
     };
+    let satellite_lifecycle_diagnostics = satellite_lifecycle_result.as_ref().map(|lifecycle| StageDiagnostics {
+        stage: FormationStage::SatelliteLifecycle,
+        wall_time_milliseconds: 0.0,
+        step_count: (lifecycle.satellites.len()
+            + lifecycle.ring_evolutions.len()
+            + lifecycle.tidal_evolutions.len()
+            + lifecycle.satellite_captures.len()
+            + lifecycle.encounter_captures.len()) as u64,
+        mesh_cell_count: None,
+        conservation: None,
+        warnings: Vec::new(),
+        caveats: lifecycle.caveats.clone(),
+    });
     let finalization_diagnostics = StageDiagnostics {
         stage: FormationStage::Finalization,
         wall_time_milliseconds: finalization_elapsed_ms,
@@ -1145,11 +1167,14 @@ pub fn run_formation_pipeline(
         } else { Vec::new() },
         caveats: vec![
             "Solid composition currently uses a deterministic two-zone condensation closure; chemistry-resolved radial composition is not yet connected.".into(),
-            "Circumplanetary satellite formation is reduced-order; long-term moon-moon dynamics and tidal survival are not integrated into this system-level pipeline.".into(),
+            "Automatically generated circumplanetary satellites remain a reduced-order disk-formation result; caller-supplied capture, ring and tidal stages execute through the optional satelliteLifecycle branch with an independent source ledger.".into(),
         ],
     };
 
     let mut diagnostics = Vec::new();
+    if let Some(diagnostic) = satellite_lifecycle_diagnostics {
+        diagnostics.push(diagnostic);
+    }
     if let Some(diagnostic) = hydrodynamics_diagnostics {
         diagnostics.push(diagnostic);
     }
@@ -1242,6 +1267,12 @@ pub fn run_formation_pipeline(
         "stage": "satellite-systems",
         "snapshot": satellite_systems,
     }));
+    if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
+        stage_snapshots.push(serde_json::json!({
+            "stage": "satellite-lifecycle",
+            "snapshot": lifecycle,
+        }));
+    }
     if let Some(system) = final_system.as_ref() {
         stage_snapshots.push(serde_json::json!({
             "stage": "finalization",
@@ -1320,11 +1351,57 @@ mod tests {
             small_body_regions: Vec::new(),
             collision_radii_m: std::collections::BTreeMap::new(),
             collision_impact_settings: Vec::new(),
+            satellite_lifecycle: None,
             solvers: SolverSettings {
                 maximum_time_step_seconds: 1e7,
                 ..SolverSettings::default()
             },
         }
+    }
+
+    #[test]
+    fn pipeline_integrates_explicit_ring_and_satellite_lifecycle_modules() {
+        let mut value = request();
+        value.satellite_lifecycle = Some(crate::satellite_system_pipeline::SatelliteSystemPipelineInput {
+            circumplanetary_formation: None,
+            satellite_captures: Vec::new(),
+            encounter_captures: Vec::new(),
+            ring_evolutions: vec![crate::satellite_system_pipeline::RingEvolutionRequest {
+                parent_id: "saturn".into(),
+                input: crate::satellite_interactions::RingEvolutionInput {
+                    id: "pipeline-saturn-ring".into(),
+                    parent_mass_kg: 5.683e26,
+                    parent_radius_m: 5.823e7,
+                    parent_semi_major_axis_m: 1.43e12,
+                    stellar_mass_kg: 1.989e30,
+                    satellite_bulk_density_kg_m3: 1500.0,
+                    initial_ring_mass_kg: 1.0e20,
+                    ring_inner_radius_m: 7.0e7,
+                    ring_outer_radius_m: 1.0e8,
+                    particle_bulk_density_kg_m3: 900.0,
+                    characteristic_particle_radius_m: 1.0,
+                    particle_velocity_dispersion_m_per_second: 0.01,
+                    effective_viscosity_alpha: 0.1,
+                    evolution_duration_seconds: 1.0e12,
+                    satellite_accretion_efficiency: None,
+                    minimum_satellite_mass_kg: None,
+                },
+            }],
+            tidal_evolutions: Vec::new(),
+            circumplanetary_accretion: Vec::new(),
+            circumplanetary_disk_evolution: Vec::new(),
+        });
+        let result = run_formation_pipeline(&value).unwrap();
+        let lifecycle = result.stage_snapshots.iter()
+            .find(|stage| stage["stage"] == "satellite-lifecycle")
+            .expect("satellite lifecycle stage must be included");
+        assert_eq!(lifecycle["snapshot"]["ringEvolutions"].as_array().unwrap().len(), 1);
+        assert!(result.diagnostics.iter().any(|item| item.stage == FormationStage::SatelliteLifecycle));
+        let ring = &lifecycle["snapshot"]["ringEvolutions"][0];
+        let accounted = ring["finalRingMassKg"].as_f64().unwrap()
+            + ring["satelliteMassFormedKg"].as_f64().unwrap()
+            + ring["residualDebrisMassKg"].as_f64().unwrap();
+        assert!((accounted - 1.0e20).abs() / 1.0e20 < 1.0e-10);
     }
 
     #[test]
