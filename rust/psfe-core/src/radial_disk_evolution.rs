@@ -592,6 +592,70 @@ impl RadialDiskEvolution {
     }
     pub fn accrete_dust_at_cells(&mut self,r:Vec<DustTransferRequest>)->Result<AccretionResult,String>{self.transfer_dust(r,false)}
     pub fn transfer_dust_to_planetesimals_at_cells(&mut self,r:Vec<DustTransferRequest>)->Result<AccretionResult,String>{self.transfer_dust(r,true)}
+    /// Apply conservative planet-driven gap carving and redistribute displaced material
+    /// into the neighbouring disk shoulders instead of deleting disk mass.
+    pub fn apply_planet_gap_feedback(
+        &mut self,
+        planets: &[(f64, f64)],
+        alpha_viscosity: f64,
+    ) -> Result<(f64, f64), String> {
+        positive(alpha_viscosity, "gap-feedback alpha viscosity")?;
+        if planets.iter().any(|(radius, mass)| !radius.is_finite() || *radius <= self.edges[0]
+            || *radius >= self.edges[CELLS] || !mass.is_finite() || *mass <= 0.0) {
+            return Err("Planet gap-feedback inputs must have positive finite masses and radii inside the disk.".into());
+        }
+        let temperature = self.derive().temperature;
+        let mut redistributed_gas = 0.0;
+        let mut redistributed_dust = 0.0;
+        for &(radius, planet_mass) in planets {
+            let cell = self.cells.iter().enumerate()
+                .min_by(|(_, a), (_, b)| (a.centre-radius).abs().total_cmp(&(b.centre-radius).abs()))
+                .map(|(index, _)| index).unwrap_or(0);
+            let sound_speed = (KB * temperature[cell] / (self.disk.mean_molecular_weight * MP)).sqrt();
+            let omega = (G * self.disk.stellar_mass_kg / radius.powi(3)).sqrt();
+            let scale_height = sound_speed / omega;
+            let aspect = (scale_height / radius).max(1e-4);
+            let mass_ratio = planet_mass / self.disk.stellar_mass_kg;
+            let hill = radius * (mass_ratio / 3.0).cbrt();
+            let gap_parameter = mass_ratio.powi(2) / (alpha_viscosity * aspect.powi(5));
+            let gap_depth = (1.0 / (1.0 + 0.04 * gap_parameter)).clamp(0.01, 1.0);
+            let width = (2.5 * hill).max(1.5 * scale_height).max(self.cells[cell].width);
+            let mut redistribution_weights = vec![0.0; CELLS];
+            for i in 0..CELLS {
+                let distance = (self.cells[i].centre - radius).abs();
+                if distance >= 1.25 * width {
+                    let shoulder = (distance - 1.75 * width) / (0.8 * width);
+                    redistribution_weights[i] = (-0.5 * shoulder * shoulder).exp() * self.cells[i].area;
+                }
+            }
+            let weight_sum: f64 = redistribution_weights.iter().sum();
+            if weight_sum <= 0.0 { continue; }
+            let mut removed_gas = 0.0;
+            let mut removed_dust = 0.0;
+            let mut next_gas = self.gas.clone();
+            let mut next_dust = self.dust.clone();
+            for i in 0..CELLS {
+                let normalized = (self.cells[i].centre - radius) / width;
+                let carve = (1.0 - gap_depth) * (-0.5 * normalized * normalized).exp();
+                let gas_delta = self.gas[i] * carve;
+                let dust_delta = self.dust[i] * carve;
+                next_gas[i] -= gas_delta;
+                next_dust[i] -= dust_delta;
+                removed_gas += gas_delta * self.cells[i].area;
+                removed_dust += dust_delta * self.cells[i].area;
+            }
+            for i in 0..CELLS {
+                let fraction = redistribution_weights[i] / weight_sum;
+                next_gas[i] += removed_gas * fraction / self.cells[i].area;
+                next_dust[i] += removed_dust * fraction / self.cells[i].area;
+            }
+            self.gas = next_gas;
+            self.dust = next_dust;
+            redistributed_gas += removed_gas;
+            redistributed_dust += removed_dust;
+        }
+        Ok((redistributed_gas, redistributed_dust))
+    }
     pub fn summary(&self)->DiskEvolutionSummary{
         let gas=self.mass(&self.gas);let dust=self.mass(&self.dust);let f=self.derive();
         let unstable=f.toomre_q.iter().filter(|q|**q<1.0).count();
