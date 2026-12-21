@@ -280,6 +280,105 @@ fn linear_momentum(bodies: &[NBody]) -> [f64; 3] {
     total
 }
 
+/// Integrate with the same adaptive kick-drift-kick schedule as the TypeScript
+/// encounter solver. The step is recomputed from the tightest current pair time
+/// scale before every drift, rather than fixed from the initial configuration.
+pub fn integrate_n_body_adaptive(
+    initial_bodies: &[NBody],
+    duration_seconds: f64,
+    maximum_time_step_seconds: f64,
+    timestep_safety_factor: f64,
+    maximum_substeps: u64,
+) -> Result<NBodySnapshot, String> {
+    if !(MIN_BODIES..=MAX_BODIES).contains(&initial_bodies.len()) {
+        return Err("Adaptive N-body integration requires 2..=128 bodies.".into());
+    }
+    for (value, name) in [
+        (duration_seconds, "durationSeconds"),
+        (maximum_time_step_seconds, "maximumTimeStepSeconds"),
+        (timestep_safety_factor, "timestepSafetyFactor"),
+    ] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(format!("{name} must be finite and positive."));
+        }
+    }
+    if timestep_safety_factor > 0.2 || maximum_substeps == 0 {
+        return Err("Adaptive N-body safety factor must be <= 0.2 and maximumSubsteps positive.".into());
+    }
+    let pair_count = (initial_bodies.len() as u64)
+        .saturating_mul(initial_bodies.len() as u64 - 1) / 2;
+    if maximum_substeps > MAX_PAIR_EVALUATIONS / (2 * pair_count) {
+        return Err("Adaptive N-body maximumSubsteps exceeds the pair-evaluation budget.".into());
+    }
+    let mut bodies = initial_bodies.to_vec();
+    let initial_energy = energy(&bodies);
+    let initial_angular_momentum = angular_momentum(&bodies);
+    let initial_linear_momentum = linear_momentum(&bodies);
+    let mut elapsed = 0.0_f64;
+    let mut steps = 0_u64;
+    while elapsed < duration_seconds - (duration_seconds * 1.0e-14).max(1.0e-9) {
+        if steps >= maximum_substeps {
+            return Err("Encounter integration exceeded maximumSubsteps; shorten the interval or increase the bound.".into());
+        }
+        let mut dt = maximum_time_step_seconds.min(duration_seconds - elapsed);
+        for i in 0..bodies.len() {
+            for j in (i + 1)..bodies.len() {
+                let delta = subtract(bodies[j].position_m, bodies[i].position_m);
+                let distance_squared = dot(delta, delta);
+                if !distance_squared.is_finite() || distance_squared <= 0.0 {
+                    return Err("Encounter integration encountered coincident point masses.".into());
+                }
+                let dynamical_time = (distance_squared.powf(1.5)
+                    / (G * (bodies[i].mass_kg + bodies[j].mass_kg))).sqrt();
+                dt = dt.min(timestep_safety_factor * dynamical_time);
+            }
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err("Adaptive N-body solver produced an invalid timestep.".into());
+        }
+        let half_dt = 0.5 * dt;
+        let a0 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a0.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+                body.position_m[axis] += dt * body.velocity_m_per_second[axis];
+            }
+        }
+        let a1 = accelerations(&bodies)?;
+        for (body, acceleration) in bodies.iter_mut().zip(a1.iter()) {
+            for axis in 0..3 {
+                body.velocity_m_per_second[axis] += half_dt * acceleration[axis];
+            }
+        }
+        if bodies.iter().any(|body| body.position_m.iter()
+            .chain(body.velocity_m_per_second.iter()).any(|value| !value.is_finite())) {
+            return Err("Adaptive N-body state became non-finite.".into());
+        }
+        elapsed += dt;
+        steps += 1;
+    }
+    let final_energy = energy(&bodies);
+    let relative_energy_error = (final_energy - initial_energy).abs() / initial_energy.abs().max(1.0);
+    let final_angular_momentum = angular_momentum(&bodies);
+    let final_linear_momentum = linear_momentum(&bodies);
+    Ok(NBodySnapshot {
+        elapsed_time_seconds: elapsed,
+        steps_completed: steps,
+        bodies,
+        initial_energy_j: initial_energy,
+        final_energy_j: final_energy,
+        relative_energy_error,
+        initial_angular_momentum_kg_m2_per_second: initial_angular_momentum,
+        final_angular_momentum_kg_m2_per_second: final_angular_momentum,
+        initial_linear_momentum_kg_m_per_second: initial_linear_momentum,
+        final_linear_momentum_kg_m_per_second: final_linear_momentum,
+        caveats: vec![
+            "Adaptive kick-drift-kick leapfrog uses the tightest current pair dynamical timescale at every step; accuracy still depends on the configured safety factor and maximum step.".into(),
+            "This integration is isolated Newtonian point-mass gravity; collision mergers, disk forces, relativity and tides are handled by separate stages.".into(),
+        ],
+    })
+}
+
 /// Integrate an isolated Newtonian point-mass system with kick-drift-kick leapfrog.
 /// The caller must choose a timestep resolving the shortest orbital/encounter timescale.
 pub fn integrate_n_body(input: &NBodyInput) -> Result<NBodySnapshot, String> {

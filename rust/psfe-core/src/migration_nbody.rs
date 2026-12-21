@@ -6,15 +6,13 @@
 //! phase information predicted by the secular migration solver.
 use serde::Serialize;
 
-use crate::n_body::{integrate_n_body, NBodySnapshot};
+use crate::n_body::{integrate_n_body_adaptive, NBodySnapshot};
 use crate::orbital_migration::MigrationSnapshot;
 use crate::orbital_state::{build_barycentric_initial_state, NBodyInitialState, OrbitalElementsInput};
 
 const TAU: f64 = 2.0 * std::f64::consts::PI;
-const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
 const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
-const MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD: u32 = 128;
-const MAX_STEP_TO_PAIR_DYNAMICAL_TIME: f64 = 0.04;
+const DEFAULT_TIMESTEP_SAFETY_FACTOR: f64 = 0.04;
 const G: f64 = 6.67430e-11;
 
 fn phase_for(seed: &str, id: &str) -> f64 {
@@ -37,7 +35,9 @@ pub struct MigrationNBodyResult {
     pub pair_guard_time_step_limit_seconds: f64,
     pub limiting_pair_ids: Vec<String>,
     pub requested_duration_seconds: f64,
-    pub steps_per_shortest_orbit: u32,
+    pub maximum_time_step_seconds: f64,
+    pub timestep_safety_factor: f64,
+    pub maximum_substeps: u64,
     pub caveats: Vec<String>,
 }
 
@@ -50,7 +50,7 @@ pub fn integrate_migrated_system(
     master_seed: &str,
     duration_seconds: f64,
     maximum_time_step_seconds: f64,
-    steps_per_shortest_orbit: u32,
+    maximum_substeps: u64,
 ) -> Result<MigrationNBodyResult, String> {
     if migration.bodies.is_empty() || migration.bodies.len() > 127 {
         return Err("Migration-to-N-body hand-off requires 1..=127 migrated planets.".into());
@@ -60,9 +60,9 @@ pub fn integrate_migrated_system(
     }
     if !duration_seconds.is_finite() || duration_seconds <= 0.0
         || !maximum_time_step_seconds.is_finite() || maximum_time_step_seconds <= 0.0
-        || !(MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD..=10_000).contains(&steps_per_shortest_orbit) {
+        || maximum_substeps == 0 {
         return Err(format!(
-            "N-body duration/timestep must be positive and stepsPerShortestOrbit must be in [{MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD}, 10000] to satisfy the fixed-step pair-resolution guard."
+            "N-body duration/timestep and maximumSubsteps must be positive."
         ));
     }
 
@@ -122,46 +122,34 @@ pub fn integrate_migrated_system(
     }
     let pair_guard_time_step_limit_seconds =
         MAX_STEP_TO_PAIR_DYNAMICAL_TIME * minimum_pair_dynamical_time_seconds;
-    let orbital_resolution_seconds = shortest_period / steps_per_shortest_orbit as f64;
-    let target_time_step = maximum_time_step_seconds
-        .min(orbital_resolution_seconds)
-        .min(pair_guard_time_step_limit_seconds);
-    let steps_f64 = (duration_seconds / target_time_step).ceil().max(1.0);
-    let body_count = migration.bodies.len() as u64 + 1;
-    let pair_count = body_count * (body_count - 1) / 2;
-    let maximum_steps = MAX_PAIR_EVALUATIONS / (2 * pair_count);
-    if !steps_f64.is_finite() || steps_f64 > maximum_steps as f64 || steps_f64 > u64::MAX as f64 {
-        return Err(format!(
-            "N-body integration needs {steps_f64:.0} steps, exceeding the configured computational budget of {maximum_steps} steps for {} bodies; shorten encounter duration or reduce system size.",
-            body_count
-        ));
-    }
-    let steps = steps_f64 as u64;
-    // Use an exact partition of the requested duration while never exceeding the target step.
-    let time_step_seconds = duration_seconds / steps as f64;
-    let integration = integrate_n_body(&crate::n_body::NBodyInput {
-        bodies: initial_state.bodies.clone(),
-        time_step_seconds,
-        steps,
-    })?;
+    let integration = integrate_n_body_adaptive(
+        &initial_state.bodies,
+        duration_seconds,
+        maximum_time_step_seconds,
+        DEFAULT_TIMESTEP_SAFETY_FACTOR,
+        maximum_substeps,
+    )?;
+    let average_time_step_seconds = duration_seconds / integration.steps_completed.max(1) as f64;
 
     Ok(MigrationNBodyResult {
         orbital_elements,
         initial_state,
         integration,
-        time_step_seconds,
+        time_step_seconds: average_time_step_seconds,
         minimum_pair_dynamical_time_seconds,
         pair_guard_time_step_limit_seconds,
         limiting_pair_ids,
         requested_duration_seconds: duration_seconds,
-        steps_per_shortest_orbit,
+        maximum_time_step_seconds,
+        timestep_safety_factor: DEFAULT_TIMESTEP_SAFETY_FACTOR,
+        maximum_substeps,
         caveats: vec![
             "Orbital phases use TypeScript-compatible FNV-1a hashes of the master seed and body IDs; they are deterministic initial conditions, not phases predicted by migration or resonance dynamics.".into(),
             "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
-            "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
-            "The hand-off preflights the initial pair dynamical timescale and limits the fixed timestep to 4% of the tightest initial pair timescale, leaving margin below the runtime 5% closest-approach guard because later encounters can become tighter.".into(),
+            "The N-body solver uses adaptive kick-drift-kick leapfrog matching the TypeScript pair-timescale step schedule; collisions, relativity and tides remain separate stages.".into(),
+            "The initial pair dynamical time is retained as a diagnostic; the actual timestep is recalculated from all current pair separations at every step.".into(),
             format!("Orbital phase stream: migration-nbody-orbital-phases-v1; master seed is supplied by the formation request."),
-            format!("Reference period scale: {:.6} years; configured resolution: {} steps per shortest orbit.", shortest_period / SECONDS_PER_YEAR, steps_per_shortest_orbit),
+            format!("Shortest initial orbital period: {:.6} years; adaptive maximum timestep: {:.6} days; timestep safety factor: {:.3}; maximum substeps: {}.", shortest_period / SECONDS_PER_YEAR, maximum_time_step_seconds / 86_400.0, DEFAULT_TIMESTEP_SAFETY_FACTOR, maximum_substeps),
         ],
     })
 }
