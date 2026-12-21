@@ -827,6 +827,11 @@ pub fn run_formation_pipeline(
                 maximum_substeps: DEFAULT_MIGRATION_SUBSTEPS,
                 gap_opening_threshold: DEFAULT_GAP_OPENING_THRESHOLD,
                 inner_edge_trap_strength: DEFAULT_INNER_EDGE_TRAP_STRENGTH,
+                migration_traps: disk_input.options.pressure_bumps.iter().map(|bump| MigrationTrap {
+                    radius_m: bump.radius_m,
+                    width_m: bump.width_m,
+                    strength: (bump.amplitude * 3.0).clamp(4.0, 8.0),
+                }).collect(),
             })?;
             let migration_elapsed_ms = migration_started.elapsed().as_secs_f64() * 1000.0;
             let mut caveats = migration.caveats.clone();
