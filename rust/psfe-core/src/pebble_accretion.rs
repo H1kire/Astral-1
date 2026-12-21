@@ -11,7 +11,7 @@ const EARTH_MASS_KG: f64 = 5.9722e24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PebbleCouplingBodyState { pub id: String, pub semi_major_axis_m: f64, pub core_mass_kg: f64 }
+pub struct PebbleCouplingBodyState { pub id: String, pub semi_major_axis_m: f64, pub core_mass_kg: f64, pub unperturbed_pressure_gradient: f64 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PebbleAccretionRequestInput {
@@ -21,7 +21,6 @@ pub struct PebbleAccretionRequestInput {
     pub radial_edges_m: Vec<f64>,
     pub dust_surface_density_kg_m2: Vec<f64>,
     pub temperature_k: Vec<f64>,
-    pub pressure_gradient: Vec<f64>,
     pub particle_stokes_number: Vec<f64>,
     pub bodies: Vec<PebbleCouplingBodyState>,
     pub duration_seconds: f64,
@@ -79,7 +78,7 @@ pub fn create_pebble_accretion_requests(input:&PebbleAccretionRequestInput)->Res
     let minimum_stokes=input.minimum_stokes_number.unwrap_or(1e-5);
     positive(feeding,"feedingZoneHillRadii")?; positive(minimum_stokes,"minimumStokesNumber")?;
     let n=input.radial_edges_m.len().checked_sub(1).ok_or("Disk radial grid must contain at least one cell.")?;
-    if input.dust_surface_density_kg_m2.len()!=n||input.temperature_k.len()!=n||input.pressure_gradient.len()!=n||input.particle_stokes_number.len()!=n{
+    if input.dust_surface_density_kg_m2.len()!=n||input.temperature_k.len()!=n||input.particle_stokes_number.len()!=n{
         return Err("Pebble-coupling inputs must match the disk radial grid.".into());
     }
     for i in 0..input.radial_edges_m.len(){positive(input.radial_edges_m[i],&format!("radialEdgesM[{i}]"))?;if i>0&&input.radial_edges_m[i]<=input.radial_edges_m[i-1]{return Err("Radial edges must be strictly increasing.".into());}}
@@ -97,7 +96,7 @@ pub fn create_pebble_accretion_requests(input:&PebbleAccretionRequestInput)->Res
         positive(body.semi_major_axis_m,&format!("{}.semiMajorAxisM",body.id))?;
         let cell=cell_for_radius(&input.radial_edges_m,body.semi_major_axis_m)?;
         let stokes=input.particle_stokes_number[cell];
-        let (raw_rate,iso,hill)=rate(body.core_mass_kg,body.semi_major_axis_m,stokes,input.dust_surface_density_kg_m2[cell],input.temperature_k[cell],input.pressure_gradient[cell],input);
+        let (raw_rate,iso,hill)=rate(body.core_mass_kg,body.semi_major_axis_m,stokes,input.dust_surface_density_kg_m2[cell],input.temperature_k[cell],body.unperturbed_pressure_gradient,input);
         let accretion_rate=if stokes>=minimum_stokes{raw_rate}else{0.0};
         diagnostics.push(PebbleBodyDiagnostic{body_id:body.id.clone(),pebble_isolation_mass_kg:iso,stokes_number:stokes,accretion_rate_kg_per_second:accretion_rate});
         let demand=((iso-body.core_mass_kg).max(0.0)).min(accretion_rate*input.duration_seconds);
@@ -129,8 +128,8 @@ mod tests{
   stellar_mass_kg:1.98847e30,mean_molecular_weight:2.34,alpha_viscosity:1e-3,
   radial_edges_m:vec![1.0e10,2.0e10,3.0e10,4.0e10],
   dust_surface_density_kg_m2:vec![100.0,120.0,80.0],temperature_k:vec![200.0,150.0,100.0],
-  pressure_gradient:vec![-2.5,-2.5,-2.5],particle_stokes_number:vec![0.01,0.01,0.01],
-  bodies:vec![PebbleCouplingBodyState{id:"p1".into(),semi_major_axis_m:2.5e10,core_mass_kg:1e23}],
+  particle_stokes_number:vec![0.01,0.01,0.01],
+  bodies:vec![PebbleCouplingBodyState{id:"p1".into(),semi_major_axis_m:2.5e10,core_mass_kg:1e23,unperturbed_pressure_gradient:-2.5}],
   duration_seconds:1e8,feeding_zone_hill_radii:None,minimum_stokes_number:None}}
  #[test] fn creates_finite_annular_demands_with_diagnostics(){let p=create_pebble_accretion_requests(&input()).unwrap();assert_eq!(p.diagnostics.len(),1);assert!(!p.requests.is_empty());let d:f64=p.requests.iter().map(|r|r.requested_mass_kg).sum();assert!(d.is_finite()&&d>=0.0);assert_eq!(p.requests.len(),p.request_owners.len());}
  #[test] fn rejects_duplicate_ids_and_grid_mismatch(){let mut x=input();x.bodies.push(x.bodies[0].clone());assert!(create_pebble_accretion_requests(&x).is_err());let mut y=input();y.temperature_k.pop();assert!(create_pebble_accretion_requests(&y).is_err());}

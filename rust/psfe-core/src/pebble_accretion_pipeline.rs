@@ -203,9 +203,6 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
     for _ in 0..step_count {
         disk.advance(dt)?;
         let snapshot = disk.snapshot();
-        let unperturbed_pressure_gradient = snapshot.radial_edges_m.windows(2)
-            .map(|edge| disk.unperturbed_pressure_gradient_at((edge[0] * edge[1]).sqrt()))
-            .collect::<Result<Vec<_>, _>>()?;
         let transport_stokes_number = snapshot.dust_stokes_number.iter()
             .map(|value| value.min(coupling_options.maximum_transport_stokes_number))
             .collect::<Vec<_>>();
@@ -214,11 +211,14 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             radial_edges_m: snapshot.radial_edges_m.clone(),
             dust_surface_density_kg_m2: snapshot.dust_surface_density_kg_m2.clone(),
             temperature_k: snapshot.temperature_k.clone(),
-            pressure_gradient: unperturbed_pressure_gradient,
             particle_stokes_number: transport_stokes_number,
             bodies: states.iter().map(|body| PebbleCouplingBodyState {
                 id: body.id.clone(), semi_major_axis_m: body.semi_major_axis_m,
                 core_mass_kg: body.core_mass_kg,
+                // TypeScript evaluates the unperturbed pressure slope at the embryo radius,
+                // not at the center of the containing finite-volume cell.
+                unperturbed_pressure_gradient: disk.unperturbed_pressure_gradient_at(body.semi_major_axis_m)
+                    .expect("validated embryo radius must have a pressure-gradient value"),
             }).collect(),
             duration_seconds: dt, feeding_zone_hill_radii: Some(2.5),
             minimum_stokes_number: Some(1e-5),
