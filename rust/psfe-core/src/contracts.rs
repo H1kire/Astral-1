@@ -18,6 +18,12 @@ pub struct CollisionImpactSettings {
     pub parent_semi_major_axis_m: f64,
     pub debris_bulk_density_kg_m3: f64,
     pub ejecta_speed_fraction_of_escape: Option<f64>,
+    /// Optional explicit remnant radius required to materialize a post-impact N-body state.
+    #[serde(default)]
+    pub post_impact_remnant_radius_m: Option<f64>,
+    /// Optional explicit Cartesian satellite state; scalar satellite diagnostics are never converted into an orbit.
+    #[serde(default)]
+    pub post_impact_satellite_body: Option<crate::n_body::NBody>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -255,6 +261,9 @@ impl FormationRequest {
                     return Err("collisionImpactSettings.ejectaSpeedFractionOfEscape must be in [0, 1].".into());
                 }
             }
+            if let Some(radius) = settings.post_impact_remnant_radius_m {
+                positive(radius, "collisionImpactSettings.postImpactRemnantRadiusM")?;
+            }
         }
         if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
             return Err("maximumEmbryos must be in [1, 128].".into());
@@ -401,6 +410,8 @@ mod tests {
             parent_semi_major_axis_m: 1.0e11,
             debris_bulk_density_kg_m3: 2500.0,
             ejecta_speed_fraction_of_escape: Some(0.5),
+            post_impact_remnant_radius_m: Some(6.4e6),
+            post_impact_satellite_body: None,
         });
         assert!(value.validate().is_ok());
 
