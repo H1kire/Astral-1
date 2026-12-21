@@ -39,6 +39,7 @@ use crate::orbital_migration::{
 };
 use crate::migration_nbody::integrate_migrated_system;
 use crate::impact::{simulate_giant_impact_and_satellite, GiantImpactSatelliteResult};
+use crate::pebble_accretion_pipeline::{evolve_pebble_accretion, PebbleAccretionBodyInput, PebbleAccretionPipelineResult};
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
 const DEFAULT_IRRADIATION_FACTOR: f64 = 0.1;
@@ -95,7 +96,7 @@ pub fn run_formation_pipeline(
 
     let started = Instant::now();
     let mut disk = RadialDiskEvolution::new(disk_input)?;
-    let initial_snapshot = disk.advance(request.scenario.disk_lifetime_seconds)?;
+    let initial_snapshot = disk.advance(request.scenario.solid_growth_duration_seconds)?;
     let radial_summary = disk.summary();
     let radial_elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 
@@ -284,6 +285,42 @@ pub fn run_formation_pipeline(
         warnings: Vec::new(),
         caveats: solid_accretion.caveats.clone(),
     };
+
+    // Advance the residual disk lifetime through the live pebble/dust sink.
+    let remaining_disk_lifetime_seconds = (
+        request.scenario.disk_lifetime_seconds - request.scenario.solid_growth_duration_seconds
+    ).max(0.0);
+    let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
+        if remaining_disk_lifetime_seconds > 0.0 {
+            Some(evolve_pebble_accretion(
+                &mut disk, request.star.mass_kg, request.disk.alpha_viscosity,
+                DEFAULT_MEAN_MOLECULAR_WEIGHT,
+                &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
+                    id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
+                    core_mass_kg: pebble_core_mass_by_id.get(&embryo.id).copied().unwrap_or(embryo.final_mass_kg),
+                }).collect::<Vec<_>>(),
+                remaining_disk_lifetime_seconds,
+                25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
+            )?)
+        } else { None };
+    let pebble_accretion_diagnostics = pebble_accretion_result.as_ref().map(|result| StageDiagnostics {
+        stage: FormationStage::PebbleAccretion,
+        wall_time_milliseconds: 0.0,
+        step_count: result.step_count,
+        mesh_cell_count: Some(result.final_disk_snapshot.dust_surface_density_kg_m2.len() as u64),
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(result.initial_disk_dust_mass_kg),
+            final_mass_kg: Some(result.final_disk_dust_mass_kg),
+            mass_boundary_loss_kg: Some(result.mass_boundary_loss_kg),
+            mass_residual_kg: Some(result.dust_mass_conservation_error_kg),
+            angular_momentum_residual: None, energy_residual_j: None,
+        }),
+        warnings: Vec::new(), caveats: result.caveats.clone(),
+    });
+    let pebble_core_mass_by_id: std::collections::HashMap<String, f64> =
+        pebble_accretion_result.as_ref().map(|result| result.bodies.iter()
+            .map(|body| (body.id.clone(), body.core_mass_kg)).collect()
+        ).unwrap_or_default();
 
     let gas_accretion_started = Instant::now();
     let gas_plan = plan_gas_accretion(&GasAccretionInput {
@@ -548,8 +585,10 @@ pub fn run_formation_pipeline(
 
     let mut diagnostics = vec![
         radial_diagnostics, growth_diagnostics, planetesimal_diagnostics,
-        embryo_diagnostics, solid_accretion_diagnostics, gas_accretion_diagnostics,
+        embryo_diagnostics, solid_accretion_diagnostics,
     ];
+    if let Some(diagnostic) = pebble_accretion_diagnostics { diagnostics.push(diagnostic); }
+    diagnostics.push(gas_accretion_diagnostics);
     if let Some(diagnostic) = migration_diagnostics {
         diagnostics.push(diagnostic);
     }
@@ -587,12 +626,14 @@ pub fn run_formation_pipeline(
             "stage": "solid-accretion",
             "snapshot": solid_accretion,
         }),
-        serde_json::json!({
-            "stage": "gas-accretion",
-            "snapshot": gas_accretion_snapshot,
-            "diskSummaryAfterAccretion": gas_disk_summary,
-        }),
     ];
+    if let Some(result) = pebble_accretion_result {
+        stage_snapshots.push(serde_json::json!({ "stage": "pebble-accretion", "snapshot": result }));
+    }
+    stage_snapshots.push(serde_json::json!({
+        "stage": "gas-accretion", "snapshot": gas_accretion_snapshot,
+        "diskSummaryAfterAccretion": gas_disk_summary,
+    }));
     if let Some(snapshot) = migration_stage_snapshot {
         stage_snapshots.push(snapshot);
     }
@@ -611,7 +652,7 @@ pub fn run_formation_pipeline(
         "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
         "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
         "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-        "Embryos accrete bounded planetesimal mass and pre-runaway gas envelopes; orbital migration is now an optional frozen-disk snapshot stage, while stellar/planetary evolution, satellites, runaway gas accretion and finalization are not yet orchestrated.".into(),
+        "Embryos accrete bounded planetesimal mass; the residual disk lifetime advances through a time-stepped finite-reservoir pebble stage before pre-runaway gas capture. Envelope capture remains a separate bounded closure and migration remains a frozen-disk snapshot stage.".into(),
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
     ];
     pipeline_caveats.extend(migration_caveats);
@@ -785,6 +826,26 @@ mod tests {
         assert!(result.caveats.iter().any(|caveat| {
             caveat.contains("disabled by SolverSettings.enableMigration")
         }));
+    }
+
+    #[test]
+    fn pipeline_advances_residual_disk_lifetime_through_pebble_accretion() {
+        let mut value = request();
+        value.scenario.disk_lifetime_seconds = 2.0e7;
+        value.scenario.solid_growth_duration_seconds = 1.0e7;
+        let result = run_formation_pipeline(&value).unwrap();
+        let diagnostic = result.diagnostics.iter()
+            .find(|item| item.stage == FormationStage::PebbleAccretion)
+            .expect("residual lifetime must execute pebble accretion");
+        assert!(diagnostic.step_count > 0);
+        let snapshot = result.stage_snapshots.iter()
+            .find(|item| item["stage"] == "pebble-accretion")
+            .expect("pebble stage snapshot must be archived");
+        let ledger = &snapshot["snapshot"];
+        assert!(ledger["capturedPebbleMassKg"].as_f64().unwrap() >= 0.0);
+        let initial = ledger["initialDiskDustMassKg"].as_f64().unwrap();
+        let residual = ledger["dustMassConservationErrorKg"].as_f64().unwrap();
+        assert!(residual.abs() <= initial.max(1.0) * 2e-9);
     }
 
     #[test]

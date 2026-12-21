@@ -23,6 +23,7 @@ pub mod collision_impact;
 pub mod post_impact;
 pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
+pub mod pebble_accretion_pipeline;
 pub mod stellar_evolution;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;

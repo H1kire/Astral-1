@@ -99,6 +99,7 @@ pub enum FormationStage {
     SmallBodyReservoirs,
     EmbryoSeeding,
     SolidAccretion,
+    PebbleAccretion,
     GasAccretion,
     OrbitalMigration,
     NBodyEncounters,

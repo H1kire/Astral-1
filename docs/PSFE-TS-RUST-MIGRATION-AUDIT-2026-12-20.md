@@ -170,3 +170,12 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - The first CI run after aligning the TypeScript/Rust local-annulus peak comparison failed because the TypeScript comparison referenced `LOCAL_MASS_PEAK_RELATIVE_TOLERANCE` without declaring the constant in `satellite-formation.ts`.
 - Declared the shared relative tolerance as `1e-12` next to the TypeScript satellite-formation defaults. The Rust side already declares the matching `1.0e-12` constant.
 - This was a runtime reference error, not a physical-model or Rust/WASM compilation failure. The 17 downstream test failures were cascading failures from this single missing declaration; the next CI run must confirm the full test suite and physical validation.
+
+
+## 2026-12-21 — residual-lifetime pebble accretion integrated into Rust formation pipeline
+
+- The Rust pipeline previously advanced the radial disk through the full configured disk lifetime before dust growth, then ran embryo solid accretion and gas capture against that already-aged disk. This did not match the TypeScript engine's clock, which advances the disk through solid growth first and then evolves the remaining lifetime during disk/planet coupling.
+- The radial disk stage now advances through `solidGrowthDurationSeconds`. If a residual disk lifetime remains, the Rust orchestrator runs a time-stepped pebble-accretion stage (25 kyr nominal interval, capped at 256 steps) against the live radial disk.
+- Each interval advances the gas/dust disk, computes simultaneous pebble requests for all embryos, allocates each annulus' finite dust inventory proportionally, updates embryo core masses, and records a dust mass ledger. The updated core masses feed the subsequent Rust gas-accretion planner and migration hand-off.
+- Added explicit `pebble-accretion` stage diagnostics and archived snapshots. The stage is omitted when no residual disk lifetime remains; no artificial embryos or pebble mass are introduced.
+- This is a meaningful integration step, but it is not yet full TypeScript parity: Rust envelope accretion remains a separate post-coupling closure, migration does not yet reproduce TypeScript resonance/trap/live-gas feedback, and the Rust pipeline is not yet the production backend of `runPlanetaryFormationInternal`.
