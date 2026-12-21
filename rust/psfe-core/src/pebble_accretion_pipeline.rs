@@ -317,11 +317,46 @@ mod tests {
     }
 
     #[test]
+    fn live_migration_persists_inside_disk_growth_and_returns_resonance_state() {
+        let mut disk = test_disk();
+        let result = evolve_pebble_accretion_with_migration(
+            &mut disk, 1.98847e30, 1e-3, 2.34,
+            &[PebbleAccretionBodyInput {
+                id: "migrating-embryo".into(),
+                semi_major_axis_m: 2.0 * 1.495978707e11,
+                core_mass_kg: 5.9722e24,
+                eccentricity: 0.01, inclination_rad: 0.002,
+                kelvin_helmholtz_timescale_seconds: 1.0e6 * SECONDS_PER_YEAR,
+            }],
+            2.0e9, 1.0e9, 8,
+            Some(&LiveMigrationOptions {
+                inner_radius_m: 0.05 * 1.495978707e11,
+                outer_radius_m: 100.0 * 1.495978707e11,
+                maximum_time_step_seconds: 2.5e8,
+                maximum_substeps: 128,
+                gap_opening_threshold: 1.0,
+                inner_edge_trap_strength: 4.0,
+            }),
+        ).unwrap();
+        let migration = result.migration_snapshot.expect("live migration snapshot");
+        assert!((migration.elapsed_time_seconds - 2.0e9).abs() < 1e-6);
+        assert!(migration.substep_count >= 16);
+        assert_eq!(migration.bodies.len(), 1);
+        assert!(result.bodies[0].semi_major_axis_m.is_finite());
+        assert!(result.bodies[0].semi_major_axis_m > 0.0);
+        assert!(result.dust_mass_conservation_error_kg.abs()
+            <= result.initial_disk_dust_mass_kg.max(1.0) * 2e-9);
+        assert!(result.gas_mass_conservation_error_kg.abs()
+            <= result.initial_disk_gas_mass_kg.max(1.0) * 2e-9);
+    }
+
+    #[test]
     fn advances_disk_and_closes_pebble_mass_ledger() {
         let mut disk = test_disk();
         let result = evolve_pebble_accretion(&mut disk, 1.98847e30, 1e-3, 2.34,
             &[PebbleAccretionBodyInput { id: "embryo-1".into(),
                 semi_major_axis_m: 2.0 * 1.495978707e11, core_mass_kg: 5.9722e24,
+                eccentricity: 0.0, inclination_rad: 0.0,
                 kelvin_helmholtz_timescale_seconds: 1.0e6 * SECONDS_PER_YEAR }],
             2.0e9, 1.0e9, 8).unwrap();
         assert_eq!(result.step_count, 2);
