@@ -20,6 +20,9 @@ pub struct FormationRequest {
     /// Explicit collision events supplied by an upstream encounter detector or caller.
     #[serde(default)]
     pub impact_events: Vec<crate::impact::GiantImpactInput>,
+    /// Optional physical region definitions for residual planetesimal reservoirs.
+    #[serde(default)]
+    pub small_body_regions: Vec<crate::small_bodies::RegionInput>,
     #[serde(default)]
     pub solvers: SolverSettings,
 }
@@ -284,6 +287,7 @@ mod tests {
                 maximum_embryos: 48,
             },
             impact_events: Vec::new(),
+            small_body_regions: Vec::new(),
             solvers: SolverSettings::default(),
         }
     }
