@@ -120,12 +120,27 @@ fn insert_satellite(
 pub fn run_satellite_system_pipeline(
     input: &SatelliteSystemPipelineInput,
 ) -> Result<SatelliteSystemPipelineResult, String> {
+    run_satellite_system_pipeline_with_seeded_satellites(input, &[])
+}
+
+/// Run caller-configured lifecycle stages against satellites already formed by
+/// the main PSFE disk pipeline. Their measured mass, radius, orbit and parent
+/// identity remain authoritative; tidal inputs provide only the missing parent
+/// and dissipation parameters.
+pub fn run_satellite_system_pipeline_with_seeded_satellites(
+    input: &SatelliteSystemPipelineInput,
+    seeded_satellites: &[SatelliteLifecycleRecord],
+) -> Result<SatelliteSystemPipelineResult, String> {
     let cpd = match &input.circumplanetary_formation {
         Some(request) => Some(form_circumplanetary_satellite_systems(request)?),
         None => None,
     };
     let mut satellites = Vec::new();
     let mut cpd_mass = 0.0;
+    for seeded in seeded_satellites {
+        insert_satellite(&mut satellites, seeded.clone())?;
+        cpd_mass += seeded.mass_kg;
+    }
     if let Some(result) = &cpd {
         for planet in &result.planets {
             for moon in &planet.satellites {
@@ -207,7 +222,13 @@ pub fn run_satellite_system_pipeline(
         if satellites[index].tidal_evolution_index.is_some() {
             return Err(format!("Satellite {} has more than one tidal evolution request.", request.id));
         }
-        let result = evolve_satellite_tides(request)?;
+        let mut physical_request = request.clone();
+        physical_request.satellite_mass_kg = satellites[index].mass_kg;
+        physical_request.satellite_radius_m = satellites[index].physical_radius_m;
+        physical_request.satellite_semi_major_axis_m = satellites[index].initial_semi_major_axis_m;
+        physical_request.satellite_bulk_density_kg_m3 = satellites[index].mass_kg
+            / ((4.0 / 3.0) * std::f64::consts::PI * satellites[index].physical_radius_m.powi(3));
+        let result = evolve_satellite_tides(&physical_request)?;
         satellites[index].final_semi_major_axis_m = result.final_semi_major_axis_m;
         satellites[index].tidal_evolution_index = Some(tidal_evolutions.len());
         tidal_evolutions.push(result);
