@@ -1039,8 +1039,7 @@ pub fn run_formation_pipeline(
     })?;
 
     let adiabatic_orbit_expansion_factor = stellar_evolution
-        .adiabatic_orbit_expansion_factor
-        .unwrap_or(1.0);
+        .adiabatic_orbit_expansion_factor;
     let orbital_mass_loss_status = match stellar_evolution.mass_loss_regime {
         crate::stellar_evolution::StellarMassLossRegime::None => "no-stellar-mass-loss",
         crate::stellar_evolution::StellarMassLossRegime::Adiabatic => "adiabatic-expansion-applied",
@@ -1051,7 +1050,8 @@ pub fn run_formation_pipeline(
             .find(|system| system.parent_id == body.id)
             .map(|system| system.satellites.clone())
             .unwrap_or_default();
-        let final_semi_major_axis_m = body.semi_major_axis_m * adiabatic_orbit_expansion_factor;
+        let final_semi_major_axis_m = adiabatic_orbit_expansion_factor
+            .map(|factor| body.semi_major_axis_m * factor);
         serde_json::json!({
             "id": body.id,
             "name": body.id,
