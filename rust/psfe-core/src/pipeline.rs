@@ -1315,15 +1315,20 @@ pub fn run_formation_pipeline(
         pre_accreted_envelope_mass_kg_by_body: Some(pre_accreted_envelopes),
     })?;
 
+    // Match TypeScript: circumplanetary formation consumes the live
+    // pre-dispersal gas-coupling snapshot, not the post-dispersal disk state.
+    let circumplanetary_disk_snapshot = pebble_accretion_result.as_ref()
+        .map(|result| &result.final_disk_snapshot)
+        .unwrap_or(&final_disk_snapshot);
     let satellite_systems = form_circumplanetary_satellite_systems(&CircumplanetaryFormationInput {
         stellar_mass_kg: request.star.mass_kg,
         mean_molecular_weight: Some(DEFAULT_MEAN_MOLECULAR_WEIGHT),
         feeding_zone_hill_radii: Some(2.5),
-        radial_edges_m: final_disk_snapshot.radial_edges_m.clone(),
-        gas_surface_density_kg_m2: final_disk_snapshot.gas_surface_density_kg_m2.clone(),
-        dust_surface_density_kg_m2: final_disk_snapshot.dust_surface_density_kg_m2.clone(),
-        temperature_k: final_disk_snapshot.temperature_k.clone(),
-        dust_stokes_number: final_disk_snapshot.dust_stokes_number.clone(),
+        radial_edges_m: circumplanetary_disk_snapshot.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: circumplanetary_disk_snapshot.gas_surface_density_kg_m2.clone(),
+        dust_surface_density_kg_m2: circumplanetary_disk_snapshot.dust_surface_density_kg_m2.clone(),
+        temperature_k: circumplanetary_disk_snapshot.temperature_k.clone(),
+        dust_stokes_number: circumplanetary_disk_snapshot.dust_stokes_number.clone(),
         water_snow_line_radius_m: Some(snow_line_m),
         planets: planetary_post_processing.bodies.iter().map(|body| CircumplanetaryParent {
             id: body.id.clone(),

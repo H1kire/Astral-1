@@ -203,7 +203,11 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
     for _ in 0..step_count {
         disk.advance(dt)?;
         let snapshot = disk.snapshot();
-        let transport_stokes_number = snapshot.dust_stokes_number.iter()
+        // TypeScript keeps the DustGrowthSnapshot Stokes profile fixed for
+        // the whole gas/pebble coupling run. Only the live dust surface density
+        // evolves; recomputing Stokes from each depleted disk snapshot changes
+        // per-embryo capture weights and breaks matched-seed parity.
+        let transport_stokes_number = grown_snapshot.dust_stokes_number.iter()
             .map(|value| value.min(coupling_options.maximum_transport_stokes_number))
             .collect::<Vec<_>>();
         let plan = create_pebble_accretion_requests(&PebbleAccretionRequestInput {
