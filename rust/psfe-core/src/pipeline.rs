@@ -779,8 +779,10 @@ pub fn run_formation_pipeline(
                             // the remnant radius and, when needed, an explicit satellite Cartesian state.
                             if let Some(remnant_radius_m) = settings.post_impact_remnant_radius_m {
                                 let satellite_mass = closure.impact_and_satellite.satellite_formation.satellite_mass_kg;
-                                let has_satellite_state = settings.post_impact_satellite_body.is_some();
-                                if satellite_mass > 0.0 && !has_satellite_state {
+                                let satellite_tolerance = closure.impact_and_satellite.impact.total_mass_before_kg.abs().max(1.0) * 1.0e-10;
+                                let satellite_requires_state = satellite_mass > satellite_tolerance;
+                                let satellite_state_supplied = settings.post_impact_satellite_body.is_some();
+                                if satellite_requires_state != satellite_state_supplied {
                                     encounter_caveats.push(
                                         "Post-impact transition was not materialized: the impact closure formed a satellite, but no explicit postImpactSatelliteBody Cartesian state was supplied.".into()
                                     );
@@ -813,7 +815,6 @@ pub fn run_formation_pipeline(
                                                     steps: remaining_steps,
                                                 },
                                             )?;
-                                            encounter.integration = continuation.integration.clone();
                                             detected_post_impact_continuations.push(continuation);
                                         } else {
                                             encounter_caveats.push(
