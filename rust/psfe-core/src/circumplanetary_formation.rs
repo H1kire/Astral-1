@@ -132,7 +132,8 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         }
         if total_weight<=0.0 {continue;}
         for (idx,overlap,weight) in contributors {
-            let share=(overlap*weight)/cell_area.max(total_weight);
+            let fraction=(overlap*weight)/cell_area.max(total_weight);
+            let share=(overlap/cell_area)*fraction;
             let gas=annular_mass(i.gas_surface_density_kg_m2[cell],ci,co)*share;
             let dust=annular_mass(i.dust_surface_density_kg_m2[cell],ci,co)*share;
             parents[idx].gas_mass+=gas; parents[idx].solid_mass+=dust;
