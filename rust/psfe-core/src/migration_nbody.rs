@@ -247,7 +247,7 @@ mod tests {
         let migration = migration_fixture();
         let run = |resolution| integrate_migrated_system(
             &migration, "star", 1.98847e30, "handoff-convergence", 90.0 * 86_400.0,
-            10.0 * 86_400.0, 1.0e6, resolution,
+            10.0 * 86_400.0, resolution,
         ).unwrap();
         let coarse = run(256);
         let fine = run(512);
