@@ -432,6 +432,7 @@ mod tests {
         assert!(value.validate().unwrap_err().contains("disruptionSpecificEnergy"));
 
         value.collision_impact_settings[0].disruption_specific_energy_j_per_kg = 1.0e6;
+        value.collision_impact_settings[0].post_impact_remnant_radius_m = None;
         value.collision_impact_settings[0].post_impact_satellite_body = Some(crate::n_body::NBody {
             id: "moon".into(),
             mass_kg: 1.0e20,
