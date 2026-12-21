@@ -114,6 +114,7 @@ pub fn run_formation_pipeline(
     let mut hydrodynamics_snapshot: Option<serde_json::Value> = None;
     let initial_snapshot;
     let started = Instant::now();
+    let mut radial_started = Instant::now();
 
     if request.solvers.enable_hydrodynamics {
         let radial_cells = pre_hydro_snapshot.gas_surface_density_kg_m2.len();
@@ -194,11 +195,12 @@ pub fn run_formation_pipeline(
             ],
         });
         hydrodynamics_snapshot = Some(serde_json::json!({
-            "snapshot": hydro_snapshot,
+            "snapshot": hydro_snapshot.clone(),
             "diagnostics": hydro_diagnostics,
             "handoffDurationSeconds": hydro_duration,
         }));
 
+        radial_started = Instant::now();
         let mut continued_input = disk_input;
         continued_input.initial = RadialDiskInitial {
             gas_surface_density_kg_m2: hydro_snapshot.radial_average_surface_density_kg_m2,
@@ -213,11 +215,12 @@ pub fn run_formation_pipeline(
             disk.snapshot()
         };
     } else {
+        radial_started = Instant::now();
         initial_snapshot = disk.advance(request.scenario.solid_growth_duration_seconds)?;
     }
 
     let radial_summary = disk.summary();
-    let radial_elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let radial_elapsed_ms = radial_started.elapsed().as_secs_f64() * 1000.0;
 
     let radial_diagnostics = StageDiagnostics {
         stage: FormationStage::RadialDiskEvolution,
@@ -1191,6 +1194,20 @@ mod tests {
         let snapshot = result.stage_snapshots.iter()
             .find(|item| item["stage"] == "giant-impact-formation").unwrap();
         assert_eq!(snapshot["snapshot"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pipeline_respects_hydrodynamics_opt_out_setting() {
+        let mut value = request();
+        value.solvers.enable_hydrodynamics = false;
+        let result = run_formation_pipeline(&value).unwrap();
+        assert_eq!(result.diagnostics[0].stage, FormationStage::RadialDiskEvolution);
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.stage == FormationStage::DiskHydrodynamics
+        }));
+        assert!(!result.stage_snapshots.iter().any(|snapshot| {
+            snapshot["stage"] == "disk-hydrodynamics"
+        }));
     }
 
     #[test]
