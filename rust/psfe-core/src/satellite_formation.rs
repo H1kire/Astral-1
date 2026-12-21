@@ -22,7 +22,7 @@ fn annular_mass(sigma: f64, inner: f64, outer: f64) -> f64 {
     if outer <= inner { 0.0 } else { std::f64::consts::PI * sigma * (outer * outer - inner * inner) }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetaryAccretionInput {
     pub id: String,
@@ -32,7 +32,7 @@ pub struct CircumplanetaryAccretionInput {
     pub disk_retention_fraction: f64,
     pub direct_planet_accretion_fraction: f64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetaryAccretionResult {
     pub id: String,
@@ -73,7 +73,7 @@ pub fn accrete_circumplanetary_disk(i: &CircumplanetaryAccretionInput) -> Result
     })
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetaryDiskEvolutionInput {
     pub id: String,
@@ -85,7 +85,7 @@ pub struct CircumplanetaryDiskEvolutionInput {
     pub transfer_to_other_disk_rate_kg_per_second: f64,
     pub return_to_circumstellar_disk_fraction: f64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetaryDiskEvolutionResult {
     pub id: String,
@@ -151,7 +151,7 @@ pub fn evolve_circumplanetary_disk(i: &CircumplanetaryDiskEvolutionInput) -> Res
     })
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteDiskInput {
     pub id: String,
@@ -169,7 +169,7 @@ pub struct SatelliteDiskInput {
     pub mutual_hill_spacing_factor: Option<f64>,
     pub migration_timescale_seconds: Option<f64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FormedSatellite {
     pub id: String,
@@ -182,7 +182,7 @@ pub struct FormedSatellite {
     pub source_annulus_index: usize,
     pub origin: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteFormationSnapshot {
     pub id: String,
