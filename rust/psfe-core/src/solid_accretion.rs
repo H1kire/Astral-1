@@ -408,6 +408,8 @@ mod tests {
     fn accretion_is_limited_to_overlapping_feeding_zones() {
         let mut value = input();
         value.radial_edges_m = vec![0.1e11, 0.2e11, 0.3e11, 0.4e11, 0.5e11];
+        value.planetesimal_mass_by_cell_kg = vec![0.0, 0.0, 0.0, 4.0e22];
+        value.embryos[0].orbital_radius_m = 0.2e11;
         let result = accrete_solids(&value).unwrap();
         assert_eq!(result.accreted_solid_mass_kg, 0.0);
         assert_eq!(result.remaining_planetesimal_mass_kg, result.initial_planetesimal_mass_kg);
