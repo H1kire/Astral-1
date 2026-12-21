@@ -1634,6 +1634,10 @@ pub fn run_formation_pipeline(
     if let Some(snapshot) = migration_stage_snapshot {
         stage_snapshots.push(snapshot);
     }
+    stage_snapshots.push(serde_json::json!({
+        "stage": "circumplanetary-satellites",
+        "snapshot": satellite_systems,
+    }));
     if let Some(snapshot) = encounter_stage_snapshot {
         stage_snapshots.push(snapshot);
     }
