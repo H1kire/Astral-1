@@ -154,3 +154,12 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 
 
 - Conservation correction: review of the TypeScript CPD annulus allocator showed that overlapping feeding-zone overlap fractions could sum above one for a single physical annulus. The TypeScript reference and Rust port now normalize weighted overlap against the larger of the cell area and total weighted overlap. This preserves the intended one-cell/one-reservoir accounting while retaining proportional sharing and leaves non-overlapping material unallocated.
+
+
+## 2026-12-21 update — composed satellite-system lifecycle
+
+- Added \`satellite_system_pipeline.rs\`, a Rust orchestration layer that composes CPD formation, dissipative satellite capture, gravitational/planetary encounter capture, ring evolution, satellite tides, circumplanetary disk accretion and CPD depletion into one deterministic request/result contract.
+- The pipeline preserves rejected/unbound capture outcomes, builds a canonical satellite list, rejects duplicate IDs and unknown tidal targets, and applies the circular-orbit tidal solver only to near-circular satellites. Eccentric captured bodies are deliberately not sent through a circular-only tide model.
+- Added a source-separated satellite mass ledger and an explicit warning that independently supplied CPD, capture and ring reservoirs must not double-count the same physical material. CPD accretion/depletion results remain separately reported and are not silently injected into a radial disk profile.
+- Added a single WASM JSON entry point, typed browser bridge and dedicated Worker. Rust tests cover empty/zero-satellite systems, rejected capture retention and invalid tidal references.
+- This is a composed opt-in Rust lifecycle. It does not yet replace the TypeScript production orchestrator, solve eccentricity damping, resolve three-body capture, or couple CPD gas hydrodynamics and moon N-body evolution.

@@ -32,6 +32,7 @@ pub mod satellite_formation;
 pub mod satellite_interactions;
 pub mod satellite_tides;
 pub mod circumplanetary_formation;
+pub mod satellite_system_pipeline;
 
 #[cfg(feature = "wasm")]
 mod wasm_api {
@@ -452,6 +453,19 @@ mod wasm_api {
         let result = crate::circumplanetary_formation::estimate_satellite_system_capacity(&input)
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-capacity result: {e}")))
+    }
+
+
+    /// Run the composed satellite-system lifecycle without inventing encounters or dissipation.
+    #[wasm_bindgen]
+    pub fn run_satellite_system_pipeline_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_system_pipeline::SatelliteSystemPipelineInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid satellite-system pipeline input: {e}")))?;
+        let result = crate::satellite_system_pipeline::run_satellite_system_pipeline(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-system pipeline result: {e}")))
     }
 
 }

@@ -1,0 +1,318 @@
+//! End-to-end reduced-order satellite-system lifecycle orchestration.
+//! This composes independently validated physical stages without inventing events
+//! or energy-loss channels. All values use SI units.
+use serde::{Deserialize, Serialize};
+
+use crate::circumplanetary_formation::{
+    form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
+    CircumplanetaryFormationResult,
+};
+use crate::satellite_formation::{
+    accrete_circumplanetary_disk, evolve_circumplanetary_disk,
+    CircumplanetaryAccretionInput, CircumplanetaryAccretionResult,
+    CircumplanetaryDiskEvolutionInput, CircumplanetaryDiskEvolutionResult,
+};
+use crate::satellite_interactions::{
+    capture_satellite_with_dissipation, evaluate_encounter_capture, evolve_planetary_ring,
+    CapturedSatellite, EncounterCaptureInput, EncounterCaptureResult, RingEvolutionInput,
+    RingEvolutionSnapshot, SatelliteCaptureInput, SatelliteCaptureSnapshot,
+};
+use crate::satellite_tides::{
+    evolve_satellite_tides, SatelliteTidalEvolutionInput, SatelliteTidalEvolutionSnapshot,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteCaptureRequest {
+    pub parent_id: String,
+    pub input: SatelliteCaptureInput,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncounterCaptureRequest {
+    pub parent_id: String,
+    pub planetary: bool,
+    pub input: EncounterCaptureInput,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RingEvolutionRequest {
+    pub parent_id: String,
+    pub input: RingEvolutionInput,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteSystemPipelineInput {
+    #[serde(default)]
+    pub circumplanetary_formation: Option<CircumplanetaryFormationInput>,
+    #[serde(default)]
+    pub satellite_captures: Vec<SatelliteCaptureRequest>,
+    #[serde(default)]
+    pub encounter_captures: Vec<EncounterCaptureRequest>,
+    #[serde(default)]
+    pub ring_evolutions: Vec<RingEvolutionRequest>,
+    #[serde(default)]
+    pub tidal_evolutions: Vec<SatelliteTidalEvolutionInput>,
+    #[serde(default)]
+    pub circumplanetary_accretion: Vec<CircumplanetaryAccretionInput>,
+    #[serde(default)]
+    pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteLifecycleRecord {
+    pub id: String,
+    pub parent_id: String,
+    pub mass_kg: f64,
+    pub physical_radius_m: f64,
+    pub initial_semi_major_axis_m: f64,
+    pub final_semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub origin: String,
+    pub tidal_evolution_index: Option<usize>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteSystemMassLedger {
+    pub circumplanetary_formed_satellite_mass_kg: f64,
+    pub dissipative_capture_mass_kg: f64,
+    pub encounter_capture_mass_kg: f64,
+    pub ring_accreted_satellite_mass_kg: f64,
+    pub total_satellite_mass_kg: f64,
+    pub satellite_count: usize,
+    pub mass_sources_are_independent: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteSystemPipelineResult {
+    pub status: String,
+    pub circumplanetary_formation: Option<CircumplanetaryFormationResult>,
+    pub satellite_captures: Vec<SatelliteCaptureSnapshot>,
+    pub encounter_captures: Vec<EncounterCaptureResult>,
+    pub ring_evolutions: Vec<RingEvolutionSnapshot>,
+    pub tidal_evolutions: Vec<SatelliteTidalEvolutionSnapshot>,
+    pub circumplanetary_accretion: Vec<CircumplanetaryAccretionResult>,
+    pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionResult>,
+    pub satellites: Vec<SatelliteLifecycleRecord>,
+    pub mass_ledger: SatelliteSystemMassLedger,
+    pub caveats: Vec<String>,
+}
+
+fn insert_satellite(
+    records: &mut Vec<SatelliteLifecycleRecord>,
+    record: SatelliteLifecycleRecord,
+) -> Result<(), String> {
+    if record.id.trim().is_empty() { return Err("Satellite IDs must not be empty.".into()); }
+    if records.iter().any(|existing| existing.id == record.id) {
+        return Err(format!("Duplicate satellite ID in combined lifecycle: {}.", record.id));
+    }
+    if !record.mass_kg.is_finite() || record.mass_kg <= 0.0
+        || !record.physical_radius_m.is_finite() || record.physical_radius_m <= 0.0
+        || !record.initial_semi_major_axis_m.is_finite() || record.initial_semi_major_axis_m <= 0.0
+        || !record.eccentricity.is_finite() || !(0.0..1.0).contains(&record.eccentricity) {
+        return Err(format!("Satellite {} has invalid physical state.", record.id));
+    }
+    records.push(record);
+    Ok(())
+}
+
+pub fn run_satellite_system_pipeline(
+    input: &SatelliteSystemPipelineInput,
+) -> Result<SatelliteSystemPipelineResult, String> {
+    let cpd = match &input.circumplanetary_formation {
+        Some(request) => Some(form_circumplanetary_satellite_systems(request)?),
+        None => None,
+    };
+    let mut satellites = Vec::new();
+    let mut cpd_mass = 0.0;
+    if let Some(result) = &cpd {
+        for planet in &result.planets {
+            for moon in &planet.satellites {
+                insert_satellite(&mut satellites, SatelliteLifecycleRecord {
+                    id: moon.id.clone(), parent_id: planet.parent_id.clone(), mass_kg: moon.mass_kg,
+                    physical_radius_m: moon.physical_radius_m,
+                    initial_semi_major_axis_m: moon.semi_major_axis_m,
+                    final_semi_major_axis_m: moon.semi_major_axis_m,
+                    eccentricity: moon.eccentricity, origin: moon.origin.clone(),
+                    tidal_evolution_index: None,
+                })?;
+                cpd_mass += moon.mass_kg;
+            }
+        }
+    }
+
+    let mut satellite_captures = Vec::with_capacity(input.satellite_captures.len());
+    let mut dissipative_capture_mass = 0.0;
+    for request in &input.satellite_captures {
+        if request.parent_id.trim().is_empty() { return Err("Capture parentId must not be empty.".into()); }
+        let result = capture_satellite_with_dissipation(&request.input)?;
+        if let Some(moon) = &result.satellite {
+            insert_captured(&mut satellites, &request.parent_id, moon)?;
+            dissipative_capture_mass += moon.mass_kg;
+        }
+        satellite_captures.push(result);
+    }
+
+    let mut encounter_captures = Vec::with_capacity(input.encounter_captures.len());
+    let mut encounter_capture_mass = 0.0;
+    for request in &input.encounter_captures {
+        if request.parent_id.trim().is_empty() { return Err("Encounter parentId must not be empty.".into()); }
+        let result = evaluate_encounter_capture(&request.input, request.planetary)?;
+        if result.captured {
+            let axis = result.semi_major_axis_m.ok_or("Captured encounter is missing semi-major axis.")?;
+            let eccentricity = result.eccentricity.ok_or("Captured encounter is missing eccentricity.")?;
+            let mass = request.input.intruder_mass_kg;
+            let radius = (3.0 * mass / (4.0 * std::f64::consts::PI * 1500.0)).cbrt();
+            insert_satellite(&mut satellites, SatelliteLifecycleRecord {
+                id: format!("{}-captured-moon", request.input.id),
+                parent_id: request.parent_id.clone(), mass_kg: mass, physical_radius_m: radius,
+                initial_semi_major_axis_m: axis, final_semi_major_axis_m: axis,
+                eccentricity, origin: if request.planetary { "planetary-capture" } else { "gravitational-capture" }.into(),
+                tidal_evolution_index: None,
+            })?;
+            encounter_capture_mass += mass;
+        }
+        encounter_captures.push(result);
+    }
+
+    let mut ring_evolutions = Vec::with_capacity(input.ring_evolutions.len());
+    let mut ring_mass = 0.0;
+    for request in &input.ring_evolutions {
+        if request.parent_id.trim().is_empty() { return Err("Ring parentId must not be empty.".into()); }
+        let result = evolve_planetary_ring(&request.input)?;
+        if let Some(moon) = &result.satellite {
+            insert_satellite(&mut satellites, SatelliteLifecycleRecord {
+                id: moon.id.clone(), parent_id: request.parent_id.clone(), mass_kg: moon.mass_kg,
+                physical_radius_m: moon.physical_radius_m,
+                initial_semi_major_axis_m: moon.semi_major_axis_m,
+                final_semi_major_axis_m: moon.semi_major_axis_m,
+                eccentricity: 0.0, origin: moon.origin.clone(), tidal_evolution_index: None,
+            })?;
+            ring_mass += moon.mass_kg;
+        }
+        ring_evolutions.push(result);
+    }
+
+    let mut tidal_evolutions = Vec::with_capacity(input.tidal_evolutions.len());
+    for request in &input.tidal_evolutions {
+        let index = satellites.iter().position(|moon| moon.id == request.id)
+            .ok_or_else(|| format!("Tidal evolution references unknown satellite ID: {}.", request.id))?;
+        if satellites[index].eccentricity > 1.0e-8 {
+            return Err(format!(
+                "Tidal model is circular-orbit only; satellite {} has eccentricity {}. Circularize it in a dedicated stage first.",
+                request.id, satellites[index].eccentricity
+            ));
+        }
+        if satellites[index].tidal_evolution_index.is_some() {
+            return Err(format!("Satellite {} has more than one tidal evolution request.", request.id));
+        }
+        let result = evolve_satellite_tides(request)?;
+        satellites[index].final_semi_major_axis_m = result.final_semi_major_axis_m;
+        satellites[index].tidal_evolution_index = Some(tidal_evolutions.len());
+        tidal_evolutions.push(result);
+    }
+
+    let circumplanetary_accretion = input.circumplanetary_accretion.iter()
+        .map(accrete_circumplanetary_disk).collect::<Result<Vec<_>, _>>()?;
+    let circumplanetary_disk_evolution = input.circumplanetary_disk_evolution.iter()
+        .map(evolve_circumplanetary_disk).collect::<Result<Vec<_>, _>>()?;
+
+    let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass;
+    let mass_ledger = SatelliteSystemMassLedger {
+        circumplanetary_formed_satellite_mass_kg: cpd_mass,
+        dissipative_capture_mass_kg: dissipative_capture_mass,
+        encounter_capture_mass_kg: encounter_capture_mass,
+        ring_accreted_satellite_mass_kg: ring_mass,
+        total_satellite_mass_kg: total_satellite_mass,
+        satellite_count: satellites.len(),
+        mass_sources_are_independent: true,
+    };
+    let status = if satellites.is_empty() { "no-satellites" }
+        else if tidal_evolutions.is_empty() { "formed-no-tidal-evolution" }
+        else { "formed-and-tidally-evolved" };
+    Ok(SatelliteSystemPipelineResult {
+        status: status.into(), circumplanetary_formation: cpd,
+        satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
+        circumplanetary_accretion, circumplanetary_disk_evolution, satellites,
+        mass_ledger,
+        caveats: vec![
+            "This is an orchestration boundary over reduced-order stage models, not a coupled hydrodynamic or N-body integration.".into(),
+            "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
+            "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
+            "Tidal evolution is applied only to known, near-circular satellites. Captured eccentric satellites require a separate circularization model before this stage.".into(),
+            "Circumplanetary accretion and disk depletion are reported as mass-accounting stages; their outputs are not silently fed back into the CPD radial profile.".into(),
+        ],
+    })
+}
+
+fn insert_captured(
+    records: &mut Vec<SatelliteLifecycleRecord>,
+    parent_id: &str,
+    moon: &CapturedSatellite,
+) -> Result<(), String> {
+    insert_satellite(records, SatelliteLifecycleRecord {
+        id: moon.id.clone(), parent_id: parent_id.into(), mass_kg: moon.mass_kg,
+        physical_radius_m: moon.physical_radius_m,
+        initial_semi_major_axis_m: moon.semi_major_axis_m,
+        final_semi_major_axis_m: moon.semi_major_axis_m,
+        eccentricity: moon.eccentricity, origin: moon.origin.clone(),
+        tidal_evolution_index: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_input() -> SatelliteSystemPipelineInput {
+        SatelliteSystemPipelineInput {
+            circumplanetary_formation: None, satellite_captures: vec![],
+            encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
+            circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
+        }
+    }
+
+    #[test]
+    fn empty_pipeline_returns_a_valid_zero_satellite_system() {
+        let result = run_satellite_system_pipeline(&empty_input()).unwrap();
+        assert_eq!(result.status, "no-satellites");
+        assert_eq!(result.mass_ledger.satellite_count, 0);
+        assert_eq!(result.mass_ledger.total_satellite_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn rejected_capture_is_retained_as_a_physical_outcome() {
+        let mut input = empty_input();
+        input.satellite_captures.push(SatelliteCaptureRequest {
+            parent_id: "saturn".into(),
+            input: SatelliteCaptureInput {
+                id: "flyby".into(), parent_mass_kg: 5.683e26, parent_radius_m: 5.823e7,
+                parent_semi_major_axis_m: 1.43e12, stellar_mass_kg: 1.989e30,
+                satellite_bulk_density_kg_m3: 1500.0, incoming_mass_kg: 1e20,
+                incoming_pericenter_m: 1.5e8, hyperbolic_excess_speed_m_per_second: 100.0,
+                dissipated_energy_j: 0.0,
+            },
+        });
+        let result = run_satellite_system_pipeline(&input).unwrap();
+        assert_eq!(result.satellite_captures.len(), 1);
+        assert!(!result.satellite_captures[0].captured);
+        assert_eq!(result.mass_ledger.satellite_count, 0);
+    }
+
+    #[test]
+    fn tidal_evolution_cannot_target_an_unknown_satellite() {
+        let mut input = empty_input();
+        input.tidal_evolutions.push(SatelliteTidalEvolutionInput {
+            id: "missing-moon".into(), parent_mass_kg: 5.683e26, parent_radius_m: 5.823e7,
+            parent_semi_major_axis_m: 1.43e12, stellar_mass_kg: 1.989e30,
+            parent_spin_angular_velocity_rad_per_second: 1.6e-4,
+            parent_moment_of_inertia_factor: None, satellite_mass_kg: 1e22,
+            satellite_radius_m: 1e6, satellite_semi_major_axis_m: 2e8,
+            satellite_bulk_density_kg_m3: 1500.0, love_number_k2: 0.39,
+            tidal_quality_factor_q: 1e4, evolution_duration_seconds: 1e13,
+            integration_steps: None,
+        });
+        assert!(run_satellite_system_pipeline(&input).unwrap_err().contains("unknown satellite ID"));
+    }
+}
