@@ -6,13 +6,13 @@ fn nonneg(v:f64,n:&str)->Result<(),String>{if !v.is_finite()||v<0.0{Err(format!(
 fn frac(v:f64,n:&str)->Result<(),String>{if !v.is_finite()||!(0.0..=1.0).contains(&v){Err(format!("{n} must be within [0,1]."))}else{Ok(())}}
 fn check_id(id:&str)->Result<(),String>{if id.trim().is_empty(){Err("id must not be empty.".into())}else{Ok(())}}
 
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCaptureInput{pub id:String,pub parent_mass_kg:f64,pub parent_radius_m:f64,pub parent_semi_major_axis_m:f64,pub stellar_mass_kg:f64,pub satellite_bulk_density_kg_m3:f64,pub incoming_mass_kg:f64,pub incoming_pericenter_m:f64,pub hyperbolic_excess_speed_m_per_second:f64,pub dissipated_energy_j:f64}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CapturedSatellite{pub id:String,pub mass_kg:f64,pub physical_radius_m:f64,pub semi_major_axis_m:f64,pub eccentricity:f64,pub pericenter_m:f64,pub apocenter_m:f64,pub orbital_period_seconds:f64,pub specific_orbital_energy_j_per_kg:f64,pub specific_angular_momentum_m2_per_second:f64,pub origin:String}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct SatelliteCaptureSnapshot{pub id:String,pub captured:bool,pub failure_reason:Option<String>,pub hill_radius_m:f64,pub stable_outer_radius_m:f64,pub fluid_roche_limit_m:f64,pub initial_specific_orbital_energy_j_per_kg:f64,pub final_specific_orbital_energy_j_per_kg:f64,pub minimum_dissipation_for_capture_j:f64,pub satellite:Option<CapturedSatellite>,pub caveats:Vec<String>}
 pub fn capture_satellite_with_dissipation(i:&SatelliteCaptureInput)->Result<SatelliteCaptureSnapshot,String>{
@@ -22,10 +22,10 @@ pub fn capture_satellite_with_dissipation(i:&SatelliteCaptureInput)->Result<Sate
  Ok(SatelliteCaptureSnapshot{id:i.id.clone(),captured:moon.is_some(),failure_reason:failure,hill_radius_m:hill,stable_outer_radius_m:stable,fluid_roche_limit_m:roche,initial_specific_orbital_energy_j_per_kg:initial,final_specific_orbital_energy_j_per_kg:final_e,minimum_dissipation_for_capture_j:minimum,satellite:moon,caveats:vec!["Two-body impulsive energy-loss closure; gas drag, tides or third-body dynamics are not resolved.".into(),"Specific angular momentum is held fixed during dissipation.".into(),"Roche and 0.4-Hill boundaries are first-order circular-orbit criteria.".into()]})
 }
 
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct EncounterCaptureInput{pub id:String,#[serde(alias="primaryMassKg")]pub host_mass_kg:f64,#[serde(alias="primaryRadiusM")]pub host_radius_m:f64,#[serde(alias="primarySemiMajorAxisM")]pub host_semi_major_axis_m:f64,pub stellar_mass_kg:f64,#[serde(alias="incomingMassKg")]pub intruder_mass_kg:f64,#[serde(alias="incomingRadiusM")]pub intruder_radius_m:f64,#[serde(alias="velocityAtInfinityMps",alias="relativeVelocityAtInfinityMps")]pub relative_velocity_at_infinity_mps:f64,#[serde(alias="impactParameterM",alias="encounterImpactParameterM")]pub encounter_impact_parameter_m:f64,pub dissipated_specific_energy_j_per_kg:f64}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct EncounterCaptureResult{pub id:String,pub captured:bool,pub outcome:String,pub specific_energy_j_per_kg:f64,pub semi_major_axis_m:Option<f64>,pub eccentricity:Option<f64>,pub periapsis_m:Option<f64>,pub apoapsis_m:Option<f64>,pub hill_radius_m:f64,pub stable_outer_radius_m:f64,pub energy_loss_j_per_kg:f64,pub caveats:Vec<String>}
 pub fn evaluate_encounter_capture(i:&EncounterCaptureInput,planetary:bool)->Result<EncounterCaptureResult,String>{
@@ -36,13 +36,13 @@ pub fn evaluate_encounter_capture(i:&EncounterCaptureInput,planetary:bool)->Resu
  Ok(EncounterCaptureResult{id:i.id.clone(),captured,outcome,specific_energy_j_per_kg:energy,semi_major_axis_m:a,eccentricity:e,periapsis_m:rp,apoapsis_m:ra,hill_radius_m:hill,stable_outer_radius_m:stable,energy_loss_j_per_kg:i.dissipated_specific_energy_j_per_kg,caveats:vec!["Two-body post-encounter orbital test with an explicit energy-loss term; not a resolved three-body integration.".into(),"Capture is never assumed: the energy-loss channel must be supplied by the caller.".into(),"The adopted stable boundary is 0.4 Hill radius.".into()]})
 }
 
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct RingEvolutionInput{pub id:String,pub parent_mass_kg:f64,pub parent_radius_m:f64,pub parent_semi_major_axis_m:f64,pub stellar_mass_kg:f64,pub satellite_bulk_density_kg_m3:f64,pub initial_ring_mass_kg:f64,pub ring_inner_radius_m:f64,pub ring_outer_radius_m:f64,pub particle_bulk_density_kg_m3:f64,pub characteristic_particle_radius_m:f64,pub particle_velocity_dispersion_m_per_second:f64,pub effective_viscosity_alpha:f64,pub evolution_duration_seconds:f64,#[serde(default)]pub satellite_accretion_efficiency:Option<f64>,#[serde(default)]pub minimum_satellite_mass_kg:Option<f64>}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct RingMoon{pub id:String,pub mass_kg:f64,pub physical_radius_m:f64,pub semi_major_axis_m:f64,pub orbital_period_seconds:f64,pub origin:String}
-#[derive(Debug,Clone,Serialize,Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct RingEvolutionSnapshot{pub id:String,pub fluid_roche_limit_m:f64,pub hill_radius_m:f64,pub stable_outer_radius_m:f64,pub initial_ring_mass_kg:f64,pub final_ring_mass_kg:f64,pub mass_transferred_beyond_roche_kg:f64,pub satellite_mass_formed_kg:f64,pub residual_debris_mass_kg:f64,pub ring_surface_density_kg_m2:f64,pub initial_vertical_optical_depth:f64,pub final_vertical_optical_depth:f64,pub particle_scale_height_m:f64,pub effective_kinematic_viscosity_m2_per_second:f64,pub viscous_spreading_timescale_seconds:f64,pub final_outer_ring_radius_m:f64,pub mass_conservation_error_kg:f64,pub satellite:Option<RingMoon>,pub caveats:Vec<String>}
 pub fn evolve_planetary_ring(i:&RingEvolutionInput)->Result<RingEvolutionSnapshot,String>{
