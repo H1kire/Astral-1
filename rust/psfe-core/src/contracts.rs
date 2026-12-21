@@ -109,7 +109,8 @@ impl Default for SolverSettings {
     fn default() -> Self {
         Self {
             radial_cells: 128,
-            azimuthal_cells: 16,
+            // Match the TypeScript PSFE reference hydrodynamics mesh.
+            azimuthal_cells: 8,
             cfl: 0.25,
             maximum_time_step_seconds: f64::MAX,
             enable_hydrodynamics: true,
