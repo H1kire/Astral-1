@@ -408,8 +408,10 @@ pub fn evolve_orbital_migration_from_state(
             if locked_body_ids.contains(&inner_id) || locked_body_ids.contains(&outer_id) { continue; }
             let previous_ratio = period_ratio(before[inner_index], before[outer_index]);
             let current_ratio = period_ratio(bodies[inner_index].semi_major_axis_m, bodies[outer_index].semi_major_axis_m);
-            let inner_rate = rates[inner_index] / before[inner_index];
-            let outer_rate = rates[outer_index] / before[outer_index];
+            // TypeScript computes the fractional migration rates against
+            // the already-updated axes for this substep, not the pre-step axes.
+            let inner_rate = rates[inner_index] / bodies[inner_index].semi_major_axis_m;
+            let outer_rate = rates[outer_index] / bodies[outer_index].semi_major_axis_m;
             if !(outer_rate < inner_rate && current_ratio <= previous_ratio) { continue; }
             let targets = [(2.0, "2:1"), (1.5, "3:2"), (4.0 / 3.0, "4:3"), (1.25, "5:4")];
             let target = targets.iter().find(|(ratio, _)|
