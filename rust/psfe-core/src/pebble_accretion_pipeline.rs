@@ -29,6 +29,7 @@ pub struct PebbleAccretionBodyResult {
     pub envelope_mass_kg: f64,
     pub captured_gas_mass_kg: f64,
     pub requested_gas_mass_kg: f64,
+    pub initial_kelvin_helmholtz_timescale_seconds: f64,
     pub final_kelvin_helmholtz_timescale_seconds: f64,
     pub final_gap_supply_reduction_factor: f64,
     pub final_accretion_rate_gas_kg_per_second: f64,
@@ -103,6 +104,7 @@ pub fn evolve_pebble_accretion(
         final_stokes_number: 0.0, final_accretion_rate_kg_per_second: 0.0,
         initial_envelope_mass_kg: 0.0, envelope_mass_kg: 0.0, captured_gas_mass_kg: 0.0,
         requested_gas_mass_kg: 0.0,
+        initial_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
         final_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
         final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
     }).collect();
@@ -173,8 +175,10 @@ pub fn evolve_pebble_accretion(
             let machida_2d = 0.14 * omega * gap_sigma * scale_height.powi(2);
             let supply_rate = machida_3d.min(machida_2d).min(flux).max(0.0);
             state.final_accretion_rate_gas_kg_per_second = supply_rate;
-            let kh = state.final_kelvin_helmholtz_timescale_seconds
+            let kh = (state.initial_kelvin_helmholtz_timescale_seconds
+                * (state.initial_core_mass_kg / state.core_mass_kg).powi(3))
                 .max(1.0e4 * SECONDS_PER_YEAR);
+            state.final_kelvin_helmholtz_timescale_seconds = kh;
             let envelope_room = (state.core_mass_kg * MAXIMUM_ENVELOPE_TO_CORE_RATIO
                 - state.envelope_mass_kg).max(0.0);
             let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
