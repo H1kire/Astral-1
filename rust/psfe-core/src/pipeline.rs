@@ -68,7 +68,30 @@ const DEFAULT_FRAGMENTATION_VELOCITY_M_PER_SECOND: f64 = 10.0;
 const DEFAULT_MIGRATION_SUBSTEPS: usize = 20_000;
 const DEFAULT_MIGRATION_STEP_COUNT: f64 = 512.0;
 const DEFAULT_GAP_OPENING_THRESHOLD: f64 = 1.0;
+
 const DEFAULT_INNER_EDGE_TRAP_STRENGTH: f64 = 4.0;
+
+/// Copy the final orbit from the executed tidal lifecycle back into the
+/// canonical formed-moon records used by the final planetary system.
+fn apply_tidal_lifecycle_to_satellites(
+    parent_id: &str,
+    parent_mass_kg: f64,
+    satellites: &mut [crate::satellite_formation::FormedSatellite],
+    lifecycle: Option<&SatelliteSystemPipelineResult>,
+) {
+    let Some(lifecycle) = lifecycle else { return; };
+    for moon in satellites {
+        let Some(record) = lifecycle.satellites.iter().find(|record| {
+            record.id == moon.id && record.parent_id == parent_id
+                && record.tidal_evolution_index.is_some()
+        }) else { continue; };
+        moon.semi_major_axis_m = record.final_semi_major_axis_m;
+        moon.orbital_period_seconds = 2.0 * std::f64::consts::PI
+            * (moon.semi_major_axis_m.powi(3)
+                / (6.67430e-11 * parent_mass_kg)).sqrt();
+        moon.eccentricity = record.eccentricity;
+    }
+}
 
 /// Execute the currently implemented, physically modeled part of PSFE.
 ///
@@ -1076,10 +1099,13 @@ pub fn run_formation_pipeline(
         crate::stellar_evolution::StellarMassLossRegime::Impulsive => "impulsive-mass-loss-orbit-not-resolved",
     };
     let final_planets = planetary_post_processing.bodies.iter().map(|body| {
-        let moons = satellite_systems.planets.iter()
+        let mut moons = satellite_systems.planets.iter()
             .find(|system| system.parent_id == body.id)
             .map(|system| system.satellites.clone())
             .unwrap_or_default();
+        apply_tidal_lifecycle_to_satellites(
+            &body.id, body.final_mass_kg, &mut moons, satellite_lifecycle_result.as_ref(),
+        );
         let final_semi_major_axis_m = adiabatic_orbit_expansion_factor
             .map(|factor| body.semi_major_axis_m * factor);
         serde_json::json!({
@@ -1605,6 +1631,58 @@ mod tests {
         let initial = ledger["initialDiskDustMassKg"].as_f64().unwrap();
         let residual = ledger["dustMassConservationErrorKg"].as_f64().unwrap();
         assert!(residual.abs() <= initial.max(1.0) * 2e-9);
+    }
+
+    #[test]
+    fn tidal_lifecycle_updates_canonical_final_moon_orbit() {
+        let mut moon = crate::satellite_formation::FormedSatellite {
+            id: "formed-moon".into(),
+            mass_kg: 1.0e22,
+            physical_radius_m: 1.0e6,
+            semi_major_axis_m: 2.0e8,
+            orbital_period_seconds: 1.0,
+            eccentricity: 0.0,
+            inclination_rad: 0.0,
+            source_annulus_index: 0,
+            origin: "circumplanetary-disk".into(),
+        };
+        let lifecycle = SatelliteSystemPipelineResult {
+            status: "formed-and-tidally-evolved".into(),
+            circumplanetary_formation: None,
+            satellite_captures: vec![],
+            encounter_captures: vec![],
+            ring_evolutions: vec![],
+            tidal_evolutions: vec![],
+            circumplanetary_accretion: vec![],
+            circumplanetary_disk_evolution: vec![],
+            satellites: vec![SatelliteLifecycleRecord {
+                id: "formed-moon".into(),
+                parent_id: "saturn".into(),
+                mass_kg: 1.0e22,
+                physical_radius_m: 1.0e6,
+                initial_semi_major_axis_m: 2.0e8,
+                final_semi_major_axis_m: 2.4e8,
+                eccentricity: 0.0,
+                origin: "circumplanetary-disk".into(),
+                tidal_evolution_index: Some(0),
+            }],
+            mass_ledger: crate::satellite_system_pipeline::SatelliteSystemMassLedger {
+                circumplanetary_formed_satellite_mass_kg: 1.0e22,
+                dissipative_capture_mass_kg: 0.0,
+                encounter_capture_mass_kg: 0.0,
+                ring_accreted_satellite_mass_kg: 0.0,
+                total_satellite_mass_kg: 1.0e22,
+                satellite_count: 1,
+                mass_sources_require_independent_inputs: true,
+            },
+            caveats: vec![],
+        };
+        apply_tidal_lifecycle_to_satellites("saturn", 5.683e26, std::slice::from_mut(&mut moon), Some(&lifecycle));
+        assert_eq!(moon.semi_major_axis_m, 2.4e8);
+        assert_eq!(moon.eccentricity, 0.0);
+        let expected_period = 2.0 * std::f64::consts::PI
+            * (2.4e8_f64.powi(3) / (6.67430e-11 * 5.683e26)).sqrt();
+        assert!((moon.orbital_period_seconds - expected_period).abs() / expected_period < 1e-12);
     }
 
     #[test]
