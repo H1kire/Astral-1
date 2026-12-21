@@ -63,7 +63,7 @@ fn emit_rust_report_for_reference_seed() {
         "engine": "rust",
         "seed": result.seed,
         "seedAffectsSolver": true,
-        "seedInfluence": { "diskAndEmbryoSeeding": false, "nBodyOrbitalPhases": true, "stream": "migration-nbody-orbital-phases-v1" },
+        "seedInfluence": { "diskAndEmbryoSeeding": false, "nBodyOrbitalPhases": true, "stream": "typescript-compatible-fnv1a-per-body-v1" },
         "completed": result.completed,
         "input": {
             "star": request.star,

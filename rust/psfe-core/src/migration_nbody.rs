@@ -1,15 +1,14 @@
 //! Deterministic one-way hand-off from disk-migrated bodies to direct N-body gravity.
 //!
-//! Orbital phases are sampled uniformly from a dedicated seeded RNG stream. This is
-//! an explicit statistical initial-condition assumption, not phase information
-//! predicted by the secular migration solver. N-body evolution does not feed back
-//! into the migration or disk models yet.
+//! Orbital phases use the TypeScript-compatible FNV-1a hash of seed + body ID.
+//! This preserves exact deterministic phase assignment across the reference and
+//! Rust engines; the angles remain an explicit initial-condition convention, not
+//! phase information predicted by the secular migration solver.
 use serde::Serialize;
 
 use crate::n_body::{integrate_n_body, NBodySnapshot};
 use crate::orbital_migration::MigrationSnapshot;
 use crate::orbital_state::{build_barycentric_initial_state, NBodyInitialState, OrbitalElementsInput};
-use crate::rng::SplitMix64;
 
 const TAU: f64 = 2.0 * std::f64::consts::PI;
 const SECONDS_PER_YEAR: f64 = 365.25 * 86_400.0;
@@ -17,6 +16,15 @@ const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
 const MIN_STEPS_PER_ORBIT_FOR_PAIR_GUARD: u32 = 128;
 const MAX_STEP_TO_PAIR_DYNAMICAL_TIME: f64 = 0.04;
 const G: f64 = 6.67430e-11;
+
+fn phase_for(seed: &str, id: &str) -> f64 {
+    let mut hash = 2_166_136_261_u32;
+    for byte in format!("{seed}|{id}").bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    (hash as f64 / 4_294_967_296.0) * TAU
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,9 +41,8 @@ pub struct MigrationNBodyResult {
     pub caveats: Vec<String>,
 }
 
-/// Initialize orbital phases deterministically, then integrate the migrated system.
-/// Mean anomalies, nodes and periapsis arguments are independent uniform angles;
-/// this is suitable as a declared ensemble-style phase assumption, not a resonance model.
+/// Initialize phases with the TypeScript FNV-1a per-body convention, then integrate.
+/// Mean anomaly uses seed|bodyId; node and periapsis use seed|bodyId-node/periapsis.
 pub fn integrate_migrated_system(
     migration: &MigrationSnapshot,
     star_id: &str,
@@ -59,7 +66,6 @@ pub fn integrate_migrated_system(
         ));
     }
 
-    let mut rng = SplitMix64::for_stream(master_seed, "migration-nbody-orbital-phases-v1");
     let mut orbital_elements = Vec::with_capacity(migration.bodies.len());
     let mut shortest_period = f64::INFINITY;
     for body in &migration.bodies {
@@ -82,9 +88,9 @@ pub fn integrate_migrated_system(
             semi_major_axis_m: body.semi_major_axis_m,
             eccentricity: body.eccentricity,
             inclination_rad: body.inclination_rad,
-            longitude_ascending_node_rad: rng.uniform_open01() * TAU,
-            argument_periapsis_rad: rng.uniform_open01() * TAU,
-            mean_anomaly_rad: rng.uniform_open01() * TAU,
+            longitude_ascending_node_rad: phase_for(master_seed, &format!("{}-node", body.id)),
+            argument_periapsis_rad: phase_for(master_seed, &format!("{}-periapsis", body.id)),
+            mean_anomaly_rad: phase_for(master_seed, &body.id),
         });
     }
 
@@ -150,7 +156,7 @@ pub fn integrate_migrated_system(
         requested_duration_seconds: duration_seconds,
         steps_per_shortest_orbit,
         caveats: vec![
-            "Orbital phases are reproducibly sampled as independent uniform angles from a dedicated seed stream; they are not predicted by migration or resonance dynamics.".into(),
+            "Orbital phases use TypeScript-compatible FNV-1a hashes of the master seed and body IDs; they are deterministic initial conditions, not phases predicted by migration or resonance dynamics.".into(),
             "This is a one-way migration-to-N-body hand-off. N-body changes do not feed back into disk migration or disk evolution.".into(),
             "The N-body solver is isolated Newtonian point-mass leapfrog without collisions, physical radii, gravitational softening, adaptive timesteps, relativity or tides.".into(),
             "The hand-off preflights the initial pair dynamical timescale and limits the fixed timestep to 4% of the tightest initial pair timescale, leaving margin below the runtime 5% closest-approach guard because later encounters can become tighter.".into(),
