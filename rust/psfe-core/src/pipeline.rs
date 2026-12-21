@@ -362,7 +362,7 @@ pub fn run_formation_pipeline(
             }).collect(),
             caveats: vec![
                 "Gas envelopes grew inside the live pebble/disk coupling loop; no second post-coupling gas sink was applied.".into(),
-                "The coupled gas model uses local annular supply and the TypeScript Machida/Kelvin–Helmholtz prescription; shared-throughput mode and live migration feedback remain incomplete; first-order resonance capture is available in the standalone migration stage.".into(),
+                "The coupled gas model uses local annular supply and the TypeScript Machida/Kelvin–Helmholtz prescription; global shared-throughput competition between all embryos remains a parity item.".into(),
             ],
         }
     } else {
@@ -436,9 +436,9 @@ pub fn run_formation_pipeline(
         caveats: gas_accretion_snapshot.caveats.clone(),
     };
 
-    // Migration remains a post-disk, frozen-snapshot closure for now.
-    // The Rust migration kernel now captures and maintains first-order resonances,
-    // but this stage still does not feed migration back into the live disk loop.
+    // Prefer the migration snapshot produced inside the live disk/pebble/gas loop.
+    // The frozen-disk solver below is retained only as a fallback when no residual
+    // live-disk coupling interval was available.
     let (migration_diagnostics, migration_stage_snapshot, migration_caveats) =
         if !request.solvers.enable_migration {
             (None, None, vec![
@@ -932,7 +932,7 @@ pub fn run_formation_pipeline(
         "Dust growth and planetesimal conversion are post-disk snapshot closures, not coupled into each hydrodynamic timestep.".into(),
         "Fragmentation velocity is an explicit 10 m/s baseline; composition-dependent icy/silicate thresholds are not yet represented.".into(),
         "The planetesimal stage is streaming-instability-inspired and uses a local threshold proxy; it does not solve multi-fluid streaming instability or gravitational collapse.".into(),
-        "Embryos accrete bounded planetesimal mass; the residual disk lifetime advances through a time-stepped finite-reservoir pebble stage before pre-runaway gas capture. Envelope capture remains a separate bounded closure and migration remains a frozen-disk snapshot stage.".into(),
+        "Embryos accrete bounded planetesimal mass; the residual disk lifetime advances through a time-stepped finite-reservoir pebble stage. Pebble accretion, envelope growth, orbital migration, resonance state and reduced-order planet-gap feedback are advanced in the same live-disk coupling intervals when a residual disk lifetime and embryos are available. A frozen-snapshot migration fallback is used only when that live interval is unavailable.".into(),
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         "Two-dimensional polar hydrodynamics is implemented as a standalone Rust/WASM solver but is not yet coupled into this main formation timeline.".into(),
         "Planetary endpoint processing now connects the Rust atmosphere, interior, material, structure, thermal and classification models to the generated embryo population.".into(),
