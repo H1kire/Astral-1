@@ -63,6 +63,7 @@ fn emit_rust_report_for_reference_seed() {
         "engine": "rust",
         "seed": result.seed,
         "seedAffectsSolver": true,
+        "seedInfluence": { "diskAndEmbryoSeeding": false, "nBodyOrbitalPhases": true, "stream": "migration-nbody-orbital-phases-v1" },
         "completed": result.completed,
         "input": {
             "star": request.star,
@@ -90,7 +91,7 @@ fn emit_rust_report_for_reference_seed() {
             .filter(|snapshot| {
                 matches!(
                     snapshot.get("stage").and_then(serde_json::Value::as_str),
-                    Some("embryo-seeding" | "solid-accretion" | "pebble-accretion" | "orbital-migration")
+                    Some("planetesimal-formation" | "embryo-seeding" | "solid-accretion" | "pebble-accretion" | "orbital-migration")
                 )
             })
             .cloned()
