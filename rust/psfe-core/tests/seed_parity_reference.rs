@@ -91,7 +91,7 @@ fn emit_rust_report_for_reference_seed() {
             .filter(|snapshot| {
                 matches!(
                     snapshot.get("stage").and_then(serde_json::Value::as_str),
-                    Some("planetesimal-formation" | "embryo-seeding" | "solid-accretion" | "pebble-accretion" | "orbital-migration")
+                    Some("disk-hydrodynamics" | "radial-disk-evolution" | "dust-growth" | "planetesimal-formation" | "embryo-seeding" | "solid-accretion" | "pebble-accretion" | "orbital-migration" | "n-body-encounters")
                 )
             })
             .cloned()
