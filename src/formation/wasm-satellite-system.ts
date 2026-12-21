@@ -1,5 +1,6 @@
 /** Browser bridge for the composed Rust satellite-system lifecycle pipeline. */
-import { run_satellite_system_pipeline_json } from "./wasm/pkg/psfe_core.js";
+import { form_circumplanetary_satellite_systems_json, run_satellite_system_pipeline_json } from "./wasm/pkg/psfe_core.js";
+import type { CircumplanetarySatelliteSystemInput } from "./circumplanetary-disk-formation";
 
 export interface RustSatelliteSystemPipelineInput {
   circumplanetaryFormation?: unknown | null;
@@ -25,11 +26,65 @@ export interface RustSatelliteSystemPipelineResult {
     ringAccretedSatelliteMassKg: number;
     totalSatelliteMassKg: number;
     satelliteCount: number;
-    massSourcesAreIndependent: boolean;
+    massSourcesRequireIndependentInputs: boolean;
   };
   caveats: string[];
   [key: string]: unknown;
 }
+
+export interface RustCircumplanetaryFormationResult {
+  status: string;
+  totalFeedingZoneSolidMassKg: number;
+  totalCapturedSolidMassKg: number;
+  totalSatelliteMassKg: number;
+  satelliteCount: number;
+  planets: Array<{
+    parentId: string;
+    feedingZoneSolidMassKg: number;
+    capturedSolidMassKg: number;
+    satelliteCount: number;
+    satellites: Array<{ id: string; massKg: number; semiMajorAxisM: number }>;
+  }>;
+  caveats: string[];
+}
+
+/** Convert the TypeScript reference-stage input to the Rust/WASM JSON contract. */
+export function buildRustCircumplanetaryFormationInput(
+  input: CircumplanetarySatelliteSystemInput
+): Record<string, unknown> {
+  return {
+    stellarMassKg: input.stellarMassKg,
+    meanMolecularWeight: input.meanMolecularWeight ?? null,
+    feedingZoneHillRadii: input.feedingZoneHillRadii ?? null,
+    radialEdgesM: [...input.radialEdgesM],
+    gasSurfaceDensityKgM2: [...input.gasSnapshot.gasSurfaceDensityKgM2],
+    dustSurfaceDensityKgM2: [...input.gasSnapshot.dustSurfaceDensityKgM2],
+    temperatureK: [...input.gasSnapshot.temperatureK],
+    dustStokesNumber: [...input.gasSnapshot.dustStokesNumber],
+    waterSnowLineRadiusM: input.gasSnapshot.waterSnowLineRadiusM,
+    planets: input.planets.map(parent => ({
+      id: parent.id,
+      massKg: parent.massKg,
+      radiusM: parent.radiusM,
+      semiMajorAxisM: parent.semiMajorAxisM,
+      eccentricity: parent.eccentricity,
+      satelliteBulkDensityKgM3: parent.satelliteBulkDensityKgM3 ?? null
+    })),
+    diskLifetimeSeconds: input.diskLifetimeSeconds,
+    minimumSatelliteMassKg: input.minimumSatelliteMassKg ?? null,
+    solidCaptureEfficiency: input.solidCaptureEfficiency ?? null
+  };
+}
+
+/** Synchronous call; the generated WASM module must be initialized by the caller first. */
+export function runRustCircumplanetaryFormation(
+  input: CircumplanetarySatelliteSystemInput
+): RustCircumplanetaryFormationResult {
+  const request = buildRustCircumplanetaryFormationInput(input);
+  return JSON.parse(form_circumplanetary_satellite_systems_json(JSON.stringify(request))) as
+    RustCircumplanetaryFormationResult;
+}
+
 export function runRustSatelliteSystemPipeline(
   input: RustSatelliteSystemPipelineInput
 ): RustSatelliteSystemPipelineResult {

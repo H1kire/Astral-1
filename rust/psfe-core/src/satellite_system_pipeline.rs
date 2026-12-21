@@ -81,7 +81,7 @@ pub struct SatelliteSystemMassLedger {
     pub ring_accreted_satellite_mass_kg: f64,
     pub total_satellite_mass_kg: f64,
     pub satellite_count: usize,
-    pub mass_sources_are_independent: bool,
+    pub mass_sources_require_independent_inputs: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,7 +226,7 @@ pub fn run_satellite_system_pipeline(
         ring_accreted_satellite_mass_kg: ring_mass,
         total_satellite_mass_kg: total_satellite_mass,
         satellite_count: satellites.len(),
-        mass_sources_are_independent: true,
+        mass_sources_require_independent_inputs: true,
     };
     let status = if satellites.is_empty() { "no-satellites" }
         else if tidal_evolutions.is_empty() { "formed-no-tidal-evolution" }

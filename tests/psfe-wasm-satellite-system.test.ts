@@ -2,6 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error -- Node built-ins are used only by this Vitest test, not by the browser app.
 import { readFileSync } from "node:fs";
 import { initSync, run_satellite_system_pipeline_json } from "../src/formation/wasm/pkg/psfe_core.js";
+import { formCircumplanetarySatelliteSystems } from "../src/formation/circumplanetary-disk-formation";
+import { runRustCircumplanetaryFormation } from "../src/formation/wasm-satellite-system";
+import type { DiskEvolutionSnapshot } from "../src/formation/disk-evolution";
 
 describe("PSFE Rust satellite-system lifecycle WASM", () => {
   beforeAll(() => {
@@ -16,7 +19,7 @@ describe("PSFE Rust satellite-system lifecycle WASM", () => {
     expect(result.massLedger).toMatchObject({
       satelliteCount: 0,
       totalSatelliteMassKg: 0,
-      massSourcesAreIndependent: true
+      massSourcesRequireIndependentInputs: true
     });
   });
 
@@ -63,4 +66,64 @@ describe("PSFE Rust satellite-system lifecycle WASM", () => {
       }]
     }))).toThrow(/unknown satellite ID/);
   });
+
+  it("matches the TypeScript CPD reference on identical live-disk inputs", () => {
+    const AU = 149_597_870_700;
+    const YEAR = 365.25 * 24 * 60 * 60;
+    const SOLAR_MASS = 1.98847e30;
+    const JUPITER_MASS = 1.89813e27;
+    const JUPITER_RADIUS = 6.9911e7;
+    const edges = Array.from({ length: 81 }, (_, index) => 0.5 * AU + index / 80 * AU);
+    const cells = edges.length - 1;
+    const snapshot: DiskEvolutionSnapshot = {
+      elapsedTimeSeconds: 1e6 * YEAR,
+      gasMassKg: 1,
+      planetAccretedGasKg: 0,
+      planetesimalDustTransferredKg: 0,
+      planetAccretedDustKg: 0,
+      dustMassKg: 1,
+      accretedGasKg: 0,
+      accretedDustKg: 0,
+      photoevaporatedGasKg: 0,
+      photoevaporatedDustKg: 0,
+      stellarAccretionRateKgPerSecond: 0,
+      waterSnowLineRadiusM: 3 * AU,
+      gasRadialFluxKgPerSecond: Array(cells).fill(0),
+      gasSurfaceDensityKgM2: Array(cells).fill(1_000),
+      dustSurfaceDensityKgM2: Array(cells).fill(10),
+      temperatureK: Array(cells).fill(120),
+      toomreQ: Array(cells).fill(10),
+      pressureGradient: Array(cells).fill(-2),
+      dustStokesNumber: Array(cells).fill(0.01),
+      dustRadialVelocityMPerSecond: Array(cells).fill(0),
+      gravitationallyUnstableCellCount: 0
+    };
+    const input = {
+      stellarMassKg: SOLAR_MASS,
+      radialEdgesM: edges,
+      gasSnapshot: snapshot,
+      diskLifetimeSeconds: 1e6 * YEAR,
+      solidCaptureEfficiency: 0.5,
+      planets: [{
+        id: "jupiter",
+        massKg: JUPITER_MASS,
+        radiusM: JUPITER_RADIUS,
+        semiMajorAxisM: AU,
+        eccentricity: 0
+      }]
+    };
+    const typescript = formCircumplanetarySatelliteSystems(input);
+    const rust = runRustCircumplanetaryFormation(input);
+    const relativeError = (a: number, b: number) => Math.abs(a - b) / Math.max(1, Math.abs(a));
+    expect(rust.status).toBe(typescript.status);
+    expect(rust.satelliteCount).toBe(typescript.satelliteCount);
+    expect(relativeError(rust.totalFeedingZoneSolidMassKg, typescript.totalFeedingZoneSolidMassKg)).toBeLessThan(1e-10);
+    expect(relativeError(rust.totalCapturedSolidMassKg, typescript.totalCapturedSolidMassKg)).toBeLessThan(1e-10);
+    expect(relativeError(rust.totalSatelliteMassKg, typescript.totalSatelliteMassKg)).toBeLessThan(1e-10);
+    expect(rust.planets[0].parentId).toBe(typescript.planets[0].parentId);
+    expect(rust.planets[0].satelliteCount).toBe(typescript.planets[0].satelliteCount);
+    expect(rust.planets[0].satellites.map(moon => moon.id))
+      .toEqual(typescript.planets[0].satellites.map(moon => moon.id));
+  });
+
 });
