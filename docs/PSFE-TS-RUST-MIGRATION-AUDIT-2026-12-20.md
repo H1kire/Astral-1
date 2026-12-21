@@ -179,3 +179,12 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Each interval advances the gas/dust disk, computes simultaneous pebble requests for all embryos, allocates each annulus' finite dust inventory proportionally, updates embryo core masses, and records a dust mass ledger. The updated core masses feed the subsequent Rust gas-accretion planner and migration hand-off.
 - Added explicit `pebble-accretion` stage diagnostics and archived snapshots. The stage is omitted when no residual disk lifetime remains; no artificial embryos or pebble mass are introduced.
 - This is a meaningful integration step, but it is not yet full TypeScript parity: Rust envelope accretion remains a separate post-coupling closure, migration does not yet reproduce TypeScript resonance/trap/live-gas feedback, and the Rust pipeline is not yet the production backend of `runPlanetaryFormationInternal`.
+
+
+## 2026-12-21 — time-coupled pebble and gas-envelope growth
+
+- Extended the residual-lifetime Rust disk loop so each coupling interval advances the radial gas/dust disk, allocates finite pebble demand among embryos, updates core masses, then evaluates envelope demand against the same live gas profile.
+- Ported the TypeScript local-annulus gas prescription into the Rust loop: Kelvin–Helmholtz demand with the 10 kyr lower bound and core-growth feedback, the 20:1 envelope ceiling, gap depletion, Machida 3D/2D capture limits, inward finite-volume gas flux, and proportional competition for gas in shared annuli.
+- Gas and pebble sinks now operate within the same disk lifetime rather than applying a single gas-capture closure after the disk coupling loop. The old standalone gas closure remains only for scenarios with no residual disk lifetime.
+- Added separate gas-coupling runtime, requested/captured gas totals, per-embryo envelope state, and a gas mass ledger that includes stellar accretion and photoevaporation boundary losses.
+- Deliberately not claimed as full parity: shared-throughput gas budgeting, live orbital migration/resonance capture, radial gap-flow redistribution, circumplanetary recycling, and a TS/Rust numerical fixture matrix are still missing. The TypeScript production engine remains the reference backend.
