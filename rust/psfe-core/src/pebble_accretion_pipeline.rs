@@ -40,6 +40,8 @@ pub struct PebbleAccretionPipelineResult {
     pub wall_time_milliseconds: f64,
     pub elapsed_time_seconds: f64,
     pub step_count: u64,
+    pub initial_disk_gas_mass_kg: f64,
+    pub final_disk_gas_mass_kg: f64,
     pub initial_disk_dust_mass_kg: f64,
     pub final_disk_dust_mass_kg: f64,
     pub captured_pebble_mass_kg: f64,
@@ -219,6 +221,8 @@ pub fn evolve_pebble_accretion(
     Ok(PebbleAccretionPipelineResult {
         wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
         elapsed_time_seconds: duration_seconds, step_count: step_count as u64,
+        initial_disk_gas_mass_kg: initial_summary.gas_mass_kg,
+        final_disk_gas_mass_kg: final_summary.gas_mass_kg,
         initial_disk_dust_mass_kg, final_disk_dust_mass_kg: final_summary.dust_mass_kg,
         captured_pebble_mass_kg, requested_gas_mass_kg, captured_gas_mass_kg,
         gas_mass_conservation_error_kg, dust_mass_conservation_error_kg,
