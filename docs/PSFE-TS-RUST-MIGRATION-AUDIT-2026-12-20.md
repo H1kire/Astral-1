@@ -188,3 +188,12 @@ Each batch should translate a coherent group of TS functionality into Rust, incl
 - Gas and pebble sinks now operate within the same disk lifetime rather than applying a single gas-capture closure after the disk coupling loop. The old standalone gas closure remains only for scenarios with no residual disk lifetime.
 - Added separate gas-coupling runtime, requested/captured gas totals, per-embryo envelope state, and a gas mass ledger that includes stellar accretion and photoevaporation boundary losses.
 - Deliberately not claimed as full parity: shared-throughput gas budgeting, live orbital migration/resonance capture, radial gap-flow redistribution, circumplanetary recycling, and a TS/Rust numerical fixture matrix are still missing. The TypeScript production engine remains the reference backend.
+
+
+## 2026-12-21 — first-order orbital resonance capture
+
+- Extended `orbital_migration.rs` with TypeScript-compatible first-order resonance crossing detection for 2:1, 3:2, 4:3 and 5:4 commensurabilities, using the same 2% capture window and convergent-migration condition.
+- Captured pairs are projected onto the target period ratio while preserving their combined orbital angular momentum; the active lock is reapplied during subsequent migration substeps.
+- Locks are released when the angular-momentum-preserving projection would move either body outside the modeled disk. The result now reports capture events, active locks and accumulated projection residual.
+- Added a numerical test for period-ratio projection and angular-momentum closure. This is still a secular lock prescription, not resonant-angle or phase-resolved N-body dynamics.
+- Important remaining parity gaps: initial resonance locks/time offsets are not yet accepted as input; migration still uses a frozen disk snapshot in the main pipeline; live migration is not yet interleaved with pebble/gas accretion; user-defined migration traps and the TS/Rust numerical fixture matrix remain outstanding.
