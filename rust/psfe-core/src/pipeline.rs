@@ -298,6 +298,9 @@ pub fn run_formation_pipeline(
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
                     core_mass_kg: embryo.final_mass_kg,
+                    kelvin_helmholtz_timescale_seconds:
+                        default_kelvin_helmholtz_normalization_seconds()
+                            / (embryo.final_mass_kg / default_reference_core_mass_kg()).powi(3),
                 }).collect::<Vec<_>>(),
                 remaining_disk_lifetime_seconds,
                 25_000.0 * 365.25 * 24.0 * 60.0 * 60.0, 256,
@@ -323,45 +326,69 @@ pub fn run_formation_pipeline(
         ).unwrap_or_default();
 
     let gas_accretion_started = Instant::now();
-    let gas_plan = plan_gas_accretion(&GasAccretionInput {
-        embryos: solid_accretion.embryos.iter().map(|embryo| GasAccretionEmbryoInput {
-            id: embryo.id.clone(),
-            orbital_radius_m: embryo.orbital_radius_m,
-            core_mass_kg: pebble_core_mass_by_id.get(&embryo.id).copied().unwrap_or(embryo.final_mass_kg),
-        }).collect(),
-        duration_seconds: request.scenario.embryo_accretion_duration_seconds,
-        kelvin_helmholtz_normalization_seconds:
-            default_kelvin_helmholtz_normalization_seconds(),
-        reference_core_mass_kg: default_reference_core_mass_kg(),
-        maximum_envelope_to_core_ratio: default_maximum_envelope_to_core_ratio(),
-    })?;
-    let gas_mass_before_accretion_kg = disk.summary().gas_mass_kg;
-    let gas_transfer = disk.accrete_gas_at_radii(
-        gas_plan.requests.iter().map(|request| DiskGasAccretionRequest {
-            id: request.id.clone(),
-            radius_m: request.orbital_radius_m,
-            requested_mass_kg: request.requested_gas_mass_kg,
-        }).collect(),
-    )?;
-    let gas_disk_summary = disk.summary();
-    let gas_accretion_snapshot = GasAccretionSnapshot {
-        requested_gas_mass_kg: gas_transfer.total_requested_mass_kg,
-        accreted_gas_mass_kg: gas_transfer.total_accreted_mass_kg,
-        remaining_disk_gas_mass_kg: gas_disk_summary.gas_mass_kg,
-        embryos: gas_plan.requests.iter().zip(&gas_transfer.allocations)
-            .map(|(request, allocation)| AccretedGasEmbryo {
-                id: request.id.clone(),
-                core_mass_kg: request.core_mass_kg,
+    let gas_mass_before_accretion_kg = pebble_accretion_result.as_ref()
+        .map(|result| result.initial_disk_gas_mass_kg)
+        .unwrap_or_else(|| disk.summary().gas_mass_kg);
+    let gas_accretion_snapshot = if let Some(result) = pebble_accretion_result.as_ref() {
+        GasAccretionSnapshot {
+            requested_gas_mass_kg: result.requested_gas_mass_kg,
+            accreted_gas_mass_kg: result.captured_gas_mass_kg,
+            remaining_disk_gas_mass_kg: result.final_disk_gas_mass_kg,
+            embryos: result.bodies.iter().map(|body| AccretedGasEmbryo {
+                id: body.id.clone(),
+                core_mass_kg: body.core_mass_kg,
                 kelvin_helmholtz_timescale_seconds:
-                    request.kelvin_helmholtz_timescale_seconds,
-                requested_gas_mass_kg: request.requested_gas_mass_kg,
-                accreted_gas_mass_kg: allocation.accreted_mass_kg,
-                final_mass_kg: request.core_mass_kg + allocation.accreted_mass_kg,
-                envelope_to_core_ratio:
-                    allocation.accreted_mass_kg / request.core_mass_kg,
+                    body.final_kelvin_helmholtz_timescale_seconds,
+                requested_gas_mass_kg: body.requested_gas_mass_kg,
+                accreted_gas_mass_kg: body.captured_gas_mass_kg,
+                final_mass_kg: body.core_mass_kg + body.envelope_mass_kg,
+                envelope_to_core_ratio: body.envelope_mass_kg / body.core_mass_kg,
             }).collect(),
-        caveats: gas_plan.caveats.clone(),
+            caveats: vec![
+                "Gas envelopes grew inside the live pebble/disk coupling loop; no second post-coupling gas sink was applied.".into(),
+                "The coupled gas model uses local annular supply and the TypeScript Machida/Kelvin–Helmholtz prescription; shared-throughput mode and migration feedback remain incomplete.".into(),
+            ],
+        }
+    } else {
+        let gas_plan = plan_gas_accretion(&GasAccretionInput {
+            embryos: solid_accretion.embryos.iter().map(|embryo| GasAccretionEmbryoInput {
+                id: embryo.id.clone(),
+                orbital_radius_m: embryo.orbital_radius_m,
+                core_mass_kg: embryo.final_mass_kg,
+            }).collect(),
+            duration_seconds: request.scenario.embryo_accretion_duration_seconds,
+            kelvin_helmholtz_normalization_seconds:
+                default_kelvin_helmholtz_normalization_seconds(),
+            reference_core_mass_kg: default_reference_core_mass_kg(),
+            maximum_envelope_to_core_ratio: default_maximum_envelope_to_core_ratio(),
+        })?;
+        let gas_transfer = disk.accrete_gas_at_radii(
+            gas_plan.requests.iter().map(|request| DiskGasAccretionRequest {
+                id: request.id.clone(),
+                radius_m: request.orbital_radius_m,
+                requested_mass_kg: request.requested_gas_mass_kg,
+            }).collect(),
+        )?;
+        GasAccretionSnapshot {
+            requested_gas_mass_kg: gas_transfer.total_requested_mass_kg,
+            accreted_gas_mass_kg: gas_transfer.total_accreted_mass_kg,
+            remaining_disk_gas_mass_kg: disk.summary().gas_mass_kg,
+            embryos: gas_plan.requests.iter().zip(&gas_transfer.allocations)
+                .map(|(request, allocation)| AccretedGasEmbryo {
+                    id: request.id.clone(),
+                    core_mass_kg: request.core_mass_kg,
+                    kelvin_helmholtz_timescale_seconds:
+                        request.kelvin_helmholtz_timescale_seconds,
+                    requested_gas_mass_kg: request.requested_gas_mass_kg,
+                    accreted_gas_mass_kg: allocation.accreted_mass_kg,
+                    final_mass_kg: request.core_mass_kg + allocation.accreted_mass_kg,
+                    envelope_to_core_ratio:
+                        allocation.accreted_mass_kg / request.core_mass_kg,
+                }).collect(),
+            caveats: gas_plan.caveats.clone(),
+        }
     };
+    let gas_disk_summary = disk.summary();
     let gas_accretion_elapsed_ms =
         gas_accretion_started.elapsed().as_secs_f64() * 1000.0;
     let gas_accretion_diagnostics = StageDiagnostics {
@@ -374,9 +401,13 @@ pub fn run_formation_pipeline(
             final_mass_kg: Some(gas_disk_summary.gas_mass_kg),
             mass_boundary_loss_kg: Some(gas_transfer.total_accreted_mass_kg),
             mass_residual_kg: Some(
-                gas_mass_before_accretion_kg
-                    - gas_disk_summary.gas_mass_kg
-                    - gas_transfer.total_accreted_mass_kg,
+                pebble_accretion_result.as_ref()
+                    .map(|result| result.gas_mass_conservation_error_kg)
+                    .unwrap_or(
+                        gas_mass_before_accretion_kg
+                            - gas_disk_summary.gas_mass_kg
+                            - gas_accretion_snapshot.accreted_gas_mass_kg,
+                    ),
             ),
             angular_momentum_residual: None,
             energy_residual_j: None,
