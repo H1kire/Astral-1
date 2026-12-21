@@ -710,7 +710,7 @@ pub fn run_formation_pipeline(
                 serde_json::from_value(migration_snapshot_value.clone())
                     .map_err(|error| format!("Could not decode migration snapshot for N-body hand-off: {error}"))?;
             let encounter_started = Instant::now();
-            let encounter = integrate_migrated_system(
+            let mut encounter = integrate_migrated_system(
                 &migration_snapshot,
                 &request.star.id,
                 request.star.mass_kg,
@@ -719,7 +719,48 @@ pub fn run_formation_pipeline(
                 request.solvers.maximum_time_step_seconds,
                 128,
             )?;
+            // Physical collision radii are never inferred from mass alone. The star
+            // radius is already part of StellarInput; every planet radius must be
+            // explicitly supplied by the upstream structure model/caller.
+            let mut collision_radii = request.collision_radii_m.clone();
+            collision_radii.insert(request.star.id.clone(), request.star.radius_m);
+            let has_complete_collision_radii = encounter.initial_state.bodies.iter()
+                .all(|body| collision_radii.contains_key(&body.id));
+            let collision_detection = if has_complete_collision_radii {
+                let bodies = encounter.initial_state.bodies.iter().map(|body| {
+                    let radius = collision_radii.get(&body.id).copied()
+                        .ok_or_else(|| format!("Missing physical radius for N-body body '{}'.", body.id))?;
+                    Ok(crate::collision::CollisionBody {
+                        body: body.clone(),
+                        physical_radius_m: radius,
+                    })
+                }).collect::<Result<Vec<_>, String>>()?;
+                let result = crate::n_body::integrate_n_body_with_collision_detection(
+                    &crate::n_body::CollisionAwareNBodyInput {
+                        bodies,
+                        time_step_seconds: encounter.time_step_seconds,
+                        steps: encounter.integration.steps_completed,
+                    },
+                )?;
+                encounter.integration = result.integration.clone();
+                Some(result)
+            } else {
+                None
+            };
             let elapsed_ms = encounter_started.elapsed().as_secs_f64() * 1000.0;
+            let mut encounter_caveats = encounter.caveats.clone();
+            if let Some(result) = &collision_detection {
+                encounter_caveats.extend(result.integration.caveats.clone());
+                if result.halted_by_collision {
+                    encounter_caveats.push(
+                        "A physical-radius contact was detected and the N-body integration halted at first contact. The event is reported but not converted into a giant-impact outcome because disruption energy and debris material parameters were not supplied.".into()
+                    );
+                }
+            } else {
+                encounter_caveats.push(
+                    "Collision detection was not run: supply physical radii for every migrated planet in collisionRadiiM; the stellar radius is provided by StellarInput.".into()
+                );
+            }
             let diagnostic = StageDiagnostics {
                 stage: FormationStage::NBodyEncounters,
                 wall_time_milliseconds: elapsed_ms,
@@ -740,12 +781,13 @@ pub fn run_formation_pipeline(
                     ),
                 }),
                 warnings: Vec::new(),
-                caveats: encounter.caveats.clone(),
+                caveats: encounter_caveats.clone(),
             };
-            let caveats = encounter.caveats.clone();
+            let caveats = encounter_caveats;
             (Some(diagnostic), Some(serde_json::json!({
                 "stage": "n-body-encounters",
                 "snapshot": encounter,
+                "collisionDetection": collision_detection,
             })), caveats)
         } else if request.solvers.enable_migration {
             let diagnostic = StageDiagnostics {
@@ -1172,6 +1214,7 @@ mod tests {
                 maximum_embryos: 32,
             },
             small_body_regions: Vec::new(),
+            collision_radii_m: std::collections::BTreeMap::new(),
             solvers: SolverSettings {
                 maximum_time_step_seconds: 1e7,
                 ..SolverSettings::default()
