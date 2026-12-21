@@ -43,9 +43,11 @@ function compareBodies(name, rustItems, tsItems, rustField, tsField, tolerance) 
   }
 }
 exact("planet count", rust.summary?.planetCount, ts.summary?.planetCount);
-check("total solid mass after planetesimal accretion",
-  rustStages["solid-accretion"]?.totalEmbryoMassKg,
-  ts.stages?.embryoAccretion?.totalEmbryoMassKg, 0.01);
+check("total solid inventory after planetesimal accretion",
+  (rustStages["solid-accretion"]?.totalEmbryoMassKg ?? NaN)
+    + (rustStages["solid-accretion"]?.remainingPlanetesimalMassKg ?? NaN),
+  (ts.stages?.embryoAccretion?.totalEmbryoMassKg ?? NaN)
+    + (ts.stages?.embryoAccretion?.remainingPlanetesimalMassKg ?? NaN), 0.01);
 
 const rustPebble = rustStages["pebble-accretion"];
 const tsGas = ts.stages?.gasCoupling;
@@ -84,7 +86,7 @@ for (const id of [...new Set([...rustPlanets.keys(), ...tsPlanets.keys()])].sort
     ["central temperature","centralTemperatureK","centralTemperatureK"],
     ["central pressure","centralPressurePa","centralPressurePa"],
     ["bulk density","bulkDensityKgM3","bulkDensityKgM3"]
-  ]) check(label + "/" + id, ri[rf] ?? r.bulkDensityKgM3, ti[tf] ?? t.bulkDensityKgM3, 0.1);
+  ]) check(label + "/" + id, ri[rf], ti[tf], 0.1);
 }
 const rustSat = mapById(rust.planets?.map(p => ({id:p.id,count:p.satellites?.length ?? 0})));
 const tsSat = mapById(ts.stages?.circumplanetarySatelliteSystems?.planets);

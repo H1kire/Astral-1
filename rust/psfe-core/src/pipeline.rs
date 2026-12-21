@@ -628,8 +628,10 @@ pub fn run_formation_pipeline(
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
                     core_mass_kg: embryo.final_mass_kg,
                     eccentricity: 0.0, inclination_rad: 0.0,
+                    // TypeScript reference: 1e7 yr * (Mcore / 5 Mearth)^-3
+                    // = 1.25e9 yr * (Mcore / Mearth)^-3.
                     kelvin_helmholtz_timescale_seconds:
-                        default_kelvin_helmholtz_normalization_seconds()
+                        1.25 * default_kelvin_helmholtz_normalization_seconds()
                             / (embryo.final_mass_kg / default_reference_core_mass_kg()).powi(3),
                 }).collect::<Vec<_>>(),
                 remaining_disk_lifetime_seconds,
