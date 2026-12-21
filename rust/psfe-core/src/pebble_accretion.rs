@@ -87,7 +87,6 @@ pub fn create_pebble_accretion_requests(input:&PebbleAccretionRequestInput)->Res
         if !sigma.is_finite()||sigma<0.0{return Err(format!("dustSurfaceDensityKgM2[{i}] must be finite and non-negative."));}
         positive(temp,&format!("temperatureK[{i}]"))?;
         if !stokes.is_finite()||stokes<0.0{return Err(format!("particleStokesNumber[{i}] must be finite and non-negative."));}
-        if !input.pressure_gradient[i].is_finite(){return Err(format!("pressureGradient[{i}] must be finite."));}
     }
     let mut ids=HashSet::new(); let mut requests=Vec::new(); let mut owners=Vec::new(); let mut diagnostics=Vec::new();
     for body in &input.bodies {
