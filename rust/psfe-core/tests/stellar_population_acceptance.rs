@@ -58,7 +58,7 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
         "every star must have a finalized physical planetary system; failures are not counted as systems");
     assert_eq!(result.systems.len(), expected_count);
     assert_eq!(result.incomplete_system_count, 0);
-    assert!(result.total_planet_count >= count);
+    assert!(result.total_planet_count >= expected_count);
     assert!(result.total_wall_time_milliseconds.is_finite()
         && result.total_wall_time_milliseconds > 0.0);
     for system in &result.systems {
