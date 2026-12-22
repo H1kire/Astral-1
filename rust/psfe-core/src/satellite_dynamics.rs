@@ -109,13 +109,16 @@ pub fn integrate_satellite_system(i:&SatelliteSystemDynamicsInput)->Result<Satel
   let r=[body.position_m[0]-parent.position_m[0],body.position_m[1]-parent.position_m[1],body.position_m[2]-parent.position_m[2]];
   let v=[body.velocity_m_per_second[0]-parent.velocity_m_per_second[0],body.velocity_m_per_second[1]-parent.velocity_m_per_second[1],body.velocity_m_per_second[2]-parent.velocity_m_per_second[2]];
   let rn=dot(r,r).sqrt();
+  if !rn.is_finite()||rn<=0.0 {
+   return Err(format!("Final osculating orbit for satellite '{}' has an invalid parent-relative radius.",satellite.id));
+  }
   let h=[r[1]*v[2]-r[2]*v[1],r[2]*v[0]-r[0]*v[2],r[0]*v[1]-r[1]*v[0]];
   let vxh=[v[1]*h[2]-v[2]*h[1],v[2]*h[0]-v[0]*h[2],v[0]*h[1]-v[1]*h[0]];
   let mu=G*(i.parent_mass_kg+satellite.mass_kg);
   let evec=[vxh[0]/mu-r[0]/rn,vxh[1]/mu-r[1]/rn,vxh[2]/mu-r[2]/rn];
   let eccentricity=dot(evec,evec).sqrt();
   let specific_energy=0.5*dot(v,v)-mu/rn;
-  if !rn.is_finite()||rn<=0.0||!eccentricity.is_finite()||!specific_energy.is_finite(){
+  if !eccentricity.is_finite()||!specific_energy.is_finite(){
    return Err(format!("Final osculating orbit for satellite '{}' is non-finite.",satellite.id));
   }
   let (semi_major_axis_m,orbit_classification)=if specific_energy < -1.0e-14*mu/rn {

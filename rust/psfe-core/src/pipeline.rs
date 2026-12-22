@@ -2033,7 +2033,7 @@ mod tests {
         assert_eq!(moon.semi_major_axis_m, 2.4e8);
         assert_eq!(moon.eccentricity, 0.0);
         let expected_period = 2.0 * std::f64::consts::PI
-            * (2.4e8_f64.powi(3) / (6.67430e-11 * 5.683e26)).sqrt();
+            * (2.4e8_f64.powi(3) / (6.67430e-11 * (5.683e26 + moon.mass_kg))).sqrt();
         assert!((moon.orbital_period_seconds - expected_period).abs() / expected_period < 1e-12);
     }
 
