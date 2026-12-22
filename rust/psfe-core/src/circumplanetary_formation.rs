@@ -146,10 +146,11 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         }
         if total_weight<=0.0 {continue;}
         for (idx,overlap,weight) in contributors {
-            // Partition the cell's available mass once. Multiplying the
-            // overlap fraction twice would spuriously square the feeding-zone
-            // coverage and under-allocate material.
-            let share=(overlap*weight)/cell_area.max(total_weight);
+            // Preserve the TypeScript reference weighting exactly: the
+            // geometric overlap fraction is multiplied by the normalized
+            // weighted-overlap fraction before the cell inventory is allocated.
+            let fraction=(overlap*weight)/cell_area.max(total_weight);
+            let share=(overlap/cell_area)*fraction;
             let gas=annular_mass(i.gas_surface_density_kg_m2[cell],ci,co)*share;
             let dust=annular_mass(i.dust_surface_density_kg_m2[cell],ci,co)*share;
             parents[idx].gas_mass+=gas; parents[idx].solid_mass+=dust;
@@ -415,11 +416,12 @@ mod tests{
   assert!(form_circumplanetary_satellite_systems(&i).is_err());
  }
 
- #[test] fn a_single_feeding_zone_debits_the_correct_fraction_of_an_annulus(){
+ #[test] fn single_feeding_zone_weighting_matches_typescript_reference(){
   let edges=vec![1.0e10,2.0e10];
   let planet_mass=1.0e27;let star_mass=1.0e30;let orbit=1.5e10;
   let hill=orbit*(planet_mass/(3.0*star_mass)).cbrt();let half=2.5*hill;
-  let overlap=annular_mass(1.0,(edges[0]).max(orbit-half),(edges[1]).min(orbit+half));
+  let overlap=annular_mass(1.0,edges[0].max(orbit-half),edges[1].min(orbit+half));
+  let cell_area=annular_mass(1.0,edges[0],edges[1]);
   let input=CircumplanetaryFormationInput{
    stellar_mass_kg:star_mass,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
    radial_edges_m:edges.clone(),gas_surface_density_kg_m2:vec![1.0e4],
@@ -430,7 +432,8 @@ mod tests{
    disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),solid_capture_efficiency:Some(1.0)
   };
   let result=form_circumplanetary_satellite_systems(&input).unwrap();
-  let expected=100.0*overlap;
+  // The two overlap factors intentionally mirror the existing TS reference.
+  let expected=100.0*overlap*(overlap/cell_area);
   assert!((result.planets[0].feeding_zone_solid_mass_kg-expected).abs()/expected<1e-10);
  }
 
