@@ -1788,6 +1788,7 @@ mod tests {
             circumplanetary_disk_evolution: Vec::new(),
             circumplanetary_hydrodynamics_2d: Vec::new(),
             circumplanetary_dust_2d: Vec::new(),
+            circumplanetary_solid_accretion: Vec::new(),
             satellite_dynamics: None,
         });
         let result = run_formation_pipeline(&value).unwrap();

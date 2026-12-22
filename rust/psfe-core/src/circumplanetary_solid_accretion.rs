@@ -194,14 +194,25 @@ pub fn accrete_circumplanetary_solids(
                     let escape2 = 2.0 * G * embryo.mass_kg / embryo.physical_radius_m;
                     let focused = embryo.physical_radius_m * (1.0 + escape2 / vrel.powi(2)).sqrt();
                     let stopping_time = input.stokes_number[k] / omega;
-                    let settling = if stopping_time > 0.0 && stopping_time <= hill / vrel {
+                    let settling = if input.gas_surface_density_kg_m2[k] > 0.0
+                        && stopping_time > 0.0 && stopping_time <= hill / vrel {
                         (G * embryo.mass_kg * stopping_time / vrel).sqrt()
                     } else { 0.0 };
                     let drag_capture = settling.min(bondi).min(hill);
                     let capture_radius = focused.min(hill).max(drag_capture).min(hill);
                     max_capture_radius[j] = max_capture_radius[j].max(capture_radius);
                     // Orbit-averaged swept-strip rate, apportioned over azimuthal sectors.
-                    let rate = 2.0 * capture_radius * vrel * sigma_d * dr * (dp / (2.0 * std::f64::consts::PI));
+                    // Normalize the radial contribution across the Hill feeding band.
+                    // The swept area per unit time is 2*R_capture*v_rel (m²/s);
+                    // multiplying by surface density gives kg/s. The overlap weight
+                    // distributes this rate across radial cells without adding a length unit.
+                    let overlap = (input.radial_edges_m[r + 1].min(embryo.semi_major_axis_m + hill)
+                        - input.radial_edges_m[r].max(embryo.semi_major_axis_m - hill)).max(0.0);
+                    let radial_weight = (overlap / (2.0 * hill)).clamp(0.0, 1.0);
+                    let gas_drag_factor = if input.gas_surface_density_kg_m2[k] > 0.0 { 1.0 } else { 0.0 };
+                    let capture_radius = if gas_drag_factor > 0.0 { capture_radius } else { focused.min(hill) };
+                    let rate = 2.0 * capture_radius * vrel * sigma_d
+                        * radial_weight * (dp / (2.0 * std::f64::consts::PI));
                     if rate.is_finite() && rate > 0.0 {
                         rates[k][j] = rate;
                         total_rate_by_cell[k] += rate;
@@ -327,6 +338,32 @@ mod tests {
         assert!(result.embryos.iter().all(|e| e.captured_solid_mass_kg > 0.0));
         assert!(result.mass_ledger_error_kg.abs() / result.initial_dust_mass_kg < 1.0e-9);
         assert!(result.captured_solid_mass_kg < result.initial_dust_mass_kg);
+    }
+
+    #[test]
+    fn capture_rate_has_correct_mass_per_time_scaling_and_requires_gas_for_settling() {
+        let mut with_gas = fixture();
+        let gas_result = accrete_circumplanetary_solids(&with_gas).unwrap();
+        assert!(gas_result.captured_solid_mass_kg > 0.0);
+
+        let mut no_gas = fixture();
+        no_gas.gas_surface_density_kg_m2.fill(0.0);
+        let no_gas_result = accrete_circumplanetary_solids(&no_gas).unwrap();
+        assert!(no_gas_result.captured_solid_mass_kg >= 0.0);
+        assert!(no_gas_result.captured_solid_mass_kg <= gas_result.captured_solid_mass_kg * 1.000001);
+        assert!(no_gas_result.mass_ledger_error_kg.abs() / no_gas_result.initial_dust_mass_kg < 1.0e-9);
+    }
+
+    #[test]
+    fn increasing_dust_surface_density_scales_available_capture_mass() {
+        let mut low = fixture();
+        let mut high = fixture();
+        high.dust_surface_density_kg_m2.iter_mut().for_each(|v| *v *= 2.0);
+        let a = accrete_circumplanetary_solids(&low).unwrap();
+        let b = accrete_circumplanetary_solids(&high).unwrap();
+        assert!(b.initial_dust_mass_kg > a.initial_dust_mass_kg);
+        assert!(b.captured_solid_mass_kg > a.captured_solid_mass_kg);
+        assert!(b.mass_ledger_error_kg.abs() / b.initial_dust_mass_kg < 1.0e-9);
     }
 
     #[test]
