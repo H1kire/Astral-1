@@ -1770,6 +1770,8 @@ pub fn run_formation_pipeline(
             "name": body.id,
             "massKg": body.final_mass_kg,
             "circumplanetaryGasAccretedKg": body.circumplanetary_gas_accreted_kg,
+            "circumplanetaryAccretionEnergyJ": body.circumplanetary_accretion_energy_j,
+            "circumplanetaryGasAccretionHistory": body.circumplanetary_gas_accretion_history,
             "physicalRadiusM": body.physical_radius_m,
             "bulkDensityKgM3": body.bulk_density_kg_m3,
             "classification": body.classification,

@@ -289,8 +289,8 @@ pub fn apply_circumplanetary_gas_accretion_history(
             return Err(format!("Circumplanetary gas history for '{id}' is empty."));
         }
         let mut previous_time = -1.0;
-        let mut previous_mass = 0.0;
-        let mut previous_remaining = f64::INFINITY;
+        let mut previous_mass: f64 = 0.0;
+        let mut previous_remaining: f64 = f64::INFINITY;
         for (index, frame) in history.iter().enumerate() {
             for (value, name) in [
                 (frame.elapsed_time_seconds, "elapsedTimeSeconds"),
@@ -454,7 +454,7 @@ pub fn apply_circumplanetary_gas_accretion(
             solid_composition: ClassificationComposition::from(&body.solid_composition),
             hydrostatic_equilibrium_likely: None,
         })?;
-        body.caveats.push("Circumplanetary H/He delivery is applied at the CPD integration endpoint; the time-resolved coupling of CPD inflow to envelope cooling and escape is not yet resolved.".into());
+        body.caveats.push("CPD H/He mass is added to the envelope at finalization; the inflow time series and gravitational accretion luminosity are retained, but atmospheric cooling/escape is not re-integrated along that history.".into());
     }
     snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
     snapshot.total_gas_captured_kg = snapshot.bodies.iter()
@@ -655,6 +655,69 @@ mod tests {
         assert_eq!(result.bodies[0].gas_available_kg, 0.0);
         assert!(result.bodies[0].nebular_gas_captured_kg >= 1e20);
     }
+    #[test]
+    fn circumplanetary_gas_history_closes_mass_and_reports_accretion_energy() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let body_id = "embryo-test".to_string();
+        let expected_mass = 3.0e20;
+        let history = vec![
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 0.0,
+                cumulative_accreted_by_planet_kg: 0.0,
+                remaining_disk_gas_mass_kg: 4.0e20,
+                instantaneous_accretion_rate_kg_s: 0.0,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 10.0,
+                cumulative_accreted_by_planet_kg: 1.0e20,
+                remaining_disk_gas_mass_kg: 3.0e20,
+                instantaneous_accretion_rate_kg_s: 1.0e19,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 20.0,
+                cumulative_accreted_by_planet_kg: expected_mass,
+                remaining_disk_gas_mass_kg: 1.0e20,
+                instantaneous_accretion_rate_kg_s: 2.0e19,
+            },
+        ];
+        let histories = BTreeMap::from([(body_id.clone(), history)]);
+        let expected = BTreeMap::from([(body_id.clone(), expected_mass)]);
+        apply_circumplanetary_gas_accretion_history(&mut result, &histories, &expected).unwrap();
+        apply_circumplanetary_gas_accretion(&mut result, &expected).unwrap();
+
+        let body = &result.bodies[0];
+        assert_eq!(body.circumplanetary_gas_accretion_history.len(), 3);
+        assert_eq!(body.circumplanetary_gas_accretion_history.last().unwrap().cumulative_accreted_mass_kg, expected_mass);
+        assert!(body.circumplanetary_accretion_energy_j > 0.0);
+        assert!(body.circumplanetary_gas_accretion_history.iter().all(|frame| frame.accretion_luminosity_w.is_finite()));
+        assert_eq!(result.total_circumplanetary_accretion_energy_j, body.circumplanetary_accretion_energy_j);
+        assert!((body.final_mass_kg - (body.atmosphere.solid_mass_kg + body.atmosphere.atmospheric_mass_kg)).abs()
+            / body.final_mass_kg < 1.0e-12);
+    }
+
+    #[test]
+    fn circumplanetary_gas_history_rejects_non_monotonic_mass() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let id = "embryo-test".to_string();
+        let history = vec![
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 0.0, cumulative_accreted_by_planet_kg: 0.0,
+                remaining_disk_gas_mass_kg: 2.0e20, instantaneous_accretion_rate_kg_s: 0.0,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 1.0, cumulative_accreted_by_planet_kg: 1.0e20,
+                remaining_disk_gas_mass_kg: 1.0e20, instantaneous_accretion_rate_kg_s: 1.0e20,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 2.0, cumulative_accreted_by_planet_kg: 0.5e20,
+                remaining_disk_gas_mass_kg: 0.5e20, instantaneous_accretion_rate_kg_s: 0.0,
+            },
+        ];
+        let histories = BTreeMap::from([(id.clone(), history)]);
+        let expected = BTreeMap::from([(id, 0.5e20)]);
+        assert!(apply_circumplanetary_gas_accretion_history(&mut result, &histories, &expected).is_err());
+    }
+
     #[test]
     fn circumplanetary_gas_accretion_updates_parent_envelope_and_closes_inventory() {
         let mut result = post_process_planetary_system(&sample()).unwrap();
