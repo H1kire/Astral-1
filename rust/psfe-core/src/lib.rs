@@ -2,6 +2,7 @@
 //! `wasm` feature exposes a JSON boundary for browser Web Workers.
 
 pub mod cluster;
+pub mod stellar_population;
 pub mod contracts;
 pub mod pipeline;
 pub mod small_bodies;
@@ -46,6 +47,18 @@ pub mod satellite_system_pipeline;
 #[cfg(feature = "wasm")]
 mod wasm_api {
     use wasm_bindgen::prelude::*;
+
+    /// Generate a batch of complete star systems in a dedicated browser worker.
+    #[wasm_bindgen]
+    pub fn generate_stellar_population_systems_json(request_json: &str) -> Result<String, JsValue> {
+        let request: crate::stellar_population::PopulationBatchConfig =
+            serde_json::from_str(request_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid stellar-population request: {error}")))?;
+        let result = crate::stellar_population::generate_stellar_population_systems(&request)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize stellar-population batch: {error}")))
+    }
 
     /// Validate the versioned full-pipeline request contract without running physics.
     #[wasm_bindgen]
