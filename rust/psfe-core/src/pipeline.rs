@@ -1467,7 +1467,7 @@ pub fn run_formation_pipeline(
                     pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
                 ),
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(true),
+                planet_accretion_inner_boundary: Some(false),
                 maximum_time_steps: Some(2_000_000),
             },
         });
@@ -1807,6 +1807,7 @@ pub fn run_formation_pipeline(
         "When enabled, 2-D polar hydrodynamics now runs inside the formation timeline for an initial inner-orbit interval and hands azimuthally averaged gas/dust profiles to the long-timescale 1-D radial solver; full-lifetime 2-D coupling remains future work.".into(),
         "Planetary endpoint processing now connects the Rust atmosphere, interior, material, structure, thermal and classification models to the generated embryo population.".into(),
         "The current radial solid-composition mapping is a two-zone condensation approximation and must be replaced with the TypeScript reference's full disk chemistry before parity is claimed.".into(),
+        "The generated 2D CPD gas profile is initialized from the circumplanetary Hill-capture diagnostic and remains a closed reservoir; its allocation has not yet been debited cell-by-cell from the circumstellar disk, so global disk-to-CPD gas conservation is not yet closed.".into(),
     ];
     pipeline_caveats.extend(migration_caveats);
     pipeline_caveats.extend(encounter_caveats);
