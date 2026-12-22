@@ -34,6 +34,15 @@ pub struct CircumplanetaryHydro2DInput {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryGasAccretionFrame {
+    pub elapsed_time_seconds: f64,
+    pub cumulative_accreted_by_planet_kg: f64,
+    pub remaining_disk_gas_mass_kg: f64,
+    pub instantaneous_accretion_rate_kg_s: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CircumplanetaryHydro2DResult {
     pub id: String,
     pub radial_cells: usize,
@@ -43,6 +52,8 @@ pub struct CircumplanetaryHydro2DResult {
     pub accreted_by_planet_kg: f64,
     pub photoevaporated_mass_kg: f64,
     pub mass_conservation_error_kg: f64,
+    /// Bounded time series (at most 257 frames) for downstream envelope coupling.
+    pub accretion_history: Vec<CircumplanetaryGasAccretionFrame>,
     pub completed_steps: usize,
     pub elapsed_time_seconds: f64,
     pub radial_edges_m: Vec<f64>,
@@ -161,6 +172,14 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
     let mut accreted = 0.0;
     let mut evaporated = 0.0;
     let mut max_dt: f64 = 0.0;
+    const HISTORY_INTERVALS: usize = 256;
+    let mut accretion_history = vec![CircumplanetaryGasAccretionFrame {
+        elapsed_time_seconds: 0.0,
+        cumulative_accreted_by_planet_kg: 0.0,
+        remaining_disk_gas_mass_kg: initial,
+        instantaneous_accretion_rate_kg_s: 0.0,
+    }];
+    let mut next_history_time = input.duration_seconds / HISTORY_INTERVALS as f64;
 
     while elapsed < input.duration_seconds {
         if steps >= max_steps { return Err(format!("2D CPD hydro exceeded maximumTimeSteps={max_steps}.")); }
@@ -240,6 +259,19 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         sigma = next_sigma;
         elapsed += dt;
         steps += 1;
+        if elapsed + input.duration_seconds * 1.0e-14 >= next_history_time
+            || elapsed >= input.duration_seconds {
+            let remaining = total_mass(&input.radial_edges_m, np, &sigma, dphi);
+            accretion_history.push(CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: elapsed.min(input.duration_seconds),
+                cumulative_accreted_by_planet_kg: accreted,
+                remaining_disk_gas_mass_kg: remaining,
+                instantaneous_accretion_rate_kg_s: inner_rate.max(0.0),
+            });
+            while next_history_time <= elapsed + input.duration_seconds * 1.0e-14 {
+                next_history_time += input.duration_seconds / HISTORY_INTERVALS as f64;
+            }
+        }
         max_dt = max_dt.max(dt);
     }
 
@@ -252,7 +284,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         id: input.id.clone(), radial_cells: nr, azimuthal_cells: np,
         initial_gas_mass_kg: initial, final_gas_mass_kg: final_mass,
         accreted_by_planet_kg: accreted, photoevaporated_mass_kg: evaporated,
-        mass_conservation_error_kg: residual, completed_steps: steps,
+        mass_conservation_error_kg: residual, accretion_history, completed_steps: steps,
         elapsed_time_seconds: elapsed, radial_edges_m: input.radial_edges_m.clone(),
         gas_surface_density_kg_m2: sigma, viscosity_m2_s: nu,
         azimuthal_angular_velocity_rad_s: omega, maximum_timestep_seconds: max_dt,
@@ -332,6 +364,29 @@ mod tests {
         assert_eq!(result.photoevaporated_mass_kg, 0.0);
         assert_eq!(result.mass_conservation_error_kg, 0.0);
         assert!(result.gas_surface_density_kg_m2.iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn accretion_history_is_bounded_monotonic_and_closes_against_final_disk_mass() {
+        let mut input = fixture(8, 1.0e-3);
+        input.duration_seconds = 1.0e6;
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert!(result.accretion_history.len() >= 2);
+        assert!(result.accretion_history.len() <= 257);
+        assert_eq!(result.accretion_history.first().unwrap().elapsed_time_seconds, 0.0);
+        let last = result.accretion_history.last().unwrap();
+        assert!((last.elapsed_time_seconds - input.duration_seconds).abs()
+            <= input.duration_seconds * 1.0e-12);
+        assert!((last.cumulative_accreted_by_planet_kg - result.accreted_by_planet_kg).abs()
+            <= result.initial_gas_mass_kg.max(1.0) * 1.0e-12);
+        assert!((last.remaining_disk_gas_mass_kg - result.final_gas_mass_kg).abs()
+            <= result.initial_gas_mass_kg.max(1.0) * 1.0e-12);
+        assert!(result.accretion_history.windows(2).all(|w|
+            w[1].elapsed_time_seconds > w[0].elapsed_time_seconds
+            && w[1].cumulative_accreted_by_planet_kg >= w[0].cumulative_accreted_by_planet_kg
+            && w[1].remaining_disk_gas_mass_kg <= w[0].remaining_disk_gas_mass_kg
+                + result.initial_gas_mass_kg * 1.0e-12
+        ));
     }
 
     #[test]
