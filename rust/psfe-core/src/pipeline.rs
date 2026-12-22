@@ -750,7 +750,7 @@ pub fn run_formation_pipeline(
             enable_planet_gap_feedback: false,
         })
     } else { None };
-    let pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
+    let mut pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
         if remaining_disk_lifetime_seconds > 0.0 {
             Some(evolve_pebble_accretion_with_migration_and_options(
                 &mut disk, request.star.mass_kg, request.disk.alpha_viscosity,
@@ -1294,7 +1294,7 @@ pub fn run_formation_pipeline(
         metallicity_solar: Some(request.star.metallicity_solar),
     })?;
 
-    let final_disk_snapshot = disk.snapshot();
+    let mut final_disk_snapshot = disk.snapshot();
     let migration_bodies = migration_stage_snapshot.as_ref()
         .and_then(|stage| stage.get("snapshot"))
         .and_then(|snapshot| snapshot.get("bodies"))
@@ -1357,9 +1357,13 @@ pub fn run_formation_pipeline(
 
     // Match TypeScript: circumplanetary formation consumes the live
     // pre-dispersal gas-coupling snapshot, not the post-dispersal disk state.
-    let circumplanetary_disk_snapshot = pebble_accretion_result.as_ref()
-        .map(|result| &result.final_disk_snapshot)
-        .unwrap_or(&final_disk_snapshot);
+    let mut circumplanetary_disk_snapshot = pebble_accretion_result.as_ref()
+        .map(|result| result.final_disk_snapshot.clone())
+        .unwrap_or_else(|| final_disk_snapshot.clone());
+    // Keep the pre-transfer circumstellar gas column for converting incoming
+    // grain Stokes numbers into the local CPD Epstein-drag regime.
+    let circumstellar_gas_surface_density_before_cpd =
+        circumplanetary_disk_snapshot.gas_surface_density_kg_m2.clone();
     let satellite_systems = form_circumplanetary_satellite_systems(&CircumplanetaryFormationInput {
         stellar_mass_kg: request.star.mass_kg,
         mean_molecular_weight: Some(DEFAULT_MEAN_MOLECULAR_WEIGHT),
@@ -1387,6 +1391,25 @@ pub fn run_formation_pipeline(
         minimum_satellite_mass_kg: Some(1.0e16),
         solid_capture_efficiency: None,
     })?;
+
+    // Debit captured gas and solids from the canonical circumstellar disk state.
+    // The corresponding mass is now held in CPD gas, formed moons and the
+    // uncircularized CPD dust reservoir; it is not silently duplicated.
+    circumplanetary_disk_snapshot.gas_surface_density_kg_m2 =
+        satellite_systems.remaining_gas_surface_density_kg_m2.clone();
+    circumplanetary_disk_snapshot.dust_surface_density_kg_m2 =
+        satellite_systems.remaining_dust_surface_density_kg_m2.clone();
+    if let Some(result) = pebble_accretion_result.as_mut() {
+        result.final_disk_snapshot.gas_surface_density_kg_m2 =
+            satellite_systems.remaining_gas_surface_density_kg_m2.clone();
+        result.final_disk_snapshot.dust_surface_density_kg_m2 =
+            satellite_systems.remaining_dust_surface_density_kg_m2.clone();
+    } else {
+        final_disk_snapshot.gas_surface_density_kg_m2 =
+            satellite_systems.remaining_gas_surface_density_kg_m2.clone();
+        final_disk_snapshot.dust_surface_density_kg_m2 =
+            satellite_systems.remaining_dust_surface_density_kg_m2.clone();
+    }
 
     // Seed the optional lifecycle with the moons actually formed from the evolved
     // circumplanetary disk. Their physical state is not reconstructed from caller
@@ -1476,8 +1499,8 @@ pub fn run_formation_pipeline(
         let cell_count = radial_cells * azimuthal_cells;
         let gas_sigma = gas_mass / annulus_area;
         let dust_sigma = dust_mass / annulus_area;
-        let circumstellar_gas_sigma = *circumplanetary_disk_snapshot
-            .gas_surface_density_kg_m2.get(disk_cell)
+        let circumstellar_gas_sigma = *circumstellar_gas_surface_density_before_cpd
+            .get(disk_cell)
             .ok_or_else(|| format!("No circumstellar gas-density cell is available for CPD parent '{}'.", parent.id))?;
         let local_cpd_stokes = circumplanetary_epstein_stokes_number(
             cpd_planet.mean_incoming_stokes_number,
