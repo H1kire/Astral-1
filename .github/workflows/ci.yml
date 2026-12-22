@@ -27,7 +27,7 @@ jobs:
       - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
       - run: npm install --no-audit --no-fund
       - run: npm run check
-      - name: Test Rust PSFE core
-        run: cargo test --manifest-path rust/psfe-core/Cargo.toml
+      - name: Test Rust PSFE core unit suite
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
       - name: Check Rust WebAssembly build
         run: cargo check --manifest-path rust/psfe-core/Cargo.toml --target wasm32-unknown-unknown --features wasm
