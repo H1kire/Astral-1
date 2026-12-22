@@ -406,9 +406,18 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
             stellar_surface(mass_solar, metallicity_solar)?;
         let mass_kg = mass_solar * M_SUN;
         let scale = mass_solar.max(0.1).powf(0.25);
-        let disk_inner = 0.05 * AU * scale;
-        let disk_outer = 100.0 * AU * scale;
-        let disk_mass = 0.03 * mass_kg;
+        // Disk properties vary independently for each star while remaining
+        // deterministic for a given seed and stellar ordinal.
+        let mut disk_rng = crate::rng::SplitMix64::for_stream(
+            &config.seed, &format!("stellar-disk-{:04}", index + 1),
+        );
+        let disk_mass_fraction = (0.03_f64.ln() + 0.65 * disk_rng.normal_standard())
+            .exp().clamp(0.001, 0.15);
+        let disk_inner = (0.05 * AU * scale
+            * (0.20 * disk_rng.normal_standard()).exp()).clamp(0.01 * AU, 0.5 * AU);
+        let disk_outer = (100.0 * AU * scale
+            * (0.45 * disk_rng.normal_standard()).exp()).clamp(10.0 * AU, 500.0 * AU);
+        let disk_mass = disk_mass_fraction * mass_kg;
         specs.push(StarSpec {
             ordinal: index + 1,
             id: format!("{}-star-{:03}", config.seed, index + 1),
