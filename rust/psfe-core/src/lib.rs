@@ -236,6 +236,33 @@ mod wasm_api {
 
     /// Form one star from a deterministic molecular-cloud core seed.
     #[wasm_bindgen]
+
+    /// Search physically sampled cloud initial conditions for a requested derived stellar temperature.
+    #[wasm_bindgen]
+    pub fn form_star_for_temperature_target_json(request_json: &str) -> Result<String, JsValue> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            seed: String,
+            label: String,
+            effective_temperature_k: f64,
+            tolerance_k: f64,
+            maximum_candidates: u32,
+        }
+        let request: Request = serde_json::from_str(request_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid stellar-temperature target: {error}")))?;
+        let target = crate::stellar_birth::StellarTemperatureTarget {
+            label: request.label,
+            effective_temperature_k: request.effective_temperature_k,
+            tolerance_k: request.tolerance_k,
+            maximum_candidates: request.maximum_candidates,
+        };
+        let result = crate::stellar_birth::form_star_for_temperature_target(&request.seed, &target)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize targeted star result: {error}")))
+    }
+
     pub fn form_star_from_cloud_json(seed: &str) -> Result<String, JsValue> {
         let star = crate::stellar_birth::form_star_from_cloud(seed)
             .map_err(|error| JsValue::from_str(&error))?;

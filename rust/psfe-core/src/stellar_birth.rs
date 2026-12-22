@@ -227,3 +227,115 @@ mod tests {
         assert!(form_star_from_cloud(" ").is_err());
     }
 }
+
+
+/// A target is a constraint on a derived stellar property, never a value assigned
+/// directly to the resulting star. The cloud model is sampled and solved first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarTemperatureTarget {
+    pub label: String,
+    pub effective_temperature_k: f64,
+    pub tolerance_k: f64,
+    pub maximum_candidates: u32,
+}
+
+/// Auditable result of a deterministic search through physically admissible
+/// prestellar-cloud initial conditions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetedStarFormation {
+    pub target: StellarTemperatureTarget,
+    pub formed_star: FormedStar,
+    pub temperature_residual_k: f64,
+    pub candidates_examined: u32,
+    pub candidates_rejected: u32,
+    pub selection_method: String,
+    pub audit_passed: bool,
+}
+
+/// Search cloud initial conditions until the independently calculated stellar
+/// effective temperature falls inside the requested calibration window.
+/// No stellar mass, radius, luminosity, or temperature is overwritten.
+pub fn form_star_for_temperature_target(
+    seed: &str,
+    target: &StellarTemperatureTarget,
+) -> Result<TargetedStarFormation, String> {
+    if seed.trim().is_empty() || target.label.trim().is_empty() {
+        return Err("Targeted star formation requires non-empty seed and target label.".into());
+    }
+    if !target.effective_temperature_k.is_finite()
+        || target.effective_temperature_k <= 0.0
+        || !target.tolerance_k.is_finite()
+        || target.tolerance_k <= 0.0
+        || target.maximum_candidates == 0
+        || target.maximum_candidates > 250_000
+    {
+        return Err("Temperature target must be positive and finite; tolerance must be positive; candidate limit must be in [1, 250000].".into());
+    }
+
+    let mut best: Option<(FormedStar, f64)> = None;
+    let mut rejected = 0_u32;
+    let mut examined = 0_u32;
+
+    for index in 0..target.maximum_candidates {
+        examined += 1;
+        let candidate_seed = format!("{seed}|cloud-candidate-{index:06}");
+        match form_star_from_cloud(&candidate_seed) {
+            Ok(candidate) => {
+                let residual = candidate.effective_temperature_k - target.effective_temperature_k;
+                let error = residual.abs();
+                if best.as_ref().is_none_or(|(_, best_error)| error < *best_error) {
+                    best = Some((candidate, error));
+                }
+            }
+            Err(_) => rejected += 1,
+        }
+    }
+
+    let Some((formed_star, absolute_error)) = best else {
+        return Err(format!(
+            "No physically admissible cloud candidate was generated in {examined} attempts."
+        ));
+    };
+    if absolute_error > target.tolerance_k {
+        return Err(format!(
+            "No cloud solution reached target {}: best effective temperature {:.3} K differs by {:.3} K, outside ±{:.3} K after {} candidates.",
+            target.label,
+            formed_star.effective_temperature_k,
+            absolute_error,
+            target.tolerance_k,
+            examined
+        ));
+    }
+
+    let residual = formed_star.effective_temperature_k - target.effective_temperature_k;
+    let partition = formed_star.core_mass_kg
+        - formed_star.stellar_mass_kg
+        - formed_star.initial_disk_mass_kg
+        - formed_star.expelled_envelope_mass_kg;
+    let independently_recomputed_temperature = (formed_star.stellar_luminosity_w
+        / (4.0 * std::f64::consts::PI * formed_star.stellar_radius_m.powi(2) * SIGMA_SB))
+        .powf(0.25);
+    let audit_passed = residual.abs() <= target.tolerance_k
+        && (independently_recomputed_temperature - formed_star.effective_temperature_k).abs()
+            <= formed_star.effective_temperature_k * 1.0e-12
+        && partition.abs() <= formed_star.core_mass_kg * 1.0e-12
+        && formed_star.centrifugal_disk_radius_m.is_finite()
+        && formed_star.centrifugal_disk_radius_m > 0.0
+        && formed_star.collapse_over_jeans_ratio > 1.0;
+
+    if !audit_passed {
+        return Err("Targeted star candidate failed the independent temperature, collapse, disk-radius or core-mass audit.".into());
+    }
+
+    Ok(TargetedStarFormation {
+        target: target.clone(),
+        formed_star,
+        temperature_residual_k: residual,
+        candidates_examined: examined,
+        candidates_rejected: rejected,
+        selection_method: "deterministic-cloud-prior-search; stellar-properties-derived-from-jeans-collapse-and-main-sequence-fits; no-target-property-overwrite".into(),
+        audit_passed,
+    })
+}
