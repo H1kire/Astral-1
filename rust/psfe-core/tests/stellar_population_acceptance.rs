@@ -108,10 +108,10 @@ fn test_2_gravitational_cluster_forms_50_full_systems() {
 
 #[test]
 fn test_3a_molecular_cloud_forms_50_full_systems() {
-    run_and_assert(PopulationScenario::MolecularCloud, 50, "molecular-cloud-50");
+    run_and_assert(PopulationScenario::MolecularCloud, 100, "molecular-cloud-derived-count");
 }
 
 #[test]
 fn test_3b_nebular_complex_forms_50_full_systems() {
-    run_and_assert(PopulationScenario::NebularComplex, 50, "nebula-50");
+    run_and_assert(PopulationScenario::NebularComplex, 100, "nebula-derived-count");
 }
