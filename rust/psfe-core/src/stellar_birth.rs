@@ -1,0 +1,210 @@
+//! Seeded star formation from a prestellar molecular-cloud core.
+//!
+//! The generator samples a compact set of cloud conditions, checks gravitational
+//! instability with the Jeans criterion, converts a bounded fraction of the
+//! collapsing core into a star, and closes the core mass budget. Stellar
+//! surface properties use the same broad mass-metallicity fits as
+//! stellar_evolution.rs; they are not a MESA/BPASS stellar-structure track.
+
+use serde::{Deserialize, Serialize};
+use crate::rng::SplitMix64;
+
+const G: f64 = 6.67430e-11;
+const K_B: f64 = 1.380649e-23;
+const M_H: f64 = 1.6735575e-27;
+const MU: f64 = 2.8;
+const M_SUN: f64 = 1.98847e30;
+const R_SUN: f64 = 6.957e8;
+const L_SUN: f64 = 3.828e26;
+const SIGMA_SB: f64 = 5.670374419e-8;
+const YEAR_S: f64 = 365.25 * 24.0 * 3600.0;
+const AU_M: f64 = 1.495978707e11;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormedStar {
+    pub id: String,
+    pub seed: String,
+    pub cloud_temperature_k: f64,
+    pub cloud_h2_number_density_per_m3: f64,
+    pub cloud_mass_density_kg_m3: f64,
+    pub jeans_mass_kg: f64,
+    pub core_mass_kg: f64,
+    pub core_radius_m: f64,
+    pub collapse_over_jeans_ratio: f64,
+    pub star_formation_efficiency: f64,
+    pub stellar_mass_kg: f64,
+    pub expelled_envelope_mass_kg: f64,
+    pub core_mass_residual_kg: f64,
+    pub free_fall_time_seconds: f64,
+    pub accretion_duration_seconds: f64,
+    pub mean_accretion_rate_kg_per_second: f64,
+    pub metallicity_solar: f64,
+    pub specific_angular_momentum_m2_per_second: f64,
+    pub centrifugal_disk_radius_m: f64,
+    pub disk_mass_fraction: f64,
+    pub initial_disk_mass_kg: f64,
+    pub stellar_radius_m: f64,
+    pub stellar_luminosity_w: f64,
+    pub effective_temperature_k: f64,
+    pub spectral_class: String,
+    pub formation_model: String,
+    pub caveats: Vec<String>,
+}
+
+fn spectral_class(temperature_k: f64) -> String {
+    let bands = [
+        ("O", 52_000.0, 30_000.0),
+        ("B", 30_000.0, 10_000.0),
+        ("A", 10_000.0, 7_500.0),
+        ("F", 7_500.0, 6_000.0),
+        ("G", 6_000.0, 5_200.0),
+        ("K", 5_200.0, 3_700.0),
+        ("M", 3_700.0, 2_400.0),
+    ];
+    for (letter, upper, lower) in bands {
+        if temperature_k <= upper && temperature_k > lower {
+            let subtype = (((upper - temperature_k) / (upper - lower)) * 10.0)
+                .floor().clamp(0.0, 9.0) as u8;
+            return format!("{letter}{subtype}");
+        }
+    }
+    if temperature_k > 52_000.0 { "O0+".into() } else { "M9+".into() }
+}
+
+/// Generate one star from a deterministic, internally sampled prestellar core.
+/// The seed is the only caller input; all sampled cloud conditions are returned
+/// so the game/editor can audit and reproduce the result.
+pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
+    if seed.trim().is_empty() {
+        return Err("Star-formation seed must not be empty.".into());
+    }
+    let mut rng = SplitMix64::for_stream(seed, "stellar-birth-cloud-v1");
+
+    let temperature_k = 8.0 + 7.0 * rng.uniform_open01();
+    let number_density = 2.0e10 * 10.0_f64.powf(rng.uniform_open01());
+    let density = MU * M_H * number_density;
+    let jeans_mass = (5.0 * K_B * temperature_k / (G * MU * M_H)).powf(1.5)
+        * (3.0 / (4.0 * std::f64::consts::PI * density)).sqrt();
+
+    // A sampled overdense core is required to exceed its thermal Jeans mass.
+    let collapse_ratio = 2.5 + 3.5 * rng.uniform_open01();
+    let core_mass = jeans_mass * collapse_ratio;
+    let efficiency = 0.25 + 0.25 * rng.uniform_open01();
+    let stellar_mass = core_mass * efficiency;
+    let expelled_mass = core_mass - stellar_mass;
+    let residual = core_mass - stellar_mass - expelled_mass;
+    let core_radius = (3.0 * core_mass / (4.0 * std::f64::consts::PI * density)).cbrt();
+    let free_fall_time = (3.0 * std::f64::consts::PI / (32.0 * G * density)).sqrt();
+
+    let accretion_duration = (0.10 + 0.40 * rng.uniform_open01()) * 1.0e6 * YEAR_S;
+    let mean_accretion_rate = stellar_mass / accretion_duration;
+    let metallicity_solar = 0.5 + 1.0 * rng.uniform_open01();
+    let specific_angular_momentum = (0.8 + 2.2 * rng.uniform_open01()) * 1.0e16;
+    let centrifugal_radius = specific_angular_momentum.powi(2) / (G * stellar_mass);
+    let disk_mass_fraction = 0.01 + 0.04 * rng.uniform_open01();
+    let disk_mass = stellar_mass * disk_mass_fraction;
+
+    let mass_solar = stellar_mass / M_SUN;
+    if !(0.08..=150.0).contains(&mass_solar) {
+        return Err(format!(
+            "Sampled core produced stellar mass {mass_solar:.6} M_sun outside the supported 0.08-150 M_sun range; use another seed."
+        ));
+    }
+
+    let metallicity_correction = metallicity_solar.powf(-0.08);
+    let luminosity_solar = if mass_solar < 0.43 {
+        0.23 * mass_solar.powf(2.3) * metallicity_correction
+    } else if mass_solar < 2.0 {
+        mass_solar.powi(4) * metallicity_correction
+    } else if mass_solar < 20.0 {
+        1.5 * mass_solar.powf(3.5) * metallicity_correction
+    } else {
+        32_000.0 * mass_solar * metallicity_correction
+    };
+    let radius_solar = if mass_solar < 1.0 {
+        mass_solar.powf(0.8)
+    } else if mass_solar < 10.0 {
+        mass_solar.powf(0.57)
+    } else {
+        1.33 * mass_solar.powf(0.55)
+    };
+    let radius_m = radius_solar * R_SUN;
+    let luminosity_w = luminosity_solar * L_SUN;
+    let effective_temperature = (luminosity_w
+        / (4.0 * std::f64::consts::PI * radius_m.powi(2) * SIGMA_SB)).powf(0.25);
+
+    let positive = [
+        temperature_k, number_density, density, jeans_mass, core_mass, core_radius,
+        free_fall_time, accretion_duration, mean_accretion_rate, stellar_mass,
+        metallicity_solar, specific_angular_momentum, centrifugal_radius,
+        disk_mass, radius_m, luminosity_w, effective_temperature,
+    ];
+    if positive.iter().any(|v| !v.is_finite() || *v <= 0.0)
+        || !residual.is_finite()
+        || residual.abs() > core_mass * 1.0e-12
+        || collapse_ratio < 2.5
+        || stellar_mass >= core_mass
+    {
+        return Err("Star-formation calculation failed its physical and mass-budget checks.".into());
+    }
+
+    Ok(FormedStar {
+        id: format!("formed-star-{}", &seed[..seed.len().min(16)]),
+        seed: seed.into(),
+        cloud_temperature_k: temperature_k,
+        cloud_h2_number_density_per_m3: number_density,
+        cloud_mass_density_kg_m3: density,
+        jeans_mass_kg: jeans_mass,
+        core_mass_kg: core_mass,
+        core_radius_m: core_radius,
+        collapse_over_jeans_ratio: collapse_ratio,
+        star_formation_efficiency: efficiency,
+        stellar_mass_kg: stellar_mass,
+        expelled_envelope_mass_kg: expelled_mass,
+        core_mass_residual_kg: residual,
+        free_fall_time_seconds: free_fall_time,
+        accretion_duration_seconds: accretion_duration,
+        mean_accretion_rate_kg_per_second: mean_accretion_rate,
+        metallicity_solar,
+        specific_angular_momentum_m2_per_second: specific_angular_momentum,
+        centrifugal_disk_radius_m: centrifugal_radius.max(0.05 * AU_M),
+        disk_mass_fraction,
+        initial_disk_mass_kg: disk_mass,
+        stellar_radius_m: radius_m,
+        stellar_luminosity_w: luminosity_w,
+        effective_temperature_k: effective_temperature,
+        spectral_class: spectral_class(effective_temperature),
+        formation_model: "seeded-isothermal-Jeans-collapse-core-efficiency-v1".into(),
+        caveats: vec![
+            "Cloud temperature, density, core overdensity, efficiency, metallicity and angular momentum are sampled from bounded priors; this is a procedural initial-condition model, not a radiation-MHD cloud-collapse simulation.".into(),
+            "The Jeans criterion is a thermal uniform-medium instability estimate; magnetic fields, turbulence, radiative feedback, fragmentation and multiplicity are not solved.".into(),
+            "The core-to-star efficiency represents expelled envelope material in a closed mass budget; outflow dynamics are not integrated.".into(),
+            "Stellar radius and luminosity are broad main-sequence mass-metallicity fits, not a pre-main-sequence or detailed stellar-interior track.".into(),
+            "The centrifugal radius is a characteristic angular-momentum scale for a seed disk, not a solved viscous disk profile.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloud_seed_generates_reproducible_auditable_star() {
+        let a = form_star_from_cloud("astral1-star-birth-acceptance-01").unwrap();
+        let b = form_star_from_cloud("astral1-star-birth-acceptance-01").unwrap();
+        assert_eq!(a, b);
+        assert!(a.core_mass_kg > a.jeans_mass_kg);
+        assert!(a.stellar_mass_kg > 0.0 && a.stellar_mass_kg < a.core_mass_kg);
+        assert!(a.core_mass_residual_kg.abs() <= a.core_mass_kg * 1.0e-12);
+        assert!(a.effective_temperature_k.is_finite() && a.effective_temperature_k > 0.0);
+        assert!(!a.spectral_class.is_empty());
+        assert!(a.centrifugal_disk_radius_m > 0.0);
+    }
+
+    #[test]
+    fn empty_seed_is_rejected() {
+        assert!(form_star_from_cloud(" ").is_err());
+    }
+}

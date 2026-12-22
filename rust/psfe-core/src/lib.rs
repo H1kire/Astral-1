@@ -26,6 +26,7 @@ pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
 pub mod pebble_accretion_pipeline;
 pub mod stellar_evolution;
+pub mod stellar_birth;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planet_classification;
@@ -231,6 +232,15 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize post-impact continuation result: {error}")))
+    }
+
+    /// Form one star from a deterministic molecular-cloud core seed.
+    #[wasm_bindgen]
+    pub fn form_star_from_cloud_json(seed: &str) -> Result<String, JsValue> {
+        let star = crate::stellar_birth::form_star_from_cloud(seed)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&star)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize formed star: {error}")))
     }
 
     /// Generate deterministic stellar-cluster initial conditions from JSON.
