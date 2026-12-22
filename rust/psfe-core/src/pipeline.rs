@@ -2010,6 +2010,7 @@ mod tests {
             circumplanetary_disk_evolution: vec![],
             circumplanetary_hydrodynamics_2d: vec![],
             circumplanetary_dust_2d: vec![],
+            circumplanetary_solid_accretion: vec![],
             satellites: vec![SatelliteLifecycleRecord {
                 id: "formed-moon".into(),
                 parent_id: "saturn".into(),
@@ -2027,6 +2028,7 @@ mod tests {
                 dissipative_capture_mass_kg: 0.0,
                 encounter_capture_mass_kg: 0.0,
                 ring_accreted_satellite_mass_kg: 0.0,
+                solid_accreted_satellite_mass_kg: 0.0,
                 total_satellite_mass_kg: 1.0e22,
                 satellite_count: 1,
                 mass_sources_require_independent_inputs: true,
