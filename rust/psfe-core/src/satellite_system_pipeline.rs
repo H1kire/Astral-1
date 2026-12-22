@@ -402,6 +402,68 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_runs_mutual_nbody_for_matching_explicit_satellite_states() {
+        let mut input = empty_input();
+        input.satellite_dynamics = Some(SatelliteSystemDynamicsInput {
+            id: "saturn-system".into(), parent_id: "saturn".into(),
+            parent_mass_kg: 1.0e26, parent_radius_m: 7.0e7,
+            satellites: vec![
+                crate::satellite_dynamics::SatelliteOrbitInitialCondition {
+                    id: "moon-a".into(), mass_kg: 1.0e20, physical_radius_m: 1.0e6,
+                    semi_major_axis_m: 2.0e8, eccentricity: 0.01,
+                    inclination_rad: 0.02, longitude_ascending_node_rad: 0.3,
+                    argument_periapsis_rad: 0.4, mean_anomaly_rad: 0.7,
+                },
+                crate::satellite_dynamics::SatelliteOrbitInitialCondition {
+                    id: "moon-b".into(), mass_kg: 2.0e20, physical_radius_m: 1.2e6,
+                    semi_major_axis_m: 3.2e8, eccentricity: 0.02,
+                    inclination_rad: 0.04, longitude_ascending_node_rad: 1.2,
+                    argument_periapsis_rad: 0.8, mean_anomaly_rad: 2.0,
+                },
+            ],
+            duration_seconds: 10.0, maximum_time_step_seconds: 1.0,
+            maximum_steps: Some(20),
+        });
+        let seeded = vec![
+            SatelliteLifecycleRecord { id: "moon-a".into(), parent_id: "saturn".into(),
+                mass_kg: 1.0e20, physical_radius_m: 1.0e6,
+                initial_semi_major_axis_m: 2.0e8, final_semi_major_axis_m: 2.0e8,
+                eccentricity: 0.01, origin: "test".into(), tidal_evolution_index: None },
+            SatelliteLifecycleRecord { id: "moon-b".into(), parent_id: "saturn".into(),
+                mass_kg: 2.0e20, physical_radius_m: 1.2e6,
+                initial_semi_major_axis_m: 3.2e8, final_semi_major_axis_m: 3.2e8,
+                eccentricity: 0.02, origin: "test".into(), tidal_evolution_index: None },
+        ];
+        let result = run_satellite_system_pipeline_with_seeded_satellites(&input, &seeded).unwrap();
+        let dynamics = result.satellite_dynamics.unwrap();
+        assert_eq!(dynamics.initial_satellite_count, 2);
+        assert_eq!(dynamics.integration.bodies.len(), 3);
+        assert_eq!(dynamics.integration.steps_completed, 10);
+    }
+
+    #[test]
+    fn lifecycle_rejects_dynamics_state_that_does_not_match_satellite_record() {
+        let mut input = empty_input();
+        input.satellite_dynamics = Some(SatelliteSystemDynamicsInput {
+            id: "saturn-system".into(), parent_id: "saturn".into(),
+            parent_mass_kg: 1.0e26, parent_radius_m: 7.0e7,
+            satellites: vec![crate::satellite_dynamics::SatelliteOrbitInitialCondition {
+                id: "moon-a".into(), mass_kg: 9.0e20, physical_radius_m: 1.0e6,
+                semi_major_axis_m: 2.0e8, eccentricity: 0.01,
+                inclination_rad: 0.0, longitude_ascending_node_rad: 0.0,
+                argument_periapsis_rad: 0.0, mean_anomaly_rad: 0.0,
+            }], duration_seconds: 1.0, maximum_time_step_seconds: 1.0,
+            maximum_steps: Some(2),
+        });
+        let seeded = vec![SatelliteLifecycleRecord { id: "moon-a".into(),
+            parent_id: "saturn".into(), mass_kg: 1.0e20, physical_radius_m: 1.0e6,
+            initial_semi_major_axis_m: 2.0e8, final_semi_major_axis_m: 2.0e8,
+            eccentricity: 0.01, origin: "test".into(), tidal_evolution_index: None }];
+        assert!(run_satellite_system_pipeline_with_seeded_satellites(&input, &seeded)
+            .unwrap_err().contains("does not match the authoritative lifecycle"));
+    }
+
+    #[test]
     fn tidal_evolution_cannot_target_an_unknown_satellite() {
         let mut input = empty_input();
         input.tidal_evolutions.push(SatelliteTidalEvolutionInput {
