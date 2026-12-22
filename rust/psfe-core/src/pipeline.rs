@@ -1460,8 +1460,9 @@ pub fn run_formation_pipeline(
         let dust_mass = cpd_planet.uncircularized_solid_mass_kg;
         // A 2D dust solve requires a non-zero gas background and a material
         // reservoir. If either is absent, the valid outcome is no extra capture.
-        if !gas_mass.is_finite() || gas_mass <= 0.0
-            || !dust_mass.is_finite() || dust_mass <= 0.0 {
+        if !gas_mass.is_finite() || gas_mass < 0.0
+            || !dust_mass.is_finite() || dust_mass < 0.0
+            || (gas_mass <= 0.0 && dust_mass <= 0.0) {
             continue;
         }
         let disk_cell = circumplanetary_disk_snapshot.radial_edges_m.windows(2)
@@ -1502,11 +1503,15 @@ pub fn run_formation_pipeline(
         let circumstellar_gas_sigma = *circumstellar_gas_surface_density_before_cpd
             .get(disk_cell)
             .ok_or_else(|| format!("No circumstellar gas-density cell is available for CPD parent '{}'.", parent.id))?;
-        let local_cpd_stokes = circumplanetary_epstein_stokes_number(
-            cpd_planet.mean_incoming_stokes_number,
-            circumstellar_gas_sigma,
-            gas_sigma,
-        )?;
+        // A gas-free CPD has no aerodynamic drag: keep St=0 so the
+        // solid solver uses only its explicitly modeled gravitational focusing.
+        let local_cpd_stokes = if gas_sigma > 0.0 && circumstellar_gas_sigma > 0.0 {
+            circumplanetary_epstein_stokes_number(
+                cpd_planet.mean_incoming_stokes_number,
+                circumstellar_gas_sigma,
+                gas_sigma,
+            )?
+        } else { 0.0 };
         let temperature = vec![ambient_temperature; cell_count];
         let gas_id = format!("{}-auto-cpd-gas", parent.id);
         let dust_id = format!("{}-auto-cpd-dust", parent.id);
@@ -1530,20 +1535,22 @@ pub fn run_formation_pipeline(
                 maximum_time_steps: Some(2_000_000),
             },
         });
-        lifecycle_input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
-            id: dust_id,
-            parent_id: parent.id.clone(),
-            gas_disk_id: gas_id,
-            temperature_k: temperature,
-            mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
-            initial_dust_surface_density_kg_m2: vec![dust_sigma; cell_count],
-            stokes_number: vec![local_cpd_stokes; cell_count],
-            turbulent_schmidt_number: 1.0,
-            duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
-                pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
-            ),
-            maximum_time_steps: Some(2_000_000),
-        });
+        if dust_mass > 0.0 {
+            lifecycle_input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+                id: dust_id,
+                parent_id: parent.id.clone(),
+                gas_disk_id: gas_id,
+                temperature_k: temperature,
+                mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
+                initial_dust_surface_density_kg_m2: vec![dust_sigma; cell_count],
+                stokes_number: vec![local_cpd_stokes; cell_count],
+                turbulent_schmidt_number: 1.0,
+                duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
+                    pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
+                ),
+                maximum_time_steps: Some(2_000_000),
+            });
+        }
         generated_cpd_count += 1;
     }
 
@@ -1557,6 +1564,99 @@ pub fn run_formation_pipeline(
                 &lifecycle_input, &generated_satellite_records,
             )?)
         } else { None };
+
+    // Close the captured CPD material budget across the 1D moon-forming
+    // disk, ring reservoir, 2D dust transport and the satellite-growth sink.
+    let auto_cpd_gas_ids = satellite_systems.planets.iter()
+        .map(|planet| format!("{}-auto-cpd-gas", planet.parent_id))
+        .collect::<std::collections::HashSet<_>>();
+    let auto_cpd_dust_ids = satellite_systems.planets.iter()
+        .map(|planet| format!("{}-auto-cpd-dust", planet.parent_id))
+        .collect::<std::collections::HashSet<_>>();
+    let auto_gas_initial_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_hydrodynamics_2d.iter()
+            .filter(|record| auto_cpd_gas_ids.contains(&record.evolution.id))
+            .map(|record| record.evolution.initial_gas_mass_kg).sum())
+        .unwrap_or(0.0);
+    let auto_gas_final_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_hydrodynamics_2d.iter()
+            .filter(|record| auto_cpd_gas_ids.contains(&record.evolution.id))
+            .map(|record| record.evolution.final_gas_mass_kg).sum())
+        .unwrap_or(0.0);
+    let auto_gas_accreted_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_hydrodynamics_2d.iter()
+            .filter(|record| auto_cpd_gas_ids.contains(&record.evolution.id))
+            .map(|record| record.evolution.accreted_by_planet_kg).sum())
+        .unwrap_or(0.0);
+    let auto_gas_photoevaporated_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_hydrodynamics_2d.iter()
+            .filter(|record| auto_cpd_gas_ids.contains(&record.evolution.id))
+            .map(|record| record.evolution.photoevaporated_mass_kg).sum())
+        .unwrap_or(0.0);
+    let captured_cpd_gas_kg = satellite_systems.total_captured_gas_mass_kg;
+    let unprocessed_cpd_gas_kg = (captured_cpd_gas_kg - auto_gas_initial_kg).max(0.0);
+    let cpd_gas_remaining_kg = unprocessed_cpd_gas_kg + auto_gas_final_kg;
+    let cpd_gas_residual_kg = captured_cpd_gas_kg - unprocessed_cpd_gas_kg
+        - auto_gas_final_kg - auto_gas_accreted_kg - auto_gas_photoevaporated_kg;
+
+    let auto_dust_initial_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_dust_2d.iter()
+            .filter(|record| auto_cpd_dust_ids.contains(&record.id))
+            .map(|record| record.evolution.initial_dust_mass_kg).sum())
+        .unwrap_or(0.0);
+    let auto_dust_final_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_dust_2d.iter()
+            .filter(|record| auto_cpd_dust_ids.contains(&record.id))
+            .map(|record| record.evolution.final_dust_mass_kg).sum())
+        .unwrap_or(0.0);
+    let auto_dust_accreted_kg: f64 = satellite_lifecycle_result.as_ref()
+        .map(|lifecycle| lifecycle.circumplanetary_dust_2d.iter()
+            .filter(|record| auto_cpd_dust_ids.contains(&record.id))
+            .map(|record| record.evolution.accreted_by_satellites_kg).sum())
+        .unwrap_or(0.0);
+    let cpd_ring_mass_kg: f64 = satellite_systems.planets.iter()
+        .filter_map(|planet| planet.formation.as_ref())
+        .map(|formation| formation.ring_reservoir_mass_kg).sum();
+    let cpd_remaining_1d_solid_kg: f64 = satellite_systems.planets.iter()
+        .filter_map(|planet| planet.formation.as_ref())
+        .map(|formation| formation.remaining_disk_solid_mass_kg).sum();
+    let cpd_uncircularized_solid_kg: f64 = satellite_systems.planets.iter()
+        .map(|planet| planet.uncircularized_solid_mass_kg).sum();
+    let cpd_unprocessed_uncircularized_kg =
+        (cpd_uncircularized_solid_kg - auto_dust_initial_kg).max(0.0);
+    let cpd_uncircularized_remaining_kg =
+        cpd_unprocessed_uncircularized_kg + auto_dust_final_kg;
+    let cpd_satellite_mass_kg = satellite_systems.total_satellite_mass_kg
+        + auto_dust_accreted_kg;
+    let captured_cpd_solid_kg = satellite_systems.total_captured_solid_mass_kg;
+    let cpd_solid_accounted_kg = cpd_satellite_mass_kg + cpd_ring_mass_kg
+        + cpd_remaining_1d_solid_kg + cpd_uncircularized_remaining_kg;
+    let cpd_solid_residual_kg = captured_cpd_solid_kg - cpd_solid_accounted_kg;
+    let cpd_gas_residual_relative = cpd_gas_residual_kg.abs() / captured_cpd_gas_kg.max(1.0);
+    let cpd_solid_residual_relative = cpd_solid_residual_kg.abs() / captured_cpd_solid_kg.max(1.0);
+    if cpd_gas_residual_relative > 1.0e-8 || cpd_solid_residual_relative > 1.0e-8 {
+        return Err(format!(
+            "Integrated CPD material ledger failed: gas residual={:.6e}, solid residual={:.6e}.",
+            cpd_gas_residual_relative, cpd_solid_residual_relative
+        ));
+    }
+    let circumplanetary_material_ledger = serde_json::json!({
+        "capturedGasMassKg": captured_cpd_gas_kg,
+        "unprocessedGasReservoirKg": unprocessed_cpd_gas_kg,
+        "remainingGasIn2DCpdKg": auto_gas_final_kg,
+        "gasAccretedByParentKg": auto_gas_accreted_kg,
+        "gasPhotoevaporatedKg": auto_gas_photoevaporated_kg,
+        "gasMassConservationErrorKg": cpd_gas_residual_kg,
+        "capturedSolidMassKg": captured_cpd_solid_kg,
+        "formedSatelliteMassKg": satellite_systems.total_satellite_mass_kg,
+        "solidAccretedBySatellitesKg": auto_dust_accreted_kg,
+        "ringReservoirMassKg": cpd_ring_mass_kg,
+        "remainingOneDimensionalCpdSolidMassKg": cpd_remaining_1d_solid_kg,
+        "uncircularizedSolidRemainingKg": cpd_uncircularized_remaining_kg,
+        "solidMassConservationErrorKg": cpd_solid_residual_kg,
+        "solidMassAccountedKg": cpd_solid_accounted_kg,
+        "status": "closed-with-unprocessed-reservoirs-retained"
+    });
 
     let adiabatic_orbit_expansion_factor = stellar_evolution
         .adiabatic_orbit_expansion_factor;
@@ -1675,6 +1775,7 @@ pub fn run_formation_pipeline(
             "planets": final_planets,
             "satelliteSystems": satellite_systems,
             "satelliteLifecycle": satellite_lifecycle_result,
+            "circumplanetaryMaterialLedger": circumplanetary_material_ledger,
             "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
             "planetaryPostProcessing": planetary_post_processing
@@ -1711,7 +1812,14 @@ pub fn run_formation_pipeline(
         wall_time_milliseconds: 0.0,
         step_count: satellite_systems.satellite_count as u64,
         mesh_cell_count: None,
-        conservation: None,
+        conservation: Some(ConservationDiagnostics {
+            initial_mass_kg: Some(captured_cpd_solid_kg),
+            final_mass_kg: Some(cpd_solid_accounted_kg),
+            mass_boundary_loss_kg: Some(0.0),
+            mass_residual_kg: Some(cpd_solid_residual_kg),
+            angular_momentum_residual: None,
+            energy_residual_j: None,
+        }),
         warnings: Vec::new(),
         caveats: satellite_systems.caveats.clone(),
     };
@@ -1842,6 +1950,10 @@ pub fn run_formation_pipeline(
     stage_snapshots.push(serde_json::json!({
         "stage": "satellite-systems",
         "snapshot": satellite_systems,
+    }));
+    stage_snapshots.push(serde_json::json!({
+        "stage": "circumplanetary-material-ledger",
+        "snapshot": circumplanetary_material_ledger,
     }));
     if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
         stage_snapshots.push(serde_json::json!({
