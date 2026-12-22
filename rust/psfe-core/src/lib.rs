@@ -234,9 +234,6 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&format!("Could not serialize post-impact continuation result: {error}")))
     }
 
-    /// Form one star from a deterministic molecular-cloud core seed.
-    #[wasm_bindgen]
-
     /// Search physically sampled cloud initial conditions for a requested derived stellar temperature.
     #[wasm_bindgen]
     pub fn form_star_for_temperature_target_json(request_json: &str) -> Result<String, JsValue> {
@@ -263,6 +260,8 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&format!("Could not serialize targeted star result: {error}")))
     }
 
+    /// Form one star from a deterministic molecular-cloud core seed.
+    #[wasm_bindgen]
     pub fn form_star_from_cloud_json(seed: &str) -> Result<String, JsValue> {
         let star = crate::stellar_birth::form_star_from_cloud(seed)
             .map_err(|error| JsValue::from_str(&error))?;
