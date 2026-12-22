@@ -273,6 +273,28 @@ fn circumplanetary_disk_snapshot_elapsed_seconds(
         .max(1.0)
 }
 
+/// Convert the incoming circumstellar Stokes number to the denser CPD
+/// using Epstein-regime St ∝ 1/Σ_g for the same physical grain population.
+fn circumplanetary_epstein_stokes_number(
+    incoming_stokes: f64,
+    circumstellar_gas_surface_density_kg_m2: f64,
+    circumplanetary_gas_surface_density_kg_m2: f64,
+) -> Result<f64, String> {
+    if !incoming_stokes.is_finite() || incoming_stokes < 0.0
+        || !circumstellar_gas_surface_density_kg_m2.is_finite()
+        || circumstellar_gas_surface_density_kg_m2 <= 0.0
+        || !circumplanetary_gas_surface_density_kg_m2.is_finite()
+        || circumplanetary_gas_surface_density_kg_m2 <= 0.0 {
+        return Err("CPD Stokes conversion requires finite non-negative incoming Stokes number and positive gas surface densities.".into());
+    }
+    let local = incoming_stokes * circumstellar_gas_surface_density_kg_m2
+        / circumplanetary_gas_surface_density_kg_m2;
+    if !local.is_finite() || local > 1.0e4 {
+        return Err(format!("Converted CPD Stokes number {local} is outside the supported Epstein-drag range."));
+    }
+    Ok(local)
+}
+
 fn apply_tidal_lifecycle_to_satellites(
     parent_id: &str,
     parent_mass_kg: f64,
@@ -1454,6 +1476,14 @@ pub fn run_formation_pipeline(
         let cell_count = radial_cells * azimuthal_cells;
         let gas_sigma = gas_mass / annulus_area;
         let dust_sigma = dust_mass / annulus_area;
+        let circumstellar_gas_sigma = *circumplanetary_disk_snapshot
+            .gas_surface_density_kg_m2.get(disk_cell)
+            .ok_or_else(|| format!("No circumstellar gas-density cell is available for CPD parent '{}'.", parent.id))?;
+        let local_cpd_stokes = circumplanetary_epstein_stokes_number(
+            cpd_planet.mean_incoming_stokes_number,
+            circumstellar_gas_sigma,
+            gas_sigma,
+        )?;
         let temperature = vec![ambient_temperature; cell_count];
         let gas_id = format!("{}-auto-cpd-gas", parent.id);
         let dust_id = format!("{}-auto-cpd-dust", parent.id);
@@ -1484,7 +1514,7 @@ pub fn run_formation_pipeline(
             temperature_k: temperature,
             mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
             initial_dust_surface_density_kg_m2: vec![dust_sigma; cell_count],
-            stokes_number: vec![cpd_planet.mean_incoming_stokes_number; cell_count],
+            stokes_number: vec![local_cpd_stokes; cell_count],
             turbulent_schmidt_number: 1.0,
             duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
                 pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
@@ -1835,6 +1865,22 @@ pub fn run_formation_pipeline(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_epstein_stokes_scales_with_local_cpd_gas_column() {
+        let local = circumplanetary_epstein_stokes_number(0.1, 100.0, 10_000.0).unwrap();
+        assert!((local - 0.001).abs() < 1.0e-15);
+        let denser = circumplanetary_epstein_stokes_number(0.1, 100.0, 100_000.0).unwrap();
+        assert!((denser - local / 10.0).abs() < 1.0e-15);
+    }
+
+    #[test]
+    fn incoming_epstein_stokes_rejects_missing_gas_column() {
+        assert!(circumplanetary_epstein_stokes_number(0.1, 0.0, 100.0).is_err());
+        assert!(circumplanetary_epstein_stokes_number(0.1, 100.0, 0.0).is_err());
+    }
+
     use super::*;
     use crate::contracts::{DiskInput, ScenarioInput, SolverSettings, StellarInput};
 
