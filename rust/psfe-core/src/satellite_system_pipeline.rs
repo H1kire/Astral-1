@@ -250,7 +250,14 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
     // caller supplies complete osculating elements and matching parent parameters.
     let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
         validate_dynamics_against_lifecycle(request, &satellites)?;
-        Some(integrate_satellite_system(request)?)
+        let result = integrate_satellite_system(request)?;
+        for orbit in &result.final_orbital_elements {
+            if let Some(record) = satellites.iter_mut().find(|record| record.id == orbit.id && record.parent_id == request.parent_id) {
+                if let Some(axis) = orbit.semi_major_axis_m { record.final_semi_major_axis_m = axis; }
+                record.eccentricity = orbit.eccentricity;
+            }
+        }
+        Some(result)
     } else { None };
 
     let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass;

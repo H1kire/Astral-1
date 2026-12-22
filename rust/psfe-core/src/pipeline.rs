@@ -1782,6 +1782,7 @@ mod tests {
             tidal_evolutions: Vec::new(),
             circumplanetary_accretion: Vec::new(),
             circumplanetary_disk_evolution: Vec::new(),
+            satellite_dynamics: None,
         });
         let result = run_formation_pipeline(&value).unwrap();
         let lifecycle = result.stage_snapshots.iter()
@@ -2012,6 +2013,7 @@ mod tests {
                 origin: "circumplanetary-disk".into(),
                 tidal_evolution_index: Some(0),
             }],
+            satellite_dynamics: None,
             mass_ledger: crate::satellite_system_pipeline::SatelliteSystemMassLedger {
                 circumplanetary_formed_satellite_mass_kg: 1.0e22,
                 dissipative_capture_mass_kg: 0.0,

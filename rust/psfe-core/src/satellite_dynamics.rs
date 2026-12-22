@@ -25,10 +25,22 @@ pub struct SatelliteSystemDynamicsInput{
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
+pub struct SatelliteFinalOrbitalElements {
+ pub id:String,
+ /// Bound orbits have positive a; hyperbolic orbits have negative a; near-parabolic states use None.
+ pub semi_major_axis_m:Option<f64>,
+ pub eccentricity:f64,
+ pub specific_orbital_energy_j_per_kg:f64,
+ pub orbit_classification:String,
+}
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
 pub struct SatelliteSystemDynamicsResult{
  pub id:String,pub parent_id:String,pub initial_satellite_count:usize,
  pub elapsed_time_seconds:f64,pub requested_duration_seconds:f64,
  pub integration:crate::n_body::NBodySnapshot,
+ pub final_orbital_elements:Vec<SatelliteFinalOrbitalElements>,
  pub first_collision:Option<crate::collision::CollisionCandidate>,
  pub halted_by_collision:bool,pub initial_total_mass_kg:f64,
  pub final_total_mass_kg:f64,pub caveats:Vec<String>,
@@ -88,7 +100,35 @@ pub fn integrate_satellite_system(i:&SatelliteSystemDynamicsInput)->Result<Satel
  let dt=i.duration_seconds/steps as f64;
  let result=crate::n_body::integrate_n_body_with_collision_detection(&CollisionAwareNBodyInput{bodies,time_step_seconds:dt,steps})?;
  let final_mass=result.integration.bodies.iter().map(|b|b.mass_kg).sum();
- Ok(SatelliteSystemDynamicsResult{id:i.id.clone(),parent_id:i.parent_id.clone(),initial_satellite_count:i.satellites.len(),elapsed_time_seconds:result.integration.elapsed_time_seconds,requested_duration_seconds:i.duration_seconds,integration:result.integration,first_collision:result.first_collision,halted_by_collision:result.halted_by_collision,initial_total_mass_kg:total_mass,final_total_mass_kg:final_mass,caveats:vec![
+ let parent=result.integration.bodies.iter().find(|b|b.id==i.parent_id)
+  .ok_or_else(||"N-body result is missing the parent body.".to_string())?;
+ let mut final_orbital_elements=Vec::with_capacity(i.satellites.len());
+ for satellite in &i.satellites {
+  let body=result.integration.bodies.iter().find(|b|b.id==satellite.id)
+   .ok_or_else(||format!("N-body result is missing satellite '{}'.",satellite.id))?;
+  let r=[body.position_m[0]-parent.position_m[0],body.position_m[1]-parent.position_m[1],body.position_m[2]-parent.position_m[2]];
+  let v=[body.velocity_m_per_second[0]-parent.velocity_m_per_second[0],body.velocity_m_per_second[1]-parent.velocity_m_per_second[1],body.velocity_m_per_second[2]-parent.velocity_m_per_second[2]];
+  let rn=dot(r,r).sqrt();
+  let h=[r[1]*v[2]-r[2]*v[1],r[2]*v[0]-r[0]*v[2],r[0]*v[1]-r[1]*v[0]];
+  let vxh=[v[1]*h[2]-v[2]*h[1],v[2]*h[0]-v[0]*h[2],v[0]*h[1]-v[1]*h[0]];
+  let mu=G*(i.parent_mass_kg+satellite.mass_kg);
+  let evec=[vxh[0]/mu-r[0]/rn,vxh[1]/mu-r[1]/rn,vxh[2]/mu-r[2]/rn];
+  let eccentricity=dot(evec,evec).sqrt();
+  let specific_energy=0.5*dot(v,v)-mu/rn;
+  if !rn.is_finite()||rn<=0.0||!eccentricity.is_finite()||!specific_energy.is_finite(){
+   return Err(format!("Final osculating orbit for satellite '{}' is non-finite.",satellite.id));
+  }
+  let (semi_major_axis_m,orbit_classification)=if specific_energy < -1.0e-14*mu/rn {
+   (Some(-mu/(2.0*specific_energy)),"bound")
+  } else if specific_energy > 1.0e-14*mu/rn {
+   (Some(-mu/(2.0*specific_energy)),"hyperbolic-escape")
+  } else {(None,"near-parabolic")};
+  final_orbital_elements.push(SatelliteFinalOrbitalElements{
+   id:satellite.id.clone(),semi_major_axis_m,eccentricity,
+   specific_orbital_energy_j_per_kg:specific_energy,orbit_classification:orbit_classification.into(),
+  });
+ }
+ Ok(SatelliteSystemDynamicsResult{id:i.id.clone(),parent_id:i.parent_id.clone(),initial_satellite_count:i.satellites.len(),elapsed_time_seconds:result.integration.elapsed_time_seconds,requested_duration_seconds:i.duration_seconds,integration:result.integration,final_orbital_elements,first_collision:result.first_collision,halted_by_collision:result.halted_by_collision,initial_total_mass_kg:total_mass,final_total_mass_kg:final_mass,caveats:vec![
  "All satellites and the parent mutually interact through Newtonian gravity; no test-particle or independent-Kepler-orbit approximation is used after initialization.".into(),
  "Initial elements are osculating two-body elements about the parent, transformed to a barycentric Cartesian state before integration.".into(),
  "Physical contact halts at the earliest swept-sphere event. The collision is not merged or fragmented automatically; pass the event through the explicit material/impact closure and restart from the post-impact state.".into(),
@@ -100,7 +140,7 @@ pub fn integrate_satellite_system(i:&SatelliteSystemDynamicsInput)->Result<Satel
  fn fixture()->SatelliteSystemDynamicsInput{SatelliteSystemDynamicsInput{id:"moon-system".into(),parent_id:"planet".into(),parent_mass_kg:1.0e26,parent_radius_m:7.0e7,satellites:vec![
  SatelliteOrbitInitialCondition{id:"moon-a".into(),mass_kg:1.0e20,physical_radius_m:1.0e6,semi_major_axis_m:2.0e8,eccentricity:0.01,inclination_rad:0.02,longitude_ascending_node_rad:0.3,argument_periapsis_rad:0.4,mean_anomaly_rad:0.7},
  SatelliteOrbitInitialCondition{id:"moon-b".into(),mass_kg:2.0e20,physical_radius_m:1.2e6,semi_major_axis_m:3.2e8,eccentricity:0.02,inclination_rad:0.04,longitude_ascending_node_rad:1.2,argument_periapsis_rad:0.8,mean_anomaly_rad:2.0}],duration_seconds:500.0,maximum_time_step_seconds:1.0,maximum_steps:Some(1000)}}
- #[test]fn integrates_mutual_satellite_gravity_in_barycentric_frame(){let r=integrate_satellite_system(&fixture()).unwrap();assert!(!r.halted_by_collision);assert_eq!(r.integration.bodies.len(),3);assert_eq!(r.integration.steps_completed,500);assert!(r.integration.relative_energy_error<1e-8);assert!(r.integration.bodies.iter().all(|b|b.position_m.iter().chain(b.velocity_m_per_second.iter()).all(|x|x.is_finite())));let initial=r.integration.initial_linear_momentum_kg_m_per_second;let final_p=r.integration.final_linear_momentum_kg_m_per_second;let drift=[final_p[0]-initial[0],final_p[1]-initial[1],final_p[2]-initial[2]];let momentum_scale=r.integration.bodies.iter().map(|b|b.mass_kg*(dot(b.velocity_m_per_second,b.velocity_m_per_second).sqrt())).sum::<f64>();assert!(dot(drift,drift).sqrt()/momentum_scale.max(1.0)<1e-10,"relative linear-momentum drift must remain bounded");}
+ #[test]fn integrates_mutual_satellite_gravity_in_barycentric_frame(){let r=integrate_satellite_system(&fixture()).unwrap();assert!(!r.halted_by_collision);assert_eq!(r.integration.bodies.len(),3);assert_eq!(r.integration.steps_completed,500);assert_eq!(r.final_orbital_elements.len(),2);assert!(r.final_orbital_elements.iter().all(|o|o.eccentricity.is_finite()&&o.semi_major_axis_m.is_some()));assert!(r.integration.relative_energy_error<1e-8);assert!(r.integration.bodies.iter().all(|b|b.position_m.iter().chain(b.velocity_m_per_second.iter()).all(|x|x.is_finite())));let initial=r.integration.initial_linear_momentum_kg_m_per_second;let final_p=r.integration.final_linear_momentum_kg_m_per_second;let drift=[final_p[0]-initial[0],final_p[1]-initial[1],final_p[2]-initial[2]];let momentum_scale=r.integration.bodies.iter().map(|b|b.mass_kg*(dot(b.velocity_m_per_second,b.velocity_m_per_second).sqrt())).sum::<f64>();assert!(dot(drift,drift).sqrt()/momentum_scale.max(1.0)<1e-10,"relative linear-momentum drift must remain bounded");}
  #[test]fn rejects_periapsis_inside_parent_and_invalid_orbit(){let mut i=fixture();i.satellites[0].semi_major_axis_m=1.0e8;i.satellites[0].eccentricity=0.4;assert!(integrate_satellite_system(&i).unwrap_err().contains("periapsis"));let mut i=fixture();i.satellites[0].eccentricity=1.0;assert!(integrate_satellite_system(&i).is_err())}
  #[test]fn rejects_budget_exhaustion_instead_of_silently_coarsening(){let mut i=fixture();i.duration_seconds=10_000.0;i.maximum_steps=Some(10);assert!(integrate_satellite_system(&i).unwrap_err().contains("maximumSteps"))}
 }
