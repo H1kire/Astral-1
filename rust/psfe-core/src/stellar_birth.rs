@@ -92,8 +92,11 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
     let core_mass = jeans_mass * collapse_ratio;
     let efficiency = 0.25 + 0.25 * rng.uniform_open01();
     let stellar_mass = core_mass * efficiency;
-    let expelled_mass = core_mass - stellar_mass;
-    let residual = core_mass - stellar_mass - expelled_mass;
+    let disk_mass_fraction = 0.01 + 0.04 * rng.uniform_open01();
+    let disk_mass = stellar_mass * disk_mass_fraction;
+    // Close the original core budget across the star, retained disk and expelled envelope.
+    let expelled_mass = core_mass - stellar_mass - disk_mass;
+    let residual = core_mass - stellar_mass - disk_mass - expelled_mass;
     let core_radius = (3.0 * core_mass / (4.0 * std::f64::consts::PI * density)).cbrt();
     let free_fall_time = (3.0 * std::f64::consts::PI / (32.0 * G * density)).sqrt();
 
@@ -102,9 +105,6 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
     let metallicity_solar = 0.5 + 1.0 * rng.uniform_open01();
     let specific_angular_momentum = (0.8 + 2.2 * rng.uniform_open01()) * 1.0e16;
     let centrifugal_radius = specific_angular_momentum.powi(2) / (G * stellar_mass);
-    let disk_mass_fraction = 0.01 + 0.04 * rng.uniform_open01();
-    let disk_mass = stellar_mass * disk_mass_fraction;
-
     let mass_solar = stellar_mass / M_SUN;
     if !(0.08..=150.0).contains(&mass_solar) {
         return Err(format!(
@@ -168,14 +168,14 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
         mean_accretion_rate_kg_per_second: mean_accretion_rate,
         metallicity_solar,
         specific_angular_momentum_m2_per_second: specific_angular_momentum,
-        centrifugal_disk_radius_m: centrifugal_radius.max(0.05 * AU_M),
+        centrifugal_disk_radius_m: centrifugal_radius,
         disk_mass_fraction,
         initial_disk_mass_kg: disk_mass,
         stellar_radius_m: radius_m,
         stellar_luminosity_w: luminosity_w,
         effective_temperature_k: effective_temperature,
         spectral_class: spectral_class(effective_temperature),
-        formation_model: "seeded-isothermal-Jeans-collapse-core-efficiency-v1".into(),
+        formation_model: "seeded-isothermal-Jeans-collapse-core-disk-budget-v2".into(),
         caveats: vec![
             "Cloud temperature, density, core overdensity, efficiency, metallicity and angular momentum are sampled from bounded priors; this is a procedural initial-condition model, not a radiation-MHD cloud-collapse simulation.".into(),
             "The Jeans criterion is a thermal uniform-medium instability estimate; magnetic fields, turbulence, radiative feedback, fragmentation and multiplicity are not solved.".into(),
@@ -201,6 +201,23 @@ mod tests {
         assert!(a.effective_temperature_k.is_finite() && a.effective_temperature_k > 0.0);
         assert!(!a.spectral_class.is_empty());
         assert!(a.centrifugal_disk_radius_m > 0.0);
+        assert!(a.expelled_envelope_mass_kg > 0.0);
+        assert!((a.core_mass_kg - a.stellar_mass_kg - a.initial_disk_mass_kg - a.expelled_envelope_mass_kg).abs() <= a.core_mass_kg * 1.0e-12);
+    }
+
+
+    #[test]
+    fn many_seeds_produce_finite_stars_and_closed_core_budgets() {
+        for index in 0..256 {
+            let seed = format!("stellar-birth-population-{index}");
+            let star = form_star_from_cloud(&seed).expect("sampled cloud must produce a supported star");
+            assert!(star.stellar_mass_kg.is_finite() && star.stellar_mass_kg > 0.0);
+            assert!(star.effective_temperature_k.is_finite() && star.effective_temperature_k > 0.0);
+            assert!(star.stellar_radius_m.is_finite() && star.stellar_radius_m > 0.0);
+            assert!(star.stellar_luminosity_w.is_finite() && star.stellar_luminosity_w > 0.0);
+            let residual = star.core_mass_kg - star.stellar_mass_kg - star.initial_disk_mass_kg - star.expelled_envelope_mass_kg;
+            assert!(residual.abs() <= star.core_mass_kg * 1.0e-12);
+        }
     }
 
     #[test]

@@ -32,6 +32,9 @@ fn rust_psfe_forms_and_audits_a_star_from_seeded_cloud_conditions() {
             "independentFreeFallRecalculationSeconds": recomputed_free_fall,
             "independentStefanBoltzmannTemperatureK": recomputed_temperature,
             "coreMassClosureKg": star.core_mass_residual_kg,
+            "diskMassKg": star.initial_disk_mass_kg,
+            "expelledEnvelopeMassKg": star.expelled_envelope_mass_kg,
+            "coreMassPartitionResidualKg": star.core_mass_kg - star.stellar_mass_kg - star.initial_disk_mass_kg - star.expelled_envelope_mass_kg,
             "spectralClass": star.spectral_class
         }
     });
@@ -48,6 +51,11 @@ fn rust_psfe_forms_and_audits_a_star_from_seeded_cloud_conditions() {
     assert!((star.stellar_mass_kg / star.core_mass_kg - star.star_formation_efficiency).abs() < 1.0e-12);
     assert!((star.initial_disk_mass_kg / star.stellar_mass_kg - star.disk_mass_fraction).abs() < 1.0e-12);
     assert!(star.core_mass_residual_kg.abs() <= star.core_mass_kg * 1.0e-12);
+    let partition_residual = star.core_mass_kg - star.stellar_mass_kg - star.initial_disk_mass_kg - star.expelled_envelope_mass_kg;
+    assert!(partition_residual.abs() <= star.core_mass_kg * 1.0e-12);
+    assert!(star.expelled_envelope_mass_kg > 0.0);
+    assert!((star.centrifugal_disk_radius_m * 6.67430e-11 * star.stellar_mass_kg
+        / star.specific_angular_momentum_m2_per_second.powi(2) - 1.0).abs() < 1.0e-12);
     assert!(star.free_fall_time_seconds > 0.0);
     assert!(star.mean_accretion_rate_kg_per_second > 0.0);
     assert!(star.initial_disk_mass_kg > 0.0);
