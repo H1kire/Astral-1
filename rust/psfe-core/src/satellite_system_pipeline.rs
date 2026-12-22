@@ -388,6 +388,24 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             maximum_time_steps: dust_request.maximum_time_steps,
         });
     }
+    // Validate request identity and single-consumer ownership before resolving
+    // external disk references, so duplicate consumption is never masked by a
+    // missing-disk error from the first request.
+    for request in &effective_solid_requests {
+        if request.id.trim().is_empty() || request.parent_id.trim().is_empty()
+            || request.gas_disk_id.trim().is_empty() || request.dust_bin_id.trim().is_empty() {
+            return Err("Solid-accretion id, parentId, gasDiskId and dustBinId must not be empty.".into());
+        }
+        if !solid_request_ids.insert(request.id.as_str()) {
+            return Err(format!("Duplicate solid-accretion request ID '{}'.", request.id));
+        }
+        if !consumed_dust_bins.insert((request.parent_id.as_str(), request.dust_bin_id.as_str())) {
+            return Err(format!("Dust bin '{}' for parent '{}' is consumed by more than one solid-accretion request.", request.dust_bin_id, request.parent_id));
+        }
+    }
+    solid_request_ids.clear();
+    consumed_dust_bins.clear();
+
     for request in &effective_solid_requests {
         if request.id.trim().is_empty() || request.parent_id.trim().is_empty()
             || request.gas_disk_id.trim().is_empty() || request.dust_bin_id.trim().is_empty() {
@@ -706,8 +724,10 @@ mod tests {
         let result = run_satellite_system_pipeline(&input).unwrap();
         assert!(result.satellites.is_empty());
         assert_eq!(result.circumplanetary_solid_accretion[0].evolution.captured_solid_mass_kg, 0.0);
-        assert_eq!(result.circumplanetary_dust_2d[0].evolution.final_dust_mass_kg,
-            result.circumplanetary_dust_2d[0].evolution.initial_dust_mass_kg);
+        let dust = &result.circumplanetary_dust_2d[0].evolution;
+        let rounding_tolerance = 16.0 * f64::EPSILON * dust.initial_dust_mass_kg.abs().max(1.0);
+        assert!((dust.final_dust_mass_kg - dust.initial_dust_mass_kg).abs() <= rounding_tolerance);
+        assert_eq!(dust.accreted_by_satellites_kg, 0.0);
     }
 
     #[test]
