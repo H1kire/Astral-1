@@ -1786,6 +1786,7 @@ mod tests {
             tidal_evolutions: Vec::new(),
             circumplanetary_accretion: Vec::new(),
             circumplanetary_disk_evolution: Vec::new(),
+            circumplanetary_hydrodynamics_2d: Vec::new(),
             satellite_dynamics: None,
         });
         let result = run_formation_pipeline(&value).unwrap();
@@ -2006,6 +2007,7 @@ mod tests {
             tidal_evolutions: vec![],
             circumplanetary_accretion: vec![],
             circumplanetary_disk_evolution: vec![],
+            circumplanetary_hydrodynamics_2d: vec![],
             satellites: vec![SatelliteLifecycleRecord {
                 id: "formed-moon".into(),
                 parent_id: "saturn".into(),
