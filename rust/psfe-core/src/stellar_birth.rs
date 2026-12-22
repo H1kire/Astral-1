@@ -150,7 +150,7 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
     }
 
     Ok(FormedStar {
-        id: format!("formed-star-{}", &seed[..seed.len().min(16)]),
+        id: format!("formed-star-{}", seed.chars().take(16).collect::<String>()),
         seed: seed.into(),
         cloud_temperature_k: temperature_k,
         cloud_h2_number_density_per_m3: number_density,
