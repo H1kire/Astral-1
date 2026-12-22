@@ -148,8 +148,9 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
         return Err("Star-formation calculation failed its physical and mass-budget checks.".into());
     }
 
+    let stable_id = format!("formed-star-{:016x}", SplitMix64::for_stream(seed, "stellar-birth-id").next_u64());
     Ok(FormedStar {
-        id: format!("formed-star-{}", seed.chars().take(16).collect::<String>()),
+        id: stable_id,
         seed: seed.into(),
         cloud_temperature_k: temperature_k,
         cloud_h2_number_density_per_m3: number_density,
@@ -178,7 +179,7 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
         caveats: vec![
             "Cloud temperature, density, core overdensity, efficiency, metallicity and angular momentum are sampled from bounded priors; this is a procedural initial-condition model, not a radiation-MHD cloud-collapse simulation.".into(),
             "The Jeans criterion is a thermal uniform-medium instability estimate; magnetic fields, turbulence, radiative feedback, fragmentation and multiplicity are not solved.".into(),
-            "The core-to-star efficiency represents expelled envelope material in a closed mass budget; outflow dynamics are not integrated.".into(),
+            "The sampled stellar efficiency, retained circumstellar disk and expelled envelope form an explicit closed core-mass partition; outflow dynamics are not integrated.".into(),
             "Stellar radius and luminosity are broad main-sequence mass-metallicity fits, not a pre-main-sequence or detailed stellar-interior track.".into(),
             "The centrifugal radius is a characteristic angular-momentum scale for a seed disk, not a solved viscous disk profile.".into(),
         ],
@@ -207,9 +208,11 @@ mod tests {
 
     #[test]
     fn many_seeds_produce_finite_stars_and_closed_core_budgets() {
+        let mut identifiers = std::collections::HashSet::new();
         for index in 0..256 {
             let seed = format!("stellar-birth-population-{index}");
             let star = form_star_from_cloud(&seed).expect("sampled cloud must produce a supported star");
+            assert!(identifiers.insert(star.id.clone()), "formed star IDs must be unique across distinct seeds");
             assert!(star.stellar_mass_kg.is_finite() && star.stellar_mass_kg > 0.0);
             assert!(star.effective_temperature_k.is_finite() && star.effective_temperature_k > 0.0);
             assert!(star.stellar_radius_m.is_finite() && star.stellar_radius_m > 0.0);
