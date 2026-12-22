@@ -686,7 +686,8 @@ pub fn generate_stellar_population_systems(
 
     Ok(PopulationBatchResult {
         schema_version: PSFE_SCHEMA_VERSION, seed: config.seed.clone(),
-        scenario: config.scenario, requested_star_count: config.star_count,
+        scenario: config.scenario,
+        requested_star_count: if matches!(config.scenario, PopulationScenario::MolecularCloud | PopulationScenario::NebularComplex) { 0 } else { config.star_count },
         generated_star_count: systems.len(), completed_system_count: completed,
         incomplete_system_count: systems.len() - completed,
         total_planet_count: total_planets, total_satellite_count: total_satellites,
