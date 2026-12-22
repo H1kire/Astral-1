@@ -13,7 +13,7 @@ export interface CircumplanetarySatelliteSystemInput {
     dustStokesNumber: readonly number[];
     waterSnowLineRadiusM: number | null;
   };
-  planets: readonly Array<{
+  planets: ReadonlyArray<{
     id: string; massKg: number; radiusM: number; semiMajorAxisM: number;
     eccentricity: number; satelliteBulkDensityKgM3?: number;
   }>;
