@@ -1,4 +1,18 @@
-import type { PolarHydroConfig, PolarHydroInitialState } from "./polar-hydrodynamics";
+/** Browser request types for the Rust polar-hydrodynamics WASM boundary. */
+export interface PolarHydroConfig {
+  radialCells: number; azimuthalCells: number; innerRadiusM: number; outerRadiusM: number; stellarMassKg: number;
+  adiabaticIndex?: number; cfl?: number; densityFloorKgM2?: number; pressureFloorPa?: number;
+  maximumTimeStepSeconds?: number; alphaViscosity?: number; coolingTimeOrbits?: number;
+  irradiationTemperatureK?: number; irradiationTemperatureProfileK?: readonly number[];
+  dustStokesNumber?: number; gasToDustRatio?: number;
+}
+export interface PolarHydroInitialState {
+  surfaceDensityKgM2: number; radialVelocityMPerSecond?: number; azimuthalVelocityMPerSecond?: number;
+  temperatureK: number; meanMolecularWeight?: number; surfaceDensityProfileKgM2?: readonly number[];
+  temperatureProfileK?: readonly number[]; radialVelocityProfileMPerSecond?: readonly number[];
+  azimuthalVelocityProfileMPerSecond?: readonly number[]; dustSurfaceDensityProfileKgM2?: readonly number[];
+  dustRadialVelocityProfileMPerSecond?: readonly number[]; dustAzimuthalVelocityProfileMPerSecond?: readonly number[];
+}
 
 export interface RustPolarHydroConfig {
   radialCells: number;

@@ -1,6 +1,26 @@
 /** Browser bridge for the composed Rust satellite-system lifecycle pipeline. */
 import { form_circumplanetary_satellite_systems_json, run_satellite_system_pipeline_json } from "./wasm/pkg/psfe_core.js";
-import type { CircumplanetarySatelliteSystemInput } from "./circumplanetary-disk-formation";
+/** Input DTO consumed by the Rust CPD formation WASM adapter (not a TS solver). */
+export interface CircumplanetarySatelliteSystemInput {
+  stellarMassKg: number;
+  meanMolecularWeight?: number;
+  feedingZoneHillRadii?: number;
+  radialEdgesM: readonly number[];
+  gasSnapshot: {
+    gasSurfaceDensityKgM2: readonly number[];
+    dustSurfaceDensityKgM2: readonly number[];
+    temperatureK: readonly number[];
+    dustStokesNumber: readonly number[];
+    waterSnowLineRadiusM: number | null;
+  };
+  planets: readonly Array<{
+    id: string; massKg: number; radiusM: number; semiMajorAxisM: number;
+    eccentricity: number; satelliteBulkDensityKgM3?: number;
+  }>;
+  diskLifetimeSeconds: number;
+  minimumSatelliteMassKg?: number;
+  solidCaptureEfficiency?: number;
+}
 
 export interface RustSatelliteSystemPipelineInput {
   circumplanetaryFormation?: unknown | null;

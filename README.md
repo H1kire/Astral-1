@@ -19,10 +19,10 @@ Node.js 22 recommended:
 npm install
 npm run dev
 npm run check
-npm run calibrate # long-running PSFE Solar calibration matrices
+cargo test --manifest-path rust/psfe-core/Cargo.toml
 ```
 
-The long-running Solar System formation parameter sweeps are kept separate from the blocking CI suite. Run `npm run calibrate` to execute the dedicated deterministic PSFE calibration matrices and print their per-planet diagnostics.
+PSFE physics is implemented in Rust and compiled to WebAssembly for browser execution in a dedicated worker. TypeScript files under `src/formation` are only typed WASM adapters and worker glue; the legacy TypeScript formation solver has been retired. Run the Rust test suite with `cargo test --manifest-path rust/psfe-core/Cargo.toml`.
 
 ## Physics scope and accuracy
 The live planetary clock integrates the Sun and eight major planets together with Newtonian mutual gravity using a barycentric initial state derived from J2000-style compact orbital elements. The integrator uses a leapfrog (kick-drift-kick / velocity-Verlet) scheme with a maximum timestep of six hours. This is a real interacting N-body model, but it is not a precision ephemeris: the initial elements are compact approximations, no relativistic corrections or planetary figure effects are included, and no comparison against JPL Horizons has yet been performed. Selected moons are propagated on parent-relative Keplerian orbits and are not yet part of the mutual N-body integration.
@@ -31,7 +31,7 @@ The live planetary clock integrates the Sun and eight major planets together wit
 The current milestone intentionally keeps plain untextured spheres. Planet surface textures, terrain, atmospheres, clouds, rings, bloom and post-processing are excluded for now. Orbit paths are cosmetic overlays and are not the authoritative N-body trajectory.
 
 ## Planetary System Formation Engine (PSFE)
-PSFE is a separate, deterministic, renderer-independent physical model. Its output is intended to become the initial condition for later planetary-system formation stages and, ultimately, the existing N-body engine. Formation calculations do not run inside the rendering loop.
+PSFE is a deterministic, renderer-independent Rust physical model. Its output is intended to become the initial condition for the game’s planetary-system simulation. The Rust core is compiled to WebAssembly and runs off the rendering thread; formation calculations do not run inside the rendering loop.
 
 - [Stage 1 — Disk physical foundation](docs/PSFE-STAGE-1.md)
 - [Stage 2 — Disk evolution](docs/PSFE-STAGE-2.md)
