@@ -1,0 +1,309 @@
+//! Two-dimensional (r, phi), vertically integrated circumplanetary gas-disk evolution.
+//! The solver conserves cell mass with finite-volume radial viscous and periodic
+//! azimuthal transport. It is a reduced 2D alpha-disk model, not full radiation hydro.
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+const KB: f64 = 1.380649e-23;
+const MP: f64 = 1.67262192369e-27;
+const MAX_RADIAL_CELLS: usize = 512;
+const MAX_AZIMUTHAL_CELLS: usize = 512;
+const MAX_TOTAL_CELLS: usize = 65_536;
+const MAX_STEPS: usize = 2_000_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryHydro2DInput {
+    pub id: String,
+    pub planet_mass_kg: f64,
+    pub planet_radius_m: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub azimuthal_cells: usize,
+    /// Row-major: radial index * azimuthal_cells + azimuthal index.
+    pub initial_gas_surface_density_kg_m2: Vec<f64>,
+    /// Temperature is supplied per cell; no unrequested thermal closure is inferred.
+    pub temperature_k: Vec<f64>,
+    pub mean_molecular_weight: f64,
+    pub alpha_viscosity: f64,
+    pub duration_seconds: f64,
+    /// Optional cell-centred photoevaporation sink, kg m^-2 s^-1.
+    pub photoevaporation_rate_kg_m2_s: Option<Vec<f64>>,
+    pub planet_accretion_inner_boundary: Option<bool>,
+    pub maximum_time_steps: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryHydro2DResult {
+    pub id: String,
+    pub radial_cells: usize,
+    pub azimuthal_cells: usize,
+    pub initial_gas_mass_kg: f64,
+    pub final_gas_mass_kg: f64,
+    pub accreted_by_planet_kg: f64,
+    pub photoevaporated_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub completed_steps: usize,
+    pub elapsed_time_seconds: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub gas_surface_density_kg_m2: Vec<f64>,
+    pub viscosity_m2_s: Vec<f64>,
+    pub azimuthal_angular_velocity_rad_s: Vec<f64>,
+    pub maximum_timestep_seconds: f64,
+    pub status: String,
+    pub caveats: Vec<String>,
+}
+
+fn positive(x: f64, name: &str) -> Result<(), String> {
+    if !x.is_finite() || x <= 0.0 { Err(format!("{name} must be finite and positive.")) } else { Ok(()) }
+}
+fn nonnegative(x: f64, name: &str) -> Result<(), String> {
+    if !x.is_finite() || x < 0.0 { Err(format!("{name} must be finite and non-negative.")) } else { Ok(()) }
+}
+fn cell_area(r0: f64, r1: f64, dphi: f64) -> f64 {
+    0.5 * (r1 * r1 - r0 * r0) * dphi
+}
+fn total_mass(edges: &[f64], nphi: usize, sigma: &[f64], dphi: f64) -> f64 {
+    let mut sum = 0.0;
+    for r in 0..edges.len() - 1 {
+        let a = cell_area(edges[r], edges[r + 1], dphi);
+        for p in 0..nphi { sum += sigma[r * nphi + p] * a; }
+    }
+    sum
+}
+
+/// Evolve a non-axisymmetric CPD using conservative polar finite volumes.
+pub fn evolve_circumplanetary_hydrodynamics_2d(
+    input: &CircumplanetaryHydro2DInput,
+) -> Result<CircumplanetaryHydro2DResult, String> {
+    if input.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    for (v, n) in [
+        (input.planet_mass_kg, "planetMassKg"),
+        (input.planet_radius_m, "planetRadiusM"),
+        (input.mean_molecular_weight, "meanMolecularWeight"),
+        (input.duration_seconds, "durationSeconds"),
+    ] { positive(v, n)?; }
+    if !input.alpha_viscosity.is_finite() || !(0.0..=1.0).contains(&input.alpha_viscosity) {
+        return Err("alphaViscosity must be within [0,1].".into());
+    }
+    let nr = input.radial_edges_m.len().saturating_sub(1);
+    let np = input.azimuthal_cells;
+    if !(4..=MAX_RADIAL_CELLS).contains(&nr)
+        || !(4..=MAX_AZIMUTHAL_CELLS).contains(&np)
+        || nr.saturating_mul(np) > MAX_TOTAL_CELLS {
+        return Err("2D CPD grid exceeds supported radial/azimuthal dimensions.".into());
+    }
+    let count = nr * np;
+    if input.initial_gas_surface_density_kg_m2.len() != count || input.temperature_k.len() != count {
+        return Err("2D CPD surface-density and temperature arrays must contain radialCells*azimuthalCells values.".into());
+    }
+    if let Some(sink) = &input.photoevaporation_rate_kg_m2_s {
+        if sink.len() != count { return Err("2D photoevaporation profile must match the flattened grid.".into()); }
+        for (k, v) in sink.iter().enumerate() { nonnegative(*v, &format!("photoevaporationRate[{k}]"))?; }
+    }
+    if input.radial_edges_m.len() != nr + 1 { return Err("Invalid radial edge array.".into()); }
+    for (k, edge) in input.radial_edges_m.iter().enumerate() {
+        positive(*edge, &format!("radialEdgesM[{k}]"))?;
+        if k > 0 && *edge <= input.radial_edges_m[k - 1] {
+            return Err("radialEdgesM must be strictly increasing.".into());
+        }
+    }
+    if input.radial_edges_m[0] < input.planet_radius_m {
+        return Err("Inner disk edge lies inside the planet.".into());
+    }
+    let mut sigma = input.initial_gas_surface_density_kg_m2.clone();
+    for (k, v) in sigma.iter().enumerate() { nonnegative(*v, &format!("surfaceDensity[{k}]"))?; }
+    for (k, v) in input.temperature_k.iter().enumerate() { positive(*v, &format!("temperatureK[{k}]"))?; }
+
+    let dphi = 2.0 * std::f64::consts::PI / np as f64;
+    let radii: Vec<f64> = (0..nr).map(|r| 0.5 * (input.radial_edges_m[r] + input.radial_edges_m[r + 1])).collect();
+    let mut nu = vec![0.0; count];
+    let mut omega = vec![0.0; count];
+    for r in 0..nr {
+        for p in 0..np {
+            let k = r * np + p;
+            let om = (G * input.planet_mass_kg / radii[r].powi(3)).sqrt();
+            let cs2 = KB * input.temperature_k[k] / (input.mean_molecular_weight * MP);
+            let h = cs2.sqrt() / om;
+            if h >= radii[r] { return Err(format!("2D CPD cell ({r},{p}) is not geometrically thin.")); }
+            omega[k] = om;
+            nu[k] = input.alpha_viscosity * cs2 / om;
+        }
+    }
+
+    let initial = total_mass(&input.radial_edges_m, np, &sigma, dphi);
+    let sink = input.photoevaporation_rate_kg_m2_s.clone().unwrap_or_else(|| vec![0.0; count]);
+    let inner_accretion = input.planet_accretion_inner_boundary.unwrap_or(true);
+    let max_steps = input.maximum_time_steps.unwrap_or(500_000);
+    if max_steps == 0 || max_steps > MAX_STEPS {
+        return Err(format!("maximumTimeSteps must be 1..={MAX_STEPS}."));
+    }
+
+    // Radial flux is positive inward and expressed per radian; azimuthal
+    // flux is positive toward increasing phi and spans each radial cell.
+    let mut radial_flux = vec![0.0; (nr + 1) * np];
+    let mut azimuthal_flux = vec![0.0; nr * np];
+    let mut elapsed = 0.0;
+    let mut steps = 0usize;
+    let mut accreted = 0.0;
+    let mut evaporated = 0.0;
+    let mut max_dt: f64 = 0.0;
+
+    while elapsed < input.duration_seconds {
+        if steps >= max_steps { return Err(format!("2D CPD hydro exceeded maximumTimeSteps={max_steps}.")); }
+        let mut dt = input.duration_seconds - elapsed;
+        for r in 0..nr {
+            let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
+            for p in 0..np {
+                let k = r * np + p;
+                if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
+                dt = dt.min(0.4 * dphi / omega[k]);
+                if sink[k] > 0.0 && sigma[k] > 0.0 {
+                    dt = dt.min(0.2 * sigma[k] / sink[k]);
+                }
+            }
+        }
+        if !dt.is_finite() || dt <= 0.0 { return Err("Invalid adaptive 2D CPD timestep.".into()); }
+
+        radial_flux.fill(0.0);
+        // Zero-torque absorbing inner boundary; zero mass flux at outer edge.
+        if inner_accretion {
+            let edge = input.radial_edges_m[0];
+            for p in 0..np {
+                let k = p;
+                let q = sigma[k] * nu[k] * radii[0].sqrt();
+                radial_flux[p] = 3.0 * edge.sqrt() * q / (radii[0] - edge);
+            }
+        }
+        for edge_index in 1..nr {
+            let re = input.radial_edges_m[edge_index];
+            for p in 0..np {
+                let kl = (edge_index - 1) * np + p;
+                let kr = edge_index * np + p;
+                let ql = sigma[kl] * nu[kl] * radii[edge_index - 1].sqrt();
+                let qr = sigma[kr] * nu[kr] * radii[edge_index].sqrt();
+                radial_flux[edge_index * np + p] =
+                    3.0 * re.sqrt() * (qr - ql) / (radii[edge_index] - radii[edge_index - 1]);
+            }
+        }
+
+        azimuthal_flux.fill(0.0);
+        for r in 0..nr {
+            let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
+            for p in 0..np {
+                let k = r * np + p;
+                let next = r * np + (p + 1) % np;
+                // Keplerian flow is prograde. Upwind state is the cell before the face.
+                let face_sigma = sigma[k];
+                let vphi = radii[r] * omega[k];
+                azimuthal_flux[k] = face_sigma * vphi * dr;
+                let _ = next;
+            }
+        }
+
+        let mut next_sigma = sigma.clone();
+        for r in 0..nr {
+            let area = cell_area(input.radial_edges_m[r], input.radial_edges_m[r + 1], dphi);
+            for p in 0..np {
+                let k = r * np + p;
+                let radial_in = radial_flux[r * np + p] * dphi;
+                let radial_out = radial_flux[(r + 1) * np + p] * dphi;
+                let phi_in = azimuthal_flux[r * np + (p + np - 1) % np];
+                let phi_out = azimuthal_flux[k];
+                let current_mass = sigma[k] * area;
+                let photo_loss = (sink[k] * area).min(current_mass / dt);
+                let updated_mass = current_mass + dt * (radial_out - radial_in + phi_in - phi_out - photo_loss);
+                if !updated_mass.is_finite() || updated_mass < -initial.max(1.0) * 1.0e-12 {
+                    return Err(format!("Negative/non-finite 2D CPD cell mass at ({r},{p}); reduce timestep."));
+                }
+                next_sigma[k] = updated_mass.max(0.0) / area;
+                evaporated += dt * photo_loss;
+            }
+        }
+        let inner_rate: f64 = (0..np).map(|p| radial_flux[p] * dphi).sum();
+        if inner_rate < -initial.max(1.0) * 1.0e-14 {
+            return Err("The inner CPD boundary produced an unphysical outward mass sink.".into());
+        }
+        accreted += dt * inner_rate.max(0.0);
+        sigma = next_sigma;
+        elapsed += dt;
+        steps += 1;
+        max_dt = max_dt.max(dt);
+    }
+
+    let final_mass = total_mass(&input.radial_edges_m, np, &sigma, dphi);
+    let residual = initial - final_mass - accreted - evaporated;
+    if residual.abs() / initial.max(1.0) > 1.0e-7 {
+        return Err(format!("2D CPD mass ledger residual {:.6e}.", residual / initial.max(1.0)));
+    }
+    Ok(CircumplanetaryHydro2DResult {
+        id: input.id.clone(), radial_cells: nr, azimuthal_cells: np,
+        initial_gas_mass_kg: initial, final_gas_mass_kg: final_mass,
+        accreted_by_planet_kg: accreted, photoevaporated_mass_kg: evaporated,
+        mass_conservation_error_kg: residual, completed_steps: steps,
+        elapsed_time_seconds: elapsed, radial_edges_m: input.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: sigma, viscosity_m2_s: nu,
+        azimuthal_angular_velocity_rad_s: omega, maximum_timestep_seconds: max_dt,
+        status: if final_mass > 0.0 { "evolved" } else { "depleted" }.into(),
+        caveats: vec![
+            "This is a 2D (r,phi), vertically integrated alpha-viscous transport model with periodic Keplerian azimuthal advection.".into(),
+            "Radial viscous transport uses the axisymmetric thin-disk diffusion operator independently at each azimuth; non-axisymmetric pressure forces, spiral shocks and wave torques are not solved.".into(),
+            "Temperature is prescribed per cell; radiative transfer, energy conservation, magnetic stresses, self-gravity and vertical structure are not included.".into(),
+            "The outer radial boundary is closed; mass supply from the circumstellar disk must be coupled explicitly.".into(),
+            "This module produces a gas-disk state only. Satellite solids/accretion must consume its output through an explicit dust/solid coupling model.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(np: usize, alpha: f64) -> CircumplanetaryHydro2DInput {
+        let nr = 12;
+        let edges: Vec<f64> = (0..=nr).map(|k| 1.5e8 + k as f64 * 7.0e8 / nr as f64).collect();
+        let mut density = vec![1000.0; nr * np];
+        for r in 0..nr { density[r * np] *= 1.5; }
+        CircumplanetaryHydro2DInput {
+            id: "cpd-2d-test".into(), planet_mass_kg: 1.898e27, planet_radius_m: 7.0e7,
+            radial_edges_m: edges, azimuthal_cells: np,
+            initial_gas_surface_density_kg_m2: density,
+            temperature_k: vec![150.0; nr * np], mean_molecular_weight: 2.34,
+            alpha_viscosity: alpha, duration_seconds: 2.0e4,
+            photoevaporation_rate_kg_m2_s: None, planet_accretion_inner_boundary: Some(alpha > 0.0),
+            maximum_time_steps: Some(200_000),
+        }
+    }
+
+    #[test]
+    fn periodic_azimuthal_advection_preserves_mass_and_moves_asymmetry() {
+        let input = fixture(16, 0.0);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert_eq!(result.gas_surface_density_kg_m2.len(), 12 * 16);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg.max(1.0) < 1.0e-10);
+        assert_ne!(result.gas_surface_density_kg_m2, input.initial_gas_surface_density_kg_m2);
+        assert_eq!(result.accreted_by_planet_kg, 0.0);
+    }
+
+    #[test]
+    fn viscous_radial_transport_and_photoevaporation_close_mass_ledger() {
+        let mut input = fixture(8, 1.0e-3);
+        input.duration_seconds = 1.0e6;
+        input.photoevaporation_rate_kg_m2_s = Some(vec![1.0e-14; 12 * 8]);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert!(result.accreted_by_planet_kg > 0.0);
+        assert!(result.photoevaporated_mass_kg > 0.0);
+        assert!(result.final_gas_mass_kg < result.initial_gas_mass_kg);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+        assert!(result.gas_surface_density_kg_m2.iter().all(|x| x.is_finite() && *x >= 0.0));
+    }
+
+    #[test]
+    fn rejects_bad_dimensions_and_non_thin_disk() {
+        let mut input = fixture(8, 1.0e-3);
+        input.azimuthal_cells = 7;
+        assert!(evolve_circumplanetary_hydrodynamics_2d(&input).unwrap_err().contains("arrays"));
+        let mut input = fixture(8, 1.0e-3);
+        input.temperature_k = vec![1.0e10; 12 * 8];
+        assert!(evolve_circumplanetary_hydrodynamics_2d(&input).unwrap_err().contains("not geometrically thin"));
+    }
+}
