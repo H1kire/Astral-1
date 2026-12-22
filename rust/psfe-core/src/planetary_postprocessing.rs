@@ -90,6 +90,7 @@ pub struct PlanetaryPostProcessedBody {
     pub bulk_density_kg_m3: f64,
     pub gas_available_kg: f64,
     pub nebular_gas_captured_kg: f64,
+    pub circumplanetary_gas_accreted_kg: f64,
     pub gas_accretion_rate_limit_kg_per_second: f64,
     pub gap_supply_reduction_factor: f64,
     pub solid_composition: PostProcessingComposition,
@@ -109,6 +110,7 @@ pub struct PlanetaryPostProcessingSnapshot {
     pub total_solid_mass_kg: f64,
     pub total_final_mass_kg: f64,
     pub total_gas_captured_kg: f64,
+    pub total_circumplanetary_gas_accreted_kg: f64,
     pub total_gas_escaped_kg: f64,
     pub unallocated_nebular_gas_kg: f64,
     pub mass_conservation_error_kg: f64,
@@ -254,6 +256,97 @@ fn material_inventory(
     })
 }
 
+/// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
+pub fn apply_circumplanetary_gas_accretion(
+    snapshot: &mut PlanetaryPostProcessingSnapshot,
+    accreted_by_body: &BTreeMap<String, f64>,
+) -> Result<(), String> {
+    for (id, mass) in accreted_by_body {
+        non_negative(*mass, &format!("circumplanetaryGasAccretedKg.{id}"))?;
+        if !snapshot.bodies.iter().any(|body| &body.id == id) {
+            return Err(format!("Circumplanetary gas accretion references unknown planet '{id}'."));
+        }
+    }
+    for body in &mut snapshot.bodies {
+        let Some(&added) = accreted_by_body.get(&body.id) else { continue; };
+        if added == 0.0 { continue; }
+        let atmosphere = &mut body.atmosphere;
+        let core_radius = body.interior.physical_radius_m.max(1.0);
+        atmosphere.atmospheric_mass_kg += added;
+        atmosphere.gas_envelope_mass_kg += added;
+        atmosphere.species_mass_kg.hydrogen_helium_kg += added;
+        atmosphere.final_planet_mass_kg += added;
+        atmosphere.gas_captured_kg += added;
+        let total_atmosphere = atmosphere.atmospheric_mass_kg;
+        let total_mass = atmosphere.solid_mass_kg + total_atmosphere;
+        let gravity = 6.67430e-11 * total_mass / core_radius.powi(2);
+        let area = 4.0 * std::f64::consts::PI * core_radius.powi(2);
+        atmosphere.surface_pressure_pa = total_atmosphere * gravity / area;
+        let species = &atmosphere.species_mass_kg;
+        let proton_mass = 1.67262192369e-27;
+        let particles = species.hydrogen_helium_kg / (2.3 * proton_mass)
+            + species.water_vapour_kg / (18.0 * proton_mass)
+            + species.carbon_dioxide_kg / (44.0 * proton_mass)
+            + species.nitrogen_kg / (28.0 * proton_mass);
+        atmosphere.mean_molecular_mass_kg = if particles > 0.0 { total_atmosphere / particles } else { 0.0 };
+        atmosphere.atmospheric_scale_height_m = if atmosphere.mean_molecular_mass_kg > 0.0 {
+            1.380649e-23 * atmosphere.equilibrium_temperature_k
+                / (atmosphere.mean_molecular_mass_kg * gravity)
+        } else { 0.0 };
+        let jeans = |molecular_mass: f64| 6.67430e-11 * total_mass * molecular_mass
+            / (1.380649e-23 * atmosphere.equilibrium_temperature_k * core_radius);
+        atmosphere.jeans_parameter = AtmosphericSpeciesFractions {
+            hydrogen_helium: jeans(2.3 * proton_mass), water_vapour: jeans(18.0 * proton_mass),
+            carbon_dioxide: jeans(44.0 * proton_mass), nitrogen: jeans(28.0 * proton_mass),
+        };
+        if let Some(last) = atmosphere.history.last_mut() {
+            last.atmospheric_mass_kg = total_atmosphere;
+            last.surface_pressure_pa = atmosphere.surface_pressure_pa;
+            last.gas_captured_kg += added;
+        }
+        body.final_mass_kg = total_mass;
+        body.gas_envelope_mass_fraction = total_atmosphere / total_mass;
+        body.circumplanetary_gas_accreted_kg += added;
+        body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
+        body.interior = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: total_mass,
+            gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
+            solid_composition: SolidCompositionFractions::from(&body.solid_composition),
+            surface_temperature_k: atmosphere.equilibrium_temperature_k,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None,
+            maximum_compression_iterations: None,
+        })?;
+        body.structure = build_structure(&body.id, &body.interior, atmosphere, &body.solid_composition)?;
+        let mass_earth = total_mass / EARTH_MASS_KG;
+        body.bulk_density_kg_m3 = if body.gas_envelope_mass_fraction < 0.01 {
+            body.interior.bulk_density_kg_m3
+        } else if mass_earth >= 50.0 && body.gas_envelope_mass_fraction >= 0.1 {
+            700.0 + 626.0 * ((mass_earth - 95.0) / (318.0 - 95.0)).clamp(0.0, 1.0)
+        } else if mass_earth >= 10.0 && body.gas_envelope_mass_fraction >= 0.05 {
+            1500.0
+        } else if mass_earth >= 2.0 && body.gas_envelope_mass_fraction >= 0.01 {
+            2200.0
+        } else { 2600.0 };
+        body.physical_radius_m = (3.0 * total_mass
+            / (4.0 * std::f64::consts::PI * body.bulk_density_kg_m3)).cbrt();
+        body.classification = classify_planet(&PlanetClassificationInput {
+            id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
+            semi_major_axis_m: body.semi_major_axis_m,
+            equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
+            solid_composition: ClassificationComposition::from(&body.solid_composition),
+            hydrostatic_equilibrium_likely: None,
+        })?;
+        body.caveats.push("Circumplanetary H/He delivery is applied at the CPD integration endpoint; the time-resolved coupling of CPD inflow to envelope cooling and escape is not yet resolved.".into());
+    }
+    snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
+    snapshot.total_gas_captured_kg = snapshot.bodies.iter()
+        .map(|body| body.nebular_gas_captured_kg + body.circumplanetary_gas_accreted_kg).sum();
+    snapshot.total_circumplanetary_gas_accreted_kg =
+        snapshot.bodies.iter().map(|body| body.circumplanetary_gas_accreted_kg).sum();
+    Ok(())
+}
+
 pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Result<PlanetaryPostProcessingSnapshot, String> {
     positive(input.stellar_mass_kg, "stellarMassKg")?;
     positive(input.stellar_luminosity_w, "stellarLuminosityW")?;
@@ -365,6 +458,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             semi_major_axis_m: body.semi_major_axis_m, eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
             physical_radius_m: physical_radius, bulk_density_kg_m3: density, gas_available_kg: gas_available,
             nebular_gas_captured_kg: pre_accreted + atmosphere.gas_captured_kg,
+            circumplanetary_gas_accreted_kg: 0.0,
             gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
             solid_composition: composition.clone(), material_inventory: inventory, structure, classification,
             interior, atmosphere, thermal,
@@ -384,6 +478,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
     Ok(PlanetaryPostProcessingSnapshot {
         gas_allocation: gas_allocation.clone(), bodies, total_solid_mass_kg: total_solid,
         total_final_mass_kg: total_final, total_gas_captured_kg: total_captured,
+        total_circumplanetary_gas_accreted_kg: 0.0,
         total_gas_escaped_kg: total_escaped, unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
         mass_conservation_error_kg: mass_error,
         caveats: vec![

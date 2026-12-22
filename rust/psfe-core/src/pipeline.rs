@@ -1341,7 +1341,7 @@ pub fn run_formation_pipeline(
     let pre_accreted_envelopes = gas_accretion_snapshot.embryos.iter()
         .map(|body| (body.id.clone(), (body.final_mass_kg - body.core_mass_kg).max(0.0)))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let planetary_post_processing = post_process_planetary_system(&PlanetaryPostProcessingInput {
+    let mut planetary_post_processing = post_process_planetary_system(&PlanetaryPostProcessingInput {
         stellar_mass_kg: request.star.mass_kg,
         stellar_luminosity_w: request.star.luminosity_w,
         stellar_age_at_start_seconds: request.scenario.solid_growth_duration_seconds,
@@ -1531,7 +1531,7 @@ pub fn run_formation_pipeline(
                     pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
                 ),
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(false),
+                planet_accretion_inner_boundary: Some(true),
                 maximum_time_steps: Some(2_000_000),
             },
         });
@@ -1593,6 +1593,19 @@ pub fn run_formation_pipeline(
             .filter(|record| auto_cpd_gas_ids.contains(&record.evolution.id))
             .map(|record| record.evolution.photoevaporated_mass_kg).sum())
         .unwrap_or(0.0);
+    // Передаём газ, прошедший внутреннюю границу автоматически созданного CPD, в оболочку родительской планеты.
+    let mut cpd_gas_by_parent = std::collections::BTreeMap::<String, f64>::new();
+    if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
+        for record in &lifecycle.circumplanetary_hydrodynamics_2d {
+            if auto_cpd_gas_ids.contains(&record.evolution.id) && record.evolution.accreted_by_planet_kg > 0.0 {
+                *cpd_gas_by_parent.entry(record.parent_id.clone()).or_default() += record.evolution.accreted_by_planet_kg;
+            }
+        }
+    }
+    crate::planetary_postprocessing::apply_circumplanetary_gas_accretion(
+        &mut planetary_post_processing, &cpd_gas_by_parent,
+    )?;
+
     let captured_cpd_gas_kg = satellite_systems.total_captured_gas_mass_kg;
     let unprocessed_cpd_gas_kg = (captured_cpd_gas_kg - auto_gas_initial_kg).max(0.0);
     let cpd_gas_remaining_kg = unprocessed_cpd_gas_kg + auto_gas_final_kg;
