@@ -3,6 +3,10 @@
 //! or energy-loss channels. All values use SI units.
 use serde::{Deserialize, Serialize};
 
+use crate::circumplanetary_hydrodynamics_2d::{
+    evolve_circumplanetary_hydrodynamics_2d, CircumplanetaryHydro2DInput,
+    CircumplanetaryHydro2DResult,
+};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
     CircumplanetaryFormationResult,
@@ -45,6 +49,21 @@ pub struct RingEvolutionRequest {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryHydro2DRequest {
+    /// Lifecycle parent identity; it is metadata and is not inferred from disk parameters.
+    pub parent_id: String,
+    pub input: CircumplanetaryHydro2DInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryHydro2DRecord {
+    pub parent_id: String,
+    pub evolution: CircumplanetaryHydro2DResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemPipelineInput {
     #[serde(default)]
     pub circumplanetary_formation: Option<CircumplanetaryFormationInput>,
@@ -60,6 +79,9 @@ pub struct SatelliteSystemPipelineInput {
     pub circumplanetary_accretion: Vec<CircumplanetaryAccretionInput>,
     #[serde(default)]
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionInput>,
+    /// Optional 2D gas-disk evolutions, explicitly associated with their parent bodies.
+    #[serde(default)]
+    pub circumplanetary_hydrodynamics_2d: Vec<CircumplanetaryHydro2DRequest>,
     /// Optional direct mutual N-body evolution; all satellite states must match lifecycle records.
     #[serde(default)]
     pub satellite_dynamics: Option<SatelliteSystemDynamicsInput>,
@@ -100,6 +122,7 @@ pub struct SatelliteSystemPipelineResult {
     pub tidal_evolutions: Vec<SatelliteTidalEvolutionSnapshot>,
     pub circumplanetary_accretion: Vec<CircumplanetaryAccretionResult>,
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionResult>,
+    pub circumplanetary_hydrodynamics_2d: Vec<CircumplanetaryHydro2DRecord>,
     pub satellites: Vec<SatelliteLifecycleRecord>,
     pub mass_ledger: SatelliteSystemMassLedger,
     pub satellite_dynamics: Option<SatelliteSystemDynamicsResult>,
@@ -246,6 +269,21 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
     let circumplanetary_disk_evolution = input.circumplanetary_disk_evolution.iter()
         .map(evolve_circumplanetary_disk).collect::<Result<Vec<_>, _>>()?;
 
+    let mut circumplanetary_hydrodynamics_2d = Vec::with_capacity(input.circumplanetary_hydrodynamics_2d.len());
+    let mut hydro_parent_ids = std::collections::HashSet::new();
+    for request in &input.circumplanetary_hydrodynamics_2d {
+        if request.parent_id.trim().is_empty() {
+            return Err("2D circumplanetary hydrodynamics parentId must not be empty.".into());
+        }
+        if !hydro_parent_ids.insert(request.parent_id.as_str()) {
+            return Err(format!("More than one 2D CPD hydrodynamics request was supplied for parent '{}'.", request.parent_id));
+        }
+        let evolution = evolve_circumplanetary_hydrodynamics_2d(&request.input)?;
+        circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRecord {
+            parent_id: request.parent_id.clone(), evolution,
+        });
+    }
+
     // Couple the actual lifecycle records to mutual N-body evolution only when the
     // caller supplies complete osculating elements and matching parent parameters.
     let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
@@ -276,7 +314,8 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
     Ok(SatelliteSystemPipelineResult {
         status: status.into(), circumplanetary_formation: cpd,
         satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
-        circumplanetary_accretion, circumplanetary_disk_evolution, satellites,
+        circumplanetary_accretion, circumplanetary_disk_evolution,
+        circumplanetary_hydrodynamics_2d, satellites,
         mass_ledger,
         satellite_dynamics,
         caveats: vec![
@@ -285,6 +324,7 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
             "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
             "Tidal evolution is applied only to known, near-circular satellites. Captured eccentric satellites require a separate circularization model before this stage.".into(),
+            "The 2D CPD gas-disk stage is executed and attached to its parent lifecycle record, but it does not yet alter satellite solid mass: a conservative dust/solid transport and accretion closure is required before that feedback is physical.".into(),
             "Circumplanetary accretion and disk depletion are reported as mass-accounting stages; their outputs are not silently fed back into the CPD radial profile.".into(),
         ],
     })
@@ -344,8 +384,58 @@ mod tests {
         SatelliteSystemPipelineInput {
             circumplanetary_formation: None, satellite_captures: vec![],
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
-            circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![], satellite_dynamics: None,
+            circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
+            circumplanetary_hydrodynamics_2d: vec![], satellite_dynamics: None,
         }
+    }
+
+
+    #[test]
+    fn two_dimensional_cpd_hydrodynamics_runs_inside_parent_satellite_lifecycle() {
+        let mut input = empty_input();
+        let nr = 4usize;
+        let np = 4usize;
+        input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest {
+            parent_id: "jupiter".into(),
+            input: CircumplanetaryHydro2DInput {
+                id: "jupiter-cpd".into(), planet_mass_kg: 1.898e27,
+                planet_radius_m: 7.0e7,
+                radial_edges_m: (0..=nr).map(|i| 1.5e8 + i as f64 * 1.0e7).collect(),
+                azimuthal_cells: np,
+                initial_gas_surface_density_kg_m2: vec![100.0; nr * np],
+                temperature_k: vec![150.0; nr * np], mean_molecular_weight: 2.34,
+                alpha_viscosity: 0.0, duration_seconds: 100.0,
+                photoevaporation_rate_kg_m2_s: None,
+                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+            },
+        });
+        let result = run_satellite_system_pipeline(&input).unwrap();
+        assert_eq!(result.circumplanetary_hydrodynamics_2d.len(), 1);
+        let disk = &result.circumplanetary_hydrodynamics_2d[0];
+        assert_eq!(disk.parent_id, "jupiter");
+        assert_eq!(disk.evolution.id, "jupiter-cpd");
+        assert!(disk.evolution.final_gas_mass_kg > 0.0);
+        // Gas evolution is reported separately until a solid-transport closure exists.
+        assert_eq!(result.mass_ledger.total_satellite_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn duplicate_two_dimensional_cpd_parent_requests_are_rejected() {
+        let mut input = empty_input();
+        let request = CircumplanetaryHydro2DRequest {
+            parent_id: "jupiter".into(),
+            input: CircumplanetaryHydro2DInput {
+                id: "cpd".into(), planet_mass_kg: 1.898e27, planet_radius_m: 7.0e7,
+                radial_edges_m: vec![1.5e8, 1.6e8, 1.7e8, 1.8e8, 1.9e8],
+                azimuthal_cells: 4, initial_gas_surface_density_kg_m2: vec![100.0; 16],
+                temperature_k: vec![150.0; 16], mean_molecular_weight: 2.34,
+                alpha_viscosity: 0.0, duration_seconds: 10.0,
+                photoevaporation_rate_kg_m2_s: None,
+                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+            },
+        };
+        input.circumplanetary_hydrodynamics_2d = vec![request.clone(), request];
+        assert!(run_satellite_system_pipeline(&input).unwrap_err().contains("More than one 2D CPD"));
     }
 
     #[test]
