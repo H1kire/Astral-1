@@ -167,6 +167,7 @@ pub fn accrete_circumplanetary_solids(
         if steps >= max_steps { return Err(format!("Solid accretion exceeded maximumTimeSteps={max_steps}.")); }
         let mut rates = vec![vec![0.0_f64; embryos.len()]; n];
         let mut total_rate_by_cell = vec![0.0_f64; n];
+        let mut total_rate_by_embryo = vec![0.0_f64; embryos.len()];
         let mut dt = input.duration_seconds - elapsed;
 
         for r in 0..nr {
@@ -213,12 +214,18 @@ pub fn accrete_circumplanetary_solids(
                     if rate.is_finite() && rate > 0.0 {
                         rates[k][j] = rate;
                         total_rate_by_cell[k] += rate;
+                        total_rate_by_embryo[j] += rate;
                     }
                 }
-                if total_rate_by_cell[k] > 0.0 {
-                    let cell_mass = sigma_d * area;
-                    dt = dt.min(0.1 * cell_mass / total_rate_by_cell[k]);
-                }
+            }
+        }
+        // The cell sink is integrated analytically as an exponential, so a
+        // 10%-per-cell-depletion CFL limit is unnecessary and can force millions
+        // of redundant steps. Resolve the nonlinear feedback by limiting each
+        // embryo to at most 5% mass growth per step instead.
+        for (j, rate) in total_rate_by_embryo.iter().enumerate() {
+            if *rate > 0.0 {
+                dt = dt.min(0.05 * embryos[j].mass_kg / *rate);
             }
         }
         if !dt.is_finite() || dt <= 0.0 { return Err("Solid-accretion adaptive timestep is invalid.".into()); }
@@ -273,7 +280,7 @@ pub fn accrete_circumplanetary_solids(
             "The collision/focusing radius uses two-body gravitational focusing. Drag-assisted settling uses sqrt(G*M_embryo*t_stop/v_rel), limited by the local Bondi and Hill radii and by t_stop <= t_Hill.".into(),
             "The model is vertically integrated and assumes the supplied Stokes number is locally valid; it does not yet resolve 3D particle trajectories, vertical settling, dust back-reaction, coagulation or fragmentation.".into(),
             "Embryo bulk density is held at its supplied initial value as its radius grows; composition/differentiation is not evolved.".into(),
-            "Accretion is a reduced-order orbit-averaged closure, not a resolved embryo wake/spiral-wave hydrodynamics calculation.".into(),
+            "Accretion is a reduced-order orbit-averaged closure, not a resolved embryo wake/spiral-wave hydrodynamics calculation; adaptive steps limit embryo mass growth to 5% while cell depletion is integrated exponentially.".into(),
         ],
     })
 }
@@ -312,6 +319,17 @@ mod tests {
         assert!(result.remaining_dust_mass_kg > 0.0);
         assert!(result.mass_ledger_error_kg.abs() / result.initial_dust_mass_kg < 1.0e-9);
         assert!(result.embryos[0].final_mass_kg > result.embryos[0].initial_mass_kg);
+    }
+
+    #[test]
+    fn long_duration_uses_exponential_cell_sink_without_cfl_step_explosion() {
+        let mut input = fixture();
+        input.duration_seconds = 1.0e12;
+        input.maximum_time_steps = Some(1_000);
+        let result = accrete_circumplanetary_solids(&input).unwrap();
+        assert!(result.completed_steps < 1_000);
+        assert!(result.captured_solid_mass_kg > 0.0);
+        assert!(result.mass_ledger_error_kg.abs() / result.initial_dust_mass_kg < 1.0e-9);
     }
 
     #[test]
