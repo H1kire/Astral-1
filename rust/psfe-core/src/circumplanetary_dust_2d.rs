@@ -137,5 +137,11 @@ mod tests{
   CircumplanetaryDust2DInput{id:"dust-test".into(),gas,temperature_k:vec![150.0;n],mean_molecular_weight:2.34,initial_dust_surface_density_kg_m2:vec![10.0;n],stokes_number:vec![0.1;n],turbulent_schmidt_number:1.0,duration_seconds:100.0,maximum_time_steps:Some(10000)}
  }
  #[test]fn dust_transport_closes_mass_ledger_and_returns_velocity_fields(){let x=fixture();let y=evolve_circumplanetary_dust_2d(&x).unwrap();assert!(y.final_dust_mass_kg>0.0);assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1e-8);assert_eq!(y.dust_surface_density_kg_m2.len(),64);assert!(y.radial_drift_velocity_m_s.iter().all(|v|v.is_finite()));}
+ #[test]fn axisymmetric_dust_transport_uses_radial_timestep_not_orbital_period(){
+  let mut x=fixture();x.duration_seconds=1.0e7;x.maximum_time_steps=Some(1000);
+  let y=evolve_circumplanetary_dust_2d(&x).unwrap();
+  assert!(y.completed_steps<1000);
+  assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1e-8);
+ }
  #[test]fn rejects_stokes_or_grid_shape_mismatch(){let mut x=fixture();x.stokes_number.pop();assert!(evolve_circumplanetary_dust_2d(&x).unwrap_err().contains("must match"));let mut x=fixture();x.stokes_number[0]=-1.0;assert!(evolve_circumplanetary_dust_2d(&x).unwrap_err().contains("stokesNumber"));}
 }

@@ -1468,7 +1468,7 @@ pub fn run_formation_pipeline(
                 ),
                 photoevaporation_rate_kg_m2_s: None,
                 planet_accretion_inner_boundary: Some(true),
-                maximum_time_steps: Some(500_000),
+                maximum_time_steps: Some(2_000_000),
             },
         });
         lifecycle_input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
@@ -1483,7 +1483,7 @@ pub fn run_formation_pipeline(
             duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
                 pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
             ),
-            maximum_time_steps: Some(500_000),
+            maximum_time_steps: Some(2_000_000),
         });
         generated_cpd_count += 1;
     }

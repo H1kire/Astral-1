@@ -297,6 +297,17 @@ mod tests {
     }
 
     #[test]
+    fn axisymmetric_long_duration_avoids_artificial_orbital_cfl_limit() {
+        let mut input = fixture(8, 1.0e-3);
+        input.initial_gas_surface_density_kg_m2 = vec![1000.0; 12 * 8];
+        input.duration_seconds = 1.0e9;
+        input.maximum_time_steps = Some(2_000);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert!(result.completed_steps < 2_000);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+    }
+
+    #[test]
     fn viscous_radial_transport_and_photoevaporation_close_mass_ledger() {
         let mut input = fixture(8, 1.0e-3);
         input.duration_seconds = 1.0e6;
