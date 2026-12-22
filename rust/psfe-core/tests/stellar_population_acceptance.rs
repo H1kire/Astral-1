@@ -16,6 +16,7 @@ fn config(scenario: PopulationScenario, count: usize, suffix: &str) -> Populatio
         molecular_cloud_radius_pc: 5.0,
         molecular_cloud_temperature_k: 12.0,
         global_star_formation_efficiency: 0.02,
+        cloud_mass_solar: if scenario == PopulationScenario::NebularComplex { 2_700.0 } else { 2_500.0 },
         nebula_clump_count: 6,
     }
 }
@@ -48,9 +49,14 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
     });
     println!("PSFE_STELLAR_POPULATION_REPORT={report}");
 
-    assert_eq!(result.generated_star_count, count);
-    assert_eq!(result.completed_system_count, count,
+    let expected_count = if matches!(scenario, PopulationScenario::MolecularCloud | PopulationScenario::NebularComplex) {
+        assert!((50..=100).contains(&result.generated_star_count), "cloud fragmentation must derive 50-100 systems from its gas budget");
+        result.generated_star_count
+    } else { count };
+    assert_eq!(result.generated_star_count, expected_count);
+    assert_eq!(result.completed_system_count, expected_count,
         "every star must have a finalized physical planetary system; failures are not counted as systems");
+    assert_eq!(result.systems.len(), expected_count);
     assert_eq!(result.incomplete_system_count, 0);
     assert!(result.total_planet_count >= count);
     assert!(result.total_wall_time_milliseconds.is_finite()
@@ -71,7 +77,7 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
             assert!(result.cloud_audit.as_ref().is_some_and(|cloud| cloud.gravitationally_unstable));
         }
         PopulationScenario::NebularComplex => {
-            assert_eq!(result.nebula_clumps.iter().map(|clump| clump.member_star_count).sum::<usize>(), count);
+            assert_eq!(result.nebula_clumps.iter().map(|clump| clump.member_star_count).sum::<usize>(), expected_count);
             assert!(result.cloud_audit.is_some());
         }
         PopulationScenario::GravitationalCluster => {

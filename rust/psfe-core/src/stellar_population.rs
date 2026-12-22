@@ -56,6 +56,7 @@ pub struct PopulationBatchConfig {
     pub molecular_cloud_radius_pc: f64,
     pub molecular_cloud_temperature_k: f64,
     pub global_star_formation_efficiency: f64,
+    pub cloud_mass_solar: f64,
     pub nebula_clump_count: usize,
 }
 
@@ -257,6 +258,7 @@ fn validate_config(config: &PopulationBatchConfig) -> Result<(), String> {
         || !(5.0..=100.0).contains(&config.molecular_cloud_temperature_k)
         || !config.global_star_formation_efficiency.is_finite()
         || !(0.001..=0.3).contains(&config.global_star_formation_efficiency)
+        || !config.cloud_mass_solar.is_finite() || config.cloud_mass_solar <= 0.0
     {
         return Err("Molecular-cloud radius, temperature or global efficiency is invalid.".into());
     }
@@ -268,20 +270,57 @@ fn validate_config(config: &PopulationBatchConfig) -> Result<(), String> {
 
 fn sample_population(config: &PopulationBatchConfig) -> Result<StellarCluster, String> {
     let seed_hash = crate::rng::SplitMix64::for_stream(&config.seed, "stellar-population-imf").next_u64();
-    generate_cluster(&ClusterConfig {
+    let cloud_mode = matches!(config.scenario,
+        PopulationScenario::MolecularCloud | PopulationScenario::NebularComplex);
+    let mut cluster = generate_cluster(&ClusterConfig {
         seed: seed_hash,
-        star_count: config.star_count,
+        // In cloud modes the population size is an output of the gas mass
+        // budget, not a caller-specified number of stars.
+        star_count: if cloud_mode { 1_000 } else { config.star_count },
         half_mass_radius_pc: config.cluster_half_mass_radius_pc,
         mean_metallicity_dex: config.mean_metallicity_dex,
         metallicity_scatter_dex: config.metallicity_scatter_dex,
         virial_ratio: config.virial_ratio,
-    })
+    })?;
+    if cloud_mode {
+        let stellar_mass_budget = config.cloud_mass_solar * config.global_star_formation_efficiency;
+        let mut selected = Vec::new();
+        let mut selected_mass = 0.0;
+        for star in cluster.stars.into_iter() {
+            if selected.len() >= config.star_count { break; }
+            if selected.len() >= 50 && selected_mass + star.initial_mass_solar > stellar_mass_budget {
+                break;
+            }
+            selected_mass += star.initial_mass_solar;
+            selected.push(star);
+        }
+        if selected.len() < 50 {
+            return Err(format!(
+                "The configured cloud mass budget produced only {} stellar fragments; at least 50 are required. Increase cloudMassSolar or the global efficiency.",
+                selected.len()
+            ));
+        }
+        cluster.star_count = selected.len();
+        cluster.total_stellar_mass_kg = selected.iter().map(|star| star.initial_mass_kg).sum();
+        // Re-centre the retained fragment population after the gas-budget cutoff.
+        let total_mass = cluster.total_stellar_mass_kg;
+        for axis in 0..3 {
+            let position_centre = selected.iter().map(|star| star.position_m[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
+            let velocity_centre = selected.iter().map(|star| star.velocity_m_per_second[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
+            for star in &mut selected {
+                star.position_m[axis] -= position_centre;
+                star.velocity_m_per_second[axis] -= velocity_centre;
+            }
+        }
+        cluster.stars = selected;
+    }
+    Ok(cluster)
 }
 
 fn cloud_audit(config: &PopulationBatchConfig, total_stellar_mass_solar: f64)
     -> Result<CloudAudit, String>
 {
-    let cloud_mass_solar = total_stellar_mass_solar / config.global_star_formation_efficiency;
+    let cloud_mass_solar = config.cloud_mass_solar;
     let cloud_mass_kg = cloud_mass_solar * M_SUN;
     let radius_m = config.molecular_cloud_radius_pc * PC;
     let density = cloud_mass_kg / ((4.0 / 3.0) * PI * radius_m.powi(3));
@@ -306,7 +345,7 @@ fn cloud_audit(config: &PopulationBatchConfig, total_stellar_mass_solar: f64)
         stellar_mass_formed_solar: total_stellar_mass_solar,
         stellar_core_mass_budget_solar: core_mass_budget_solar,
         residual_gas_mass_solar: residual_gas,
-        global_star_formation_efficiency: config.global_star_formation_efficiency,
+        global_star_formation_efficiency: total_stellar_mass_solar / cloud_mass_solar,
         gravitationally_unstable: ratio > 1.0,
     })
 }
@@ -329,7 +368,7 @@ fn nebula_clumps(
         masses[index] += star.initial_mass_solar / 0.25;
     }
     let total_core_mass: f64 = masses.iter().sum();
-    let nebula_mass = total_stellar_mass_solar / config.global_star_formation_efficiency;
+    let nebula_mass = config.cloud_mass_solar;
     let clump_radius = config.molecular_cloud_radius_pc
         / (config.nebula_clump_count as f64).sqrt();
     masses.iter().enumerate().map(|(index, core_mass)| {
@@ -644,6 +683,7 @@ mod tests {
             virial_ratio: 0.5, molecular_cloud_radius_pc: 5.0,
             molecular_cloud_temperature_k: 12.0,
             global_star_formation_efficiency: 0.02,
+            cloud_mass_solar: if scenario == PopulationScenario::NebularComplex { 2_700.0 } else { 2_500.0 },
             nebula_clump_count: 6,
         }
     }
@@ -656,8 +696,10 @@ mod tests {
         let audit = cloud_audit(&config, mass).unwrap();
         assert!(audit.gravitationally_unstable);
         assert!(audit.residual_gas_mass_solar > 0.0);
-        assert!((audit.stellar_mass_formed_solar / audit.cloud_mass_solar
-            - config.global_star_formation_efficiency).abs() < 1e-12);
+        assert!(audit.stellar_mass_formed_solar / audit.cloud_mass_solar
+            <= config.global_star_formation_efficiency + 1e-12);
+        assert!((audit.cloud_mass_solar - audit.stellar_core_mass_budget_solar
+            - audit.residual_gas_mass_solar).abs() < 1e-9);
     }
 
     #[test]
@@ -667,7 +709,7 @@ mod tests {
         let mass: f64 = cluster.stars.iter().map(|star| star.initial_mass_solar).sum();
         let clumps = nebula_clumps(&cluster, &config, mass);
         assert_eq!(clumps.len(), config.nebula_clump_count);
-        assert_eq!(clumps.iter().map(|clump| clump.member_star_count).sum::<usize>(), 50);
+        assert_eq!(clumps.iter().map(|clump| clump.member_star_count).sum::<usize>(), cluster.stars.len());
         let core_mass: f64 = clumps.iter().map(|clump| clump.assigned_core_mass_solar).sum();
         assert!((core_mass - mass / 0.25).abs() / core_mass < 1e-12);
     }
