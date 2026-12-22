@@ -32,6 +32,7 @@ pub mod planetary_postprocessing;
 pub mod satellite_formation;
 pub mod satellite_interactions;
 pub mod satellite_dynamics;
+pub mod stability;
 pub mod satellite_tides;
 pub mod circumplanetary_formation;
 pub mod circumplanetary_hydrodynamics;
@@ -458,6 +459,18 @@ mod wasm_api {
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-capacity result: {e}")))
     }
 
+
+    /// Analyze finite-interval planetary-system stability with checkpointed N-body integrations.
+    #[wasm_bindgen]
+    pub fn analyze_long_term_stability_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::stability::StabilityAnalysisInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid stability-analysis input: {error}")))?;
+        let result = crate::stability::analyze_long_term_stability(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize stability-analysis result: {error}")))
+    }
 
     /// Integrate a mutually interacting parent-and-satellite system with physical collision detection.
     #[wasm_bindgen]
