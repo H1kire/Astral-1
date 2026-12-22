@@ -1811,7 +1811,7 @@ mod tests {
         assert_eq!(result.diagnostics[6].stage, FormationStage::GasAccretion);
         assert_eq!(result.diagnostics[7].stage, FormationStage::OrbitalMigration);
         assert_eq!(result.diagnostics[8].stage, FormationStage::NBodyEncounters);
-        assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128 * 16));
+        assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128 * request().solvers.azimuthal_cells as u64));
         assert_eq!(result.diagnostics[1].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], "disk-hydrodynamics");
         assert_eq!(result.stage_snapshots[1]["stage"], RADIAL_DISK_STAGE_ID);

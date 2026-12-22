@@ -201,7 +201,7 @@ mod tests {
         ).unwrap();
         let repeated = integrate_migrated_system(
             &migration, "star", 1.98847e30, "migration-nbody-test", 90.0 * 86_400.0,
-            86_400.0, 512,
+            1.0e6, 100_000,
         ).unwrap();
         assert_eq!(first.orbital_elements, repeated.orbital_elements);
         assert_eq!(first.integration.bodies, repeated.integration.bodies);
