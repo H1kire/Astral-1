@@ -58,7 +58,8 @@ use crate::polar_hydrodynamics::{
 use crate::small_bodies::{build_reservoirs, ReservoirInput};
 use crate::satellite_system_pipeline::{
     run_satellite_system_pipeline_with_seeded_satellites, SatelliteLifecycleRecord,
-    SatelliteSystemPipelineResult,
+    SatelliteSystemPipelineInput, SatelliteSystemPipelineResult,
+    CircumplanetaryHydro2DRequest, CircumplanetaryDust2DRequest,
 };
 
 const RADIAL_DISK_STAGE_ID: &str = "radial-disk-evolution";
@@ -262,6 +263,15 @@ fn derive_physical_pressure_bumps(
 
 /// Copy the final orbit from the executed tidal lifecycle back into the
 /// canonical formed-moon records used by the final planetary system.
+fn circumplanetary_disk_snapshot_elapsed_seconds(
+    pebble: Option<&PebbleAccretionPipelineResult>,
+    fallback_seconds: f64,
+) -> f64 {
+    pebble.map(|result| result.elapsed_time_seconds)
+        .unwrap_or(fallback_seconds)
+        .max(1.0)
+}
+
 fn apply_tidal_lifecycle_to_satellites(
     parent_id: &str,
     parent_mass_kg: f64,
@@ -272,8 +282,11 @@ fn apply_tidal_lifecycle_to_satellites(
     for moon in satellites {
         let Some(record) = lifecycle.satellites.iter().find(|record| {
             record.id == moon.id && record.parent_id == parent_id
-                && (record.tidal_evolution_index.is_some() || lifecycle.satellite_dynamics.is_some())
         }) else { continue; };
+        // The lifecycle is authoritative for accreted mass/radius as well as
+        // N-body/tidal orbital state; propagate solid growth to final-system DTOs.
+        moon.mass_kg = record.mass_kg;
+        moon.physical_radius_m = record.physical_radius_m;
         // N-body-derived final elements take precedence over the initial Keplerian orbit.
         // Keep the prior period for unbound/near-parabolic states rather than creating NaN.
         if record.final_semi_major_axis_m.is_finite() && record.final_semi_major_axis_m > 0.0 {
@@ -1369,14 +1382,119 @@ pub fn run_formation_pipeline(
         }))
         .collect::<Vec<_>>();
 
-    // Optional capture, ring and tidal stages now operate in the same lifecycle
-    // graph as the moons generated above; no second CPD source is created.
+    // Build 2D circumplanetary gas/dust initial states from the actual
+    // captured CPD reservoirs. The 1D satellite-formation stage has already
+    // converted its circularized solid fraction into moons; only its explicitly
+    // uncircularized remainder is passed to the 2D dust solver, preventing
+    // double-counting the same solids.
+    let mut lifecycle_input = request.satellite_lifecycle.clone().unwrap_or_else(|| {
+        SatelliteSystemPipelineInput {
+            circumplanetary_formation: None,
+            satellite_captures: Vec::new(),
+            encounter_captures: Vec::new(),
+            ring_evolutions: Vec::new(),
+            tidal_evolutions: Vec::new(),
+            circumplanetary_accretion: Vec::new(),
+            circumplanetary_disk_evolution: Vec::new(),
+            circumplanetary_hydrodynamics_2d: Vec::new(),
+            circumplanetary_dust_2d: Vec::new(),
+            circumplanetary_solid_accretion: Vec::new(),
+            satellite_dynamics: None,
+        }
+    });
+    let mut generated_cpd_count = 0usize;
+    for cpd_planet in &satellite_systems.planets {
+        if lifecycle_input.circumplanetary_hydrodynamics_2d.iter()
+            .any(|request| request.parent_id == cpd_planet.parent_id) {
+            continue;
+        }
+        let Some(parent) = planetary_post_processing.bodies.iter()
+            .find(|body| body.id == cpd_planet.parent_id) else { continue; };
+        let gas_mass = cpd_planet.captured_gas_mass_kg;
+        let dust_mass = cpd_planet.uncircularized_solid_mass_kg;
+        // A 2D dust solve requires a non-zero gas background and a material
+        // reservoir. If either is absent, the valid outcome is no extra capture.
+        if !gas_mass.is_finite() || gas_mass <= 0.0
+            || !dust_mass.is_finite() || dust_mass <= 0.0 {
+            continue;
+        }
+        let hill_radius = parent.semi_major_axis_m
+            * (parent.final_mass_kg / (3.0 * request.star.mass_kg)).cbrt();
+        let parent_density = parent.final_mass_kg
+            / ((4.0 / 3.0) * std::f64::consts::PI * parent.physical_radius_m.powi(3));
+        let satellite_density = if parent.semi_major_axis_m > snow_line_m { 1800.0 } else { 3000.0 };
+        let roche_radius = 2.44 * parent.physical_radius_m
+            * (parent_density / satellite_density).cbrt();
+        let inner_radius = (1.05 * parent.physical_radius_m).max(1.02 * roche_radius);
+        let outer_radius = (hill_radius / 3.0).min(0.35 * hill_radius);
+        if !hill_radius.is_finite() || !inner_radius.is_finite()
+            || !outer_radius.is_finite() || outer_radius <= inner_radius {
+            continue;
+        }
+        let radial_cells = 8usize;
+        let azimuthal_cells = 8usize;
+        let radial_edges = (0..=radial_cells).map(|index| {
+            inner_radius * (outer_radius / inner_radius).powf(index as f64 / radial_cells as f64)
+        }).collect::<Vec<_>>();
+        let annulus_area = std::f64::consts::PI * (outer_radius.powi(2) - inner_radius.powi(2));
+        let cell_count = radial_cells * azimuthal_cells;
+        let gas_sigma = gas_mass / annulus_area;
+        let dust_sigma = dust_mass / annulus_area;
+        let disk_cell = circumplanetary_disk_snapshot.radial_edges_m.windows(2)
+            .position(|edge| parent.semi_major_axis_m >= edge[0] && parent.semi_major_axis_m < edge[1])
+            .unwrap_or(circumplanetary_disk_snapshot.temperature_k.len().saturating_sub(1));
+        let ambient_temperature = *circumplanetary_disk_snapshot.temperature_k.get(disk_cell)
+            .ok_or_else(|| format!("No circumstellar temperature cell is available for CPD parent '{}'.", parent.id))?;
+        let temperature = vec![ambient_temperature; cell_count];
+        let gas_id = format!("{}-auto-cpd-gas", parent.id);
+        let dust_id = format!("{}-auto-cpd-dust", parent.id);
+        lifecycle_input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest {
+            parent_id: parent.id.clone(),
+            input: CircumplanetaryHydro2DInput {
+                id: gas_id.clone(),
+                planet_mass_kg: parent.final_mass_kg,
+                planet_radius_m: parent.physical_radius_m,
+                radial_edges_m: radial_edges,
+                azimuthal_cells,
+                initial_gas_surface_density_kg_m2: vec![gas_sigma; cell_count],
+                temperature_k: temperature.clone(),
+                mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
+                alpha_viscosity: request.disk.alpha_viscosity,
+                duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
+                    pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
+                ),
+                photoevaporation_rate_kg_m2_s: None,
+                planet_accretion_inner_boundary: Some(true),
+                maximum_time_steps: Some(500_000),
+            },
+        });
+        lifecycle_input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+            id: dust_id,
+            parent_id: parent.id.clone(),
+            gas_disk_id: gas_id,
+            temperature_k: temperature,
+            mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
+            initial_dust_surface_density_kg_m2: vec![dust_sigma; cell_count],
+            stokes_number: vec![cpd_planet.mean_incoming_stokes_number; cell_count],
+            turbulent_schmidt_number: 1.0,
+            duration_seconds: circumplanetary_disk_snapshot_elapsed_seconds(
+                pebble_accretion_result.as_ref(), request.scenario.solid_growth_duration_seconds,
+            ),
+            maximum_time_steps: Some(500_000),
+        });
+        generated_cpd_count += 1;
+    }
+
+    // Capture, ring, tidal, 2D gas/dust and solid-growth stages now run in one
+    // lifecycle graph seeded by the actual moons from the circumstellar disk.
+    let should_run_satellite_lifecycle = request.satellite_lifecycle.is_some()
+        || generated_cpd_count > 0;
     let satellite_lifecycle_result: Option<SatelliteSystemPipelineResult> =
-        request.satellite_lifecycle.as_ref()
-            .map(|lifecycle| run_satellite_system_pipeline_with_seeded_satellites(
-                lifecycle, &generated_satellite_records,
-            ))
-            .transpose()?;
+        if should_run_satellite_lifecycle {
+            Some(run_satellite_system_pipeline_with_seeded_satellites(
+                &lifecycle_input, &generated_satellite_records,
+            )?)
+        } else { None };
 
     let adiabatic_orbit_expansion_factor = stellar_evolution
         .adiabatic_orbit_expansion_factor;
