@@ -79,7 +79,7 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
     let mut vr=vec![0.0;n];let mut vp=vec![0.0;n];let mut diff=vec![0.0;n];
     let maximum_gas_column = gas.gas_surface_density_kg_m2.iter().copied().fold(0.0_f64, f64::max);
     // Below this relative floor the continuum gas-drag closure is no longer reliable.
-    let gas_density_floor = maximum_gas_column * 1.0e-12;
+    let gas_density_floor = maximum_gas_column.max(1.0e-30) * 1.0e-12;
     for r in 0..nr{for p in 0..np{let k=r*np+p;let sig=gas.gas_surface_density_kg_m2[k];if sig<=gas_density_floor{continue;}
         let cs2=KB*input.temperature_k[k]/(input.mean_molecular_weight*MP);let sound_speed=cs2.sqrt();let vk=radii[r]*gas.azimuthal_angular_velocity_rad_s[k];
         let st=input.stokes_number[k];let st2=st*st;let denom=1.0+st2;
@@ -127,9 +127,18 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         if !dt.is_finite()||dt<=0.0{return Err("Invalid dust-transport timestep.".into());}
         fr.fill(0.0);fp.fill(0.0);
         // Closed radial boundaries; interior advection plus diffusion fluxes are conservative.
-        for e in 1..nr{let re=gas.radial_edges_m[e];for p in 0..np{let kl=(e-1)*np+p;let kr=e*np+p;let dr=radii[e]-radii[e-1];let vf=0.5*(vr[kl]+vr[kr]);let adv=if vf>=0.0{vf*dust[kl]}else{vf*dust[kr]};let gl=gas.gas_surface_density_kg_m2[kl];let gr=gas.gas_surface_density_kg_m2[kr];let ratio_l=if gl>0.0{dust[kl]/gl}else{0.0};let ratio_r=if gr>0.0{dust[kr]/gr}else{0.0};let df=if gl>0.0&&gr>0.0{-0.5*(diff[kl]*gl+diff[kr]*gr)*(ratio_r-ratio_l)/dr}else{0.0};fr[e*np+p]=(adv+df)*re*dp;}}
+        for e in 1..nr{let re=gas.radial_edges_m[e];for p in 0..np{let kl=(e-1)*np+p;let kr=e*np+p;let dr=radii[e]-radii[e-1];let vf=0.5*(vr[kl]+vr[kr]);let adv=if vf>=0.0{vf*dust[kl]}else{vf*dust[kr]};let gl=gas.gas_surface_density_kg_m2[kl];let gr=gas.gas_surface_density_kg_m2[kr];let ratio_l=if gl>gas_density_floor{dust[kl]/gl}else{0.0};let ratio_r=if gr>gas_density_floor{dust[kr]/gr}else{0.0};let df=if gl>gas_density_floor&&gr>gas_density_floor{-0.5*(diff[kl]*gl+diff[kr]*gr)*(ratio_r-ratio_l)/dr}else{0.0};fr[e*np+p]=(adv+df)*re*dp;}}
         if !axisymmetric {
-            for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>0.0{dust[k]/g0}else{0.0};let ratio1=if g1>0.0{dust[next]/g1}else{0.0};let df=if g0>0.0&&g1>0.0{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;}}
+            for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>gas_density_floor{dust[k]/g0}else{0.0};let ratio1=if g1>gas_density_floor{dust[next]/g1}else{0.0};let df=if g0>gas_density_floor&&g1>gas_density_floor{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;}}
+        }
+        if let Some(index) = fr.iter().position(|value| !value.is_finite()) {
+            return Err(format!("Non-finite radial dust flux at face {index}; gasSigma={}, dustSigma={}, vr={}.",
+                gas.gas_surface_density_kg_m2[index.min(n-1)],
+                dust[index.min(n-1)], vr[index.min(n-1)]));
+        }
+        if let Some(index) = fp.iter().position(|value| !value.is_finite()) {
+            return Err(format!("Non-finite azimuthal dust flux at cell {index}; gasSigma={}, dustSigma={}, vp={}, diffusivity={}.",
+                gas.gas_surface_density_kg_m2[index], dust[index], vp[index], diff[index]));
         }
         // Дополнительный positivity-CFL рассчитывается непосредственно по
         // чистому изменению массы каждой ячейки после сборки всех граней.
