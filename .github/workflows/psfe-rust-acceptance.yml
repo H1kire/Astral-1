@@ -21,3 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Rust-only end-to-end system generation
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test seed_parity_reference -- --nocapture
+      - name: Run independent stellar-birth acceptance and print audit report
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_birth_acceptance -- --nocapture
+      - name: Run all Rust PSFE unit and integration tests
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml
