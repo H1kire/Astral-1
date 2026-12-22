@@ -557,8 +557,14 @@ mod tests {
             &BTreeMap::from([("embryo-test".into(), added)]),
         ).unwrap();
         let body = &result.bodies[0];
-        assert!((body.final_mass_kg - before_mass - added).abs() / added < 1e-12);
-        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() / added < 1e-12);
+        // At planetary mass scales, adding a CPD parcel smaller than ~1e-4
+        // of the planet is quantized by f64 spacing. Bound the residual by
+        // representational precision of the accumulated mass, not by the
+        // parcel alone (which would incorrectly demand sub-ULP accuracy).
+        let planet_roundoff = 4.0 * f64::EPSILON * before_mass.max(added);
+        let atmosphere_roundoff = 4.0 * f64::EPSILON * before_atmosphere.max(added);
+        assert!((body.final_mass_kg - before_mass - added).abs() <= planet_roundoff);
+        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() <= atmosphere_roundoff);
         assert_eq!(body.circumplanetary_gas_accreted_kg, added);
         assert!((body.material_inventory.mass_conservation_error_kg).abs() / body.final_mass_kg < 1e-10);
         assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
