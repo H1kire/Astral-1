@@ -56,60 +56,6 @@ fn mass(edges:&[f64],np:usize,sigma:&[f64])->f64{
 }
 fn finite_nonnegative(x:f64)->bool{x.is_finite()&&x>=0.0}
 
-/// Ограничивает исходящие потоки каждой ячейки доступной массой за текущий шаг.
-/// Один и тот же множитель применяется к общей грани, поэтому схема остаётся консервативной.
-fn limit_outgoing_fluxes(
-    dust: &[f64], edges: &[f64], np: usize, dp: f64, dt: f64,
-    radial_flux: &mut [f64], azimuthal_flux: &mut [f64],
-) {
-    let nr = edges.len() - 1;
-    let n = nr * np;
-    let mut outgoing = vec![0.0; n];
-    for edge in 1..nr {
-        for p in 0..np {
-            let flux = radial_flux[edge * np + p];
-            let donor = if flux >= 0.0 { (edge - 1) * np + p } else { edge * np + p };
-            outgoing[donor] += flux.abs();
-        }
-    }
-    for r in 0..nr {
-        for p in 0..np {
-            let k = r * np + p;
-            let next = r * np + (p + 1) % np;
-            let flux = azimuthal_flux[k];
-            let donor = if flux >= 0.0 { k } else { next };
-            outgoing[donor] += flux.abs();
-        }
-    }
-    let mut factor = vec![1.0; n];
-    for r in 0..nr {
-        let cell_area = area(edges[r], edges[r + 1], dp);
-        for p in 0..np {
-            let k = r * np + p;
-            if outgoing[k] > 0.0 {
-                let available = dust[k] * cell_area;
-                factor[k] = (available / (dt * outgoing[k])).min(1.0) * (1.0 - 1.0e-12);
-            }
-        }
-    }
-    for edge in 1..nr {
-        for p in 0..np {
-            let index = edge * np + p;
-            let flux = radial_flux[index];
-            let donor = if flux >= 0.0 { (edge - 1) * np + p } else { edge * np + p };
-            radial_flux[index] *= factor[donor];
-        }
-    }
-    for r in 0..nr {
-        for p in 0..np {
-            let k = r * np + p;
-            let next = r * np + (p + 1) % np;
-            let donor = if azimuthal_flux[k] >= 0.0 { k } else { next };
-            azimuthal_flux[k] *= factor[donor];
-        }
-    }
-}
-
 /// Evolve dust/pebbles on the gas solver's exact polar mesh.
 pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result<CircumplanetaryDust2DResult,String>{
     if input.id.trim().is_empty(){return Err("Dust transport id must not be empty.".into());}
@@ -173,10 +119,28 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         if !axisymmetric {
             for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>0.0{dust[k]/g0}else{0.0};let ratio1=if g1>0.0{dust[next]/g1}else{0.0};let df=if g0>0.0&&g1>0.0{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;}}
         }
-        // Сначала ограничиваем суммарный исходящий поток каждой ячейки; это
-        // предотвращает отрицательную плотность даже при резком истощении газа.
-        limit_outgoing_fluxes(&dust, &gas.radial_edges_m, np, dp, dt, &mut fr, &mut fp);
-        let mut next=dust.clone();for r in 0..nr{let a=area(gas.radial_edges_m[r],gas.radial_edges_m[r+1],dp);for p in 0..np{let k=r*np+p;let change=fr[r*np+p]-fr[(r+1)*np+p]+fp[r*np+(p+np-1)%np]-fp[k];let m=dust[k]*a+dt*change;if !m.is_finite()||m< -initial*1.0e-12{return Err(format!("Dust finite-volume update became negative at ({r},{p}); reduce timestep."));}next[k]=m.max(0.0)/a;}}
+        // Дополнительный positivity-CFL рассчитывается непосредственно по
+        // чистому изменению массы каждой ячейки после сборки всех граней.
+        // Потоки не пересчитываются при уменьшении dt: они зависят только от
+        // текущего состояния, поэтому схема остаётся консервативной.
+        for r in 0..nr {
+            let cell_area = area(gas.radial_edges_m[r], gas.radial_edges_m[r + 1], dp);
+            for p in 0..np {
+                let k = r * np + p;
+                let change = fr[r * np + p] - fr[(r + 1) * np + p]
+                    + fp[r * np + (p + np - 1) % np] - fp[k];
+                if change < 0.0 {
+                    let available = dust[k] * cell_area;
+                    if available > 0.0 {
+                        dt = dt.min(0.9 * available / -change);
+                    }
+                }
+            }
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err("Positivity-limited dust timestep collapsed to zero.".into());
+        }
+        let mut next=dust.clone();for r in 0..nr{let a=area(gas.radial_edges_m[r],gas.radial_edges_m[r+1],dp);for p in 0..np{let k=r*np+p;let change=fr[r*np+p]-fr[(r+1)*np+p]+fp[r*np+(p+np-1)%np]-fp[k];let m=dust[k]*a+dt*change;if !m.is_finite()||m< -initial*1.0e-12{return Err(format!("Dust finite-volume update became negative at ({r},{p}): mass={m:.6e} kg, dt={dt:.6e} s, netRate={change:.6e} kg/s, available={:.6e} kg.",dust[k]*a));}next[k]=m.max(0.0)/a;}}
         inward+=dt*(0..np).map(|p|(-fr[np+p]).max(0.0)).sum::<f64>();dust=next;elapsed+=dt;steps+=1;
     }
     let final_mass=mass(&gas.radial_edges_m,np,&dust);let residual=initial-final_mass;
