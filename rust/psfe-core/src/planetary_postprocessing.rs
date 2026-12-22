@@ -271,7 +271,9 @@ pub fn apply_circumplanetary_gas_accretion(
         let Some(&added) = accreted_by_body.get(&body.id) else { continue; };
         if added == 0.0 { continue; }
         let atmosphere = &mut body.atmosphere;
-        let core_radius = body.interior.physical_radius_m.max(1.0);
+        let old_atmosphere_mass = atmosphere.atmospheric_mass_kg;
+        let old_planet_mass = atmosphere.final_planet_mass_kg;
+        let old_mean_molecular_mass = atmosphere.mean_molecular_mass_kg;
         atmosphere.atmospheric_mass_kg += added;
         atmosphere.gas_envelope_mass_kg += added;
         atmosphere.species_mass_kg.hydrogen_helium_kg += added;
@@ -279,9 +281,15 @@ pub fn apply_circumplanetary_gas_accretion(
         atmosphere.gas_captured_kg += added;
         let total_atmosphere = atmosphere.atmospheric_mass_kg;
         let total_mass = atmosphere.solid_mass_kg + total_atmosphere;
-        let gravity = 6.67430e-11 * total_mass / core_radius.powi(2);
-        let area = 4.0 * std::f64::consts::PI * core_radius.powi(2);
-        atmosphere.surface_pressure_pa = total_atmosphere * gravity / area;
+        if old_atmosphere_mass > 0.0 && old_planet_mass > 0.0 {
+            atmosphere.surface_pressure_pa *= (total_atmosphere / old_atmosphere_mass)
+                * (total_mass / old_planet_mass);
+        } else {
+            let core_radius = body.interior.physical_radius_m.max(1.0);
+            let gravity = 6.67430e-11 * total_mass / core_radius.powi(2);
+            let area = 4.0 * std::f64::consts::PI * core_radius.powi(2);
+            atmosphere.surface_pressure_pa = total_atmosphere * gravity / area;
+        }
         let species = &atmosphere.species_mass_kg;
         let proton_mass = 1.67262192369e-27;
         let particles = species.hydrogen_helium_kg / (2.3 * proton_mass)
@@ -289,16 +297,18 @@ pub fn apply_circumplanetary_gas_accretion(
             + species.carbon_dioxide_kg / (44.0 * proton_mass)
             + species.nitrogen_kg / (28.0 * proton_mass);
         atmosphere.mean_molecular_mass_kg = if particles > 0.0 { total_atmosphere / particles } else { 0.0 };
-        atmosphere.atmospheric_scale_height_m = if atmosphere.mean_molecular_mass_kg > 0.0 {
-            1.380649e-23 * atmosphere.equilibrium_temperature_k
-                / (atmosphere.mean_molecular_mass_kg * gravity)
-        } else { 0.0 };
-        let jeans = |molecular_mass: f64| 6.67430e-11 * total_mass * molecular_mass
-            / (1.380649e-23 * atmosphere.equilibrium_temperature_k * core_radius);
-        atmosphere.jeans_parameter = AtmosphericSpeciesFractions {
-            hydrogen_helium: jeans(2.3 * proton_mass), water_vapour: jeans(18.0 * proton_mass),
-            carbon_dioxide: jeans(44.0 * proton_mass), nitrogen: jeans(28.0 * proton_mass),
-        };
+        atmosphere.atmospheric_scale_height_m = if atmosphere.mean_molecular_mass_kg > 0.0
+            && old_mean_molecular_mass > 0.0 && old_planet_mass > 0.0 {
+            atmosphere.atmospheric_scale_height_m * old_mean_molecular_mass
+                / atmosphere.mean_molecular_mass_kg * old_planet_mass / total_mass
+        } else { atmosphere.atmospheric_scale_height_m };
+        if old_planet_mass > 0.0 {
+            let ratio = total_mass / old_planet_mass;
+            atmosphere.jeans_parameter.hydrogen_helium *= ratio;
+            atmosphere.jeans_parameter.water_vapour *= ratio;
+            atmosphere.jeans_parameter.carbon_dioxide *= ratio;
+            atmosphere.jeans_parameter.nitrogen *= ratio;
+        }
         if let Some(last) = atmosphere.history.last_mut() {
             last.atmospheric_mass_kg = total_atmosphere;
             last.surface_pressure_pa = atmosphere.surface_pressure_pa;
@@ -341,7 +351,7 @@ pub fn apply_circumplanetary_gas_accretion(
     }
     snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
     snapshot.total_gas_captured_kg = snapshot.bodies.iter()
-        .map(|body| body.nebular_gas_captured_kg + body.circumplanetary_gas_accreted_kg).sum();
+        .map(|body| body.nebular_gas_captured_kg).sum();
     snapshot.total_circumplanetary_gas_accreted_kg =
         snapshot.bodies.iter().map(|body| body.circumplanetary_gas_accreted_kg).sum();
     Ok(())
@@ -535,6 +545,40 @@ mod tests {
         assert_eq!(result.bodies[0].gas_available_kg, 0.0);
         assert!(result.bodies[0].nebular_gas_captured_kg >= 1e20);
     }
+    #[test]
+    fn circumplanetary_gas_accretion_updates_parent_envelope_and_closes_inventory() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let before_mass = result.bodies[0].final_mass_kg;
+        let before_atmosphere = result.bodies[0].atmosphere.atmospheric_mass_kg;
+        let before_radius = result.bodies[0].physical_radius_m;
+        let added = 2.5e20;
+        apply_circumplanetary_gas_accretion(
+            &mut result,
+            &BTreeMap::from([("embryo-test".into(), added)]),
+        ).unwrap();
+        let body = &result.bodies[0];
+        assert!((body.final_mass_kg - before_mass - added).abs() / added < 1e-12);
+        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() / added < 1e-12);
+        assert_eq!(body.circumplanetary_gas_accreted_kg, added);
+        assert!((body.material_inventory.mass_conservation_error_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!(body.physical_radius_m > 0.0);
+        assert!(result.total_final_mass_kg > before_mass);
+        assert_eq!(result.total_circumplanetary_gas_accreted_kg, added);
+        assert!(body.physical_radius_m.is_finite() && before_radius.is_finite());
+    }
+
+    #[test]
+    fn circumplanetary_gas_accretion_rejects_unknown_parent_and_negative_mass() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        assert!(apply_circumplanetary_gas_accretion(
+            &mut result, &BTreeMap::from([("missing".into(), 1.0)])
+        ).is_err());
+        assert!(apply_circumplanetary_gas_accretion(
+            &mut result, &BTreeMap::from([("embryo-test".into(), -1.0)])
+        ).is_err());
+    }
+
     #[test]
     fn empty_embryo_set_returns_finite_unallocated_disk_mass() {
         let mut input = sample();
