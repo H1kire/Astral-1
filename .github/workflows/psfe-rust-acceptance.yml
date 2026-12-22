@@ -27,5 +27,5 @@ jobs:
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_k07_acceptance -- --nocapture
       - name: Run 50-100 complete stellar-population system acceptance scenarios
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance -- --nocapture
-      - name: Run all Rust PSFE unit and integration tests
-        run: cargo test --manifest-path rust/psfe-core/Cargo.toml
+      - name: Run all Rust PSFE unit tests (integration suites run in dedicated acceptance steps above)
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
