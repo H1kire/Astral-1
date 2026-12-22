@@ -1419,6 +1419,11 @@ pub fn run_formation_pipeline(
             || !dust_mass.is_finite() || dust_mass <= 0.0 {
             continue;
         }
+        let disk_cell = circumplanetary_disk_snapshot.radial_edges_m.windows(2)
+            .position(|edge| parent.semi_major_axis_m >= edge[0] && parent.semi_major_axis_m < edge[1])
+            .unwrap_or(circumplanetary_disk_snapshot.temperature_k.len().saturating_sub(1));
+        let ambient_temperature = *circumplanetary_disk_snapshot.temperature_k.get(disk_cell)
+            .ok_or_else(|| format!("No circumstellar temperature cell is available for CPD parent '{}'.", parent.id))?;
         let hill_radius = parent.semi_major_axis_m
             * (parent.final_mass_kg / (3.0 * request.star.mass_kg)).cbrt();
         let parent_density = parent.final_mass_kg
@@ -1427,7 +1432,13 @@ pub fn run_formation_pipeline(
         let roche_radius = 2.44 * parent.physical_radius_m
             * (parent_density / satellite_density).cbrt();
         let inner_radius = (1.05 * parent.physical_radius_m).max(1.02 * roche_radius);
-        let outer_radius = (hill_radius / 3.0).min(0.35 * hill_radius);
+        let sound_speed_squared = BOLTZMANN * ambient_temperature
+            / (DEFAULT_MEAN_MOLECULAR_WEIGHT * PROTON_MASS);
+        // Enforce the thin-disk regime required by the 2D alpha solver:
+        // H/r = sqrt(c_s^2 r / GM_p) must remain below unity.
+        let thin_disk_outer_limit = 0.8 * 6.67430e-11 * parent.final_mass_kg
+            / sound_speed_squared;
+        let outer_radius = (hill_radius / 3.0).min(thin_disk_outer_limit);
         if !hill_radius.is_finite() || !inner_radius.is_finite()
             || !outer_radius.is_finite() || outer_radius <= inner_radius {
             continue;
@@ -1443,11 +1454,6 @@ pub fn run_formation_pipeline(
         let cell_count = radial_cells * azimuthal_cells;
         let gas_sigma = gas_mass / annulus_area;
         let dust_sigma = dust_mass / annulus_area;
-        let disk_cell = circumplanetary_disk_snapshot.radial_edges_m.windows(2)
-            .position(|edge| parent.semi_major_axis_m >= edge[0] && parent.semi_major_axis_m < edge[1])
-            .unwrap_or(circumplanetary_disk_snapshot.temperature_k.len().saturating_sub(1));
-        let ambient_temperature = *circumplanetary_disk_snapshot.temperature_k.get(disk_cell)
-            .ok_or_else(|| format!("No circumstellar temperature cell is available for CPD parent '{}'.", parent.id))?;
         let temperature = vec![ambient_temperature; cell_count];
         let gas_id = format!("{}-auto-cpd-gas", parent.id);
         let dust_id = format!("{}-auto-cpd-dust", parent.id);
