@@ -33,6 +33,8 @@ pub struct CircumplanetaryDust2DResult {
     pub azimuthal_cells: usize,
     pub initial_dust_mass_kg: f64,
     pub final_dust_mass_kg: f64,
+    /// Cumulative dust mass transferred to satellite embryos by the lifecycle closure.
+    pub accreted_by_satellites_kg: f64,
     pub mass_conservation_error_kg: f64,
     pub integrated_inward_drift_mass_kg: f64,
     pub maximum_radial_drift_speed_m_s: f64,
@@ -108,7 +110,7 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
     let final_mass=mass(&gas.radial_edges_m,np,&dust);let residual=initial-final_mass;
     if residual.abs()/initial>1.0e-8{return Err(format!("Dust mass ledger residual {:.6e}.",residual/initial));}
     for k in 0..n{maxvr=maxvr.max(vr[k].abs());maxd=maxd.max(diff[k]);}
-    Ok(CircumplanetaryDust2DResult{id:input.id.clone(),radial_cells:nr,azimuthal_cells:np,initial_dust_mass_kg:initial,final_dust_mass_kg:final_mass,mass_conservation_error_kg:residual,integrated_inward_drift_mass_kg:inward,maximum_radial_drift_speed_m_s:maxvr,maximum_diffusivity_m2_s:maxd,completed_steps:steps,elapsed_time_seconds:elapsed,dust_surface_density_kg_m2:dust,radial_drift_velocity_m_s:vr,azimuthal_velocity_m_s:vp,turbulent_diffusivity_m2_s:diff,status:"evolved".into(),caveats:vec!["Gas radial velocity is reconstructed from the thin-disk viscous mass-flux relation; the gas solver does not yet export a full 2D velocity field.".into(),"Pressure support uses vertically integrated P=Sigma_g*c_s^2 and a local radial logarithmic gradient; shocks, dust feedback on gas, coagulation, fragmentation, vertical settling and particle self-gravity are not included.".into(),"Radial boundaries are closed; no dust loss or supply is assumed. Integrated inward drift is a diagnostic of inward-moving flux, not a sink or accreted mass.".into(),"This model evolves dust/pebbles conservatively but does not yet convert solids into satellites; a separate capture/accretion closure must consume the resulting radial/azimuthal dust profile.".into()]})
+    Ok(CircumplanetaryDust2DResult{id:input.id.clone(),radial_cells:nr,azimuthal_cells:np,initial_dust_mass_kg:initial,final_dust_mass_kg:final_mass,accreted_by_satellites_kg:0.0,mass_conservation_error_kg:residual,integrated_inward_drift_mass_kg:inward,maximum_radial_drift_speed_m_s:maxvr,maximum_diffusivity_m2_s:maxd,completed_steps:steps,elapsed_time_seconds:elapsed,dust_surface_density_kg_m2:dust,radial_drift_velocity_m_s:vr,azimuthal_velocity_m_s:vp,turbulent_diffusivity_m2_s:diff,status:"evolved".into(),caveats:vec!["Gas radial velocity is reconstructed from the thin-disk viscous mass-flux relation; the gas solver does not yet export a full 2D velocity field.".into(),"Pressure support uses vertically integrated P=Sigma_g*c_s^2 and a local radial logarithmic gradient; shocks, dust feedback on gas, coagulation, fragmentation, vertical settling and particle self-gravity are not included.".into(),"Radial boundaries are closed; no dust loss or supply is assumed. Integrated inward drift is a diagnostic of inward-moving flux, not a sink or accreted mass.".into(),"Dust transport is followed by the satellite lifecycle's conservative solid-capture sink; the result reports any mass transferred from this dust reservoir to embryos.".into()]})
 }
 
 #[cfg(test)]

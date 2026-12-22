@@ -356,11 +356,39 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
 
     // Convert the evolved 2D dust reservoir into embryo mass through a conservative,
     // competitive sink. Gas, dust and embryo identities must all match explicitly.
-    let mut circumplanetary_solid_accretion = Vec::with_capacity(input.circumplanetary_solid_accretion.len());
+    let mut circumplanetary_solid_accretion = Vec::with_capacity(input.circumplanetary_dust_2d.len());
     let mut solid_accreted_mass = 0.0;
     let mut solid_request_ids = std::collections::HashSet::new();
     let mut consumed_dust_bins = std::collections::HashSet::new();
-    for request in &input.circumplanetary_solid_accretion {
+    let mut effective_solid_requests = input.circumplanetary_solid_accretion.clone();
+    for dust_request in &input.circumplanetary_dust_2d {
+        let explicitly_configured = effective_solid_requests.iter().any(|request|
+            request.parent_id == dust_request.parent_id && request.dust_bin_id == dust_request.id);
+        if explicitly_configured { continue; }
+        let gas_request = input.circumplanetary_hydrodynamics_2d.iter()
+            .find(|record| record.parent_id == dust_request.parent_id
+                && record.input.id == dust_request.gas_disk_id)
+            .ok_or_else(|| format!("Automatic solid accretion cannot resolve gas disk '{}' for dust bin '{}'.", dust_request.gas_disk_id, dust_request.id))?;
+        let inner = gas_request.input.radial_edges_m.first().copied().unwrap_or(0.0);
+        let outer = gas_request.input.radial_edges_m.last().copied().unwrap_or(0.0);
+        let embryo_ids = satellites.iter()
+            .filter(|satellite| satellite.parent_id == dust_request.parent_id
+                && satellite.final_semi_major_axis_m > inner
+                && satellite.final_semi_major_axis_m < outer)
+            .map(|satellite| satellite.id.clone())
+            .collect();
+        effective_solid_requests.push(CircumplanetarySolidAccretionRequest {
+            id: format!("{}-automatic-solid-accretion", dust_request.id),
+            parent_id: dust_request.parent_id.clone(),
+            gas_disk_id: dust_request.gas_disk_id.clone(),
+            dust_bin_id: dust_request.id.clone(),
+            embryo_ids,
+            // Operator-split over the same physical interval as dust transport.
+            duration_seconds: dust_request.duration_seconds,
+            maximum_time_steps: dust_request.maximum_time_steps,
+        });
+    }
+    for request in &effective_solid_requests {
         if request.id.trim().is_empty() || request.parent_id.trim().is_empty()
             || request.gas_disk_id.trim().is_empty() || request.dust_bin_id.trim().is_empty() {
             return Err("Solid-accretion id, parentId, gasDiskId and dustBinId must not be empty.".into());
@@ -420,6 +448,24 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             embryos,
         };
         let evolution = crate::circumplanetary_solid_accretion::accrete_circumplanetary_solids(&solid_input)?;
+        let dust_output = circumplanetary_dust_2d.iter_mut()
+            .find(|record| record.id == request.dust_bin_id
+                && record.parent_id == request.parent_id
+                && record.gas_disk_id == request.gas_disk_id)
+            .ok_or_else(|| format!("Accreted dust bin '{}' disappeared before its mass update.", request.dust_bin_id))?;
+        dust_output.evolution.dust_surface_density_kg_m2 =
+            evolution.remaining_dust_surface_density_kg_m2.clone();
+        dust_output.evolution.final_dust_mass_kg = evolution.remaining_dust_mass_kg;
+        dust_output.evolution.accreted_by_satellites_kg += evolution.captured_solid_mass_kg;
+        dust_output.evolution.mass_conservation_error_kg =
+            dust_output.evolution.initial_dust_mass_kg
+            - dust_output.evolution.final_dust_mass_kg
+            - dust_output.evolution.accreted_by_satellites_kg;
+        dust_output.evolution.status = if evolution.captured_solid_mass_kg > 0.0 {
+            "evolved-with-solid-accretion".into()
+        } else {
+            "evolved-no-solid-capture".into()
+        };
         for grown in &evolution.embryos {
             let satellite = satellites.iter_mut().find(|record| record.id == grown.id
                 && record.parent_id == request.parent_id)
@@ -586,6 +632,82 @@ mod tests {
         assert!(result.satellites[0].mass_kg > 1.0e20);
         assert_eq!(result.mass_ledger.solid_accreted_satellite_mass_kg, accretion.captured_solid_mass_kg);
         assert!((result.mass_ledger.total_satellite_mass_kg - result.satellites[0].mass_kg).abs() < 1.0e-8 * result.satellites[0].mass_kg);
+    }
+
+    #[test]
+    fn dust_bins_automatically_feed_all_existing_embryos_inside_the_cpd_grid() {
+        let mut input = empty_input();
+        let nr = 4usize;
+        let np = 4usize;
+        let n = nr * np;
+        input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest {
+            parent_id: "jupiter".into(),
+            input: CircumplanetaryHydro2DInput {
+                id: "jupiter-gas".into(), planet_mass_kg: 1.898e27,
+                planet_radius_m: 7.0e7,
+                radial_edges_m: (0..=nr).map(|i| 1.5e8 + i as f64 * 1.0e7).collect(),
+                azimuthal_cells: np, initial_gas_surface_density_kg_m2: vec![1000.0; n],
+                temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
+                alpha_viscosity: 0.0, duration_seconds: 10.0,
+                photoevaporation_rate_kg_m2_s: None,
+                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+            },
+        });
+        input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+            id: "jupiter-dust-auto".into(), parent_id: "jupiter".into(), gas_disk_id: "jupiter-gas".into(),
+            temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
+            initial_dust_surface_density_kg_m2: vec![10.0; n], stokes_number: vec![0.1; n],
+            turbulent_schmidt_number: 1.0, duration_seconds: 10.0, maximum_time_steps: Some(1000),
+        });
+        let seeded = vec![SatelliteLifecycleRecord {
+            id: "moon-auto".into(), parent_id: "jupiter".into(), mass_kg: 1.0e20,
+            physical_radius_m: 1.0e6, initial_semi_major_axis_m: 1.65e8,
+            final_semi_major_axis_m: 1.65e8, eccentricity: 0.0,
+            origin: "circumplanetary-embryo".into(), tidal_evolution_index: None,
+        }];
+        let result = run_satellite_system_pipeline_with_seeded_satellites(&input, &seeded).unwrap();
+        assert_eq!(result.circumplanetary_solid_accretion.len(), 1);
+        let accretion = &result.circumplanetary_solid_accretion[0].evolution;
+        assert_eq!(accretion.id, "jupiter-dust-auto-automatic-solid-accretion");
+        assert!(accretion.captured_solid_mass_kg > 0.0);
+        assert!(result.satellites[0].mass_kg > seeded[0].mass_kg);
+        let dust = &result.circumplanetary_dust_2d[0].evolution;
+        assert_eq!(dust.status, "evolved-with-solid-accretion");
+        assert_eq!(dust.accreted_by_satellites_kg, accretion.captured_solid_mass_kg);
+        assert_eq!(dust.dust_surface_density_kg_m2, accretion.remaining_dust_surface_density_kg_m2);
+        assert!(dust.mass_conservation_error_kg.abs() / dust.initial_dust_mass_kg < 1.0e-9);
+    }
+
+    #[test]
+    fn automatic_solid_accretion_does_not_create_moons_when_no_embryos_exist() {
+        let mut input = empty_input();
+        let nr = 4usize;
+        let np = 4usize;
+        let n = nr * np;
+        input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest {
+            parent_id: "jupiter".into(),
+            input: CircumplanetaryHydro2DInput {
+                id: "jupiter-gas".into(), planet_mass_kg: 1.898e27,
+                planet_radius_m: 7.0e7,
+                radial_edges_m: (0..=nr).map(|i| 1.5e8 + i as f64 * 1.0e7).collect(),
+                azimuthal_cells: np, initial_gas_surface_density_kg_m2: vec![1000.0; n],
+                temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
+                alpha_viscosity: 0.0, duration_seconds: 10.0,
+                photoevaporation_rate_kg_m2_s: None,
+                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+            },
+        });
+        input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+            id: "jupiter-dust-empty".into(), parent_id: "jupiter".into(), gas_disk_id: "jupiter-gas".into(),
+            temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
+            initial_dust_surface_density_kg_m2: vec![10.0; n], stokes_number: vec![0.1; n],
+            turbulent_schmidt_number: 1.0, duration_seconds: 10.0, maximum_time_steps: Some(1000),
+        });
+        let result = run_satellite_system_pipeline(&input).unwrap();
+        assert!(result.satellites.is_empty());
+        assert_eq!(result.circumplanetary_solid_accretion[0].evolution.captured_solid_mass_kg, 0.0);
+        assert_eq!(result.circumplanetary_dust_2d[0].evolution.final_dust_mass_kg,
+            result.circumplanetary_dust_2d[0].evolution.initial_dust_mass_kg);
     }
 
     #[test]
