@@ -143,5 +143,16 @@ mod tests{
   assert!(y.completed_steps<1000);
   assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1e-8);
  }
+ #[test]fn gasless_dust_remains_mass_conservative_without_drag_or_diffusion(){
+  let mut x=fixture();
+  x.gas.gas_surface_density_kg_m2.fill(0.0);
+  x.gas.viscosity_m2_s.fill(0.0);
+  let y=evolve_circumplanetary_dust_2d(&x).unwrap();
+  assert_eq!(y.initial_dust_mass_kg,y.final_dust_mass_kg);
+  assert_eq!(y.mass_conservation_error_kg,0.0);
+  assert!(y.radial_drift_velocity_m_s.iter().all(|v|*v==0.0));
+  assert!(y.turbulent_diffusivity_m2_s.iter().all(|v|*v==0.0));
+  assert!(y.dust_surface_density_kg_m2.iter().all(|v|*v==10.0));
+ }
  #[test]fn rejects_stokes_or_grid_shape_mismatch(){let mut x=fixture();x.stokes_number.pop();assert!(evolve_circumplanetary_dust_2d(&x).unwrap_err().contains("must match"));let mut x=fixture();x.stokes_number[0]=-1.0;assert!(evolve_circumplanetary_dust_2d(&x).unwrap_err().contains("stokesNumber"));}
 }

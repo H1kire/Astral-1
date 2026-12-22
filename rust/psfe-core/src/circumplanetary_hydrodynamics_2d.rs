@@ -321,6 +321,20 @@ mod tests {
     }
 
     #[test]
+    fn zero_gas_disk_remains_empty_and_closes_mass_ledger() {
+        let mut input = fixture(8, 1.0e-3);
+        input.initial_gas_surface_density_kg_m2.fill(0.0);
+        input.duration_seconds = 1.0e8;
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert_eq!(result.initial_gas_mass_kg, 0.0);
+        assert_eq!(result.final_gas_mass_kg, 0.0);
+        assert_eq!(result.accreted_by_planet_kg, 0.0);
+        assert_eq!(result.photoevaporated_mass_kg, 0.0);
+        assert_eq!(result.mass_conservation_error_kg, 0.0);
+        assert!(result.gas_surface_density_kg_m2.iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
     fn rejects_bad_dimensions_and_non_thin_disk() {
         let mut input = fixture(8, 1.0e-3);
         input.azimuthal_cells = 7;

@@ -364,6 +364,7 @@ mod tests {
         let mut no_gas = fixture();
         no_gas.gas_surface_density_kg_m2.fill(0.0);
         let no_gas_result = accrete_circumplanetary_solids(&no_gas).unwrap();
+        assert!(no_gas_result.captured_solid_mass_kg.is_finite());
         assert!(no_gas_result.captured_solid_mass_kg >= 0.0);
         assert!(no_gas_result.captured_solid_mass_kg <= gas_result.captured_solid_mass_kg * 1.000001);
         assert!(no_gas_result.mass_ledger_error_kg.abs() / no_gas_result.initial_dust_mass_kg < 1.0e-9);

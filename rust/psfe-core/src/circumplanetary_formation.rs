@@ -417,8 +417,8 @@ mod tests{
  }
 
  #[test] fn single_feeding_zone_weighting_matches_typescript_reference(){
-  let edges=vec![1.0e10,2.0e10];
-  let planet_mass=1.0e27;let star_mass=1.0e30;let orbit=1.5e10;
+  let edges:Vec<f64>=vec![1.0e10_f64,2.0e10_f64];
+  let planet_mass: f64=1.0e27;let star_mass: f64=1.0e30;let orbit: f64=1.5e10;
   let hill=orbit*(planet_mass/(3.0*star_mass)).cbrt();let half=2.5*hill;
   let overlap=annular_mass(1.0,edges[0].max(orbit-half),edges[1].min(orbit+half));
   let cell_area=annular_mass(1.0,edges[0],edges[1]);
