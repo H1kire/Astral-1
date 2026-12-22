@@ -20,6 +20,9 @@ use crate::satellite_interactions::{
 use crate::satellite_tides::{
     evolve_satellite_tides, SatelliteTidalEvolutionInput, SatelliteTidalEvolutionSnapshot,
 };
+use crate::satellite_dynamics::{
+    integrate_satellite_system, SatelliteSystemDynamicsInput, SatelliteSystemDynamicsResult,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +60,9 @@ pub struct SatelliteSystemPipelineInput {
     pub circumplanetary_accretion: Vec<CircumplanetaryAccretionInput>,
     #[serde(default)]
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionInput>,
+    /// Optional direct mutual N-body evolution; all satellite states must match lifecycle records.
+    #[serde(default)]
+    pub satellite_dynamics: Option<SatelliteSystemDynamicsInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -96,6 +102,7 @@ pub struct SatelliteSystemPipelineResult {
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionResult>,
     pub satellites: Vec<SatelliteLifecycleRecord>,
     pub mass_ledger: SatelliteSystemMassLedger,
+    pub satellite_dynamics: Option<SatelliteSystemDynamicsResult>,
     pub caveats: Vec<String>,
 }
 
@@ -239,6 +246,13 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
     let circumplanetary_disk_evolution = input.circumplanetary_disk_evolution.iter()
         .map(evolve_circumplanetary_disk).collect::<Result<Vec<_>, _>>()?;
 
+    // Couple the actual lifecycle records to mutual N-body evolution only when the
+    // caller supplies complete osculating elements and matching parent parameters.
+    let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
+        validate_dynamics_against_lifecycle(request, &satellites)?;
+        Some(integrate_satellite_system(request)?)
+    } else { None };
+
     let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass;
     let mass_ledger = SatelliteSystemMassLedger {
         circumplanetary_formed_satellite_mass_kg: cpd_mass,
@@ -257,7 +271,9 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
         circumplanetary_accretion, circumplanetary_disk_evolution, satellites,
         mass_ledger,
+        satellite_dynamics,
         caveats: vec![
+            "Optional satellite N-body evolution is coupled to the lifecycle only when explicit osculating elements exactly identify the current satellite records; it does not silently infer missing orbital angles or phases.".into(),
             "This is an orchestration boundary over reduced-order stage models, not a coupled hydrodynamic or N-body integration.".into(),
             "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
             "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
@@ -265,6 +281,37 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             "Circumplanetary accretion and disk depletion are reported as mass-accounting stages; their outputs are not silently fed back into the CPD radial profile.".into(),
         ],
     })
+}
+
+/// Validate the explicit N-body request against the authoritative lifecycle records.
+/// Relative tolerances are deliberately strict; no missing moon or parent is synthesized.
+fn validate_dynamics_against_lifecycle(
+    request: &SatelliteSystemDynamicsInput,
+    records: &[SatelliteLifecycleRecord],
+) -> Result<(), String> {
+    let selected: Vec<_> = records.iter().filter(|r| r.parent_id == request.parent_id).collect();
+    if selected.len() != request.satellites.len() {
+        return Err(format!("Satellite dynamics count mismatch for parent '{}': lifecycle has {}, request has {}.", request.parent_id, selected.len(), request.satellites.len()));
+    }
+    if selected.is_empty() {
+        return Err("Satellite dynamics was requested for a parent with no lifecycle satellites.".into());
+    }
+    let close = |a: f64, b: f64| (a - b).abs() <= 1.0e-10 * a.abs().max(b.abs()).max(1.0);
+    let mut seen = std::collections::HashSet::new();
+    for orbit in &request.satellites {
+        if !seen.insert(orbit.id.as_str()) {
+            return Err(format!("Duplicate satellite '{}' in dynamics request.", orbit.id));
+        }
+        let record = selected.iter().find(|r| r.id == orbit.id)
+            .ok_or_else(|| format!("Dynamics request satellite '{}' is not a child of parent '{}'.", orbit.id, request.parent_id))?;
+        if !close(record.mass_kg, orbit.mass_kg)
+            || !close(record.physical_radius_m, orbit.physical_radius_m)
+            || !close(record.final_semi_major_axis_m, orbit.semi_major_axis_m)
+            || !close(record.eccentricity, orbit.eccentricity) {
+            return Err(format!("Dynamics initial state for satellite '{}' does not match the authoritative lifecycle mass, radius, final semi-major axis or eccentricity.", orbit.id));
+        }
+    }
+    Ok(())
 }
 
 fn insert_captured(
@@ -290,7 +337,7 @@ mod tests {
         SatelliteSystemPipelineInput {
             circumplanetary_formation: None, satellite_captures: vec![],
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
-            circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
+            circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![], satellite_dynamics: None,
         }
     }
 
