@@ -272,12 +272,16 @@ fn apply_tidal_lifecycle_to_satellites(
     for moon in satellites {
         let Some(record) = lifecycle.satellites.iter().find(|record| {
             record.id == moon.id && record.parent_id == parent_id
-                && record.tidal_evolution_index.is_some()
+                && (record.tidal_evolution_index.is_some() || lifecycle.satellite_dynamics.is_some())
         }) else { continue; };
-        moon.semi_major_axis_m = record.final_semi_major_axis_m;
-        moon.orbital_period_seconds = 2.0 * std::f64::consts::PI
-            * (moon.semi_major_axis_m.powi(3)
-                / (6.67430e-11 * parent_mass_kg)).sqrt();
+        // N-body-derived final elements take precedence over the initial Keplerian orbit.
+        // Keep the prior period for unbound/near-parabolic states rather than creating NaN.
+        if record.final_semi_major_axis_m.is_finite() && record.final_semi_major_axis_m > 0.0 {
+            moon.semi_major_axis_m = record.final_semi_major_axis_m;
+            moon.orbital_period_seconds = 2.0 * std::f64::consts::PI
+                * (moon.semi_major_axis_m.powi(3)
+                    / (6.67430e-11 * (parent_mass_kg + moon.mass_kg))).sqrt();
+        }
         moon.eccentricity = record.eccentricity;
     }
 }
