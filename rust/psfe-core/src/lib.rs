@@ -21,6 +21,7 @@ pub mod impact;
 pub mod collision;
 pub mod collision_impact;
 pub mod post_impact;
+pub mod collision_lifecycle;
 pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
 pub mod pebble_accretion_pipeline;
@@ -166,6 +167,17 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize collision candidates: {error}")))
+    }
+
+    /// Run the complete explicit collision-to-post-impact lifecycle with conservative ledgers.
+    #[wasm_bindgen]
+    pub fn run_collision_lifecycle_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::collision_lifecycle::CollisionLifecycleInput = serde_json::from_str(input_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid collision lifecycle input: {e}")))?;
+        let result = crate::collision_lifecycle::run_collision_lifecycle(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize collision lifecycle result: {e}")))
     }
 
     /// Run the reduced-order giant-impact and impact-debris satellite model.
