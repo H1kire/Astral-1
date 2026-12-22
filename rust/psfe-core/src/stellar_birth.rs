@@ -18,7 +18,6 @@ const R_SUN: f64 = 6.957e8;
 const L_SUN: f64 = 3.828e26;
 const SIGMA_SB: f64 = 5.670374419e-8;
 const YEAR_S: f64 = 365.25 * 24.0 * 3600.0;
-const AU_M: f64 = 1.495978707e11;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

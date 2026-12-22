@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main, "тест"]
+  pull_request:
+    branches: [main, "тест"]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    name: Verify project
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: 'latest'
+      - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - name: Test Rust PSFE core
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml
+      - name: Check Rust WebAssembly build
+        run: cargo check --manifest-path rust/psfe-core/Cargo.toml --target wasm32-unknown-unknown --features wasm
