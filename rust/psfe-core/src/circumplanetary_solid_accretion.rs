@@ -202,15 +202,12 @@ pub fn accrete_circumplanetary_solids(
                     let capture_radius = focused.min(hill).max(drag_capture).min(hill);
                     max_capture_radius[j] = max_capture_radius[j].max(capture_radius);
                     // Orbit-averaged swept-strip rate, apportioned over azimuthal sectors.
-                    // Normalize the radial contribution across the Hill feeding band.
                     // The swept area per unit time is 2*R_capture*v_rel (m²/s);
-                    // multiplying by surface density gives kg/s. The overlap weight
-                    // distributes this rate across radial cells without adding a length unit.
+                    // multiplying by surface density gives kg/s. A normalized radial
+                    // overlap weight distributes that rate across cells in the Hill band.
                     let overlap = (input.radial_edges_m[r + 1].min(embryo.semi_major_axis_m + hill)
                         - input.radial_edges_m[r].max(embryo.semi_major_axis_m - hill)).max(0.0);
                     let radial_weight = (overlap / (2.0 * hill)).clamp(0.0, 1.0);
-                    let gas_drag_factor = if input.gas_surface_density_kg_m2[k] > 0.0 { 1.0 } else { 0.0 };
-                    let capture_radius = if gas_drag_factor > 0.0 { capture_radius } else { focused.min(hill) };
                     let rate = 2.0 * capture_radius * vrel * sigma_d
                         * radial_weight * (dp / (2.0 * std::f64::consts::PI));
                     if rate.is_finite() && rate > 0.0 {
