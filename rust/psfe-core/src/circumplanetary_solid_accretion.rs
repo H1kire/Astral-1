@@ -179,12 +179,17 @@ pub fn accrete_circumplanetary_solids(
                 let omega = (G * input.parent_mass_kg / radius.powi(3)).sqrt();
                 let vk = radius * omega;
                 let cs = (KB * input.temperature_k[k] / (input.mean_molecular_weight * MP)).sqrt();
-                let vrel = (input.dust_radial_velocity_m_s[k].powi(2)
-                    + (input.dust_azimuthal_velocity_m_s[k] - vk).powi(2)).sqrt().max(1.0e-8 * vk);
                 let area = cell_area(input.radial_edges_m[r], input.radial_edges_m[r + 1], dp);
                 for (j, embryo) in embryos.iter().enumerate() {
                     let hill = embryo.semi_major_axis_m * (embryo.mass_kg / (3.0 * input.parent_mass_kg)).cbrt();
                     if (radius - embryo.semi_major_axis_m).abs() > hill + 0.5 * dr { continue; }
+                    // Include Keplerian shear across at least one physical embryo radius;
+                    // this avoids an artificial velocity floor for perfectly co-moving dust.
+                    let shear_offset = (radius - embryo.semi_major_axis_m).abs().max(embryo.physical_radius_m);
+                    let shear_velocity = 1.5 * omega * shear_offset;
+                    let vrel = (input.dust_radial_velocity_m_s[k].powi(2)
+                        + (input.dust_azimuthal_velocity_m_s[k] - vk).powi(2)
+                        + shear_velocity.powi(2)).sqrt();
                     let bondi = G * embryo.mass_kg / (cs * cs + vrel * vrel);
                     let escape2 = 2.0 * G * embryo.mass_kg / embryo.physical_radius_m;
                     let focused = embryo.physical_radius_m * (1.0 + escape2 / vrel.powi(2)).sqrt();
@@ -276,7 +281,7 @@ mod tests {
         let n = nr * np;
         let parent_mass = 1.898e27;
         let radii: Vec<f64> = (0..nr).map(|r| 0.5 * (edges[r] + edges[r + 1])).collect();
-        let vk: Vec<f64> = radii.iter().flat_map(|r| (0..np).map(move |_| (G * parent_mass / r).sqrt())).collect();
+        let vk: Vec<f64> = radii.iter().flat_map(|r| (0..np).map(move |_| (G * parent_mass / *r).sqrt())).collect();
         CircumplanetarySolidAccretionInput {
             id: "accretion".into(), parent_id: "jupiter".into(), dust_bin_id: "dust".into(),
             parent_mass_kg: parent_mass, radial_edges_m: edges, azimuthal_cells: np,
