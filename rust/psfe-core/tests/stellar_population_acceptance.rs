@@ -68,7 +68,15 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
             planet.mass_kg.is_finite() && planet.mass_kg > 0.0
                 && planet.radius_m.is_finite() && planet.radius_m > 0.0
                 && planet.semi_major_axis_m.is_some_and(|axis| axis.is_finite() && axis > 0.0)
+                && planet.game_data.get("structure").is_some()
+                && planet.game_data.get("interior").is_some()
+                && planet.game_data.get("atmosphere").is_some()
+                && planet.game_data.get("thermal").is_some()
+                && planet.game_data.get("satellites").and_then(serde_json::Value::as_array).is_some()
         }));
+        assert!(system.stellar_evolution.is_some());
+        assert!(system.satellite_systems.is_some());
+        assert!(system.circumplanetary_material_ledger.is_some());
         assert_eq!(system.satellite_count,
             system.planets.iter().map(|planet| planet.satellite_count).sum::<usize>());
     }

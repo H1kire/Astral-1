@@ -68,6 +68,9 @@ pub struct PlanetRecord {
     pub radius_m: f64,
     pub semi_major_axis_m: Option<f64>,
     pub eccentricity: Option<f64>,
+    pub inclination_rad: Option<f64>,
+    pub bulk_density_kg_m3: Option<f64>,
+    pub game_data: serde_json::Value,
     pub satellite_count: usize,
     pub satellites: Vec<SatelliteRecord>,
 }
@@ -80,6 +83,9 @@ pub struct SatelliteRecord {
     pub radius_m: f64,
     pub semi_major_axis_m: Option<f64>,
     pub eccentricity: Option<f64>,
+    pub inclination_rad: Option<f64>,
+    pub orbital_period_seconds: Option<f64>,
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +111,9 @@ pub struct PopulationSystemRecord {
     pub system_wall_time_milliseconds: f64,
     pub pipeline_wall_time_milliseconds: f64,
     pub stage_wall_time_milliseconds: f64,
+    pub stellar_evolution: Option<serde_json::Value>,
+    pub satellite_systems: Option<serde_json::Value>,
+    pub circumplanetary_material_ledger: Option<serde_json::Value>,
     pub completed: bool,
 }
 
@@ -461,6 +470,9 @@ fn read_satellite(value: &serde_json::Value) -> Option<SatelliteRecord> {
         radius_m: read_number(value, "physicalRadiusM")?,
         semi_major_axis_m: value.get("semiMajorAxisM").and_then(serde_json::Value::as_f64),
         eccentricity: value.get("eccentricity").and_then(serde_json::Value::as_f64),
+        inclination_rad: value.get("inclinationRad").and_then(serde_json::Value::as_f64),
+        orbital_period_seconds: value.get("orbitalPeriodSeconds").and_then(serde_json::Value::as_f64),
+        origin: value.get("origin").and_then(serde_json::Value::as_str).map(str::to_owned),
     })
 }
 
@@ -471,6 +483,14 @@ fn summarize_planets(system: &serde_json::Value) -> Vec<PlanetRecord> {
                 .and_then(serde_json::Value::as_array)
                 .map(|items| items.iter().filter_map(read_satellite).collect())
                 .unwrap_or_default();
+            let mut game_data = planet.clone();
+            if let Some(atmosphere) = game_data.get_mut("atmosphere").and_then(serde_json::Value::as_object_mut) {
+                atmosphere.remove("history");
+            }
+            if let Some(thermal) = game_data.get_mut("thermal").and_then(serde_json::Value::as_object_mut) {
+                thermal.remove("history");
+            }
+            game_data.as_object_mut().map(|object| object.remove("circumplanetaryGasAccretionHistory"));
             Some(PlanetRecord {
                 id: planet.get("id")?.as_str()?.to_owned(),
                 mass_kg: read_number(planet, "massKg")?,
@@ -479,6 +499,10 @@ fn summarize_planets(system: &serde_json::Value) -> Vec<PlanetRecord> {
                     .get("semiMajorAxisM").and_then(serde_json::Value::as_f64),
                 eccentricity: planet.get("orbital")?
                     .get("eccentricity").and_then(serde_json::Value::as_f64),
+                inclination_rad: planet.get("orbital")?
+                    .get("inclinationRad").and_then(serde_json::Value::as_f64),
+                bulk_density_kg_m3: read_number(planet, "bulkDensityKgM3"),
+                game_data,
                 satellite_count: satellites.len(), satellites,
             })
         }).collect())
@@ -500,7 +524,9 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         disk_outer_radius_au: spec.disk_outer_radius_m / AU,
         planet_count: 0, satellite_count: 0, planets: Vec::new(),
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
-        stage_wall_time_milliseconds: 0.0, completed: false,
+        stage_wall_time_milliseconds: 0.0,
+        stellar_evolution: None, satellite_systems: None,
+        circumplanetary_material_ledger: None, completed: false,
     };
     let pipeline_started = Instant::now();
     match run_formation_pipeline(&formation_request(spec)) {
@@ -512,9 +538,14 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
                 record.planets = summarize_planets(system);
                 record.planet_count = record.planets.len();
                 record.satellite_count = record.planets.iter().map(|planet| planet.satellite_count).sum();
+                record.stellar_evolution = system.get("stellarEvolution").cloned();
+                record.satellite_systems = system.get("satelliteSystems").cloned();
+                record.circumplanetary_material_ledger = system.get("circumplanetaryMaterialLedger").cloned();
                 record.completed = result.completed && !record.planets.is_empty()
                     && system.get("stellar").is_some()
-                    && system.get("satelliteSystems").is_some();
+                    && record.stellar_evolution.is_some()
+                    && record.satellite_systems.is_some()
+                    && record.circumplanetary_material_ledger.is_some();
             }
             record.status = if record.completed { "complete".into() } else { "incomplete".into() };
             if !record.completed {
