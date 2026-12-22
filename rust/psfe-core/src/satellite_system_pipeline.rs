@@ -3,6 +3,9 @@
 //! or energy-loss channels. All values use SI units.
 use serde::{Deserialize, Serialize};
 
+use crate::circumplanetary_dust_2d::{
+    evolve_circumplanetary_dust_2d, CircumplanetaryDust2DInput, CircumplanetaryDust2DResult,
+};
 use crate::circumplanetary_hydrodynamics_2d::{
     evolve_circumplanetary_hydrodynamics_2d, CircumplanetaryHydro2DInput,
     CircumplanetaryHydro2DResult,
@@ -64,6 +67,21 @@ pub struct CircumplanetaryHydro2DRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryDust2DRequest {
+    pub id: String, pub parent_id: String, pub gas_disk_id: String,
+    pub temperature_k: Vec<f64>, pub mean_molecular_weight: f64,
+    pub initial_dust_surface_density_kg_m2: Vec<f64>, pub stokes_number: Vec<f64>,
+    pub turbulent_schmidt_number: f64, pub duration_seconds: f64,
+    pub maximum_time_steps: Option<usize>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryDust2DRecord {
+    pub id: String, pub parent_id: String, pub gas_disk_id: String,
+    pub evolution: CircumplanetaryDust2DResult,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemPipelineInput {
     #[serde(default)]
     pub circumplanetary_formation: Option<CircumplanetaryFormationInput>,
@@ -82,6 +100,9 @@ pub struct SatelliteSystemPipelineInput {
     /// Optional 2D gas-disk evolutions, explicitly associated with their parent bodies.
     #[serde(default)]
     pub circumplanetary_hydrodynamics_2d: Vec<CircumplanetaryHydro2DRequest>,
+    /// Dust bins consume the exact evolved gas state identified by gasDiskId.
+    #[serde(default)]
+    pub circumplanetary_dust_2d: Vec<CircumplanetaryDust2DRequest>,
     /// Optional direct mutual N-body evolution; all satellite states must match lifecycle records.
     #[serde(default)]
     pub satellite_dynamics: Option<SatelliteSystemDynamicsInput>,
@@ -123,6 +144,7 @@ pub struct SatelliteSystemPipelineResult {
     pub circumplanetary_accretion: Vec<CircumplanetaryAccretionResult>,
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionResult>,
     pub circumplanetary_hydrodynamics_2d: Vec<CircumplanetaryHydro2DRecord>,
+    pub circumplanetary_dust_2d: Vec<CircumplanetaryDust2DRecord>,
     pub satellites: Vec<SatelliteLifecycleRecord>,
     pub mass_ledger: SatelliteSystemMassLedger,
     pub satellite_dynamics: Option<SatelliteSystemDynamicsResult>,
@@ -284,6 +306,29 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         });
     }
 
+    let mut circumplanetary_dust_2d = Vec::with_capacity(input.circumplanetary_dust_2d.len());
+    let mut dust_ids = std::collections::HashSet::new();
+    for request in &input.circumplanetary_dust_2d {
+        if request.id.trim().is_empty() || request.parent_id.trim().is_empty() || request.gas_disk_id.trim().is_empty() {
+            return Err("2D circumplanetary dust id, parentId and gasDiskId must not be empty.".into());
+        }
+        if !dust_ids.insert(request.id.as_str()) { return Err(format!("Duplicate 2D CPD dust-bin ID '{}'.", request.id)); }
+        let gas = circumplanetary_hydrodynamics_2d.iter()
+            .find(|record| record.evolution.id == request.gas_disk_id && record.parent_id == request.parent_id)
+            .ok_or_else(|| format!("2D CPD dust request '{}' references missing gas disk '{}' for parent '{}'.", request.id, request.gas_disk_id, request.parent_id))?;
+        let dust_input = CircumplanetaryDust2DInput {
+            id: request.id.clone(), gas: gas.evolution.clone(),
+            temperature_k: request.temperature_k.clone(), mean_molecular_weight: request.mean_molecular_weight,
+            initial_dust_surface_density_kg_m2: request.initial_dust_surface_density_kg_m2.clone(),
+            stokes_number: request.stokes_number.clone(), turbulent_schmidt_number: request.turbulent_schmidt_number,
+            duration_seconds: request.duration_seconds, maximum_time_steps: request.maximum_time_steps,
+        };
+        let evolution = evolve_circumplanetary_dust_2d(&dust_input)?;
+        circumplanetary_dust_2d.push(CircumplanetaryDust2DRecord {
+            id: request.id.clone(), parent_id: request.parent_id.clone(), gas_disk_id: request.gas_disk_id.clone(), evolution,
+        });
+    }
+
     // Couple the actual lifecycle records to mutual N-body evolution only when the
     // caller supplies complete osculating elements and matching parent parameters.
     let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
@@ -315,7 +360,7 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         status: status.into(), circumplanetary_formation: cpd,
         satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
         circumplanetary_accretion, circumplanetary_disk_evolution,
-        circumplanetary_hydrodynamics_2d, satellites,
+        circumplanetary_hydrodynamics_2d, circumplanetary_dust_2d, satellites,
         mass_ledger,
         satellite_dynamics,
         caveats: vec![
@@ -324,7 +369,7 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
             "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
             "Tidal evolution is applied only to known, near-circular satellites. Captured eccentric satellites require a separate circularization model before this stage.".into(),
-            "The 2D CPD gas-disk stage is executed and attached to its parent lifecycle record, but it does not yet alter satellite solid mass: a conservative dust/solid transport and accretion closure is required before that feedback is physical.".into(),
+            "The 2D CPD dust stage consumes the exact gas state from its named parent gas-disk run; it conserves dust mass and reports drift/diffusion, but does not yet convert solids into satellite mass.".into(),
             "Circumplanetary accretion and disk depletion are reported as mass-accounting stages; their outputs are not silently fed back into the CPD radial profile.".into(),
         ],
     })
@@ -385,11 +430,42 @@ mod tests {
             circumplanetary_formation: None, satellite_captures: vec![],
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
             circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
-            circumplanetary_hydrodynamics_2d: vec![], satellite_dynamics: None,
+            circumplanetary_hydrodynamics_2d: vec![], circumplanetary_dust_2d: vec![], satellite_dynamics: None,
         }
     }
 
 
+
+    #[test]
+    fn two_dimensional_dust_consumes_the_exact_evolved_parent_gas_disk() {
+        let mut input = empty_input(); let nr=4usize; let np=4usize; let n=nr*np;
+        input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest { parent_id:"jupiter".into(), input:CircumplanetaryHydro2DInput {
+            id:"jupiter-cpd-gas".into(),planet_mass_kg:1.898e27,planet_radius_m:7.0e7,
+            radial_edges_m:(0..=nr).map(|i|1.5e8+i as f64*1.0e7).collect(),azimuthal_cells:np,
+            initial_gas_surface_density_kg_m2:vec![1000.0;n],temperature_k:vec![150.0;n],mean_molecular_weight:2.34,
+            alpha_viscosity:0.0,duration_seconds:10.0,photoevaporation_rate_kg_m2_s:None,
+            planet_accretion_inner_boundary:Some(false),maximum_time_steps:Some(100),
+        }});
+        input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+            id:"jupiter-pebbles-st01".into(),parent_id:"jupiter".into(),gas_disk_id:"jupiter-cpd-gas".into(),
+            temperature_k:vec![150.0;n],mean_molecular_weight:2.34,initial_dust_surface_density_kg_m2:vec![10.0;n],
+            stokes_number:vec![0.1;n],turbulent_schmidt_number:1.0,duration_seconds:10.0,maximum_time_steps:Some(1000),
+        });
+        let result=run_satellite_system_pipeline(&input).unwrap();assert_eq!(result.circumplanetary_hydrodynamics_2d.len(),1);
+        assert_eq!(result.circumplanetary_dust_2d.len(),1);let dust=&result.circumplanetary_dust_2d[0];
+        assert_eq!(dust.gas_disk_id,"jupiter-cpd-gas");assert_eq!(dust.parent_id,"jupiter");
+        assert!(dust.evolution.final_dust_mass_kg>0.0);
+        assert!(dust.evolution.mass_conservation_error_kg.abs()/dust.evolution.initial_dust_mass_kg<1.0e-8);
+        assert_eq!(result.mass_ledger.total_satellite_mass_kg,0.0);
+    }
+    #[test]
+    fn dust_pipeline_rejects_unknown_parent_gas_disk_reference() {
+        let mut input=empty_input();input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
+            id:"dust".into(),parent_id:"jupiter".into(),gas_disk_id:"missing".into(),temperature_k:vec![],
+            mean_molecular_weight:2.34,initial_dust_surface_density_kg_m2:vec![],stokes_number:vec![],
+            turbulent_schmidt_number:1.0,duration_seconds:1.0,maximum_time_steps:None,
+        });assert!(run_satellite_system_pipeline(&input).unwrap_err().contains("references missing gas disk"));
+    }
     #[test]
     fn two_dimensional_cpd_hydrodynamics_runs_inside_parent_satellite_lifecycle() {
         let mut input = empty_input();
