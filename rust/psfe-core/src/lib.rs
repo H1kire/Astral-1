@@ -31,6 +31,7 @@ pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
 pub mod satellite_interactions;
+pub mod satellite_dynamics;
 pub mod satellite_tides;
 pub mod circumplanetary_formation;
 pub mod circumplanetary_hydrodynamics;
@@ -457,6 +458,18 @@ mod wasm_api {
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-capacity result: {e}")))
     }
 
+
+    /// Integrate a mutually interacting parent-and-satellite system with physical collision detection.
+    #[wasm_bindgen]
+    pub fn integrate_satellite_system_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_dynamics::SatelliteSystemDynamicsInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid satellite dynamics input: {error}")))?;
+        let result = crate::satellite_dynamics::integrate_satellite_system(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize satellite dynamics result: {error}")))
+    }
 
     /// Run the composed satellite-system lifecycle without inventing encounters or dissipation.
     #[wasm_bindgen]

@@ -1,0 +1,106 @@
+//! Mutual Newtonian evolution of a planet and its satellite system.
+//! Satellite osculating elements are converted to a barycentric Cartesian state;
+//! all bodies then gravitate mutually and physical contacts halt the integration.
+use serde::{Deserialize,Serialize};
+use crate::n_body::{CollisionAwareNBodyInput,NBody};
+use crate::collision::CollisionBody;
+
+const G:f64=6.67430e-11;
+const MAX_SATELLITES:usize=127;
+const MAX_STEPS:u64=2_000_000;
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteOrbitInitialCondition{
+ pub id:String,pub mass_kg:f64,pub physical_radius_m:f64,pub semi_major_axis_m:f64,
+ pub eccentricity:f64,pub inclination_rad:f64,pub longitude_ascending_node_rad:f64,
+ pub argument_periapsis_rad:f64,pub mean_anomaly_rad:f64,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteSystemDynamicsInput{
+ pub id:String,pub parent_id:String,pub parent_mass_kg:f64,pub parent_radius_m:f64,
+ pub satellites:Vec<SatelliteOrbitInitialCondition>,pub duration_seconds:f64,
+ pub maximum_time_step_seconds:f64,pub maximum_steps:Option<u64>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct SatelliteSystemDynamicsResult{
+ pub id:String,pub parent_id:String,pub initial_satellite_count:usize,
+ pub elapsed_time_seconds:f64,pub requested_duration_seconds:f64,
+ pub integration:crate::n_body::NBodySnapshot,
+ pub first_collision:Option<crate::collision::CollisionCandidate>,
+ pub halted_by_collision:bool,pub initial_total_mass_kg:f64,
+ pub final_total_mass_kg:f64,pub caveats:Vec<String>,
+}
+fn positive(v:f64,n:&str)->Result<(),String>{if !v.is_finite()||v<=0.0{Err(format!("{n} must be finite and positive."))}else{Ok(())}}
+fn finite(v:f64,n:&str)->Result<(),String>{if !v.is_finite(){Err(format!("{n} must be finite."))}else{Ok(())}}
+fn solve_eccentric_anomaly(mean:f64,e:f64)->f64{
+ let m=mean.rem_euclid(2.0*std::f64::consts::PI);
+ let mut x=if e<0.8{m}else{std::f64::consts::PI};
+ for _ in 0..32{let f=x-e*x.sin()-m;let d=1.0-e*x.cos();let step=f/d;x-=step;if step.abs()<2e-14{break}}
+ x
+}
+fn rotate_orbit(v:[f64;3],node:f64,inc:f64,arg:f64)->[f64;3]{
+ let(cn,sn)=(node.cos(),node.sin());let(ci,si)=(inc.cos(),inc.sin());let(cw,sw)=(arg.cos(),arg.sin());
+ let r11=cn*cw-sn*sw*ci;let r12=-cn*sw-sn*cw*ci;
+ let r21=sn*cw+cn*sw*ci;let r22=-sn*sw+cn*cw*ci;
+ [r11*v[0]+r12*v[1],r21*v[0]+r22*v[1],sw*si*v[0]+cw*si*v[1]]
+}
+fn dot(a:[f64;3],b:[f64;3])->f64{a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+fn add(a:[f64;3],b:[f64;3])->[f64;3]{[a[0]+b[0],a[1]+b[1],a[2]+b[2]]}
+fn scale(a:[f64;3],s:f64)->[f64;3]{[a[0]*s,a[1]*s,a[2]*s]}
+pub fn integrate_satellite_system(i:&SatelliteSystemDynamicsInput)->Result<SatelliteSystemDynamicsResult,String>{
+ if i.id.trim().is_empty()||i.parent_id.trim().is_empty(){return Err("System and parent IDs must not be empty.".into())}
+ if i.satellites.is_empty()||i.satellites.len()>MAX_SATELLITES{return Err(format!("Satellite system requires 1..={MAX_SATELLITES} satellites."))}
+ positive(i.parent_mass_kg,"parentMassKg")?;positive(i.parent_radius_m,"parentRadiusM")?;
+ positive(i.duration_seconds,"durationSeconds")?;positive(i.maximum_time_step_seconds,"maximumTimeStepSeconds")?;
+ let max_steps=i.maximum_steps.unwrap_or(500_000);
+ if max_steps==0||max_steps>MAX_STEPS{return Err(format!("maximumSteps must be 1..={MAX_STEPS}"))}
+ let mut ids=std::collections::HashSet::new();ids.insert(i.parent_id.as_str());
+ let mut total_mass=i.parent_mass_kg;
+ let mut states=Vec::with_capacity(i.satellites.len());
+ for (index,s) in i.satellites.iter().enumerate(){
+  if s.id.trim().is_empty()||!ids.insert(s.id.as_str()){return Err("Satellite IDs must be non-empty and unique, including the parent.".into())}
+  positive(s.mass_kg,&format!("satellites[{index}].massKg"))?;positive(s.physical_radius_m,&format!("satellites[{index}].physicalRadiusM"))?;
+  positive(s.semi_major_axis_m,&format!("satellites[{index}].semiMajorAxisM"))?;
+  for (v,n) in [(s.inclination_rad,"inclinationRad"),(s.longitude_ascending_node_rad,"longitudeAscendingNodeRad"),(s.argument_periapsis_rad,"argumentPeriapsisRad"),(s.mean_anomaly_rad,"meanAnomalyRad")]{finite(v,&format!("satellites[{index}].{n}"))?}
+  if !s.eccentricity.is_finite()||!(0.0..1.0).contains(&s.eccentricity){return Err(format!("Satellite '{}' eccentricity must be in [0,1).",s.id))}
+  let q=s.semi_major_axis_m*(1.0-s.eccentricity);
+  if q<=i.parent_radius_m+s.physical_radius_m{return Err(format!("Satellite '{}' initial osculating periapsis intersects the parent.",s.id))}
+  let mu=G*(i.parent_mass_kg+s.mass_kg);
+  let ecc_anomaly=solve_eccentric_anomaly(s.mean_anomaly_rad,s.eccentricity);
+  let ce=ecc_anomaly.cos();let se=ecc_anomaly.sin();let root=(1.0-s.eccentricity*s.eccentricity).sqrt();
+  let denom=1.0-s.eccentricity*ce;
+  let pos=rotate_orbit([s.semi_major_axis_m*(ce-s.eccentricity),s.semi_major_axis_m*root*se,0.0],s.longitude_ascending_node_rad,s.inclination_rad,s.argument_periapsis_rad);
+  let vel=rotate_orbit([-((mu/s.semi_major_axis_m).sqrt())*se/denom,((mu/s.semi_major_axis_m).sqrt())*root*ce/denom,0.0],s.longitude_ascending_node_rad,s.inclination_rad,s.argument_periapsis_rad);
+  states.push((s,pos,vel));total_mass+=s.mass_kg;
+ }
+ // Convert parent-centric osculating states to the system barycentric frame.
+ let mut weighted_position=[0.0;3];let mut weighted_velocity=[0.0;3];
+ for(s,p,v)in &states{weighted_position=add(weighted_position,scale(*p,s.mass_kg));weighted_velocity=add(weighted_velocity,scale(*v,s.mass_kg))}
+ let parent_position=scale(weighted_position,-1.0/i.parent_mass_kg);
+ let parent_velocity=scale(weighted_velocity,-1.0/i.parent_mass_kg);
+ let mut bodies=vec![CollisionBody{body:NBody{id:i.parent_id.clone(),mass_kg:i.parent_mass_kg,position_m:parent_position,velocity_m_per_second:parent_velocity},physical_radius_m:i.parent_radius_m}];
+ for(s,p,v)in &states{bodies.push(CollisionBody{body:NBody{id:s.id.clone(),mass_kg:s.mass_kg,position_m:add(parent_position,*p),velocity_m_per_second:add(parent_velocity,*v)},physical_radius_m:s.physical_radius_m})}
+ let steps=(i.duration_seconds/i.maximum_time_step_seconds).ceil().max(1.0) as u64;
+ if steps>max_steps{return Err(format!("Satellite integration needs {steps} steps, exceeding maximumSteps={max_steps}."))}
+ let dt=i.duration_seconds/steps as f64;
+ let result=crate::n_body::integrate_n_body_with_collision_detection(&CollisionAwareNBodyInput{bodies,time_step_seconds:dt,steps})?;
+ let final_mass=result.integration.bodies.iter().map(|b|b.mass_kg).sum();
+ Ok(SatelliteSystemDynamicsResult{id:i.id.clone(),parent_id:i.parent_id.clone(),initial_satellite_count:i.satellites.len(),elapsed_time_seconds:result.integration.elapsed_time_seconds,requested_duration_seconds:i.duration_seconds,integration:result.integration,first_collision:result.first_collision,halted_by_collision:result.halted_by_collision,initial_total_mass_kg:total_mass,final_total_mass_kg:final_mass,caveats:vec![
+ "All satellites and the parent mutually interact through Newtonian gravity; no test-particle or independent-Kepler-orbit approximation is used after initialization.".into(),
+ "Initial elements are osculating two-body elements about the parent, transformed to a barycentric Cartesian state before integration.".into(),
+ "Physical contact halts at the earliest swept-sphere event. The collision is not merged or fragmented automatically; pass the event through the explicit material/impact closure and restart from the post-impact state.".into(),
+ "This is a finite-duration direct N-body integration, not proof of billion-year stability. Accuracy depends on the chosen maximum step and the available substep budget.".into(),
+ "Tidal dissipation, planetary oblateness, stellar perturbations and disk torques are not included in this isolated parent-satellite subsystem.".into()]})
+}
+#[cfg(test)]mod tests{
+ use super::*;
+ fn fixture()->SatelliteSystemDynamicsInput{SatelliteSystemDynamicsInput{id:"moon-system".into(),parent_id:"planet".into(),parent_mass_kg:1.0e26,parent_radius_m:7.0e7,satellites:vec![
+ SatelliteOrbitInitialCondition{id:"moon-a".into(),mass_kg:1.0e20,physical_radius_m:1.0e6,semi_major_axis_m:2.0e8,eccentricity:0.01,inclination_rad:0.02,longitude_ascending_node_rad:0.3,argument_periapsis_rad:0.4,mean_anomaly_rad:0.7},
+ SatelliteOrbitInitialCondition{id:"moon-b".into(),mass_kg:2.0e20,physical_radius_m:1.2e6,semi_major_axis_m:3.2e8,eccentricity:0.02,inclination_rad:0.04,longitude_ascending_node_rad:1.2,argument_periapsis_rad:0.8,mean_anomaly_rad:2.0}],duration_seconds:500.0,maximum_time_step_seconds:1.0,maximum_steps:Some(1000)}}
+ #[test]fn integrates_mutual_satellite_gravity_in_barycentric_frame(){let r=integrate_satellite_system(&fixture()).unwrap();assert!(!r.halted_by_collision);assert_eq!(r.integration.bodies.len(),3);assert_eq!(r.integration.steps_completed,500);assert!(r.integration.relative_energy_error<1e-8);assert!(r.integration.bodies.iter().all(|b|b.position_m.iter().chain(b.velocity_m_per_second.iter()).all(|x|x.is_finite())));let p=r.integration.final_linear_momentum_kg_m_per_second;assert!(dot(p,p).sqrt()<1e12)}
+ #[test]fn rejects_periapsis_inside_parent_and_invalid_orbit(){let mut i=fixture();i.satellites[0].semi_major_axis_m=1.0e8;i.satellites[0].eccentricity=0.4;assert!(integrate_satellite_system(&i).unwrap_err().contains("periapsis"));let mut i=fixture();i.satellites[0].eccentricity=1.0;assert!(integrate_satellite_system(&i).is_err())}
+ #[test]fn rejects_budget_exhaustion_instead_of_silently_coarsening(){let mut i=fixture();i.duration_seconds=10_000.0;i.maximum_steps=Some(10);assert!(integrate_satellite_system(&i).unwrap_err().contains("maximumSteps"))}
+}
