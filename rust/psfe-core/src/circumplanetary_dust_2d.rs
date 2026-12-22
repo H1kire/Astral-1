@@ -77,7 +77,10 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
     let initial=mass(&gas.radial_edges_m,np,&dust);
     if initial<=0.0{return Err("Initial dust mass must be positive.".into());}
     let mut vr=vec![0.0;n];let mut vp=vec![0.0;n];let mut diff=vec![0.0;n];
-    for r in 0..nr{for p in 0..np{let k=r*np+p;let sig=gas.gas_surface_density_kg_m2[k];if sig<=0.0{continue;}
+    let maximum_gas_column = gas.gas_surface_density_kg_m2.iter().copied().fold(0.0_f64, f64::max);
+    // Below this relative floor the continuum gas-drag closure is no longer reliable.
+    let gas_density_floor = maximum_gas_column * 1.0e-12;
+    for r in 0..nr{for p in 0..np{let k=r*np+p;let sig=gas.gas_surface_density_kg_m2[k];if sig<=gas_density_floor{continue;}
         let cs2=KB*input.temperature_k[k]/(input.mean_molecular_weight*MP);let sound_speed=cs2.sqrt();let vk=radii[r]*gas.azimuthal_angular_velocity_rad_s[k];
         let st=input.stokes_number[k];let st2=st*st;let denom=1.0+st2;
         let left=if r==0{k}else{(r-1)*np+p};let right=if r+1==nr{k}else{(r+1)*np+p};
@@ -91,12 +94,17 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         let gas_vr=if raw_gas_vr.is_finite(){raw_gas_vr.clamp(-sound_speed,sound_speed)}else{0.0};
         let pl=gas.gas_surface_density_kg_m2[left]*KB*input.temperature_k[left]/(input.mean_molecular_weight*MP);
         let pr=gas.gas_surface_density_kg_m2[right]*KB*input.temperature_k[right]/(input.mean_molecular_weight*MP);
-        let dlnp=if r==0||r+1==nr||pl<=0.0||pr<=0.0{0.0}else{(pr.ln()-pl.ln())/((radii[r+1].ln()-radii[r-1].ln()))};
-        let eta=(-0.5*(cs2/(vk*vk))*dlnp).max(-0.5).min(0.5);
+        let log_span = if r==0||r+1==nr { 0.0 } else { radii[r+1].ln()-radii[r-1].ln() };
+        let dlnp=if r==0||r+1==nr||pl<=0.0||pr<=0.0||!pl.is_finite()||!pr.is_finite()||!log_span.is_finite()||log_span<=0.0 {0.0}else{(pr.ln()-pl.ln())/log_span};
+        let eta_raw=-0.5*(cs2/(vk*vk))*dlnp;
+        let eta=if eta_raw.is_finite(){eta_raw.clamp(-0.5,0.5)}else{0.0};
         let drift=-2.0*eta*vk*st/denom;
-        vr[k]=gas_vr/denom+drift;
-        vp[k]=vk-eta*vk/denom-0.5*st*gas_vr/denom;
-        diff[k]=gas.viscosity_m2_s[k]/(input.turbulent_schmidt_number*denom);
+        let radial_velocity=gas_vr/denom+drift;
+        let azimuthal_velocity=vk-eta*vk/denom-0.5*st*gas_vr/denom;
+        vr[k]=if radial_velocity.is_finite(){radial_velocity}else{0.0};
+        vp[k]=if azimuthal_velocity.is_finite(){azimuthal_velocity}else{vk};
+        let diffusivity=gas.viscosity_m2_s[k]/(input.turbulent_schmidt_number*denom);
+        diff[k]=if diffusivity.is_finite()&&diffusivity>=0.0{diffusivity}else{0.0};
     }}
     let axisymmetric=(0..nr).all(|r|{
         let base=r*np;
@@ -179,6 +187,16 @@ mod tests{
   assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1.0e-8);
   assert!(y.completed_steps>0&&y.completed_steps<=200_000);
   let _=(nr,np);
+ }
+ #[test]fn extremely_depleted_gas_uses_drag_free_cells_without_nonfinite_fluxes(){
+  let mut x=fixture();
+  let np=x.gas.azimuthal_cells;
+  for p in 0..np{x.gas.gas_surface_density_kg_m2[p]=1.0e-200;}
+  let y=evolve_circumplanetary_dust_2d(&x).unwrap();
+  assert!(y.radial_drift_velocity_m_s.iter().all(|v|v.is_finite()));
+  assert!(y.azimuthal_velocity_m_s.iter().all(|v|v.is_finite()));
+  assert!(y.turbulent_diffusivity_m2_s.iter().all(|v|v.is_finite()&&*v>=0.0));
+  assert!(y.dust_surface_density_kg_m2.iter().all(|v|v.is_finite()&&*v>=0.0));
  }
  #[test]fn near_vacuum_gas_velocity_reconstruction_stays_finite_and_subsonic(){
   let mut x=fixture();
