@@ -48,6 +48,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
+use crate::circumplanetary_hydrodynamics_2d::CircumplanetaryHydro2DInput;
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
     CircumplanetaryParent,
