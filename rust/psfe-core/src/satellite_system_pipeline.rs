@@ -80,6 +80,26 @@ pub struct CircumplanetaryDust2DRecord {
     pub id: String, pub parent_id: String, pub gas_disk_id: String,
     pub evolution: CircumplanetaryDust2DResult,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetarySolidAccretionRequest {
+    pub id: String,
+    pub parent_id: String,
+    pub gas_disk_id: String,
+    pub dust_bin_id: String,
+    /// Explicit embryo IDs; an empty list deliberately means no capture.
+    #[serde(default)]
+    pub embryo_ids: Vec<String>,
+    pub duration_seconds: f64,
+    pub maximum_time_steps: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetarySolidAccretionRecord {
+    pub evolution: crate::circumplanetary_solid_accretion::CircumplanetarySolidAccretionResult,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SatelliteSystemPipelineInput {
@@ -103,6 +123,9 @@ pub struct SatelliteSystemPipelineInput {
     /// Dust bins consume the exact evolved gas state identified by gasDiskId.
     #[serde(default)]
     pub circumplanetary_dust_2d: Vec<CircumplanetaryDust2DRequest>,
+    /// Consume evolved 2D dust and grow explicitly selected satellite embryos.
+    #[serde(default)]
+    pub circumplanetary_solid_accretion: Vec<CircumplanetarySolidAccretionRequest>,
     /// Optional direct mutual N-body evolution; all satellite states must match lifecycle records.
     #[serde(default)]
     pub satellite_dynamics: Option<SatelliteSystemDynamicsInput>,
@@ -128,6 +151,7 @@ pub struct SatelliteSystemMassLedger {
     pub dissipative_capture_mass_kg: f64,
     pub encounter_capture_mass_kg: f64,
     pub ring_accreted_satellite_mass_kg: f64,
+    pub solid_accreted_satellite_mass_kg: f64,
     pub total_satellite_mass_kg: f64,
     pub satellite_count: usize,
     pub mass_sources_require_independent_inputs: bool,
@@ -145,6 +169,7 @@ pub struct SatelliteSystemPipelineResult {
     pub circumplanetary_disk_evolution: Vec<CircumplanetaryDiskEvolutionResult>,
     pub circumplanetary_hydrodynamics_2d: Vec<CircumplanetaryHydro2DRecord>,
     pub circumplanetary_dust_2d: Vec<CircumplanetaryDust2DRecord>,
+    pub circumplanetary_solid_accretion: Vec<CircumplanetarySolidAccretionRecord>,
     pub satellites: Vec<SatelliteLifecycleRecord>,
     pub mass_ledger: SatelliteSystemMassLedger,
     pub satellite_dynamics: Option<SatelliteSystemDynamicsResult>,
@@ -329,6 +354,79 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         });
     }
 
+    // Convert the evolved 2D dust reservoir into embryo mass through a conservative,
+    // competitive sink. Gas, dust and embryo identities must all match explicitly.
+    let mut circumplanetary_solid_accretion = Vec::with_capacity(input.circumplanetary_solid_accretion.len());
+    let mut solid_accreted_mass = 0.0;
+    let mut solid_request_ids = std::collections::HashSet::new();
+    for request in &input.circumplanetary_solid_accretion {
+        if request.id.trim().is_empty() || request.parent_id.trim().is_empty()
+            || request.gas_disk_id.trim().is_empty() || request.dust_bin_id.trim().is_empty() {
+            return Err("Solid-accretion id, parentId, gasDiskId and dustBinId must not be empty.".into());
+        }
+        if !solid_request_ids.insert(request.id.as_str()) {
+            return Err(format!("Duplicate solid-accretion request ID '{}'.", request.id));
+        }
+        let dust_record = circumplanetary_dust_2d.iter()
+            .find(|record| record.id == request.dust_bin_id
+                && record.parent_id == request.parent_id
+                && record.gas_disk_id == request.gas_disk_id)
+            .ok_or_else(|| format!("Solid-accretion request '{}' references missing evolved dust bin '{}' for parent '{}'.", request.id, request.dust_bin_id, request.parent_id))?;
+        let gas_record = circumplanetary_hydrodynamics_2d.iter()
+            .find(|record| record.parent_id == request.parent_id && record.evolution.id == request.gas_disk_id)
+            .ok_or_else(|| format!("Solid-accretion request '{}' references missing gas disk '{}'.", request.id, request.gas_disk_id))?;
+        let gas_request = input.circumplanetary_hydrodynamics_2d.iter()
+            .find(|record| record.parent_id == request.parent_id && record.input.id == request.gas_disk_id)
+            .ok_or_else(|| format!("Solid-accretion request '{}' cannot resolve the original gas-disk parameters.", request.id))?;
+        let dust_request = input.circumplanetary_dust_2d.iter()
+            .find(|record| record.id == request.dust_bin_id && record.parent_id == request.parent_id
+                && record.gas_disk_id == request.gas_disk_id)
+            .ok_or_else(|| format!("Solid-accretion request '{}' cannot resolve the original dust-bin parameters.", request.id))?;
+        let mut embryo_ids = std::collections::HashSet::new();
+        let mut embryos = Vec::new();
+        for embryo_id in &request.embryo_ids {
+            if embryo_id.trim().is_empty() || !embryo_ids.insert(embryo_id.as_str()) {
+                return Err(format!("Solid-accretion request '{}' contains an empty or duplicate embryo ID.", request.id));
+            }
+            let satellite = satellites.iter().find(|record| record.id == *embryo_id
+                && record.parent_id == request.parent_id)
+                .ok_or_else(|| format!("Solid-accretion request '{}' references unknown embryo '{}' for parent '{}'.", request.id, embryo_id, request.parent_id))?;
+            embryos.push(crate::circumplanetary_solid_accretion::SolidAccretionEmbryo {
+                id: satellite.id.clone(), mass_kg: satellite.mass_kg,
+                physical_radius_m: satellite.physical_radius_m,
+                semi_major_axis_m: satellite.final_semi_major_axis_m,
+            });
+        }
+        let dust_evolution = &dust_record.evolution;
+        let solid_input = crate::circumplanetary_solid_accretion::CircumplanetarySolidAccretionInput {
+            id: request.id.clone(), parent_id: request.parent_id.clone(),
+            dust_bin_id: request.dust_bin_id.clone(),
+            parent_mass_kg: gas_request.input.planet_mass_kg,
+            radial_edges_m: gas_record.evolution.radial_edges_m.clone(),
+            azimuthal_cells: gas_record.evolution.azimuthal_cells,
+            gas_surface_density_kg_m2: gas_record.evolution.gas_surface_density_kg_m2.clone(),
+            temperature_k: dust_request.temperature_k.clone(),
+            mean_molecular_weight: dust_request.mean_molecular_weight,
+            dust_surface_density_kg_m2: dust_evolution.dust_surface_density_kg_m2.clone(),
+            stokes_number: dust_request.stokes_number.clone(),
+            dust_radial_velocity_m_s: dust_evolution.radial_drift_velocity_m_s.clone(),
+            dust_azimuthal_velocity_m_s: dust_evolution.azimuthal_velocity_m_s.clone(),
+            duration_seconds: request.duration_seconds,
+            maximum_time_steps: request.maximum_time_steps,
+            embryos,
+        };
+        let evolution = crate::circumplanetary_solid_accretion::accrete_circumplanetary_solids(&solid_input)?;
+        for grown in &evolution.embryos {
+            let satellite = satellites.iter_mut().find(|record| record.id == grown.id
+                && record.parent_id == request.parent_id)
+                .ok_or_else(|| format!("Accretion result references vanished embryo '{}'.", grown.id))?;
+            satellite.mass_kg = grown.final_mass_kg;
+            satellite.physical_radius_m = grown.final_physical_radius_m;
+            solid_accreted_mass += grown.captured_solid_mass_kg;
+        }
+        circumplanetary_solid_accretion.push(CircumplanetarySolidAccretionRecord { evolution });
+    }
+
     // Couple the actual lifecycle records to mutual N-body evolution only when the
     // caller supplies complete osculating elements and matching parent parameters.
     let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
@@ -343,12 +441,13 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         Some(result)
     } else { None };
 
-    let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass;
+    let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass + solid_accreted_mass;
     let mass_ledger = SatelliteSystemMassLedger {
         circumplanetary_formed_satellite_mass_kg: cpd_mass,
         dissipative_capture_mass_kg: dissipative_capture_mass,
         encounter_capture_mass_kg: encounter_capture_mass,
         ring_accreted_satellite_mass_kg: ring_mass,
+        solid_accreted_satellite_mass_kg: solid_accreted_mass,
         total_satellite_mass_kg: total_satellite_mass,
         satellite_count: satellites.len(),
         mass_sources_require_independent_inputs: true,
@@ -360,8 +459,8 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         status: status.into(), circumplanetary_formation: cpd,
         satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
         circumplanetary_accretion, circumplanetary_disk_evolution,
-        circumplanetary_hydrodynamics_2d, circumplanetary_dust_2d, satellites,
-        mass_ledger,
+        circumplanetary_hydrodynamics_2d, circumplanetary_dust_2d,
+        circumplanetary_solid_accretion, satellites, mass_ledger,
         satellite_dynamics,
         caveats: vec![
             "Optional satellite N-body evolution is coupled to the lifecycle only when explicit osculating elements exactly identify the current satellite records; it does not silently infer missing orbital angles or phases.".into(),
@@ -369,7 +468,8 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
             "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
             "Tidal evolution is applied only to known, near-circular satellites. Captured eccentric satellites require a separate circularization model before this stage.".into(),
-            "The 2D CPD dust stage consumes the exact gas state from its named parent gas-disk run; it conserves dust mass and reports drift/diffusion, but does not yet convert solids into satellite mass.".into(),
+            "The 2D CPD dust stage consumes the exact gas state from its named parent gas-disk run; the optional solid-accretion closure removes mass conservatively from that evolved dust field and adds it to explicitly named embryos.".into(),
+            "Solid capture is orbit-averaged and uses gravitational focusing plus a bounded drag-settling estimate; it is not a resolved 3D particle-trajectory or embryo-wake calculation.".into(),
             "Circumplanetary accretion and disk depletion are reported as mass-accounting stages; their outputs are not silently fed back into the CPD radial profile.".into(),
         ],
     })
@@ -430,7 +530,8 @@ mod tests {
             circumplanetary_formation: None, satellite_captures: vec![],
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
             circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
-            circumplanetary_hydrodynamics_2d: vec![], circumplanetary_dust_2d: vec![], satellite_dynamics: None,
+            circumplanetary_hydrodynamics_2d: vec![], circumplanetary_dust_2d: vec![],
+            circumplanetary_solid_accretion: vec![], satellite_dynamics: None,
         }
     }
 
