@@ -31,6 +31,19 @@ const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 const EARTH_MASS_KG: f64 = 5.9722e24;
 const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
 const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO: f64 = 20.0;
+const GRAVITATIONAL_CONSTANT: f64 = 6.67430e-11;
+
+/// Диагностический кадр переноса газа из CPD на родительскую планету.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryAccretionHistoryFrame {
+    pub elapsed_time_seconds: f64,
+    pub cumulative_accreted_mass_kg: f64,
+    pub remaining_disk_gas_mass_kg: f64,
+    pub instantaneous_accretion_rate_kg_s: f64,
+    pub accretion_luminosity_w: f64,
+    pub cumulative_gravitational_energy_j: f64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +104,8 @@ pub struct PlanetaryPostProcessedBody {
     pub gas_available_kg: f64,
     pub nebular_gas_captured_kg: f64,
     pub circumplanetary_gas_accreted_kg: f64,
+    pub circumplanetary_accretion_energy_j: f64,
+    pub circumplanetary_gas_accretion_history: Vec<CircumplanetaryAccretionHistoryFrame>,
     pub gas_accretion_rate_limit_kg_per_second: f64,
     pub gap_supply_reduction_factor: f64,
     pub solid_composition: PostProcessingComposition,
@@ -111,6 +126,7 @@ pub struct PlanetaryPostProcessingSnapshot {
     pub total_final_mass_kg: f64,
     pub total_gas_captured_kg: f64,
     pub total_circumplanetary_gas_accreted_kg: f64,
+    pub total_circumplanetary_accretion_energy_j: f64,
     pub total_gas_escaped_kg: f64,
     pub unallocated_nebular_gas_kg: f64,
     pub mass_conservation_error_kg: f64,
@@ -254,6 +270,97 @@ fn material_inventory(
     create_body_material_inventory(&BodyMaterialInventoryInput {
         body_id: body_id.into(), total_mass_kg: atmosphere.final_planet_mass_kg, reservoirs, relative_mass_tolerance: None,
     })
+}
+
+/// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
+/// Сохраняет временной профиль CPD-притока и рассчитывает гравитационную
+/// энергию аккреции. Энергия остаётся диагностикой: тепловой резервуар планеты
+/// не получает её автоматически, пока не появится физическая модель удержания/излучения.
+pub fn apply_circumplanetary_gas_accretion_history(
+    snapshot: &mut PlanetaryPostProcessingSnapshot,
+    history_by_body: &BTreeMap<String, Vec<crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame>>,
+    expected_accreted_by_body: &BTreeMap<String, f64>,
+) -> Result<(), String> {
+    for (id, history) in history_by_body {
+        if !snapshot.bodies.iter().any(|body| &body.id == id) {
+            return Err(format!("Circumplanetary gas history references unknown planet '{id}'."));
+        }
+        if history.is_empty() {
+            return Err(format!("Circumplanetary gas history for '{id}' is empty."));
+        }
+        let mut previous_time = -1.0;
+        let mut previous_mass = 0.0;
+        let mut previous_remaining = f64::INFINITY;
+        for (index, frame) in history.iter().enumerate() {
+            for (value, name) in [
+                (frame.elapsed_time_seconds, "elapsedTimeSeconds"),
+                (frame.cumulative_accreted_by_planet_kg, "cumulativeAccretedByPlanetKg"),
+                (frame.remaining_disk_gas_mass_kg, "remainingDiskGasMassKg"),
+                (frame.instantaneous_accretion_rate_kg_s, "instantaneousAccretionRateKgS"),
+            ] {
+                non_negative(value, &format!("circumplanetaryGasHistory.{id}[{index}].{name}"))?;
+            }
+            if frame.elapsed_time_seconds <= previous_time
+                || frame.cumulative_accreted_by_planet_kg + 1e-10 * previous_mass.max(1.0) < previous_mass
+                || frame.remaining_disk_gas_mass_kg > previous_remaining + 1e-10 * previous_remaining.max(1.0)
+            {
+                return Err(format!("Circumplanetary gas history for '{id}' is not monotonic at frame {index}."));
+            }
+            previous_time = frame.elapsed_time_seconds;
+            previous_mass = frame.cumulative_accreted_by_planet_kg;
+            previous_remaining = frame.remaining_disk_gas_mass_kg;
+        }
+        let expected = expected_accreted_by_body.get(id).copied().unwrap_or(0.0);
+        non_negative(expected, &format!("circumplanetaryGasAccretedKg.{id}"))?;
+        let mismatch = (previous_mass - expected).abs();
+        if mismatch > 1e-8 * expected.max(1.0) {
+            return Err(format!(
+                "Circumplanetary gas history for '{id}' ends at {:.9e} kg, but the CPD ledger reports {:.9e} kg.",
+                previous_mass, expected
+            ));
+        }
+    }
+    for (id, expected) in expected_accreted_by_body {
+        if *expected > 0.0 && !history_by_body.contains_key(id) {
+            return Err(format!("Circumplanetary gas accretion for '{id}' has no time history."));
+        }
+    }
+
+    for body in &mut snapshot.bodies {
+        let Some(history) = history_by_body.get(&body.id) else { continue; };
+        let initial_mass = body.final_mass_kg;
+        let initial_radius = body.physical_radius_m;
+        positive(initial_mass, &format!("{}.initialPlanetMassKg", body.id))?;
+        positive(initial_radius, &format!("{}.initialPlanetRadiusM", body.id))?;
+        let mut previous_cumulative = 0.0;
+        let mut cumulative_energy = 0.0;
+        let mut converted = Vec::with_capacity(history.len());
+        for frame in history {
+            let delta_mass = (frame.cumulative_accreted_by_planet_kg - previous_cumulative).max(0.0);
+            let midpoint_mass = initial_mass + previous_cumulative + 0.5 * delta_mass;
+            cumulative_energy += GRAVITATIONAL_CONSTANT * midpoint_mass / initial_radius * delta_mass;
+            let current_mass = initial_mass + frame.cumulative_accreted_by_planet_kg;
+            let luminosity = GRAVITATIONAL_CONSTANT * current_mass
+                * frame.instantaneous_accretion_rate_kg_s / initial_radius;
+            converted.push(CircumplanetaryAccretionHistoryFrame {
+                elapsed_time_seconds: frame.elapsed_time_seconds,
+                cumulative_accreted_mass_kg: frame.cumulative_accreted_by_planet_kg,
+                remaining_disk_gas_mass_kg: frame.remaining_disk_gas_mass_kg,
+                instantaneous_accretion_rate_kg_s: frame.instantaneous_accretion_rate_kg_s,
+                accretion_luminosity_w: luminosity,
+                cumulative_gravitational_energy_j: cumulative_energy,
+            });
+            previous_cumulative = frame.cumulative_accreted_by_planet_kg;
+        }
+        body.circumplanetary_accretion_energy_j = cumulative_energy;
+        body.circumplanetary_gas_accretion_history = converted;
+        body.caveats.push(
+            "The CPD inflow time series and first-order gravitational accretion luminosity/energy are reported. This energy diagnostic is not yet deposited into the one-zone interior thermal model or fed back into atmospheric cooling/escape.".into()
+        );
+    }
+    snapshot.total_circumplanetary_accretion_energy_j = snapshot.bodies.iter()
+        .map(|body| body.circumplanetary_accretion_energy_j).sum();
+    Ok(())
 }
 
 /// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
@@ -469,6 +576,8 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             physical_radius_m: physical_radius, bulk_density_kg_m3: density, gas_available_kg: gas_available,
             nebular_gas_captured_kg: pre_accreted + atmosphere.gas_captured_kg,
             circumplanetary_gas_accreted_kg: 0.0,
+            circumplanetary_accretion_energy_j: 0.0,
+            circumplanetary_gas_accretion_history: Vec::new(),
             gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
             solid_composition: composition.clone(), material_inventory: inventory, structure, classification,
             interior, atmosphere, thermal,
@@ -489,6 +598,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         gas_allocation: gas_allocation.clone(), bodies, total_solid_mass_kg: total_solid,
         total_final_mass_kg: total_final, total_gas_captured_kg: total_captured,
         total_circumplanetary_gas_accreted_kg: 0.0,
+        total_circumplanetary_accretion_energy_j: 0.0,
         total_gas_escaped_kg: total_escaped, unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
         mass_conservation_error_kg: mass_error,
         caveats: vec![

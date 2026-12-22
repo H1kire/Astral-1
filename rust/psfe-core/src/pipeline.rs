@@ -48,7 +48,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
-use crate::circumplanetary_hydrodynamics_2d::CircumplanetaryHydro2DInput;
+use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
     CircumplanetaryParent,
@@ -1595,6 +1595,7 @@ pub fn run_formation_pipeline(
         .unwrap_or(0.0);
     // Передаём газ, прошедший внутреннюю границу автоматически созданного CPD, в оболочку родительской планеты.
     let mut cpd_gas_by_parent = std::collections::BTreeMap::<String, f64>::new();
+    let mut cpd_gas_history_by_parent = std::collections::BTreeMap::<String, Vec<CircumplanetaryGasAccretionFrame>>::new();
     if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
         for record in &lifecycle.circumplanetary_hydrodynamics_2d {
             if auto_cpd_gas_ids.contains(&record.evolution.id) && record.evolution.accreted_by_planet_kg > 0.0 {
@@ -1608,6 +1609,20 @@ pub fn run_formation_pipeline(
     let pre_cpd_planet_masses = planetary_post_processing.bodies.iter()
         .map(|body| (body.id.clone(), body.final_mass_kg))
         .collect::<std::collections::BTreeMap<_, _>>();
+    if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
+        for record in &lifecycle.circumplanetary_hydrodynamics_2d {
+            if auto_cpd_gas_ids.contains(&record.evolution.id) {
+                if cpd_gas_history_by_parent.insert(record.parent_id.clone(), record.evolution.accretion_history.clone()).is_some() {
+                    return Err(format!("More than one automatically generated CPD gas history was found for parent '{}'.", record.parent_id));
+                }
+            }
+        }
+    }
+    crate::planetary_postprocessing::apply_circumplanetary_gas_accretion_history(
+        &mut planetary_post_processing,
+        &cpd_gas_history_by_parent,
+        &cpd_gas_by_parent,
+    )?;
     crate::planetary_postprocessing::apply_circumplanetary_gas_accretion(
         &mut planetary_post_processing, &cpd_gas_by_parent,
     )?;
