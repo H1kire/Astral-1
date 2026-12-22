@@ -158,7 +158,7 @@ fn emit_rust_report_for_reference_seed() {
         "Final system must include the evolved stellar state");
     assert!(system.get("circumplanetaryMaterialLedger").is_some(),
         "Final system must include the circumplanetary material ledger");
-    assert!(result.diagnostics.iter().any(|diagnostic|
-        diagnostic.stage == psfe_core::contracts::FormationStage::Finalization
-    ), "The run must report finalization diagnostics");
+    assert!(result.stage_snapshots.iter().any(|snapshot|
+        snapshot.get("stage").and_then(serde_json::Value::as_str) == Some("finalization")
+    ), "The run must retain the finalization stage snapshot");
 }
