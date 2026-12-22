@@ -1602,6 +1602,12 @@ pub fn run_formation_pipeline(
             }
         }
     }
+    // The CPD inner-boundary gas is delivered to the envelope at this terminal
+    // coupling point. Preserve the pre-delivery masses for the already-completed
+    // orbital integration: CPD inflow momentum/torques are not resolved here.
+    let pre_cpd_planet_masses = planetary_post_processing.bodies.iter()
+        .map(|body| (body.id.clone(), body.final_mass_kg))
+        .collect::<std::collections::BTreeMap<_, _>>();
     crate::planetary_postprocessing::apply_circumplanetary_gas_accretion(
         &mut planetary_post_processing, &cpd_gas_by_parent,
     )?;
@@ -1695,9 +1701,8 @@ pub fn run_formation_pipeline(
                     serde_json::from_value(migration_value.clone())
                         .map_err(|error| format!("Could not decode final migration state for post-processing N-body handoff: {error}"))?;
                 for migrated in &mut final_migration.bodies {
-                    if let Some(physical) = planetary_post_processing.bodies.iter()
-                        .find(|body| body.id == migrated.id) {
-                        migrated.mass_kg = physical.final_mass_kg;
+                    if let Some(mass) = pre_cpd_planet_masses.get(&migrated.id) {
+                        migrated.mass_kg = *mass;
                     }
                 }
                 let final_encounter = integrate_migrated_system(
