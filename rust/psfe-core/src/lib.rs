@@ -511,6 +511,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-system pipeline result: {e}")))
     }
 
+    /// Accrete solids from an evolved 2D circumplanetary dust field onto explicit embryos.
+    #[wasm_bindgen]
+    pub fn accrete_circumplanetary_solids_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::circumplanetary_solid_accretion::CircumplanetarySolidAccretionInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary solid-accretion input: {e}")))?;
+        let result = crate::circumplanetary_solid_accretion::accrete_circumplanetary_solids(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize solid-accretion result: {e}")))
+    }
+
 
     /// Evolve dust/pebbles on a previously evolved 2D circumplanetary gas grid.
     #[wasm_bindgen]
