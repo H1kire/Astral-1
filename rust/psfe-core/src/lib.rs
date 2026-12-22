@@ -61,8 +61,9 @@ mod wasm_api {
         .map_err(|error| JsValue::from_str(&format!("Could not serialize validation result: {error}")))
     }
 
-    /// Run the currently implemented radial-disk stage of the Rust PSFE pipeline.
-    /// The returned envelope explicitly marks the full formation as incomplete.
+    /// Run the integrated Rust PSFE formation pipeline.
+    /// A final planetary system is returned when the run forms at least one planet;
+    /// otherwise the result contains stage diagnostics and is marked incomplete.
     #[wasm_bindgen]
     pub fn run_formation_pipeline_json(request_json: &str) -> Result<String, JsValue> {
         let request: crate::contracts::FormationRequest = serde_json::from_str(request_json)

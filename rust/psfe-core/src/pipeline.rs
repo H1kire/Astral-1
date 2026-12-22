@@ -1,8 +1,10 @@
-//! Executable early stages of the versioned PSFE formation pipeline.
+//! Executable Rust PSFE formation pipeline.
 //!
-//! This runs radial gas/dust evolution, dust growth, planetesimal conversion,
-//! embryo seeding and a bounded solid-accretion closure. It does not claim to
-//! generate a complete planetary system or finalized endpoint.
+//! The orchestrator runs the currently integrated disk, solid/gas accretion,
+//! migration, N-body, stellar, planetary and satellite stages. A finalized
+//! system is returned when at least one planetary body survives the modeled
+//! formation path; otherwise the envelope still contains the available stage
+//! reports and explicitly marks the system as incomplete.
 
 use std::time::Instant;
 
@@ -2013,8 +2015,8 @@ pub fn run_formation_pipeline(
         "The radial disk stage uses explicit documented defaults for physical parameters absent from FormationRequest.".into(),
         "When enabled, 2-D polar hydrodynamics now runs inside the formation timeline for an initial inner-orbit interval and hands azimuthally averaged gas/dust profiles to the long-timescale 1-D radial solver; full-lifetime 2-D coupling remains future work.".into(),
         "Planetary endpoint processing now connects the Rust atmosphere, interior, material, structure, thermal and classification models to the generated embryo population.".into(),
-        "The current radial solid-composition mapping is a two-zone condensation approximation and must be replaced with the TypeScript reference's full disk chemistry before parity is claimed.".into(),
-        "The generated 2D CPD gas profile is initialized from the circumplanetary Hill-capture diagnostic and remains a closed reservoir; its allocation has not yet been debited cell-by-cell from the circumstellar disk, so global disk-to-CPD gas conservation is not yet closed.".into(),
+        "The radial solid-composition mapping remains a two-zone condensation approximation; the current matched-seed parity suite checks selected masses, orbital and structural outputs, not a complete composition-dependent disk-chemistry solution.".into(),
+        "Captured CPD gas and solids are debited from the circumstellar disk snapshot and retained in CPD, satellite and residual reservoirs with an explicit mass ledger. After capture, the 2D CPD gas calculation is a closed reservoir; continuous external replenishment is not yet coupled.".into(),
     ];
     pipeline_caveats.extend(migration_caveats);
     pipeline_caveats.extend(encounter_caveats);
