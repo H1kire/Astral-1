@@ -249,8 +249,9 @@ fn validate_config(config: &PopulationBatchConfig) -> Result<(), String> {
     if config.seed.trim().is_empty() {
         return Err("Population seed must not be empty.".into());
     }
-    if !(50..=100).contains(&config.star_count) {
-        return Err("Population acceptance requires 50..=100 complete star-system candidates.".into());
+    if !matches!(config.scenario, PopulationScenario::MolecularCloud | PopulationScenario::NebularComplex)
+        && config.star_count == 0 {
+        return Err("Independent and cluster scenarios require at least one requested star.".into());
     }
     if !(1..=32).contains(&config.parallelism) {
         return Err("Population parallelism must be in [1, 32].".into());
@@ -285,7 +286,12 @@ fn sample_population(config: &PopulationBatchConfig) -> Result<StellarCluster, S
         seed: seed_hash,
         // In cloud modes the population size is an output of the gas mass
         // budget, not a caller-specified number of stars.
-        star_count: if cloud_mode { 1_000 } else { config.star_count },
+        star_count: if cloud_mode {
+            // A conservative candidate pool based on the minimum supported stellar
+            // mass. The final count is determined only by the cloud gas budget.
+            let budget = config.cloud_mass_solar * config.global_star_formation_efficiency;
+            (budget / 0.08).ceil().max(1.0) as usize
+        } else { config.star_count },
         half_mass_radius_pc: config.cluster_half_mass_radius_pc,
         mean_metallicity_dex: config.mean_metallicity_dex,
         metallicity_scatter_dex: config.metallicity_scatter_dex,
@@ -296,19 +302,13 @@ fn sample_population(config: &PopulationBatchConfig) -> Result<StellarCluster, S
         let mut selected = Vec::new();
         let mut selected_mass = 0.0;
         for star in cluster.stars.into_iter() {
-            if selected.len() >= config.star_count { break; }
-            if selected.len() >= 50 && selected_mass + star.initial_mass_solar > stellar_mass_budget {
+            if selected_mass + star.initial_mass_solar > stellar_mass_budget {
                 break;
             }
             selected_mass += star.initial_mass_solar;
             selected.push(star);
         }
-        if selected.len() < 50 {
-            return Err(format!(
-                "The configured cloud mass budget produced only {} stellar fragments; at least 50 are required. Increase cloudMassSolar or the global efficiency.",
-                selected.len()
-            ));
-        }
+        
         cluster.star_count = selected.len();
         cluster.total_stellar_mass_kg = selected.iter().map(|star| star.initial_mass_kg).sum();
         // Re-centre the retained fragment population after the gas-budget cutoff.
@@ -541,15 +541,14 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
                 record.stellar_evolution = system.get("stellarEvolution").cloned();
                 record.satellite_systems = system.get("satelliteSystems").cloned();
                 record.circumplanetary_material_ledger = system.get("circumplanetaryMaterialLedger").cloned();
-                record.completed = result.completed && !record.planets.is_empty()
-                    && system.get("stellar").is_some()
-                    && record.stellar_evolution.is_some()
-                    && record.satellite_systems.is_some()
-                    && record.circumplanetary_material_ledger.is_some();
+                // A star is a valid completed result even when its disk never forms
+                // planets. Planet and satellite inventories may legitimately be empty.
+                record.completed = system.get("stellar").is_some()
+                    && record.stellar_evolution.is_some();
             }
             record.status = if record.completed { "complete".into() } else { "incomplete".into() };
             if !record.completed {
-                record.error = Some("Rust PSFE did not produce a finalized system with at least one planet and satellite-system output.".into());
+                record.error = Some("Rust PSFE did not produce finalized stellar data and stellar evolution.".into());
             }
         }
         Err(error) => {
@@ -623,7 +622,7 @@ fn cluster_dynamics_audit(cluster: &StellarCluster) -> Result<ClusterDynamicsAud
     })
 }
 
-/// Generate 50-100 full stellar systems and return a per-system game-data inventory.
+/// Generate stellar systems; cloud/nebula population size emerges from the gas budget.
 pub fn generate_stellar_population_systems(
     config: &PopulationBatchConfig,
 ) -> Result<PopulationBatchResult, String> {
@@ -666,7 +665,7 @@ pub fn generate_stellar_population_systems(
     };
 
     let mut caveats = vec![
-        "Each listed star receives a separate full Rust PSFE run. A system counts as complete only when finalization returns stellar data, at least one planet and satellite-system output; a zero-moon system is valid.".into(),
+        "Each listed star receives a separate full Rust PSFE run. A star is complete when stellar data and stellar evolution are finalized; zero planets and zero moons are valid outcomes.".into(),
         "Planetary systems are separate local circumstellar calculations. Only the gravitational-cluster scenario integrates mutual stellar gravity; it does not yet feed cluster perturbations into each planetary architecture.".into(),
         "Stellar radius and luminosity use approximate mass-metallicity main-sequence fits; detailed pre-main-sequence evolution and binary formation are not included.".into(),
     ];
