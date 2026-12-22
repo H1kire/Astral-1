@@ -101,6 +101,64 @@ fn emit_rust_report_for_reference_seed() {
     });
 
     println!("PSFE_RUST_SEED_PARITY_REPORT={}", report);
+
+    // Это отдельный acceptance gate Rust PSFE: проверяем именно конечную
+    // игровую систему, а не только успешное выполнение промежуточных стадий.
     assert_eq!(result.seed, "astral1-10d32-solar-analog-ensemble-03");
     assert_eq!(request.disk.mass_kg, 0.02 * SOLAR_MASS_KG);
+    assert!(result.completed, "Rust PSFE must mark a successful planetary-system run as completed.");
+
+    let system = result.final_system.as_ref()
+        .expect("Rust PSFE must return a finalized star system when planets survive");
+    let stellar = system.get("stellar")
+        .and_then(serde_json::Value::as_object)
+        .expect("Final system must include stellar properties");
+    for field in ["massKg", "radiusM", "luminosityW", "ageSeconds"] {
+        let value = stellar.get(field).and_then(serde_json::Value::as_f64)
+            .unwrap_or_else(|| panic!("Stellar field '{field}' must be numeric"));
+        assert!(value.is_finite() && value > 0.0, "Stellar field '{field}' must be finite and positive");
+    }
+
+    let final_planets = system.get("planets")
+        .and_then(serde_json::Value::as_array)
+        .expect("Final system must include a planets array");
+    assert!(!final_planets.is_empty(), "Rust PSFE must form at least one planet for the acceptance seed");
+
+    let mut has_bound_orbit = false;
+    for planet in final_planets {
+        let id = planet.get("id").and_then(serde_json::Value::as_str)
+            .expect("Every planet must have a stable ID");
+        for field in ["massKg", "physicalRadiusM", "bulkDensityKgM3"] {
+            let value = planet.get(field).and_then(serde_json::Value::as_f64)
+                .unwrap_or_else(|| panic!("Planet '{id}' field '{field}' must be numeric"));
+            assert!(value.is_finite() && value > 0.0, "Planet '{id}' field '{field}' must be finite and positive");
+        }
+        let orbital = planet.get("orbital")
+            .and_then(serde_json::Value::as_object)
+            .unwrap_or_else(|| panic!("Planet '{id}' must include orbital properties"));
+        if let Some(axis) = orbital.get("semiMajorAxisM").and_then(serde_json::Value::as_f64) {
+            assert!(axis.is_finite() && axis > 0.0, "Planet '{id}' semimajor axis must be finite and positive");
+            has_bound_orbit = true;
+        }
+        let eccentricity = orbital.get("eccentricity").and_then(serde_json::Value::as_f64)
+            .unwrap_or_else(|| panic!("Planet '{id}' must include orbital eccentricity"));
+        assert!(eccentricity.is_finite() && eccentricity >= 0.0, "Planet '{id}' eccentricity must be finite and non-negative");
+        for field in ["structure", "interior", "atmosphere", "thermal"] {
+            assert!(planet.get(field).is_some_and(|value| value.is_object()),
+                "Planet '{id}' must include '{field}' game data");
+        }
+        assert!(planet.get("satellites").is_some_and(|value| value.is_array()),
+            "Planet '{id}' must include a satellites array (which may be empty)");
+    }
+    assert!(has_bound_orbit, "At least one generated planet must have a bound semimajor axis");
+
+    assert!(system.get("satelliteSystems").is_some(),
+        "Final system must include satellite-system output");
+    assert!(system.get("stellarEvolution").is_some(),
+        "Final system must include the evolved stellar state");
+    assert!(system.get("circumplanetaryMaterialLedger").is_some(),
+        "Final system must include the circumplanetary material ledger");
+    assert!(result.diagnostics.iter().any(|diagnostic|
+        diagnostic.stage == psfe_core::contracts::FormationStage::Finalization
+    ), "The run must report finalization diagnostics");
 }
