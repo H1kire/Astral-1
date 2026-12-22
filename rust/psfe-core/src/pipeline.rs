@@ -2,9 +2,8 @@
 //!
 //! The orchestrator runs the currently integrated disk, solid/gas accretion,
 //! migration, N-body, stellar, planetary and satellite stages. A finalized
-//! system is returned when at least one planetary body survives the modeled
-//! formation path; otherwise the envelope still contains the available stage
-//! reports and explicitly marks the system as incomplete.
+//! stellar system is returned whenever stellar evolution completes, even if
+//! no planetary body survives. Planetless stars are valid physical outcomes.
 
 use std::time::Instant;
 
@@ -1793,10 +1792,9 @@ pub fn run_formation_pipeline(
             "satellites": moons
         })
     }).collect::<Vec<_>>();
-    let final_system = if final_planets.is_empty() {
-        None
-    } else {
-        Some(serde_json::json!({
+    // A star without planets is still a complete stellar-system result.
+    // The planet inventory may legitimately be empty after disk evolution.
+    let final_system = Some(serde_json::json!({
             "id": request.scenario.id,
             "endpointAgeSeconds": request.scenario.endpoint_age_seconds,
             "stellar": {
@@ -1817,8 +1815,7 @@ pub fn run_formation_pipeline(
             "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
             "planetaryPostProcessing": planetary_post_processing
-        }))
-    };
+    }));
     let finalization_elapsed_ms = finalization_started.elapsed().as_secs_f64() * 1000.0;
     let stellar_diagnostics = StageDiagnostics {
         stage: FormationStage::StellarEvolution,
@@ -2152,10 +2149,13 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_executes_real_radial_disk_stage_and_reports_incomplete_system() {
+    fn pipeline_finalizes_stellar_system_even_when_no_planets_survive() {
         let result = run_formation_pipeline(&request()).unwrap();
-        assert!(!result.completed);
-        assert!(result.final_system.is_none());
+        assert!(result.completed);
+        let system = result.final_system.as_ref().expect("a finalized star is a valid system");
+        assert!(system.get("stellar").is_some());
+        assert!(system.get("stellarEvolution").is_some());
+        assert!(system.get("planets").and_then(serde_json::Value::as_array).is_some());
         assert!(result.diagnostics.len() >= 9);
         assert_eq!(result.diagnostics[0].stage, FormationStage::DiskHydrodynamics);
         assert_eq!(result.diagnostics[1].stage, FormationStage::RadialDiskEvolution);
