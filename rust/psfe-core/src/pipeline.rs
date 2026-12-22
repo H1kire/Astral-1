@@ -1432,8 +1432,10 @@ pub fn run_formation_pipeline(
             || !outer_radius.is_finite() || outer_radius <= inner_radius {
             continue;
         }
-        let radial_cells = 8usize;
-        let azimuthal_cells = 8usize;
+        // Four radial/azimuthal zones retain the minimum supported 2D mesh.
+        // Axisymmetric orbital advection is handled without an orbital CFL limit.
+        let radial_cells = 4usize;
+        let azimuthal_cells = 4usize;
         let radial_edges = (0..=radial_cells).map(|index| {
             inner_radius * (outer_radius / inner_radius).powf(index as f64 / radial_cells as f64)
         }).collect::<Vec<_>>();

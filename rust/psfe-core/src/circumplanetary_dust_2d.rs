@@ -94,16 +94,31 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         vp[k]=vk-eta*vk/denom-0.5*st*gas_vr/denom;
         diff[k]=gas.viscosity_m2_s[k]/(input.turbulent_schmidt_number*denom);
     }}
+    let axisymmetric=(0..nr).all(|r|{
+        let base=r*np;
+        (1..np).all(|p|{
+            let k=base+p;
+            let close=|a:f64,b:f64|(a-b).abs()<=1.0e-12*a.abs().max(b.abs()).max(1.0);
+            close(gas.gas_surface_density_kg_m2[k],gas.gas_surface_density_kg_m2[base])
+                && close(gas.viscosity_m2_s[k],gas.viscosity_m2_s[base])
+                && close(gas.azimuthal_angular_velocity_rad_s[k],gas.azimuthal_angular_velocity_rad_s[base])
+                && close(input.temperature_k[k],input.temperature_k[base])
+                && close(dust[k],dust[base])
+                && close(input.stokes_number[k],input.stokes_number[base])
+        })
+    });
     let mut elapsed=0.0;let mut steps=0usize;let mut maxvr:f64=0.0;let mut maxd:f64=0.0;let mut inward=0.0;
     let mut fr=vec![0.0;(nr+1)*np];let mut fp=vec![0.0;n];
     while elapsed<input.duration_seconds{if steps>=max_steps{return Err(format!("Dust transport exceeded maximumTimeSteps={max_steps}."));}
         let mut dt=input.duration_seconds-elapsed;
-        for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let radial=vr[k].abs();let az=vp[k].abs();if radial>0.0{dt=dt.min(0.35*dr/radial);}if az>0.0{dt=dt.min(0.35*radii[r]*dp/az);}let d=diff[k];if d>0.0{dt=dt.min(0.18/(d*(1.0/(dr*dr)+1.0/(radii[r]*dp).powi(2))));}}}
+        for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let radial=vr[k].abs();let az=vp[k].abs();if radial>0.0{dt=dt.min(0.35*dr/radial);}if !axisymmetric&&az>0.0{dt=dt.min(0.35*radii[r]*dp/az);}let d=diff[k];if d>0.0{dt=dt.min(0.18/(d*(1.0/(dr*dr)+1.0/(radii[r]*dp).powi(2))));}}}
         if !dt.is_finite()||dt<=0.0{return Err("Invalid dust-transport timestep.".into());}
         fr.fill(0.0);fp.fill(0.0);
         // Closed radial boundaries; interior advection plus diffusion fluxes are conservative.
         for e in 1..nr{let re=gas.radial_edges_m[e];for p in 0..np{let kl=(e-1)*np+p;let kr=e*np+p;let dr=radii[e]-radii[e-1];let vf=0.5*(vr[kl]+vr[kr]);let adv=if vf>=0.0{vf*dust[kl]}else{vf*dust[kr]};let gl=gas.gas_surface_density_kg_m2[kl];let gr=gas.gas_surface_density_kg_m2[kr];let ratio_l=if gl>0.0{dust[kl]/gl}else{0.0};let ratio_r=if gr>0.0{dust[kr]/gr}else{0.0};let df=if gl>0.0&&gr>0.0{-0.5*(diff[kl]*gl+diff[kr]*gr)*(ratio_r-ratio_l)/dr}else{0.0};fr[e*np+p]=(adv+df)*re*dp;}}
-        for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let prev=r*np+(p+np-1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>0.0{dust[k]/g0}else{0.0};let ratio1=if g1>0.0{dust[next]/g1}else{0.0};let df=if g0>0.0&&g1>0.0{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;let _=prev;}}
+        if !axisymmetric {
+            for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>0.0{dust[k]/g0}else{0.0};let ratio1=if g1>0.0{dust[next]/g1}else{0.0};let df=if g0>0.0&&g1>0.0{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;}}
+        }
         let mut next=dust.clone();for r in 0..nr{let a=area(gas.radial_edges_m[r],gas.radial_edges_m[r+1],dp);for p in 0..np{let k=r*np+p;let change=fr[r*np+p]-fr[(r+1)*np+p]+fp[r*np+(p+np-1)%np]-fp[k];let m=dust[k]*a+dt*change;if !m.is_finite()||m< -initial*1.0e-12{return Err(format!("Dust finite-volume update became negative at ({r},{p}); reduce timestep."));}next[k]=m.max(0.0)/a;}}
         inward+=dt*(0..np).map(|p|(-fr[np+p]).max(0.0)).sum::<f64>();dust=next;elapsed+=dt;steps+=1;
     }

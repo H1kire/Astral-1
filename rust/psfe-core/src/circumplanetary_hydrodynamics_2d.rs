@@ -138,6 +138,19 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
     if max_steps == 0 || max_steps > MAX_STEPS {
         return Err(format!("maximumTimeSteps must be 1..={MAX_STEPS}."));
     }
+    // An axisymmetric state is invariant under Keplerian azimuthal advection.
+    // Detect it explicitly so orbital motion does not impose an artificial
+    // sub-orbit timestep on a profile whose azimuthal flux divergence is zero.
+    let axisymmetric = (0..nr).all(|r| {
+        let base = r * np;
+        (1..np).all(|p| {
+            let k = base + p;
+            let close = |a: f64, b: f64| (a - b).abs() <= 1.0e-12 * a.abs().max(b.abs()).max(1.0);
+            close(sigma[k], sigma[base])
+                && close(input.temperature_k[k], input.temperature_k[base])
+                && close(sink[k], sink[base])
+        })
+    });
 
     // Radial flux is positive inward and expressed per radian; azimuthal
     // flux is positive toward increasing phi and spans each radial cell.
@@ -157,7 +170,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
             for p in 0..np {
                 let k = r * np + p;
                 if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
-                dt = dt.min(0.4 * dphi / omega[k]);
+                if !axisymmetric { dt = dt.min(0.4 * dphi / omega[k]); }
                 if sink[k] > 0.0 && sigma[k] > 0.0 {
                     dt = dt.min(0.2 * sigma[k] / sink[k]);
                 }
@@ -188,16 +201,15 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         }
 
         azimuthal_flux.fill(0.0);
-        for r in 0..nr {
-            let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
-            for p in 0..np {
-                let k = r * np + p;
-                let next = r * np + (p + 1) % np;
-                // Keplerian flow is prograde. Upwind state is the cell before the face.
-                let face_sigma = sigma[k];
-                let vphi = radii[r] * omega[k];
-                azimuthal_flux[k] = face_sigma * vphi * dr;
-                let _ = next;
+        if !axisymmetric {
+            for r in 0..nr {
+                let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
+                for p in 0..np {
+                    let k = r * np + p;
+                    let face_sigma = sigma[k];
+                    let vphi = radii[r] * omega[k];
+                    azimuthal_flux[k] = face_sigma * vphi * dr;
+                }
             }
         }
 
