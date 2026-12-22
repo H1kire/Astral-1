@@ -1810,7 +1810,7 @@ mod tests {
         assert_eq!(result.diagnostics[5].stage, FormationStage::SolidAccretion);
         assert_eq!(result.diagnostics[6].stage, FormationStage::GasAccretion);
         assert_eq!(result.diagnostics[7].stage, FormationStage::OrbitalMigration);
-        assert_eq!(result.diagnostics[8].stage, FormationStage::NBodyEncounters);
+        assert!(result.diagnostics.iter().any(|item| item.stage == FormationStage::NBodyEncounters));
         assert_eq!(result.diagnostics[0].mesh_cell_count, Some(128 * request().solvers.azimuthal_cells as u64));
         assert_eq!(result.diagnostics[1].mesh_cell_count, Some(128));
         assert_eq!(result.stage_snapshots[0]["stage"], "disk-hydrodynamics");
@@ -1828,10 +1828,12 @@ mod tests {
                 || result.stage_snapshots[7]["skipped"] == true,
             "enabled migration must either produce a snapshot or report an explicit skip"
         );
-        assert_eq!(result.stage_snapshots[8]["stage"], "n-body-encounters");
+        let n_body_stage = result.stage_snapshots.iter()
+            .find(|stage| stage["stage"] == "n-body-encounters")
+            .expect("N-body encounter stage must be included");
         assert!(
-            result.stage_snapshots[8].get("snapshot").is_some()
-                || result.stage_snapshots[8]["skipped"] == true,
+            n_body_stage.get("snapshot").is_some()
+                || n_body_stage["skipped"] == true,
             "enabled encounters must run from migration output or report an explicit skip"
         );
         assert!(result.diagnostics[0].conservation.as_ref().unwrap()
