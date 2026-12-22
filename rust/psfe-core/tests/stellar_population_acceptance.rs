@@ -62,6 +62,9 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
         && result.total_wall_time_milliseconds > 0.0);
     for system in &result.systems {
         assert!(system.completed, "system {} is incomplete: {:?}", system.star_id, system.error);
+        assert!(system.disk_mass_solar.is_finite() && system.disk_mass_solar > 0.0);
+        assert!(system.disk_inner_radius_au > 0.0
+            && system.disk_outer_radius_au > system.disk_inner_radius_au);
         assert_eq!(system.planet_count, system.planets.len());
         assert!(system.planets.iter().all(|planet| {
             planet.mass_kg.is_finite() && planet.mass_kg > 0.0
