@@ -62,15 +62,28 @@ pub struct CircumplanetaryPlanetResult {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct CircumplanetaryFormationResult {
-    pub status: String, pub total_feeding_zone_solid_mass_kg: f64,
-    pub total_captured_solid_mass_kg: f64, pub total_satellite_mass_kg: f64,
-    pub satellite_count: usize, pub planets: Vec<CircumplanetaryPlanetResult>,
+    pub status: String,
+    pub initial_circumstellar_gas_mass_kg: f64,
+    pub remaining_circumstellar_gas_mass_kg: f64,
+    pub total_captured_gas_mass_kg: f64,
+    pub gas_mass_conservation_error_kg: f64,
+    pub initial_circumstellar_solid_mass_kg: f64,
+    pub remaining_circumstellar_solid_mass_kg: f64,
+    pub total_captured_solid_mass_kg: f64,
+    pub solid_mass_conservation_error_kg: f64,
+    pub remaining_gas_surface_density_kg_m2: Vec<f64>,
+    pub remaining_dust_surface_density_kg_m2: Vec<f64>,
+    pub total_feeding_zone_solid_mass_kg: f64,
+    pub total_satellite_mass_kg: f64,
+    pub satellite_count: usize,
+    pub planets: Vec<CircumplanetaryPlanetResult>,
     pub caveats: Vec<String>,
 }
 
 struct ParentWork {
     parent: CircumplanetaryParent, hill: f64, zone_inner: f64, zone_outer: f64,
     gas_mass: f64, solid_mass: f64, stokes_mass: f64,
+    gas_mass_by_cell: Vec<f64>, solid_mass_by_cell: Vec<f64>,
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
@@ -114,7 +127,8 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let hill=p.semi_major_axis_m*(p.mass_kg/(3.0*i.stellar_mass_kg)).cbrt();
         let half=feeding*hill;
         parents.push(ParentWork{parent:p.clone(),hill,zone_inner:i.radial_edges_m[0].max(p.semi_major_axis_m-half),
-            zone_outer:i.radial_edges_m[n-1].min(p.semi_major_axis_m+half),gas_mass:0.0,solid_mass:0.0,stokes_mass:0.0});
+            zone_outer:i.radial_edges_m[n-1].min(p.semi_major_axis_m+half),gas_mass:0.0,solid_mass:0.0,stokes_mass:0.0,
+            gas_mass_by_cell:vec![0.0;n-1],solid_mass_by_cell:vec![0.0;n-1]});
     }
     // Each cell's material is partitioned among overlapping feeding zones; it is never duplicated.
     for cell in 0..n-1 {
@@ -132,15 +146,21 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         }
         if total_weight<=0.0 {continue;}
         for (idx,overlap,weight) in contributors {
-            let fraction=(overlap*weight)/cell_area.max(total_weight);
-            let share=(overlap/cell_area)*fraction;
+            // Partition the cell's available mass once. Multiplying the
+            // overlap fraction twice would spuriously square the feeding-zone
+            // coverage and under-allocate material.
+            let share=(overlap*weight)/cell_area.max(total_weight);
             let gas=annular_mass(i.gas_surface_density_kg_m2[cell],ci,co)*share;
             let dust=annular_mass(i.dust_surface_density_kg_m2[cell],ci,co)*share;
             parents[idx].gas_mass+=gas; parents[idx].solid_mass+=dust;
             parents[idx].stokes_mass+=dust*i.dust_stokes_number[cell];
+            parents[idx].gas_mass_by_cell[cell]+=gas;
+            parents[idx].solid_mass_by_cell[cell]+=dust;
         }
     }
     let mut systems=Vec::with_capacity(parents.len());
+    let mut captured_gas_by_cell=vec![0.0;n-1];
+    let mut captured_solid_by_cell=vec![0.0;n-1];
     for p in parents {
         let cell=nearest_cell(&i.radial_edges_m,p.parent.semi_major_axis_m);
         let omega=(G*i.stellar_mass_kg/p.parent.semi_major_axis_m.powi(3)).sqrt();
@@ -151,6 +171,10 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let drag=i.solid_capture_efficiency.unwrap_or_else(||aerodynamic_capture_efficiency(mean_stokes));
         let captured_gas=p.gas_mass*geometry;
         let captured_solid=p.solid_mass*geometry*drag;
+        for cell_index in 0..n-1 {
+            captured_gas_by_cell[cell_index]+=p.gas_mass_by_cell[cell_index]*geometry;
+            captured_solid_by_cell[cell_index]+=p.solid_mass_by_cell[cell_index]*geometry*drag;
+        }
         let satellite_density=p.parent.satellite_bulk_density_kg_m3.unwrap_or_else(||{
             if i.water_snow_line_radius_m.map(|r|p.parent.semi_major_axis_m>r).unwrap_or(false){1800.0}else{3000.0}
         });
@@ -200,11 +224,47 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
     }
     let feeding_mass: f64=systems.iter().map(|p|p.feeding_zone_solid_mass_kg).sum();
     let captured_mass: f64=systems.iter().map(|p|p.captured_solid_mass_kg).sum();
+    let captured_gas_mass: f64=systems.iter().map(|p|p.captured_gas_mass_kg).sum();
     let satellite_mass: f64=systems.iter().flat_map(|p|p.satellites.iter()).map(|s|s.mass_kg).sum();
     let count=systems.iter().map(|p|p.satellite_count).sum();
+    let initial_gas_mass: f64=(0..n-1).map(|cell|annular_mass(i.gas_surface_density_kg_m2[cell],i.radial_edges_m[cell],i.radial_edges_m[cell+1])).sum();
+    let initial_solid_mass: f64=(0..n-1).map(|cell|annular_mass(i.dust_surface_density_kg_m2[cell],i.radial_edges_m[cell],i.radial_edges_m[cell+1])).sum();
+    let mut remaining_gas=i.gas_surface_density_kg_m2.clone();
+    let mut remaining_dust=i.dust_surface_density_kg_m2.clone();
+    for cell in 0..n-1 {
+        let area=annular_mass(1.0,i.radial_edges_m[cell],i.radial_edges_m[cell+1]);
+        if area<=0.0 {continue;}
+        let gas_left=i.gas_surface_density_kg_m2[cell]-captured_gas_by_cell[cell]/area;
+        let dust_left=i.dust_surface_density_kg_m2[cell]-captured_solid_by_cell[cell]/area;
+        let tolerance=1.0e-12*i.gas_surface_density_kg_m2[cell].max(i.dust_surface_density_kg_m2[cell]).max(1.0);
+        if gas_left < -tolerance || dust_left < -tolerance {
+            return Err(format!("Circumplanetary capture overdraws circumstellar disk cell {cell}."));
+        }
+        remaining_gas[cell]=gas_left.max(0.0);
+        remaining_dust[cell]=dust_left.max(0.0);
+    }
+    let remaining_gas_mass: f64=(0..n-1).map(|cell|annular_mass(remaining_gas[cell],i.radial_edges_m[cell],i.radial_edges_m[cell+1])).sum();
+    let remaining_solid_mass: f64=(0..n-1).map(|cell|annular_mass(remaining_dust[cell],i.radial_edges_m[cell],i.radial_edges_m[cell+1])).sum();
+    let gas_residual=initial_gas_mass-remaining_gas_mass-captured_gas_mass;
+    let solid_residual=initial_solid_mass-remaining_solid_mass-captured_mass;
+    if gas_residual.abs()/initial_gas_mass.max(1.0)>1.0e-10
+        || solid_residual.abs()/initial_solid_mass.max(1.0)>1.0e-10 {
+        return Err(format!("Circumplanetary disk-transfer ledger failed: gas={:.6e}, solids={:.6e}.",
+            gas_residual/initial_gas_mass.max(1.0),solid_residual/initial_solid_mass.max(1.0)));
+    }
     Ok(CircumplanetaryFormationResult{status:"reduced-order-formation-not-long-term-survival".into(),
-        total_feeding_zone_solid_mass_kg:feeding_mass,total_captured_solid_mass_kg:captured_mass,
-        total_satellite_mass_kg:satellite_mass,satellite_count:count,planets:systems,
+        initial_circumstellar_gas_mass_kg:initial_gas_mass,
+        remaining_circumstellar_gas_mass_kg:remaining_gas_mass,
+        total_captured_gas_mass_kg:captured_gas_mass,
+        gas_mass_conservation_error_kg:gas_residual,
+        initial_circumstellar_solid_mass_kg:initial_solid_mass,
+        remaining_circumstellar_solid_mass_kg:remaining_solid_mass,
+        total_captured_solid_mass_kg:captured_mass,
+        solid_mass_conservation_error_kg:solid_residual,
+        remaining_gas_surface_density_kg_m2:remaining_gas,
+        remaining_dust_surface_density_kg_m2:remaining_dust,
+        total_feeding_zone_solid_mass_kg:feeding_mass,total_satellite_mass_kg:satellite_mass,
+        satellite_count:count,planets:systems,
         caveats:vec![
             "Only residual circumstellar gas and solids in the supplied snapshot are available; previously accreted material is excluded.".into(),
             "The Hill-cross-section and drag closures are approximate and do not resolve pebble trajectories, CPD viscosity or fragmentation.".into(),
@@ -355,6 +415,25 @@ mod tests{
   assert!(form_circumplanetary_satellite_systems(&i).is_err());
  }
 
+ #[test] fn a_single_feeding_zone_debits_the_correct_fraction_of_an_annulus(){
+  let edges=vec![1.0e10,2.0e10];
+  let planet_mass=1.0e27;let star_mass=1.0e30;let orbit=1.5e10;
+  let hill=orbit*(planet_mass/(3.0*star_mass)).cbrt();let half=2.5*hill;
+  let overlap=annular_mass(1.0,(edges[0]).max(orbit-half),(edges[1]).min(orbit+half));
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:star_mass,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:edges.clone(),gas_surface_density_kg_m2:vec![1.0e4],
+   dust_surface_density_kg_m2:vec![100.0],temperature_k:vec![100.0],
+   dust_stokes_number:vec![0.1],water_snow_line_radius_m:None,
+   planets:vec![CircumplanetaryParent{id:"p".into(),mass_kg:planet_mass,radius_m:1.0e7,
+    semi_major_axis_m:orbit,eccentricity:0.0,satellite_bulk_density_kg_m3:None}],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),solid_capture_efficiency:Some(1.0)
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  let expected=100.0*overlap;
+  assert!((result.planets[0].feeding_zone_solid_mass_kg-expected).abs()/expected<1e-10);
+ }
+
  #[test] fn cpd_feeding_zones_partition_shared_annuli_and_preserve_zero_moon_outcomes(){
   let i=CircumplanetaryFormationInput{
    stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
@@ -369,6 +448,12 @@ mod tests{
   let result=form_circumplanetary_satellite_systems(&i).unwrap();
   let total_disk: f64=(0..6).map(|c|annular_mass(100.0,i.radial_edges_m[c],i.radial_edges_m[c+1])).sum();
   assert!(result.total_feeding_zone_solid_mass_kg<=total_disk*(1.0+1e-10));
+  assert!(result.total_captured_gas_mass_kg>0.0);
+  assert!(result.total_captured_solid_mass_kg>0.0);
+  assert!(result.gas_mass_conservation_error_kg.abs()/result.initial_circumstellar_gas_mass_kg<1e-10);
+  assert!(result.solid_mass_conservation_error_kg.abs()/result.initial_circumstellar_solid_mass_kg<1e-10);
+  assert_eq!(result.remaining_gas_surface_density_kg_m2.len(),6);
+  assert_eq!(result.remaining_dust_surface_density_kg_m2.len(),6);
   assert_eq!(result.planets.len(),2);
   assert!(result.planets.iter().all(|p|p.satellite_count==p.satellites.len()));
  }
