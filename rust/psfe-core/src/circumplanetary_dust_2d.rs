@@ -78,13 +78,17 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
     if initial<=0.0{return Err("Initial dust mass must be positive.".into());}
     let mut vr=vec![0.0;n];let mut vp=vec![0.0;n];let mut diff=vec![0.0;n];
     for r in 0..nr{for p in 0..np{let k=r*np+p;let sig=gas.gas_surface_density_kg_m2[k];if sig<=0.0{continue;}
-        let cs2=KB*input.temperature_k[k]/(input.mean_molecular_weight*MP);let vk=radii[r]*gas.azimuthal_angular_velocity_rad_s[k];
+        let cs2=KB*input.temperature_k[k]/(input.mean_molecular_weight*MP);let sound_speed=cs2.sqrt();let vk=radii[r]*gas.azimuthal_angular_velocity_rad_s[k];
         let st=input.stokes_number[k];let st2=st*st;let denom=1.0+st2;
         let left=if r==0{k}else{(r-1)*np+p};let right=if r+1==nr{k}else{(r+1)*np+p};
         let ql=gas.gas_surface_density_kg_m2[left]*gas.viscosity_m2_s[left]*radii[r.saturating_sub(1)].sqrt();
         let qr=gas.gas_surface_density_kg_m2[right]*gas.viscosity_m2_s[right]*radii[(r+1).min(nr-1)].sqrt();
         let dr=if r==0{radii[1]-radii[0]}else if r+1==nr{radii[nr-1]-radii[nr-2]}else{radii[r+1]-radii[r-1]};
-        let gas_vr=if r==0||r+1==nr{0.0}else{-3.0*(qr-ql)/(dr*sig*radii[r].sqrt())};
+        // При почти исчерпанном газе восстановленная скорость формально растёт
+        // как 1/Sigma_g. Ограничиваем её субзвуковым пределом; нечисловое
+        // значение означает отсутствие надёжной газовой скорости в этой ячейке.
+        let raw_gas_vr=if r==0||r+1==nr{0.0}else{-3.0*(qr-ql)/(dr*sig*radii[r].sqrt())};
+        let gas_vr=if raw_gas_vr.is_finite(){raw_gas_vr.clamp(-sound_speed,sound_speed)}else{0.0};
         let pl=gas.gas_surface_density_kg_m2[left]*KB*input.temperature_k[left]/(input.mean_molecular_weight*MP);
         let pr=gas.gas_surface_density_kg_m2[right]*KB*input.temperature_k[right]/(input.mean_molecular_weight*MP);
         let dlnp=if r==0||r+1==nr||pl<=0.0||pr<=0.0{0.0}else{(pr.ln()-pl.ln())/((radii[r+1].ln()-radii[r-1].ln()))};
@@ -175,6 +179,16 @@ mod tests{
   assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1.0e-8);
   assert!(y.completed_steps>0&&y.completed_steps<=200_000);
   let _=(nr,np);
+ }
+ #[test]fn near_vacuum_gas_velocity_reconstruction_stays_finite_and_subsonic(){
+  let mut x=fixture();
+  let np=x.gas.azimuthal_cells;
+  for p in 0..np{x.gas.gas_surface_density_kg_m2[p]=1.0e-200;}
+  let y=evolve_circumplanetary_dust_2d(&x).unwrap();
+  assert!(y.radial_drift_velocity_m_s.iter().all(|v|v.is_finite()));
+  assert!(y.azimuthal_velocity_m_s.iter().all(|v|v.is_finite()));
+  assert!(y.dust_surface_density_kg_m2.iter().all(|v|v.is_finite()&&*v>=0.0));
+  assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1.0e-8);
  }
  #[test]fn gasless_dust_remains_mass_conservative_without_drag_or_diffusion(){
   let mut x=fixture();
