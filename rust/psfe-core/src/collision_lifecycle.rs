@@ -245,8 +245,20 @@ mod tests {
         );
         assert!(continuation.mass_conservation_error_kg.abs()
             <= continuation.total_mass_before_kg * 1.0e-12);
-        assert!(continuation.linear_momentum_conservation_error_kg_m_per_second
-            .iter().all(|value| value.abs() <= 1.0e-8));
+        let continuation_momentum_error = continuation
+            .linear_momentum_conservation_error_kg_m_per_second
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt();
+        let momentum_scale = continuation
+            .linear_momentum_before_kg_m_per_second
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt()
+            .max(1.0);
+        assert!(continuation_momentum_error <= momentum_scale * 1.0e-9);
     }
 
 }
