@@ -189,7 +189,7 @@ pub fn transition_to_post_impact_state(
         || !ledger_unresolved_mass.is_finite() || ledger_unresolved_mass < 0.0
         || (impact.remnant_mass_kg + debris_mass - pair_mass).abs() > ledger_tolerance
         || (satellite_ledger.initial_debris_mass_kg - debris_mass).abs() > ledger_tolerance
-        || (debris_mass - reaccreted_mass - satellite_mass - unresolved_mass).abs() > ledger_tolerance
+        || (debris_mass - reaccreted_mass - satellite_mass - ledger_unresolved_mass).abs() > ledger_tolerance
         || (satellite_ledger.bound_debris_mass_kg - reaccreted_mass - satellite_mass
             - satellite_ledger.ring_mass_kg - satellite_ledger.residual_debris_mass_kg
             - satellite_ledger.unstable_debris_mass_kg).abs() > ledger_tolerance
