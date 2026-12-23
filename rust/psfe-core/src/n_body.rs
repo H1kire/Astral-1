@@ -307,9 +307,10 @@ pub fn integrate_n_body_adaptive(
     }
     let pair_count = (initial_bodies.len() as u64)
         .saturating_mul(initial_bodies.len() as u64 - 1) / 2;
-    if maximum_substeps > MAX_PAIR_EVALUATIONS / (2 * pair_count) {
-        return Err("Adaptive N-body maximumSubsteps exceeds the pair-evaluation budget.".into());
-    }
+    // Check the work actually performed, not the caller's upper bound. A large
+    // safety ceiling is harmless when the physical adaptive schedule needs only
+    // a small number of substeps; the browser budget is enforced incrementally.
+    let pair_evaluation_step_budget = MAX_PAIR_EVALUATIONS / (2 * pair_count);
     let mut bodies = initial_bodies.to_vec();
     let initial_energy = energy(&bodies);
     let initial_angular_momentum = angular_momentum(&bodies);
@@ -319,6 +320,12 @@ pub fn integrate_n_body_adaptive(
     while elapsed < duration_seconds - (duration_seconds * 1.0e-14).max(1.0e-9) {
         if steps >= maximum_substeps {
             return Err("Encounter integration exceeded maximumSubsteps; shorten the interval or increase the bound.".into());
+        }
+        if steps >= pair_evaluation_step_budget {
+            return Err(format!(
+                "Adaptive N-body integration reached its actual pair-evaluation budget after {steps} substeps ({} pair evaluations).",
+                steps.saturating_mul(2).saturating_mul(pair_count)
+            ));
         }
         let mut dt = maximum_time_step_seconds.min(duration_seconds - elapsed);
         for i in 0..bodies.len() {
