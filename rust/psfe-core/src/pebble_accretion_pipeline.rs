@@ -355,7 +355,11 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
                 .collect::<Result<Vec<_>, _>>()?;
             let migration = evolve_orbital_migration_from_state(&OrbitalMigrationInput {
                 stellar_mass_kg, alpha_viscosity,
-                inner_radius_m: options.inner_radius_m, outer_radius_m: options.outer_radius_m,
+                // Disk evolution owns the live finite-volume mesh. Its exact
+                // boundaries can differ slightly from the nominal input radii.
+                inner_radius_m: live_disk.radial_edges_m[0],
+                outer_radius_m: *live_disk.radial_edges_m.last()
+                    .ok_or_else(|| "Live migration disk mesh is empty.".to_string())?,
                 radial_edges_m: live_disk.radial_edges_m.clone(),
                 gas_surface_density_kg_m2: live_disk.gas_surface_density_kg_m2.clone(),
                 temperature_k: reference_temperature,
