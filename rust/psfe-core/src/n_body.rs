@@ -11,9 +11,9 @@ const G: f64 = 6.67430e-11;
 const MIN_BODIES: usize = 2;
 const MAX_BODIES: usize = 128;
 // Bound total pair evaluations so untrusted WASM inputs cannot monopolize the browser.
-// The 40M allowance covers rare close-encounter-heavy generated systems while
-// remaining a hard upper bound on browser-side work.
-const MAX_PAIR_EVALUATIONS: u64 = 40_000_000;
+// The 100M allowance covers high-multiplicity systems with resolved close encounters.
+// Work is still bounded incrementally by pair evaluations for browser/WASM safety.
+const MAX_PAIR_EVALUATIONS: u64 = 100_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -913,7 +913,7 @@ mod tests {
     #[test]
     fn rejects_requests_over_the_pair_evaluation_budget() {
         let mut input = three_body_planetary_system();
-        input.steps = 4_000_000;
+        input.steps = 20_000_000;
         assert!(integrate_n_body(&input).unwrap_err().contains("computational budget"));
     }
 
