@@ -462,8 +462,24 @@ impl RadialDiskEvolution {
     }
     fn stable_dt(&self,f:&Fields)->f64 {
         let mut limit=self.options.maximum_time_step_seconds;
+        let maximum_gas=self.gas.iter().copied().fold(0.0_f64,f64::max);
+        let maximum_dust=self.dust.iter().copied().fold(0.0_f64,f64::max);
+        // Velocities in nearly empty cells are not dynamically meaningful: the
+        // continuum closure divides by vanishing surface density and can return
+        // sound-speed-limited drift even when the cell carries negligible mass.
+        // Keep that trace material in the conservative ledger, but do not let it
+        // force millions of global steps. The outgoing-flux limiter in
+        // advance_step still prevents any cell from losing more than its inventory.
+        let gas_floor=maximum_gas*1.0e-12;
+        let dust_floor=maximum_dust*1.0e-12;
         for i in 0..self.cells.len() {
-            let speed=f.gas_pressure_velocity[i].abs().max(f.dust_velocity[i].abs());
+            let gas_speed=if self.gas[i]>gas_floor {
+                f.gas_pressure_velocity[i].abs()
+            } else {0.0};
+            let dust_speed=if self.dust[i]>dust_floor {
+                f.dust_velocity[i].abs()
+            } else {0.0};
+            let speed=gas_speed.max(dust_speed);
             if speed>0.0 {limit=limit.min(0.8*self.cells[i].width/speed);}
         }
         // Photoevaporation is inventory-limited in advance_step: each cell
@@ -832,6 +848,19 @@ mod tests {
         assert!(sum.gas_mass_conservation_error_kg.abs()<sum.initial_gas_mass_kg*1e-12);
         assert!(sum.dust_mass_conservation_error_kg.abs()<sum.initial_dust_mass_kg*1e-12);
     }
+    #[test]
+    fn empty_dust_cells_do_not_control_the_global_disk_timestep() {
+        let mut value = input();
+        value.initial.dust_surface_density_kg_m2 = vec![0.0; CELLS];
+        let disk = RadialDiskEvolution::new(value).unwrap();
+        let fields = disk.derive();
+        assert_eq!(
+            disk.stable_dt(&fields),
+            disk.options.maximum_time_step_seconds,
+            "dust drift in a dust-free disk must not impose an irrelevant CFL limit",
+        );
+    }
+
     #[test]
     fn photoevaporation_does_not_geometrically_stall_in_low_density_wind_tails() {
         let mut value = input();
