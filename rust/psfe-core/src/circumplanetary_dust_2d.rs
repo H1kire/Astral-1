@@ -56,7 +56,118 @@ fn mass(edges:&[f64],np:usize,sigma:&[f64])->f64{
 }
 fn finite_nonnegative(x:f64)->bool{x.is_finite()&&x>=0.0}
 
-/// Evolve dust/pebbles on the gas solver's exact polar mesh.
+
+/// Conservative backward-Euler radial transport for an axisymmetric dust column.
+/// The tridiagonal M-matrix combines upwind drift and diffusion of dust/gas ratio.
+fn implicit_axisymmetric_radial_step(
+    edges: &[f64],
+    gas: &[f64],
+    velocity: &[f64],
+    diffusivity: &[f64],
+    dust: &[f64],
+    nr: usize,
+    np: usize,
+    dp: f64,
+    gas_floor: f64,
+    dt: f64,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let mut lower = vec![0.0; nr];
+    let mut diagonal = vec![0.0; nr];
+    let mut upper = vec![0.0; nr];
+    let mut rhs = vec![0.0; nr];
+    let mut left_coeff = vec![0.0; nr + 1];
+    let mut right_coeff = vec![0.0; nr + 1];
+    let radii: Vec<f64> = (0..nr)
+        .map(|r| 0.5 * (edges[r] + edges[r + 1]))
+        .collect();
+    let areas: Vec<f64> = (0..nr)
+        .map(|r| area(edges[r], edges[r + 1], dp))
+        .collect();
+
+    for e in 1..nr {
+        let kl = (e - 1) * np;
+        let kr = e * np;
+        let dr = radii[e] - radii[e - 1];
+        let face = edges[e] * dp;
+        let vf = 0.5 * (velocity[kl] + velocity[kr]);
+        let mut cl = if vf >= 0.0 { vf } else { 0.0 };
+        let mut cr = if vf < 0.0 { vf } else { 0.0 };
+        let gl = gas[kl];
+        let gr = gas[kr];
+        if gl > gas_floor && gr > gas_floor {
+            let conductance = 0.5 * (diffusivity[kl] * gl + diffusivity[kr] * gr) / dr;
+            cl += conductance / (dr * gl);
+            cr -= conductance / (dr * gr);
+        }
+        left_coeff[e] = cl * face;
+        right_coeff[e] = cr * face;
+    }
+
+    for r in 0..nr {
+        diagonal[r] = areas[r];
+        rhs[r] = dust[r * np] * areas[r];
+        let left = r;
+        let right = r + 1;
+        diagonal[r] += dt * (left_coeff[right] - right_coeff[left]);
+        if r > 0 {
+            lower[r] = -dt * left_coeff[left];
+        }
+        if r + 1 < nr {
+            upper[r] = dt * right_coeff[right];
+        }
+    }
+
+    let solve = |rhs: &[f64]| -> Result<Vec<f64>, String> {
+        let mut c = vec![0.0; nr];
+        let mut d = vec![0.0; nr];
+        let mut pivot = diagonal[0];
+        if !pivot.is_finite() || pivot <= 0.0 {
+            return Err("Axisymmetric dust solve has an invalid first pivot.".into());
+        }
+        if nr > 1 { c[0] = upper[0] / pivot; }
+        d[0] = rhs[0] / pivot;
+        for i in 1..nr {
+            pivot = diagonal[i] - lower[i] * c[i - 1];
+            if !pivot.is_finite() || pivot <= 0.0 {
+                return Err("Axisymmetric dust solve lost diagonal dominance.".into());
+            }
+            if i + 1 < nr { c[i] = upper[i] / pivot; }
+            d[i] = (rhs[i] - lower[i] * d[i - 1]) / pivot;
+        }
+        let mut solution = vec![0.0; nr];
+        solution[nr - 1] = d[nr - 1];
+        for i in (0..nr - 1).rev() {
+            solution[i] = d[i] - c[i] * solution[i + 1];
+        }
+        let scale = solution.iter().fold(1.0_f64, |m, x| m.max(x.abs()));
+        for value in &mut solution {
+            if !value.is_finite() || *value < -scale * 1.0e-12 {
+                return Err("Axisymmetric dust solve produced a non-physical density.".into());
+            }
+            *value = value.max(0.0);
+        }
+        Ok(solution)
+    };
+
+    let column = solve(&rhs)?;
+    let mut next = vec![0.0; nr * np];
+    for r in 0..nr {
+        for p in 0..np {
+            next[r * np + p] = column[r];
+        }
+    }
+    let mut flux = vec![0.0; (nr + 1) * np];
+    for e in 1..nr {
+        for p in 0..np {
+            let kl = (e - 1) * np + p;
+            let kr = e * np + p;
+            flux[e * np + p] =
+                left_coeff[e] * column[e - 1] + right_coeff[e] * column[e];
+        }
+    }
+    Ok((next, flux))
+}
+\n/// Evolve dust/pebbles on the gas solver's exact polar mesh.
 pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result<CircumplanetaryDust2DResult,String>{
     if input.id.trim().is_empty(){return Err("Dust transport id must not be empty.".into());}
     if !input.mean_molecular_weight.is_finite()||input.mean_molecular_weight<=0.0{return Err("meanMolecularWeight must be positive.".into());}
@@ -123,13 +234,61 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
     let mut fr=vec![0.0;(nr+1)*np];let mut fp=vec![0.0;n];
     while elapsed<input.duration_seconds{if steps>=max_steps{return Err(format!("Dust transport exceeded maximumTimeSteps={max_steps}."));}
         let mut dt=input.duration_seconds-elapsed;
-        for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let radial=vr[k].abs();let az=vp[k].abs();if radial>0.0{dt=dt.min(0.35*dr/radial);}if !axisymmetric&&az>0.0{dt=dt.min(0.35*radii[r]*dp/az);}let d=diff[k];if d>0.0{dt=dt.min(0.18/(d*(1.0/(dr*dr)+1.0/(radii[r]*dp).powi(2))));}}}
+        if !axisymmetric {
+            for r in 0..nr {
+                let dr = gas.radial_edges_m[r + 1] - gas.radial_edges_m[r];
+                for p in 0..np {
+                    let k = r * np + p;
+                    let radial = vr[k].abs();
+                    let az = vp[k].abs();
+                    if radial > 0.0 { dt = dt.min(0.35 * dr / radial); }
+                    if az > 0.0 { dt = dt.min(0.35 * radii[r] * dp / az); }
+                    let d = diff[k];
+                    if d > 0.0 {
+                        dt = dt.min(0.18 / (d * (1.0 / (dr * dr) + 1.0 / (radii[r] * dp).powi(2))));
+                    }
+                }
+            }
+        }
         if !dt.is_finite()||dt<=0.0{return Err("Invalid dust-transport timestep.".into());}
         fr.fill(0.0);fp.fill(0.0);
-        // Closed radial boundaries; interior advection plus diffusion fluxes are conservative.
-        for e in 1..nr{let re=gas.radial_edges_m[e];for p in 0..np{let kl=(e-1)*np+p;let kr=e*np+p;let dr=radii[e]-radii[e-1];let vf=0.5*(vr[kl]+vr[kr]);let adv=if vf>=0.0{vf*dust[kl]}else{vf*dust[kr]};let gl=gas.gas_surface_density_kg_m2[kl];let gr=gas.gas_surface_density_kg_m2[kr];let ratio_l=if gl>gas_density_floor{dust[kl]/gl}else{0.0};let ratio_r=if gr>gas_density_floor{dust[kr]/gr}else{0.0};let df=if gl>gas_density_floor&&gr>gas_density_floor{-0.5*(diff[kl]*gl+diff[kr]*gr)*(ratio_r-ratio_l)/dr}else{0.0};fr[e*np+p]=(adv+df)*re*dp;}}
         if !axisymmetric {
-            for r in 0..nr{let dr=gas.radial_edges_m[r+1]-gas.radial_edges_m[r];for p in 0..np{let k=r*np+p;let next=r*np+(p+1)%np;let vf=vp[k];let adv=if vf>=0.0{vf*dust[k]}else{vf*dust[next]};let g0=gas.gas_surface_density_kg_m2[k];let g1=gas.gas_surface_density_kg_m2[next];let ratio0=if g0>gas_density_floor{dust[k]/g0}else{0.0};let ratio1=if g1>gas_density_floor{dust[next]/g1}else{0.0};let df=if g0>gas_density_floor&&g1>gas_density_floor{-0.5*(diff[k]*g0+diff[next]*g1)*(ratio1-ratio0)/(radii[r]*dp)}else{0.0};fp[k]=(adv+df)*dr;}}
+            // Non-axisymmetric transport remains explicit and conservative.
+            for e in 1..nr {
+                let re = gas.radial_edges_m[e];
+                for p in 0..np {
+                    let kl = (e - 1) * np + p;
+                    let kr = e * np + p;
+                    let dr = radii[e] - radii[e - 1];
+                    let vf = 0.5 * (vr[kl] + vr[kr]);
+                    let adv = if vf >= 0.0 { vf * dust[kl] } else { vf * dust[kr] };
+                    let gl = gas.gas_surface_density_kg_m2[kl];
+                    let gr = gas.gas_surface_density_kg_m2[kr];
+                    let ratio_l = if gl > gas_density_floor { dust[kl] / gl } else { 0.0 };
+                    let ratio_r = if gr > gas_density_floor { dust[kr] / gr } else { 0.0 };
+                    let df = if gl > gas_density_floor && gr > gas_density_floor {
+                        -0.5 * (diff[kl] * gl + diff[kr] * gr) * (ratio_r - ratio_l) / dr
+                    } else { 0.0 };
+                    fr[e * np + p] = (adv + df) * re * dp;
+                }
+            }
+            for r in 0..nr {
+                let dr = gas.radial_edges_m[r + 1] - gas.radial_edges_m[r];
+                for p in 0..np {
+                    let k = r * np + p;
+                    let next = r * np + (p + 1) % np;
+                    let vf = vp[k];
+                    let adv = if vf >= 0.0 { vf * dust[k] } else { vf * dust[next] };
+                    let g0 = gas.gas_surface_density_kg_m2[k];
+                    let g1 = gas.gas_surface_density_kg_m2[next];
+                    let ratio0 = if g0 > gas_density_floor { dust[k] / g0 } else { 0.0 };
+                    let ratio1 = if g1 > gas_density_floor { dust[next] / g1 } else { 0.0 };
+                    let df = if g0 > gas_density_floor && g1 > gas_density_floor {
+                        -0.5 * (diff[k] * g0 + diff[next] * g1) * (ratio1 - ratio0) / (radii[r] * dp)
+                    } else { 0.0 };
+                    fp[k] = (adv + df) * dr;
+                }
+            }
         }
         if let Some(index) = fr.iter().position(|value| !value.is_finite()) {
             return Err(format!("Non-finite radial dust flux at face {index}; gasSigma={}, dustSigma={}, vr={}.",
@@ -144,16 +303,16 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         // чистому изменению массы каждой ячейки после сборки всех граней.
         // Потоки не пересчитываются при уменьшении dt: они зависят только от
         // текущего состояния, поэтому схема остаётся консервативной.
-        for r in 0..nr {
-            let cell_area = area(gas.radial_edges_m[r], gas.radial_edges_m[r + 1], dp);
-            for p in 0..np {
-                let k = r * np + p;
-                let change = fr[r * np + p] - fr[(r + 1) * np + p]
-                    + fp[r * np + (p + np - 1) % np] - fp[k];
-                if change < 0.0 {
-                    let available = dust[k] * cell_area;
-                    if available > 0.0 {
-                        dt = dt.min(0.9 * available / -change);
+        if !axisymmetric {
+            for r in 0..nr {
+                let cell_area = area(gas.radial_edges_m[r], gas.radial_edges_m[r + 1], dp);
+                for p in 0..np {
+                    let k = r * np + p;
+                    let change = fr[r * np + p] - fr[(r + 1) * np + p]
+                        + fp[r * np + (p + np - 1) % np] - fp[k];
+                    if change < 0.0 {
+                        let available = dust[k] * cell_area;
+                        if available > 0.0 { dt = dt.min(0.9 * available / -change); }
                     }
                 }
             }
@@ -161,7 +320,30 @@ pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result
         if !dt.is_finite() || dt <= 0.0 {
             return Err("Positivity-limited dust timestep collapsed to zero.".into());
         }
-        let mut next=dust.clone();for r in 0..nr{let a=area(gas.radial_edges_m[r],gas.radial_edges_m[r+1],dp);for p in 0..np{let k=r*np+p;let change=fr[r*np+p]-fr[(r+1)*np+p]+fp[r*np+(p+np-1)%np]-fp[k];let m=dust[k]*a+dt*change;if !m.is_finite()||m< -initial*1.0e-12{return Err(format!("Dust finite-volume update became negative at ({r},{p}): mass={m:.6e} kg, dt={dt:.6e} s, netRate={change:.6e} kg/s, available={:.6e} kg.",dust[k]*a));}next[k]=m.max(0.0)/a;}}
+        let mut next = if axisymmetric {
+            let (implicit_state, implicit_flux) = implicit_axisymmetric_radial_step(
+                &gas.radial_edges_m, &gas.gas_surface_density_kg_m2, &vr, &diff,
+                &dust, nr, np, dp, gas_density_floor, dt,
+            )?;
+            fr = implicit_flux;
+            implicit_state
+        } else {
+            let mut state = dust.clone();
+            for r in 0..nr {
+                let a = area(gas.radial_edges_m[r], gas.radial_edges_m[r + 1], dp);
+                for p in 0..np {
+                    let k = r * np + p;
+                    let change = fr[r * np + p] - fr[(r + 1) * np + p]
+                        + fp[r * np + (p + np - 1) % np] - fp[k];
+                    let m = dust[k] * a + dt * change;
+                    if !m.is_finite() || m < -initial * 1.0e-12 {
+                        return Err(format!("Dust finite-volume update became negative at ({r},{p}): mass={m:.6e} kg, dt={dt:.6e} s, netRate={change:.6e} kg/s, available={:.6e} kg.", dust[k] * a));
+                    }
+                    state[k] = m.max(0.0) / a;
+                }
+            }
+            state
+        };
         inward+=dt*(0..np).map(|p|(-fr[np+p]).max(0.0)).sum::<f64>();dust=next;elapsed+=dt;steps+=1;
     }
     let final_mass=mass(&gas.radial_edges_m,np,&dust);let residual=initial-final_mass;
@@ -216,6 +398,18 @@ mod tests{
   assert!(y.azimuthal_velocity_m_s.iter().all(|v|v.is_finite()));
   assert!(y.dust_surface_density_kg_m2.iter().all(|v|v.is_finite()&&*v>=0.0));
   assert!(y.mass_conservation_error_kg.abs()/y.initial_dust_mass_kg<1.0e-8);
+ }
+
+ #[test]
+ fn axisymmetric_implicit_radial_transport_handles_long_drift_and_diffusion_intervals() {
+  let mut x = fixture();
+  x.duration_seconds = 1.0e12;
+  x.maximum_time_steps = Some(1000);
+  let y = evolve_circumplanetary_dust_2d(&x).unwrap();
+  assert!(y.completed_steps < 1000);
+  assert!(y.dust_surface_density_kg_m2.iter().all(|v| v.is_finite() && *v >= 0.0));
+  assert!(y.mass_conservation_error_kg.abs() / y.initial_dust_mass_kg < 1.0e-8);
+  assert!(y.final_dust_mass_kg > 0.0);
  }
  #[test]fn gasless_dust_remains_mass_conservative_without_drag_or_diffusion(){
   let mut x=fixture();
