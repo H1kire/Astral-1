@@ -24,6 +24,10 @@ pub struct CollisionImpactSettings {
     /// Optional explicit Cartesian satellite state; scalar satellite diagnostics are never converted into an orbit.
     #[serde(default)]
     pub post_impact_satellite_body: Option<crate::n_body::NBody>,
+    /// Optional resolved Cartesian debris particles. When supplied, they must account
+    /// for the complete unresolved debris mass and its centre-of-mass linear momentum.
+    #[serde(default)]
+    pub post_impact_debris_bodies: Vec<crate::n_body::NBody>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

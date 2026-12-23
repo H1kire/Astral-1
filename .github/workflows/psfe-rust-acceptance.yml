@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency:
   group: psfe-rust-acceptance-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   rust-system-generation:
     name: Rust-only system generation and stellar birth

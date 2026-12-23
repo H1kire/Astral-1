@@ -1139,6 +1139,7 @@ pub fn run_formation_pipeline(
                                             remnant_id,
                                             remnant_radius_m,
                                             satellite_body: settings.post_impact_satellite_body.clone(),
+                                            debris_bodies: settings.post_impact_debris_bodies.clone(),
                                         },
                                     )?;
                                     let unresolved_mass = transition.unresolved_debris_mass_kg;
@@ -1283,15 +1284,15 @@ pub fn run_formation_pipeline(
             caveats: vec![
                 "Giant-impact outcomes are produced from explicit events and from N-body contacts only when physical radii and matching caller-supplied collision impact settings are available.".into(),
                 "Impact and satellite outcomes use reduced-order closures, not SPH or resolved debris hydrodynamics.".into(),
-                "Post-impact remnant states are materialized only with an explicit remnant radius; formed satellites require caller-supplied Cartesian states. N-body continuation runs only when the entire debris ledger is resolved; unresolved debris remains explicit and is not silently dropped.".into(),
+                "Post-impact remnant states require an explicit remnant radius; formed satellites and debris particles require caller-supplied Cartesian states. N-body continuation runs when all debris mass is represented by resolved particles; otherwise the remaining mass stays in an explicit ledger.".into(),
             ],
         })
     };
 
 
-    // Finalize the Rust-generated planetary system using the already migrated
-    // atmosphere/interior/thermal and stellar endpoint models. The TypeScript
-    // implementation remains the reference until matched-seed parity is measured.
+    // Finalize the Rust-generated planetary system using the Rust atmosphere,
+    // interior, thermal and stellar endpoint models. Rust is the production
+    // physics source; regression tests validate deterministic outputs and invariants.
     let finalization_started = Instant::now();
     let stellar_evolution = evolve_star_to_endpoint(&StellarEvolutionInput {
         id: request.star.id.clone(),

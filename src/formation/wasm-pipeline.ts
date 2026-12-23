@@ -25,6 +25,27 @@ export interface RustFormationRequest {
     photoevaporationRateKgPerSecond: number;
   };
   impactEvents?: RustGiantImpactRequest[];
+  collisionRadiiM?: Record<string, number>;
+  collisionImpactSettings?: Array<{
+    targetBodyId: string;
+    disruptionSpecificEnergyJPerKg: number;
+    parentSemiMajorAxisM: number;
+    debrisBulkDensityKgM3: number;
+    ejectaSpeedFractionOfEscape?: number | null;
+    postImpactRemnantRadiusM?: number | null;
+    postImpactSatelliteBody?: {
+      id: string;
+      massKg: number;
+      positionM: [number, number, number];
+      velocityMPerSecond: [number, number, number];
+    } | null;
+    postImpactDebrisBodies?: Array<{
+      id: string;
+      massKg: number;
+      positionM: [number, number, number];
+      velocityMPerSecond: [number, number, number];
+    }>;
+  }>;
   scenario: {
     id: string;
     diskLifetimeSeconds: number;

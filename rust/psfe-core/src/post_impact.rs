@@ -23,6 +23,10 @@ pub struct PostImpactTransitionInput {
     /// Explicit satellite Cartesian state supplied by the caller; never inferred from scalar orbital diagnostics.
     #[serde(default)]
     pub satellite_body: Option<NBody>,
+    /// Explicit phase-space states for the complete unresolved debris inventory.
+    /// Empty keeps debris in the conservative unresolved ledger.
+    #[serde(default)]
+    pub debris_bodies: Vec<NBody>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -35,6 +39,7 @@ pub struct PostImpactTransitionResult {
     pub satellite_id: Option<String>,
     pub reaccreted_mass_kg: f64,
     pub satellite_mass_kg: f64,
+    pub resolved_debris_mass_kg: f64,
     pub unresolved_debris_mass_kg: f64,
     pub unresolved_debris_velocity_m_per_second: [f64; 3],
     pub total_mass_before_kg: f64,
@@ -154,7 +159,7 @@ pub fn transition_to_post_impact_state(
     let satellite_ledger = &input.impact.impact_and_satellite.satellite_formation;
     let reaccreted_mass = satellite_ledger.reaccreted_mass_kg;
     let satellite_mass = satellite_ledger.satellite_mass_kg;
-    let unresolved_mass = satellite_ledger.unbound_debris_mass_kg
+    let ledger_unresolved_mass = satellite_ledger.unbound_debris_mass_kg
         + satellite_ledger.ring_mass_kg
         + satellite_ledger.residual_debris_mass_kg
         + satellite_ledger.unstable_debris_mass_kg;
@@ -181,7 +186,7 @@ pub fn transition_to_post_impact_state(
         || !debris_mass.is_finite() || debris_mass < 0.0
         || !reaccreted_mass.is_finite() || reaccreted_mass < 0.0
         || !satellite_mass.is_finite() || satellite_mass < 0.0
-        || !unresolved_mass.is_finite() || unresolved_mass < 0.0
+        || !ledger_unresolved_mass.is_finite() || ledger_unresolved_mass < 0.0
         || (impact.remnant_mass_kg + debris_mass - pair_mass).abs() > ledger_tolerance
         || (satellite_ledger.initial_debris_mass_kg - debris_mass).abs() > ledger_tolerance
         || (debris_mass - reaccreted_mass - satellite_mass - unresolved_mass).abs() > ledger_tolerance
@@ -210,7 +215,9 @@ pub fn transition_to_post_impact_state(
     } else if satellite_body.is_some() {
         return Err("A satellite body was supplied although the impact satellite ledger has zero satellite mass.".into());
     }
-    if input.pre_impact_bodies.len() - 1 + if satellite_body.is_some() { 1 } else { 0 } > MAX_BODIES {
+    if input.pre_impact_bodies.len() - 1
+        + if satellite_body.is_some() { 1 } else { 0 }
+        + input.debris_bodies.len() > MAX_BODIES {
         return Err("Post-impact body count exceeds the N-body limit.".into());
     }
 
@@ -221,6 +228,54 @@ pub fn transition_to_post_impact_state(
     if !finite_vector(com_position) || !finite_vector(com_velocity) {
         return Err("Computed impact centre-of-mass state is non-finite.".into());
     }
+
+    // Debris joins post-impact N-body only when the caller supplies a complete
+    // phase-space inventory. Never invent fragment trajectories from scalar mass.
+    let mut debris_ids = std::collections::HashSet::new();
+    let mut resolved_debris_mass = 0.0;
+    let mut resolved_debris_momentum = [0.0; 3];
+    let mut resolved_debris_position_moment = [0.0; 3];
+    for body in &input.debris_bodies {
+        if body.id.trim().is_empty()
+            || !debris_ids.insert(body.id.as_str())
+            || ids.contains(body.id.as_str())
+            || body.id == input.remnant_id
+            || satellite_body.is_some_and(|satellite| satellite.id == body.id)
+        {
+            return Err("Resolved debris body IDs must be non-empty, unique and distinct from existing, remnant and satellite IDs.".into());
+        }
+        if !body.mass_kg.is_finite() || body.mass_kg <= 0.0
+            || !finite_vector(body.position_m) || !finite_vector(body.velocity_m_per_second) {
+            return Err("Resolved debris particles require finite Cartesian states and positive finite masses.".into());
+        }
+        resolved_debris_mass += body.mass_kg;
+        resolved_debris_momentum = add(
+            resolved_debris_momentum,
+            scale(body.velocity_m_per_second, body.mass_kg),
+        );
+        resolved_debris_position_moment = add(
+            resolved_debris_position_moment,
+            scale(body.position_m, body.mass_kg),
+        );
+    }
+    if !input.debris_bodies.is_empty() {
+        if (resolved_debris_mass - ledger_unresolved_mass).abs() > ledger_tolerance {
+            return Err("Resolved debris particle masses must account for the complete unresolved debris ledger.".into());
+        }
+        let expected_momentum = scale(com_velocity, ledger_unresolved_mass);
+        let momentum_error = sub(resolved_debris_momentum, expected_momentum);
+        if !finite_vector(momentum_error)
+            || vector_norm(momentum_error) > vector_norm(expected_momentum).max(1.0) * 1e-10 {
+            return Err("Resolved debris particles must preserve the unresolved debris centre-of-mass linear momentum.".into());
+        }
+    }
+    let unresolved_mass = (ledger_unresolved_mass - resolved_debris_mass).max(0.0);
+    let unresolved_momentum = scale(com_velocity, unresolved_mass);
+    let total_debris_momentum = add(resolved_debris_momentum, unresolved_momentum);
+    let total_debris_position_moment = add(
+        resolved_debris_position_moment,
+        scale(com_position, unresolved_mass),
+    );
 
     let before_mass: f64 = input.pre_impact_bodies.iter().map(|body| body.mass_kg).sum();
     let before_momentum = linear_momentum(&input.pre_impact_bodies);
@@ -235,15 +290,19 @@ pub fn transition_to_post_impact_state(
         .map(|satellite| scale(satellite.velocity_m_per_second, satellite.mass_kg))
         .unwrap_or([0.0; 3]);
     let remnant_velocity = scale(sub(
-        sub(scale(com_velocity, pair_mass), satellite_momentum),
-        scale(com_velocity, unresolved_mass),
+        scale(com_velocity, pair_mass),
+        add(satellite_momentum, total_debris_momentum),
     ), 1.0 / remnant_mass);
-    let remnant_position = if satellite_body.is_some() {
-        let satellite = satellite_body.expect("checked above");
-        sub(com_position, scale(sub(satellite.position_m, com_position), satellite.mass_kg / remnant_mass))
-    } else {
-        com_position
-    };
+    let satellite_position_moment = satellite_body
+        .map(|satellite| scale(satellite.position_m, satellite.mass_kg))
+        .unwrap_or([0.0; 3]);
+    let remnant_position = scale(
+        sub(
+            sub(scale(com_position, pair_mass), satellite_position_moment),
+            total_debris_position_moment,
+        ),
+        1.0 / remnant_mass,
+    );
     if !finite_vector(remnant_position) || !finite_vector(remnant_velocity) {
         return Err("Computed remnant state is non-finite.".into());
     }
@@ -260,8 +319,8 @@ pub fn transition_to_post_impact_state(
     if let Some(satellite) = satellite_body {
         bodies.push(satellite.clone());
     }
+    bodies.extend(input.debris_bodies.iter().cloned());
     let resolved_momentum = linear_momentum(&bodies);
-    let unresolved_momentum = scale(com_velocity, unresolved_mass);
     let after_angular = angular_momentum(&bodies);
     let after_energy = energy(&bodies);
     let mass_after = bodies.iter().map(|body| body.mass_kg).sum::<f64>() + unresolved_mass;
@@ -284,6 +343,7 @@ pub fn transition_to_post_impact_state(
         satellite_id: satellite_body.map(|body| body.id.clone()),
         reaccreted_mass_kg: reaccreted_mass,
         satellite_mass_kg: satellite_mass,
+        resolved_debris_mass_kg: resolved_debris_mass,
         unresolved_debris_mass_kg: unresolved_mass,
         unresolved_debris_velocity_m_per_second: com_velocity,
         total_mass_before_kg: before_mass,
@@ -299,12 +359,16 @@ pub fn transition_to_post_impact_state(
         energy_before_j: before_energy,
         orbital_energy_after_j: after_energy,
         unresolved_energy_delta_j: unresolved_energy,
-        coupling_status: "post-impact-com-remnant-with-unresolved-co-moving-debris-ledger".into(),
+        coupling_status: if unresolved_mass <= ledger_tolerance {
+            "post-impact-state-with-explicit-resolved-debris-particles".into()
+        } else {
+            "post-impact-com-remnant-with-unresolved-co-moving-debris-ledger".into()
+        },
         caveats: vec![
             "The remnant and optional satellite Cartesian states are arranged so the resolved bodies plus unresolved debris ledger close pair centre-of-mass position and linear momentum; satellite orbital state is caller-supplied.".into(),
-            "Ring, unbound, unstable and residual debris remain an unresolved co-moving ledger; their spatial, thermal, compositional and velocity distributions are not resolved.".into(),
+            "Ring, unbound, unstable and residual debris remain unresolved unless the caller supplies a complete Cartesian particle inventory; scalar impact outputs never create fragment trajectories.".into(),
             "The angular-momentum and energy differences are explicit unresolved residuals, not proof that the reduced-order impact closure physically predicts spin, heat or ejecta dynamics.".into(),
-            "Reaccreted debris is added to remnant mass; a formed satellite is included only when the caller supplies its explicit Cartesian state. This is not a resolved collision impulse, SPH calculation or post-impact hydrodynamics.".into(),
+            "Reaccreted debris is added to remnant mass; formed satellites and resolved debris particles enter N-body only through explicit caller-supplied Cartesian states. This is not SPH or post-impact hydrodynamics.".into(),
         ],
     })
 }
@@ -460,7 +524,8 @@ mod tests {
                 collision, impact_and_satellite: GiantImpactSatelliteResult { impact, satellite_formation: debris },
                 coupling_status: "test".into(), caveats: vec![],
             },
-            remnant_id: "remnant-ab".into(), remnant_radius_m: 1.2, satellite_body: None,
+            remnant_id: "remnant-ab".into(), remnant_radius_m: 1.2,
+            satellite_body: None, debris_bodies: Vec::new(),
         }
     }
 
@@ -484,6 +549,52 @@ mod tests {
         assert_eq!(result.integration.steps_completed, 4);
         assert!(result.mass_conservation_error_kg.abs() < 1e-9);
         assert!(vector_norm(result.linear_momentum_conservation_error_kg_m_per_second) < 1e-9);
+    }
+
+    #[test]
+    fn resolved_debris_particles_are_added_to_post_impact_nbody() {
+        let mut request = input();
+        request.debris_bodies = vec![NBody {
+            id: "resolved-debris".into(),
+            mass_kg: 1.0,
+            position_m: [0.0, 1.0, 0.0],
+            velocity_m_per_second: [0.2, 1.8, 0.0],
+        }];
+        let transition = transition_to_post_impact_state(&request).unwrap();
+        assert_eq!(transition.resolved_debris_mass_kg, 1.0);
+        assert_eq!(transition.unresolved_debris_mass_kg, 0.0);
+        assert!(transition.mass_conservation_error_kg.abs() < 1e-12);
+        assert!(transition.linear_momentum_conservation_error_kg_m_per_second
+            .iter().all(|value| value.abs() < 1e-12));
+        assert!(transition.bodies.iter().any(|body| body.id == "resolved-debris"));
+
+        let continuation = continue_post_impact_nbody(&PostImpactContinuationInput {
+            transition,
+            time_step_seconds: 0.001,
+            steps: 4,
+        }).unwrap();
+        assert_eq!(continuation.integration.steps_completed, 4);
+        assert_eq!(continuation.unresolved_debris_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn rejects_debris_particle_inventory_with_wrong_mass_or_momentum() {
+        let mut request = input();
+        request.debris_bodies = vec![NBody {
+            id: "wrong-debris".into(),
+            mass_kg: 0.9,
+            position_m: [0.0, 1.0, 0.0],
+            velocity_m_per_second: [0.2, 1.8, 0.0],
+        }];
+        assert!(transition_to_post_impact_state(&request).unwrap_err().contains("complete unresolved debris ledger"));
+        let mut request = input();
+        request.debris_bodies = vec![NBody {
+            id: "wrong-momentum".into(),
+            mass_kg: 1.0,
+            position_m: [0.0, 1.0, 0.0],
+            velocity_m_per_second: [0.0, 1.8, 0.0],
+        }];
+        assert!(transition_to_post_impact_state(&request).unwrap_err().contains("centre-of-mass linear momentum"));
     }
 
     #[test]

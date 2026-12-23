@@ -22,6 +22,8 @@ pub struct CollisionLifecycleInput {
     pub remnant_radius_m: f64,
     #[serde(default)]
     pub satellite_body: Option<NBody>,
+    #[serde(default)]
+    pub debris_bodies: Vec<NBody>,
     pub continuation_time_step_seconds: f64,
     pub continuation_steps: u64,
 }
@@ -72,6 +74,7 @@ pub fn run_collision_lifecycle(input: &CollisionLifecycleInput) -> Result<Collis
         remnant_id: input.remnant_id.clone(),
         remnant_radius_m: input.remnant_radius_m,
         satellite_body: input.satellite_body.clone(),
+        debris_bodies: input.debris_bodies.clone(),
     })?;
 
     let debris_tolerance = post_impact_transition.total_mass_before_kg.abs().max(1.0) * 1e-10;
@@ -129,6 +132,7 @@ mod tests {
             remnant_id: "post-impact-remnant".into(),
             remnant_radius_m: 6.4e6,
             satellite_body: None,
+            debris_bodies: Vec::new(),
             continuation_time_step_seconds: 1.0,
             continuation_steps: 2,
         }
