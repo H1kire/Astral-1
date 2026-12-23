@@ -83,6 +83,92 @@ fn total_mass(edges: &[f64], nphi: usize, sigma: &[f64], dphi: f64) -> f64 {
     sum
 }
 
+/// Solve a tridiagonal system with the Thomas algorithm.
+fn solve_tridiagonal(
+    lower: &[f64],
+    diagonal: &[f64],
+    upper: &[f64],
+    rhs: &[f64],
+) -> Result<Vec<f64>, String> {
+    let n = diagonal.len();
+    if n == 0 || lower.len() != n || upper.len() != n || rhs.len() != n {
+        return Err("Invalid tridiagonal system dimensions.".into());
+    }
+    let mut c = vec![0.0; n];
+    let mut d = vec![0.0; n];
+    let mut pivot = diagonal[0];
+    if !pivot.is_finite() || pivot.abs() <= f64::MIN_POSITIVE {
+        return Err("Singular CPD implicit radial operator.".into());
+    }
+    if n > 1 { c[0] = upper[0] / pivot; }
+    d[0] = rhs[0] / pivot;
+    for i in 1..n {
+        pivot = diagonal[i] - lower[i] * c[i - 1];
+        if !pivot.is_finite() || pivot.abs() <= f64::MIN_POSITIVE {
+            return Err("Singular CPD implicit radial operator.".into());
+        }
+        if i + 1 < n { c[i] = upper[i] / pivot; }
+        d[i] = (rhs[i] - lower[i] * d[i - 1]) / pivot;
+    }
+    let mut solution = vec![0.0; n];
+    solution[n - 1] = d[n - 1];
+    for i in (0..n - 1).rev() {
+        solution[i] = d[i] - c[i] * solution[i + 1];
+    }
+    if solution.iter().any(|value| !value.is_finite() || *value < -1.0e-12) {
+        return Err("Implicit CPD radial solve produced a negative or non-finite density.".into());
+    }
+    for value in &mut solution { *value = value.max(0.0); }
+    Ok(solution)
+}
+
+/// Backward-Euler radial viscous diffusion. The implicit M-matrix preserves
+/// non-negative surface density without the explicit dr^2/nu stability limit.
+fn implicit_axisymmetric_radial_step(
+    edges: &[f64],
+    radii: &[f64],
+    viscosity: &[f64],
+    sigma: &[f64],
+    nr: usize,
+    np: usize,
+    dt: f64,
+) -> Result<Vec<f64>, String> {
+    let mut result = vec![0.0; nr * np];
+    let mut lower = vec![0.0; nr];
+    let mut diagonal = vec![1.0; nr];
+    let mut upper = vec![0.0; nr];
+    let mut rhs = vec![0.0; nr];
+    let mut area = vec![0.0; nr];
+    for r in 0..nr {
+        area[r] = 0.5 * (edges[r + 1] * edges[r + 1] - edges[r] * edges[r]);
+    }
+
+    // The absorbing inner boundary is an implicit linear sink.
+    let inner_coefficient = 3.0 * edges[0].sqrt()
+        * viscosity[0] * radii[0].sqrt() / (radii[0] - edges[0]);
+    diagonal[0] += dt * inner_coefficient / area[0];
+
+    for edge_index in 1..nr {
+        let edge = edges[edge_index];
+        let conductance = 3.0 * edge.sqrt() / (radii[edge_index] - radii[edge_index - 1]);
+        let left = edge_index - 1;
+        let right = edge_index;
+        let left_q = viscosity[left] * radii[left].sqrt();
+        let right_q = viscosity[right] * radii[right].sqrt();
+        diagonal[left] += dt * conductance * left_q / area[left];
+        upper[left] -= dt * conductance * right_q / area[left];
+        lower[right] -= dt * conductance * left_q / area[right];
+        diagonal[right] += dt * conductance * right_q / area[right];
+    }
+
+    for p in 0..np {
+        for r in 0..nr { rhs[r] = sigma[r * np + p]; }
+        let column = solve_tridiagonal(&lower, &diagonal, &upper, &rhs)?;
+        for r in 0..nr { result[r * np + p] = column[r]; }
+    }
+    Ok(result)
+}
+
 /// Evolve a non-axisymmetric CPD using conservative polar finite volumes.
 pub fn evolve_circumplanetary_hydrodynamics_2d(
     input: &CircumplanetaryHydro2DInput,
@@ -188,8 +274,17 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
             let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
             for p in 0..np {
                 let k = r * np + p;
-                if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
-                if !axisymmetric { dt = dt.min(0.4 * dphi / omega[k]); }
+                if axisymmetric {
+                    // Implicit radial diffusion is unconditionally stable; retain
+                    // a temporal-accuracy limit based on the local viscous time,
+                    // not the much smaller explicit finite-volume CFL time.
+                    if nu[k] > 0.0 {
+                        dt = dt.min(0.05 * radii[r] * radii[r] / nu[k]);
+                    }
+                } else {
+                    if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
+                    dt = dt.min(0.4 * dphi / omega[k]);
+                }
                 if sink[k] > 0.0 && sigma[k] > 0.0 {
                     dt = dt.min(0.2 * sigma[k] / sink[k]);
                 }
@@ -232,23 +327,63 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
             }
         }
 
-        let mut next_sigma = sigma.clone();
-        for r in 0..nr {
-            let area = cell_area(input.radial_edges_m[r], input.radial_edges_m[r + 1], dphi);
+        let mut next_sigma = if axisymmetric {
+            implicit_axisymmetric_radial_step(
+                &input.radial_edges_m, &radii, &nu, &sigma, nr, np, dt,
+            )?
+        } else {
+            sigma.clone()
+        };
+        if axisymmetric {
+            // Reconstruct conservative interface fluxes from the implicit state.
+            // This makes the accreted-mass ledger use the same backward-Euler
+            // boundary flux as the density update.
             for p in 0..np {
-                let k = r * np + p;
-                let radial_in = radial_flux[r * np + p] * dphi;
-                let radial_out = radial_flux[(r + 1) * np + p] * dphi;
-                let phi_in = azimuthal_flux[r * np + (p + np - 1) % np];
-                let phi_out = azimuthal_flux[k];
-                let current_mass = sigma[k] * area;
-                let photo_loss = (sink[k] * area).min(current_mass / dt);
-                let updated_mass = current_mass + dt * (radial_out - radial_in + phi_in - phi_out - photo_loss);
-                if !updated_mass.is_finite() || updated_mass < -initial.max(1.0) * 1.0e-12 {
-                    return Err(format!("Negative/non-finite 2D CPD cell mass at ({r},{p}); reduce timestep."));
+                let k = p;
+                radial_flux[p] = 3.0 * input.radial_edges_m[0].sqrt()
+                    * next_sigma[k] * nu[k] * radii[0].sqrt()
+                    / (radii[0] - input.radial_edges_m[0]);
+            }
+            for edge_index in 1..nr {
+                let edge = input.radial_edges_m[edge_index];
+                let conductance = 3.0 * edge.sqrt()
+                    / (radii[edge_index] - radii[edge_index - 1]);
+                for p in 0..np {
+                    let kl = (edge_index - 1) * np + p;
+                    let kr = edge_index * np + p;
+                    let ql = next_sigma[kl] * nu[kl] * radii[edge_index - 1].sqrt();
+                    let qr = next_sigma[kr] * nu[kr] * radii[edge_index].sqrt();
+                    radial_flux[edge_index * np + p] = conductance * (qr - ql);
                 }
-                next_sigma[k] = updated_mass.max(0.0) / area;
-                evaporated += dt * photo_loss;
+            }
+            for r in 0..nr {
+                let area = cell_area(input.radial_edges_m[r], input.radial_edges_m[r + 1], dphi);
+                for p in 0..np {
+                    let k = r * np + p;
+                    let current_mass = next_sigma[k] * area;
+                    let photo_loss = (sink[k] * area).min(current_mass / dt);
+                    next_sigma[k] = (current_mass - dt * photo_loss).max(0.0) / area;
+                    evaporated += dt * photo_loss;
+                }
+            }
+        } else {
+            for r in 0..nr {
+                let area = cell_area(input.radial_edges_m[r], input.radial_edges_m[r + 1], dphi);
+                for p in 0..np {
+                    let k = r * np + p;
+                    let radial_in = radial_flux[r * np + p] * dphi;
+                    let radial_out = radial_flux[(r + 1) * np + p] * dphi;
+                    let phi_in = azimuthal_flux[r * np + (p + np - 1) % np];
+                    let phi_out = azimuthal_flux[k];
+                    let current_mass = sigma[k] * area;
+                    let photo_loss = (sink[k] * area).min(current_mass / dt);
+                    let updated_mass = current_mass + dt * (radial_out - radial_in + phi_in - phi_out - photo_loss);
+                    if !updated_mass.is_finite() || updated_mass < -initial.max(1.0) * 1.0e-12 {
+                        return Err(format!("Negative/non-finite 2D CPD cell mass at ({r},{p}); reduce timestep."));
+                    }
+                    next_sigma[k] = updated_mass.max(0.0) / area;
+                    evaporated += dt * photo_loss;
+                }
             }
         }
         let inner_rate: f64 = (0..np).map(|p| radial_flux[p] * dphi).sum();
@@ -337,6 +472,19 @@ mod tests {
         let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
         assert!(result.completed_steps < 2_000);
         assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+    }
+
+    #[test]
+    fn implicit_axisymmetric_radial_transport_avoids_explicit_cfl_step_count() {
+        let mut input = fixture(8, 1.0e-3);
+        input.initial_gas_surface_density_kg_m2 = vec![1000.0; 12 * 8];
+        input.duration_seconds = 1.0e12;
+        input.maximum_time_steps = Some(20_000);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+        assert!(result.completed_steps < 20_000);
+        assert!(result.final_gas_mass_kg < result.initial_gas_mass_kg);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+        assert!(result.gas_surface_density_kg_m2.iter().all(|value| value.is_finite() && *value >= 0.0));
     }
 
     #[test]
