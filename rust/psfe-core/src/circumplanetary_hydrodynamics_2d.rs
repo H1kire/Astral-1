@@ -279,7 +279,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
                     // a temporal-accuracy limit based on the local viscous time,
                     // not the much smaller explicit finite-volume CFL time.
                     if nu[k] > 0.0 {
-                        dt = dt.min(0.05 * radii[r] * radii[r] / nu[k]);
+                        dt = dt.min(0.5 * radii[r] * radii[r] / nu[k]);
                     }
                 } else {
                     if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
