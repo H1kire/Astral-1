@@ -160,6 +160,22 @@ pub struct ClusterDynamicsAudit {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiskPopulationAudit {
+    pub disked_system_count: usize,
+    pub zero_planet_system_count: usize,
+    pub disk_to_star_mass_ratio_min: Option<f64>,
+    pub disk_to_star_mass_ratio_median: Option<f64>,
+    pub disk_to_star_mass_ratio_max: Option<f64>,
+    pub disk_inner_radius_au_min: Option<f64>,
+    pub disk_inner_radius_au_median: Option<f64>,
+    pub disk_inner_radius_au_max: Option<f64>,
+    pub disk_outer_radius_au_min: Option<f64>,
+    pub disk_outer_radius_au_median: Option<f64>,
+    pub disk_outer_radius_au_max: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PopulationBatchResult {
     pub schema_version: u32,
     pub seed: String,
@@ -178,6 +194,7 @@ pub struct PopulationBatchResult {
     pub cloud_audit: Option<CloudAudit>,
     pub nebula_clumps: Vec<NebulaClumpRecord>,
     pub cluster_dynamics: Option<ClusterDynamicsAudit>,
+    pub disk_population_audit: DiskPopulationAudit,
     pub systems: Vec<PopulationSystemRecord>,
     pub caveats: Vec<String>,
 }
@@ -636,6 +653,60 @@ fn cluster_dynamics_audit(cluster: &StellarCluster) -> Result<ClusterDynamicsAud
     })
 }
 
+fn median_value(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted.len() / 2;
+    Some(if sorted.len() % 2 == 0 {
+        (sorted[middle - 1] + sorted[middle]) * 0.5
+    } else {
+        sorted[middle]
+    })
+}
+
+fn disk_population_audit(
+    specs: &[StarSpec],
+    systems: &[PopulationSystemRecord],
+) -> DiskPopulationAudit {
+    let mass_ratios: Vec<f64> = specs.iter()
+        .map(|spec| spec.disk_mass_kg / spec.mass_kg).collect();
+    let inner_radii: Vec<f64> = specs.iter()
+        .map(|spec| spec.disk_inner_radius_m / AU).collect();
+    let outer_radii: Vec<f64> = specs.iter()
+        .map(|spec| spec.disk_outer_radius_m / AU).collect();
+    let range = |values: &[f64]| -> (Option<f64>, Option<f64>, Option<f64>) {
+        if values.is_empty() {
+            (None, None, None)
+        } else {
+            (
+                values.iter().copied().min_by(f64::total_cmp),
+                median_value(values),
+                values.iter().copied().max_by(f64::total_cmp),
+            )
+        }
+    };
+    let (mass_min, mass_median, mass_max) = range(&mass_ratios);
+    let (inner_min, inner_median, inner_max) = range(&inner_radii);
+    let (outer_min, outer_median, outer_max) = range(&outer_radii);
+    DiskPopulationAudit {
+        disked_system_count: specs.len(),
+        zero_planet_system_count: systems.iter()
+            .filter(|system| system.planet_count == 0).count(),
+        disk_to_star_mass_ratio_min: mass_min,
+        disk_to_star_mass_ratio_median: mass_median,
+        disk_to_star_mass_ratio_max: mass_max,
+        disk_inner_radius_au_min: inner_min,
+        disk_inner_radius_au_median: inner_median,
+        disk_inner_radius_au_max: inner_max,
+        disk_outer_radius_au_min: outer_min,
+        disk_outer_radius_au_median: outer_median,
+        disk_outer_radius_au_max: outer_max,
+    }
+}
+
 /// Generate stellar systems; cloud/nebula population size emerges from the gas budget.
 pub fn generate_stellar_population_systems(
     config: &PopulationBatchConfig,
@@ -663,6 +734,7 @@ pub fn generate_stellar_population_systems(
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     ).max(1);
     let systems = run_population_systems(&specs, parallelism);
+    let disk_audit = disk_population_audit(&specs, &systems);
     let total_wall_time = batch_started.elapsed().as_secs_f64() * 1000.0;
     let mut durations: Vec<f64> = systems.iter()
         .map(|system| system.system_wall_time_milliseconds).collect();
@@ -711,6 +783,7 @@ pub fn generate_stellar_population_systems(
         maximum_system_wall_time_milliseconds: maximum,
         parallelism_used: parallelism, cloud_audit: cloud,
         nebula_clumps: clumps, cluster_dynamics: dynamics,
+        disk_population_audit: disk_audit,
         systems, caveats,
     })
 }
@@ -731,6 +804,22 @@ mod tests {
             cloud_mass_solar: if scenario == PopulationScenario::NebularComplex { 2_700.0 } else { 2_500.0 },
             nebula_clump_count: 6,
         }
+    }
+
+    #[test]
+    fn stellar_disk_population_has_seeded_mass_and_size_diversity() {
+        let config = test_config(PopulationScenario::IndependentStars, 50);
+        let cluster = sample_population(&config).unwrap();
+        let specs = build_star_specs(&cluster, &config).unwrap();
+        let audit = disk_population_audit(&specs, &[]);
+        assert_eq!(audit.disked_system_count, 50);
+        assert!(audit.disk_to_star_mass_ratio_min.unwrap() >= 0.001);
+        assert!(audit.disk_to_star_mass_ratio_max.unwrap() <= 0.15);
+        assert!(audit.disk_to_star_mass_ratio_max.unwrap()
+            > audit.disk_to_star_mass_ratio_min.unwrap());
+        assert!(audit.disk_outer_radius_au_max.unwrap()
+            > audit.disk_outer_radius_au_min.unwrap());
+        assert_eq!(audit.zero_planet_system_count, 0);
     }
 
     #[test]

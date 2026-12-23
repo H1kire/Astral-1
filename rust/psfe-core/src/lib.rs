@@ -76,8 +76,8 @@ mod wasm_api {
     }
 
     /// Run the integrated Rust PSFE formation pipeline.
-    /// A final planetary system is returned when the run forms at least one planet;
-    /// otherwise the result contains stage diagnostics and is marked incomplete.
+    /// A finalized stellar system is returned whenever stellar evolution completes;
+    /// zero surviving planets and zero satellites are valid physical outcomes.
     #[wasm_bindgen]
     pub fn run_formation_pipeline_json(request_json: &str) -> Result<String, JsValue> {
         let request: crate::contracts::FormationRequest = serde_json::from_str(request_json)

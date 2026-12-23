@@ -44,6 +44,8 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
         "cloudAudit": result.cloud_audit,
         "nebulaClumps": result.nebula_clumps,
         "clusterDynamics": result.cluster_dynamics,
+        "diskPopulationAudit": result.disk_population_audit,
+        "zeroPlanetStars": result.disk_population_audit.zero_planet_system_count,
         "systems": result.systems,
         "caveats": result.caveats
     });
@@ -57,6 +59,22 @@ fn run_and_assert(scenario: PopulationScenario, count: usize, suffix: &str) {
         "every star must have a finalized physical planetary system; failures are not counted as systems");
     assert_eq!(result.systems.len(), expected_count);
     assert_eq!(result.incomplete_system_count, 0);
+    // Zero-planet stars are still complete stellar systems, with no satellites by definition.
+    let zero_planet_systems = result.systems.iter()
+        .filter(|system| system.planet_count == 0).count();
+    assert_eq!(result.disk_population_audit.zero_planet_system_count, zero_planet_systems);
+    assert_eq!(result.disk_population_audit.disked_system_count, expected_count);
+    for system in result.systems.iter().filter(|system| system.planet_count == 0) {
+        assert!(system.completed);
+        assert!(system.stellar_evolution.is_some());
+        assert_eq!(system.satellite_count, 0);
+    }
+    if expected_count > 1 {
+        assert!(result.disk_population_audit.disk_to_star_mass_ratio_max.unwrap()
+            > result.disk_population_audit.disk_to_star_mass_ratio_min.unwrap());
+        assert!(result.disk_population_audit.disk_outer_radius_au_max.unwrap()
+            > result.disk_population_audit.disk_outer_radius_au_min.unwrap());
+    }
     // Zero-planet stars and even an empty low-efficiency cloud outcome are valid physical results.
     assert!(result.total_wall_time_milliseconds.is_finite()
         && result.total_wall_time_milliseconds > 0.0);
