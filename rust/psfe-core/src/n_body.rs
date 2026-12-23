@@ -913,7 +913,8 @@ mod tests {
     #[test]
     fn rejects_requests_over_the_pair_evaluation_budget() {
         let mut input = three_body_planetary_system();
-        input.steps = 20_000_000;
+        let pair_count = (input.bodies.len() * (input.bodies.len() - 1) / 2) as u64;
+        input.steps = MAX_PAIR_EVALUATIONS / (2 * pair_count) + 1;
         assert!(integrate_n_body(&input).unwrap_err().contains("computational budget"));
     }
 
