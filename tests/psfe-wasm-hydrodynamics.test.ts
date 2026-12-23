@@ -5,7 +5,7 @@ import {
 } from "../src/formation/wasm-hydrodynamics";
 
 describe("PSFE Rust WASM boundary normalization", () => {
-  it("fills Rust-required configuration defaults consistently with the TS reference", () => {
+  it("fills required Rust configuration defaults", () => {
     const result = toRustPolarHydroConfig({
       radialCells: 128,
       azimuthalCells: 8,
