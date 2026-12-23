@@ -13,19 +13,69 @@ concurrency:
   cancel-in-progress: true
 jobs:
   rust-system-generation:
-    name: Generate and validate a complete Rust star system
+    name: Rust-only system generation and stellar birth
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Rust-only end-to-end system generation
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test seed_parity_reference -- --nocapture
-      - name: Run independent stellar-birth acceptance and print audit report
+      - name: Run independent stellar-birth acceptance
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_birth_acceptance -- --nocapture
-      - name: Run independent K0.7 stellar-formation acceptance and print audit report
+      - name: Run independent K0.7 stellar-formation acceptance
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_k07_acceptance -- --nocapture
-      - name: Run 50-100 complete stellar-population system acceptance scenarios
-        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance -- --nocapture --test-threads=1
-      - name: Run all Rust PSFE unit tests (integration suites run in dedicated acceptance steps above)
-        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
+
+  population-independent-50:
+    name: Population acceptance — independent 50
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance test_1_independent_population_forms_50_full_systems -- --exact --nocapture
+
+  population-independent-100:
+    name: Population acceptance — independent 100
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance test_1_independent_population_scales_to_100_full_systems -- --exact --nocapture
+
+  population-cluster-50:
+    name: Population acceptance — gravitational cluster 50
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance test_2_gravitational_cluster_forms_50_full_systems -- --exact --nocapture
+
+  population-molecular-cloud:
+    name: Population acceptance — molecular cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance test_3a_molecular_cloud_derives_its_own_star_count -- --exact --nocapture
+
+  population-nebular-complex:
+    name: Population acceptance — nebular complex
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_population_acceptance test_3b_nebular_complex_derives_its_own_star_count -- --exact --nocapture
+
+  rust-unit-tests:
+    name: Rust PSFE unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
