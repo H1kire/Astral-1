@@ -25,6 +25,25 @@ export interface RustFormationRequest {
     photoevaporationRateKgPerSecond: number;
   };
   impactEvents?: RustGiantImpactRequest[];
+  /** Optional, explicitly configured statistical asteroid/comet reservoirs. */
+  smallBodyRegions?: Array<{
+    id: string;
+    kind: "asteroid-belt" | "classical-kuiper-belt" | "scattered-disk" | "detached-comet-reservoir";
+    innerRadiusM: number;
+    outerRadiusM: number;
+    retentionFraction: number;
+    bulkDensityKgM3: number;
+    minimumBodyRadiusM: number;
+    maximumBodyRadiusM: number;
+    differentialSizeExponent: number;
+    sizeBinCount?: number | null;
+    composition: {
+      silicates: number;
+      carbonaceous: number;
+      waterIce: number;
+      metals: number;
+    };
+  }>;
   collisionRadiiM?: Record<string, number>;
   collisionImpactSettings?: Array<{
     targetBodyId: string;
