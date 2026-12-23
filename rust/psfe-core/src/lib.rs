@@ -193,7 +193,7 @@ mod wasm_api {
         let input: crate::collision_lifecycle::CollisionLifecycleInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid collision lifecycle input: {e}")))?;
         let result = crate::collision_lifecycle::run_collision_lifecycle(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize collision lifecycle result: {e}")))
     }
