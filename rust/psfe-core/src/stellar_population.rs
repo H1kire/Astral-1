@@ -105,6 +105,7 @@ pub struct PopulationSystemRecord {
     pub disk_mass_solar: f64,
     pub disk_inner_radius_au: f64,
     pub disk_outer_radius_au: f64,
+    pub disk_lifetime_myr: f64,
     pub planet_count: usize,
     pub satellite_count: usize,
     pub planets: Vec<PlanetRecord>,
@@ -172,6 +173,12 @@ pub struct DiskPopulationAudit {
     pub disk_outer_radius_au_min: Option<f64>,
     pub disk_outer_radius_au_median: Option<f64>,
     pub disk_outer_radius_au_max: Option<f64>,
+    pub disk_lifetime_myr_min: Option<f64>,
+    pub disk_lifetime_myr_median: Option<f64>,
+    pub disk_lifetime_myr_max: Option<f64>,
+    pub alpha_viscosity_min: Option<f64>,
+    pub alpha_viscosity_median: Option<f64>,
+    pub alpha_viscosity_max: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,6 +220,10 @@ struct StarSpec {
     disk_mass_kg: f64,
     disk_inner_radius_m: f64,
     disk_outer_radius_m: f64,
+    disk_lifetime_seconds: f64,
+    alpha_viscosity: f64,
+    gas_to_dust_ratio: f64,
+    photoevaporation_rate_kg_per_second: f64,
 }
 
 fn spectral_class(temperature_k: f64) -> String {
@@ -448,6 +459,9 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
             radius_m: radius_solar * R_SUN, luminosity_w: luminosity_solar * L_SUN,
             effective_temperature_k: temperature, disk_mass_kg: disk_mass,
             disk_inner_radius_m: disk_inner, disk_outer_radius_m: disk_outer,
+            disk_lifetime_seconds: disk_lifetime_years * YEAR,
+            alpha_viscosity, gas_to_dust_ratio,
+            photoevaporation_rate_kg_per_second: photoevaporation_rate,
         });
     }
     Ok(specs)
@@ -471,13 +485,13 @@ fn formation_request(spec: &StarSpec) -> FormationRequest {
             inner_radius_m: spec.disk_inner_radius_m,
             outer_radius_m: spec.disk_outer_radius_m,
             characteristic_radius_m: characteristic,
-            metallicity_dex, alpha_viscosity: 1.0e-4,
-            gas_to_dust_ratio: 100.0, dust_stokes_number: Some(0.003),
-            photoevaporation_rate_kg_per_second: 1.0e-10 * spec.mass_kg / YEAR,
+            metallicity_dex, alpha_viscosity: spec.alpha_viscosity,
+            gas_to_dust_ratio: spec.gas_to_dust_ratio, dust_stokes_number: Some(0.003),
+            photoevaporation_rate_kg_per_second: spec.photoevaporation_rate_kg_per_second,
         },
         scenario: ScenarioInput {
             id: format!("{}-formation", spec.id),
-            disk_lifetime_seconds: 2.0e6 * YEAR,
+            disk_lifetime_seconds: spec.disk_lifetime_seconds,
             solid_growth_duration_seconds: 5.0e5 * YEAR,
             embryo_accretion_duration_seconds: 2.5e6 * YEAR,
             endpoint_age_seconds: 4.567e9 * YEAR,
@@ -553,6 +567,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         disk_mass_solar: spec.disk_mass_kg / M_SUN,
         disk_inner_radius_au: spec.disk_inner_radius_m / AU,
         disk_outer_radius_au: spec.disk_outer_radius_m / AU,
+        disk_lifetime_myr: spec.disk_lifetime_seconds / (1.0e6 * YEAR),
         planet_count: 0, satellite_count: 0, planets: Vec::new(),
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
@@ -677,6 +692,10 @@ fn disk_population_audit(
         .map(|spec| spec.disk_inner_radius_m / AU).collect();
     let outer_radii: Vec<f64> = specs.iter()
         .map(|spec| spec.disk_outer_radius_m / AU).collect();
+    let lifetimes: Vec<f64> = specs.iter()
+        .map(|spec| spec.disk_lifetime_seconds / (1.0e6 * YEAR)).collect();
+    let viscosities: Vec<f64> = specs.iter()
+        .map(|spec| spec.alpha_viscosity).collect();
     let range = |values: &[f64]| -> (Option<f64>, Option<f64>, Option<f64>) {
         if values.is_empty() {
             (None, None, None)
@@ -691,6 +710,8 @@ fn disk_population_audit(
     let (mass_min, mass_median, mass_max) = range(&mass_ratios);
     let (inner_min, inner_median, inner_max) = range(&inner_radii);
     let (outer_min, outer_median, outer_max) = range(&outer_radii);
+    let (lifetime_min, lifetime_median, lifetime_max) = range(&lifetimes);
+    let (alpha_min, alpha_median, alpha_max) = range(&viscosities);
     DiskPopulationAudit {
         disked_system_count: specs.len(),
         zero_planet_system_count: systems.iter()
@@ -704,6 +725,12 @@ fn disk_population_audit(
         disk_outer_radius_au_min: outer_min,
         disk_outer_radius_au_median: outer_median,
         disk_outer_radius_au_max: outer_max,
+        disk_lifetime_myr_min: lifetime_min,
+        disk_lifetime_myr_median: lifetime_median,
+        disk_lifetime_myr_max: lifetime_max,
+        alpha_viscosity_min: alpha_min,
+        alpha_viscosity_median: alpha_median,
+        alpha_viscosity_max: alpha_max,
     }
 }
 
@@ -819,6 +846,14 @@ mod tests {
             > audit.disk_to_star_mass_ratio_min.unwrap());
         assert!(audit.disk_outer_radius_au_max.unwrap()
             > audit.disk_outer_radius_au_min.unwrap());
+        assert!(audit.disk_lifetime_myr_max.unwrap()
+            > audit.disk_lifetime_myr_min.unwrap());
+        assert!(audit.alpha_viscosity_max.unwrap()
+            > audit.alpha_viscosity_min.unwrap());
+        assert!(audit.disk_lifetime_myr_min.unwrap() >= 0.3);
+        assert!(audit.disk_lifetime_myr_max.unwrap() <= 10.0);
+        assert!(audit.alpha_viscosity_min.unwrap() >= 1.0e-4);
+        assert!(audit.alpha_viscosity_max.unwrap() <= 1.0e-2);
         assert_eq!(audit.zero_planet_system_count, 0);
     }
 
