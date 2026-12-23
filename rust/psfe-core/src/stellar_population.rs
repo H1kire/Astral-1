@@ -302,23 +302,28 @@ fn sample_population(config: &PopulationBatchConfig) -> Result<StellarCluster, S
         let mut selected = Vec::new();
         let mut selected_mass = 0.0;
         for star in cluster.stars.into_iter() {
+            // A massive sampled core must not terminate the population draw:
+            // later lower-mass fragments can still fit inside the remaining
+            // cloud budget. The IMF order is stochastic, not mass-sorted.
             if selected_mass + star.initial_mass_solar > stellar_mass_budget {
-                break;
+                continue;
             }
             selected_mass += star.initial_mass_solar;
             selected.push(star);
         }
-        
+
         cluster.star_count = selected.len();
         cluster.total_stellar_mass_kg = selected.iter().map(|star| star.initial_mass_kg).sum();
         // Re-centre the retained fragment population after the gas-budget cutoff.
         let total_mass = cluster.total_stellar_mass_kg;
-        for axis in 0..3 {
-            let position_centre = selected.iter().map(|star| star.position_m[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
-            let velocity_centre = selected.iter().map(|star| star.velocity_m_per_second[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
-            for star in &mut selected {
-                star.position_m[axis] -= position_centre;
-                star.velocity_m_per_second[axis] -= velocity_centre;
+        if total_mass > 0.0 {
+            for axis in 0..3 {
+                let position_centre = selected.iter().map(|star| star.position_m[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
+                let velocity_centre = selected.iter().map(|star| star.velocity_m_per_second[axis] * star.initial_mass_kg).sum::<f64>() / total_mass;
+                for star in &mut selected {
+                    star.position_m[axis] -= position_centre;
+                    star.velocity_m_per_second[axis] -= velocity_centre;
+                }
             }
         }
         cluster.stars = selected;
