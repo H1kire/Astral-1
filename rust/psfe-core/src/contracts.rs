@@ -441,6 +441,7 @@ mod tests {
             ejecta_speed_fraction_of_escape: Some(0.5),
             post_impact_remnant_radius_m: Some(6.4e6),
             post_impact_satellite_body: None,
+            post_impact_debris_bodies: Vec::new(),
         });
         assert!(value.validate().is_ok());
 
