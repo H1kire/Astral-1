@@ -580,7 +580,7 @@ mod wasm_api {
         let input: crate::circumplanetary_dust_2d::CircumplanetaryDust2DInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid 2D CPD dust input: {e}")))?;
         let result = crate::circumplanetary_dust_2d::evolve_circumplanetary_dust_2d(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize 2D CPD dust result: {e}")))
     }
 
