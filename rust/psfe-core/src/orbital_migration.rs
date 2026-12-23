@@ -348,7 +348,14 @@ pub fn evolve_orbital_migration_from_state(
     let previous_steps = previous.map(|snapshot| snapshot.substep_count).unwrap_or(0);
     let mut elapsed = 0.0;
     let mut steps = 0usize;
-    while elapsed < input.duration_seconds {
+    // With a fully dispersed gas disk, migration torques and orbital damping
+    // are exactly zero. Fast-forward the secular clock instead of executing
+    // thousands of no-op timesteps for the empty-disk finalization pass.
+    let has_gas = input.gas_surface_density_kg_m2.iter().any(|sigma| *sigma > 0.0);
+    if !has_gas {
+        elapsed = input.duration_seconds;
+    }
+    while has_gas && elapsed < input.duration_seconds {
         if steps >= input.maximum_substeps { return Err("Orbital migration exceeded maximumSubsteps.".into()); }
         let dt = input.maximum_time_step_seconds.min(input.duration_seconds - elapsed);
         let before: Vec<f64> = bodies.iter().map(|b| b.semi_major_axis_m).collect();
@@ -602,6 +609,9 @@ mod tests {
         let result = evolve_orbital_migration(&value).unwrap();
         assert_eq!(result.bodies[0].semi_major_axis_m, value.bodies[0].semi_major_axis_m);
         assert_eq!(result.bodies[0].migration_rate_m_per_second, 0.0);
+        assert_eq!(result.elapsed_time_seconds, value.duration_seconds);
+        assert_eq!(result.substep_count, 0,
+            "a fully dispersed gas disk must fast-forward without no-op migration steps");
     }
     #[test]
     fn migration_converges_when_maximum_timestep_is_halved() {

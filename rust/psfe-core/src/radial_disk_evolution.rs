@@ -466,15 +466,10 @@ impl RadialDiskEvolution {
             let speed=f.gas_pressure_velocity[i].abs().max(f.dust_velocity[i].abs());
             if speed>0.0 {limit=limit.min(0.8*self.cells[i].width/speed);}
         }
-        let rate=self.options.photoevaporation_rate_kg_per_second;
-        if rate>0.0 {
-            let weights=self.wind_weights(); let sum: f64=weights.iter().sum();
-            for i in 0..self.cells.len() {
-                let local=rate*weights[i]/sum;
-                let mass=self.gas[i]*self.cells[i].area;
-                if local>0.0&&mass>0.0 {limit=limit.min(0.1*mass/local);}
-            }
-        }
+        // Photoevaporation is inventory-limited in advance_step: each cell
+        // loses min(available_mass, requested_wind_mass), so it cannot overdraw
+        // the local reservoir. A 10%-per-step depletion limit makes low-density
+        // wind tails decay geometrically and can stall a finite time interval.
         limit
     }
     fn advance_viscosity(&mut self,dt:f64,f:&Fields)->Result<f64,String>{
@@ -837,6 +832,25 @@ mod tests {
         assert!(sum.gas_mass_conservation_error_kg.abs()<sum.initial_gas_mass_kg*1e-12);
         assert!(sum.dust_mass_conservation_error_kg.abs()<sum.initial_dust_mass_kg*1e-12);
     }
+    #[test]
+    fn photoevaporation_does_not_geometrically_stall_in_low_density_wind_tails() {
+        let mut value = input();
+        value.disk.disk_mass_kg = 1.0e-5 * 1.98847e30;
+        value.options.photoevaporation_rate_kg_per_second = 1.0e16;
+        value.options.maximum_time_step_seconds = 1.0e8;
+        value.options.maximum_substeps = 20_000;
+        let mut disk = RadialDiskEvolution::new(value).unwrap();
+        let duration = 1.0e10;
+        let snapshot = disk.advance(duration).expect(
+            "inventory-limited wind losses must reach the end of a finite interval",
+        );
+        assert!((snapshot.elapsed_time_seconds - duration).abs() <= duration * 1e-12);
+        let summary = disk.summary();
+        assert!(summary.photoevaporated_gas_kg > 0.0);
+        assert!(summary.gas_mass_conservation_error_kg.abs()
+            <= summary.initial_gas_mass_kg * 2e-9);
+    }
+
     #[test]
     fn evolution_conserves_gas_and_dust_across_transport_and_wind(){
         let mut s=RadialDiskEvolution::new(input()).unwrap();
