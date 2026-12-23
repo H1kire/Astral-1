@@ -940,8 +940,11 @@ pub fn run_formation_pipeline(
             let migration = evolve_orbital_migration(&OrbitalMigrationInput {
                 stellar_mass_kg: request.star.mass_kg,
                 alpha_viscosity: request.disk.alpha_viscosity,
-                inner_radius_m: request.disk.inner_radius_m,
-                outer_radius_m: request.disk.outer_radius_m,
+                // The evolved finite-volume mesh is authoritative: logarithmic
+                // edge construction can differ from requested radii by rounding.
+                inner_radius_m: migration_disk_snapshot.radial_edges_m[0],
+                outer_radius_m: *migration_disk_snapshot.radial_edges_m.last()
+                    .ok_or_else(|| "Migration disk mesh is empty.".to_string())?,
                 radial_edges_m: migration_disk_snapshot.radial_edges_m,
                 // The reference's final migration call explicitly sets
                 // initialGasFraction to zero after disk dispersal.
@@ -987,8 +990,11 @@ pub fn run_formation_pipeline(
             let migration = evolve_orbital_migration(&OrbitalMigrationInput {
                 stellar_mass_kg: request.star.mass_kg,
                 alpha_viscosity: request.disk.alpha_viscosity,
-                inner_radius_m: request.disk.inner_radius_m,
-                outer_radius_m: request.disk.outer_radius_m,
+                // Use the actual finite-volume boundaries rather than nominal
+                // input radii, which can differ by floating-point mesh construction.
+                inner_radius_m: migration_disk_snapshot.radial_edges_m[0],
+                outer_radius_m: *migration_disk_snapshot.radial_edges_m.last()
+                    .ok_or_else(|| "Migration disk mesh is empty.".to_string())?,
                 radial_edges_m: migration_disk_snapshot.radial_edges_m,
                 gas_surface_density_kg_m2: migration_disk_snapshot.gas_surface_density_kg_m2,
                 temperature_k: migration_disk_snapshot.temperature_k,
