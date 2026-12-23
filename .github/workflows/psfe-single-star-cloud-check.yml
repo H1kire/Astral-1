@@ -1,0 +1,31 @@
+name: PSFE single-star molecular-cloud experiment
+
+on:
+  push:
+    branches: ["psfe-single-star-check"]
+    paths:
+      - ".github/workflows/psfe-single-star-cloud-check.yml"
+      - "tools/psfe-single-star-cloud-check.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psfe-single-star-cloud-experiment
+  cancel-in-progress: false
+
+jobs:
+  one-star-full-formation:
+    name: One random star — small molecular cloud — full Rust PSFE
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install isolated acceptance test into the Rust test harness
+        run: |
+          cp tools/psfe-single-star-cloud-check.rs rust/psfe-core/tests/psfe_single_star_cloud_check.rs
+      - name: Generate exactly one star and run its complete planetary-system pipeline
+        run: |
+          cargo test --manifest-path rust/psfe-core/Cargo.toml --test psfe_single_star_cloud_check -- --exact one_random_star_from_a_small_molecular_cloud_full_psfe_run --nocapture
