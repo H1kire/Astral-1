@@ -167,7 +167,7 @@ fn implicit_axisymmetric_radial_step(
     }
     Ok((next, flux))
 }
-\n/// Evolve dust/pebbles on the gas solver's exact polar mesh.
+/// Evolve dust/pebbles on the gas solver's exact polar mesh.
 pub fn evolve_circumplanetary_dust_2d(input:&CircumplanetaryDust2DInput)->Result<CircumplanetaryDust2DResult,String>{
     if input.id.trim().is_empty(){return Err("Dust transport id must not be empty.".into());}
     if !input.mean_molecular_weight.is_finite()||input.mean_molecular_weight<=0.0{return Err("meanMolecularWeight must be positive.".into());}
