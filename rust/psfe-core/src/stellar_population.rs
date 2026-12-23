@@ -439,17 +439,28 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
             stellar_surface(mass_solar, metallicity_solar)?;
         let mass_kg = mass_solar * M_SUN;
         let scale = mass_solar.max(0.1).powf(0.25);
-        // Disk properties vary independently for each star while remaining
-        // deterministic for a given seed and stellar ordinal.
+        // Broad, correlated disk population: high-mass disks tend to be
+        // larger, luminous stars have larger dust-sublimation cavities, and
+        // massive stars disperse their gas disks faster on average.
         let mut disk_rng = crate::rng::SplitMix64::for_stream(
             &config.seed, &format!("stellar-disk-{:04}", index + 1),
         );
-        let disk_mass_fraction = (0.03_f64.ln() + 0.65 * disk_rng.normal_standard())
+        let mass_deviate = disk_rng.normal_standard();
+        let size_deviate = 0.45 * mass_deviate
+            + (1.0_f64 - 0.45_f64.powi(2)).sqrt() * disk_rng.normal_standard();
+        let disk_mass_fraction = (0.03_f64.ln() + 0.70 * mass_deviate)
             .exp().clamp(0.001, 0.15);
-        let disk_inner = (0.05 * AU * scale
-            * (0.20 * disk_rng.normal_standard()).exp()).clamp(0.01 * AU, 0.5 * AU);
+        let disk_inner = (0.034 * AU * luminosity_solar.sqrt()
+            * (0.18 * disk_rng.normal_standard()).exp()).clamp(0.005 * AU, 0.5 * AU);
         let disk_outer = (100.0 * AU * scale
-            * (0.45 * disk_rng.normal_standard()).exp()).clamp(10.0 * AU, 500.0 * AU);
+            * (0.55 * size_deviate).exp()).clamp(10.0 * AU, 500.0 * AU);
+        let disk_lifetime_years = (3.0e6 * mass_solar.max(0.1).powf(-0.35)
+            * (0.40 * disk_rng.normal_standard()).exp()).clamp(0.3e6, 10.0e6);
+        let alpha_viscosity = 10.0_f64.powf(
+            (-3.0 + 0.55 * disk_rng.normal_standard()).clamp(-4.0, -2.0)
+        );
+        let gas_to_dust_ratio = (100.0 / metallicity_solar).clamp(10.0, 300.0);
+        let photoevaporation_rate = 1.0e-10 * luminosity_solar.max(0.1).sqrt() * M_SUN / YEAR;
         let disk_mass = disk_mass_fraction * mass_kg;
         specs.push(StarSpec {
             ordinal: index + 1,
