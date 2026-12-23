@@ -11,7 +11,9 @@ const G: f64 = 6.67430e-11;
 const MIN_BODIES: usize = 2;
 const MAX_BODIES: usize = 128;
 // Bound total pair evaluations so untrusted WASM inputs cannot monopolize the browser.
-const MAX_PAIR_EVALUATIONS: u64 = 20_000_000;
+// The 40M allowance covers rare close-encounter-heavy generated systems while
+// remaining a hard upper bound on browser-side work.
+const MAX_PAIR_EVALUATIONS: u64 = 40_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
