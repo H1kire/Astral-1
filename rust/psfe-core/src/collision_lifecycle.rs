@@ -166,4 +166,87 @@ mod tests {
         request.target_body_id = "unknown".into();
         assert!(run_collision_lifecycle(&request).is_err());
     }
+
+    #[test]
+    fn completes_collision_closure_transition_and_resolved_nbody_continuation() {
+        let mut request = fixture();
+        let closure = resolve_collision_with_impact_closure(&CollisionImpactClosureInput {
+            collision: request.collision.clone(),
+            target_body_id: request.target_body_id.clone(),
+            disruption_specific_energy_j_per_kg: request.disruption_specific_energy_j_per_kg,
+            parent_semi_major_axis_m: request.parent_semi_major_axis_m,
+            stellar_mass_kg: request.stellar_mass_kg,
+            debris_bulk_density_kg_m3: request.debris_bulk_density_kg_m3,
+            ejecta_speed_fraction_of_escape: request.ejecta_speed_fraction_of_escape,
+        }).unwrap();
+
+        let satellite_ledger = &closure.impact_and_satellite.satellite_formation;
+        let unresolved_mass = satellite_ledger.unbound_debris_mass_kg
+            + satellite_ledger.ring_mass_kg
+            + satellite_ledger.residual_debris_mass_kg
+            + satellite_ledger.unstable_debris_mass_kg;
+        let pair_mass = request.collision.body_a_mass_kg + request.collision.body_b_mass_kg;
+        let mass_tolerance = pair_mass * 1.0e-10;
+        let a = request.pre_impact_bodies.iter()
+            .find(|body| body.id == request.collision.body_a_id).unwrap();
+        let b = request.pre_impact_bodies.iter()
+            .find(|body| body.id == request.collision.body_b_id).unwrap();
+        let com_position = [
+            (a.position_m[0] * a.mass_kg + b.position_m[0] * b.mass_kg) / pair_mass,
+            (a.position_m[1] * a.mass_kg + b.position_m[1] * b.mass_kg) / pair_mass,
+            (a.position_m[2] * a.mass_kg + b.position_m[2] * b.mass_kg) / pair_mass,
+        ];
+        let com_velocity = [
+            (a.velocity_m_per_second[0] * a.mass_kg + b.velocity_m_per_second[0] * b.mass_kg) / pair_mass,
+            (a.velocity_m_per_second[1] * a.mass_kg + b.velocity_m_per_second[1] * b.mass_kg) / pair_mass,
+            (a.velocity_m_per_second[2] * a.mass_kg + b.velocity_m_per_second[2] * b.mass_kg) / pair_mass,
+        ];
+
+        if satellite_ledger.satellite_mass_kg > mass_tolerance {
+            request.satellite_body = Some(NBody {
+                id: "resolved-impact-satellite".into(),
+                mass_kg: satellite_ledger.satellite_mass_kg,
+                position_m: [com_position[0] + 2.0e8, com_position[1], com_position[2]],
+                velocity_m_per_second: [
+                    com_velocity[0],
+                    com_velocity[1] + 100.0,
+                    com_velocity[2],
+                ],
+            });
+        }
+        if unresolved_mass > mass_tolerance {
+            request.debris_bodies.push(NBody {
+                id: "resolved-impact-debris".into(),
+                mass_kg: unresolved_mass,
+                position_m: [com_position[0] - 2.0e8, com_position[1], com_position[2]],
+                velocity_m_per_second: com_velocity,
+            });
+        }
+
+        let result = run_collision_lifecycle(&request).unwrap();
+        assert_eq!(
+            result.continuation_status,
+            "post-impact-nbody-continuation-completed"
+        );
+        assert_eq!(
+            result.post_impact_transition.unresolved_debris_mass_kg,
+            0.0
+        );
+        assert!(result.post_impact_transition.mass_conservation_error_kg.abs()
+            <= result.post_impact_transition.total_mass_before_kg * 1.0e-12);
+        assert!(result.post_impact_transition.linear_momentum_conservation_error_kg_m_per_second
+            .iter().all(|value| value.abs() <= 1.0e-8));
+
+        let continuation = result.continuation.expect("resolved impact must continue in N-body");
+        assert_eq!(continuation.integration.steps_completed, request.continuation_steps);
+        assert_eq!(
+            continuation.integration.bodies.len(),
+            result.post_impact_transition.bodies.len()
+        );
+        assert!(continuation.mass_conservation_error_kg.abs()
+            <= continuation.total_mass_before_kg * 1.0e-12);
+        assert!(continuation.linear_momentum_conservation_error_kg_m_per_second
+            .iter().all(|value| value.abs() <= 1.0e-8));
+    }
+
 }
