@@ -1766,8 +1766,12 @@ pub fn run_formation_pipeline(
         );
         let pre_stellar_axis = final_orbit.and_then(|orbit| orbit.semi_major_axis_m)
             .unwrap_or(body.semi_major_axis_m);
-        let final_semi_major_axis_m = adiabatic_orbit_expansion_factor
-            .map(|factor| pre_stellar_axis * factor);
+        // Always retain the last physically resolved bound orbit. With no stellar
+        // mass loss this is the final orbit; for impulsive loss the explicit status
+        // above marks it as pre-loss because the post-impulse orbit is not resolved.
+        let final_semi_major_axis_m = Some(
+            pre_stellar_axis * adiabatic_orbit_expansion_factor.unwrap_or(1.0)
+        );
         let final_eccentricity = final_orbit.map(|orbit| orbit.eccentricity)
             .unwrap_or(body.eccentricity);
         let final_inclination_rad = final_orbit.map(|orbit| orbit.inclination_rad)
