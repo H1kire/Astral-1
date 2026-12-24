@@ -5,6 +5,9 @@ on:
     paths:
       - ".github/workflows/psfe-rust-acceptance.yml"
       - "rust/psfe-core/**"
+      - "src/formation/wasm-small-body-population-evolution.ts"
+      - "src/formation/psfe-small-body-population-evolution.worker.ts"
+      - "tests/psfe-small-body-population-worker.test.ts"
   workflow_dispatch:
 permissions:
   contents: read
@@ -79,3 +82,20 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
+
+  small-body-collision-integration:
+    name: Small-body collision pipeline and Worker boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test complete Rust collision-to-population evolution
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test small_body_population_evolution_acceptance -- --nocapture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test population-evolution Worker request and response contract
+        run: npx vitest run tests/psfe-small-body-population-worker.test.ts
