@@ -95,7 +95,7 @@ pub fn estimate_small_body_collision_rates(
     let mut bins = HashMap::with_capacity(input.population_bins.len());
     let mut radii = HashMap::with_capacity(input.population_bins.len());
     for bin in &input.population_bins {
-        if bin.id.trim().is_empty() || bins.contains_key(&bin.id) {
+        if bin.id.trim().is_empty() || bins.contains_key(bin.id.as_str()) {
             return Err("Population-bin IDs must be non-empty and unique.".into());
         }
         non_negative(bin.expected_object_count, &format!("{}.expectedObjectCount", bin.id))?;
