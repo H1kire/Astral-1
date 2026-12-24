@@ -254,8 +254,10 @@ fn implicit_upwind_radial_transport(
         }
     }
     let next_mass = solve_tridiagonal(&lower, &diagonal, &upper, &rhs)?;
-    let next_density: Vec<f64> = next_mass.iter().zip(cells)
-        .map(|(mass, cell)| mass / cell.area).collect();
+    // The linear system is assembled directly for surface density:
+    // area * sigma_new + dt * boundary_fluxes = area * sigma_old.
+    // Its solution is already sigma, not cell mass.
+    let next_density = next_mass;
     let accreted = dt * inner_coefficient * next_density[0];
     if !accreted.is_finite() || accreted < 0.0
         || next_density.iter().any(|x| !x.is_finite() || *x < 0.0) {
