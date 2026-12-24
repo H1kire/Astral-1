@@ -7,6 +7,7 @@ pub mod contracts;
 pub mod pipeline;
 pub mod small_bodies;
 pub mod small_body_collision_rates;
+pub mod small_body_population_evolution;
 pub mod polar_hydrodynamics;
 pub mod radial_disk_evolution;
 pub mod dust_growth;
@@ -318,6 +319,18 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize small-body collision-rate result: {error}")))
+    }
+
+    /// Evolve statistical small-body populations through collisions with a conserved mass ledger.
+    #[wasm_bindgen]
+    pub fn evolve_small_body_population_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::small_body_population_evolution::SmallBodyPopulationEvolutionInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid population-evolution input: {error}")))?;
+        let result = crate::small_body_population_evolution::evolve_small_body_population(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize population-evolution result: {error}")))
     }
 
     /// Build mass-conserving statistical asteroid/comet reservoirs from JSON.
