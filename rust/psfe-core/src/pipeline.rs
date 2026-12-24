@@ -57,7 +57,7 @@ use crate::circumplanetary_formation::{
 use crate::polar_hydrodynamics::{
     PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
 };
-use crate::small_bodies::{build_reservoirs, ReservoirInput};
+use crate::small_bodies::{build_reservoirs, DynamicalPlanetInput, ReservoirInput};
 use crate::satellite_system_pipeline::{
     run_satellite_system_pipeline_with_seeded_satellites, SatelliteLifecycleRecord,
     SatelliteSystemPipelineInput, SatelliteSystemPipelineResult,
@@ -712,6 +712,13 @@ pub fn run_formation_pipeline(
             residual_solid_surface_density_kg_m2,
             regions: request.small_body_regions.clone(),
             ejected_bodies: None,
+            stellar_mass_kg: Some(request.star.mass_kg),
+            dynamical_planets: solid_accretion.embryos.iter().map(|embryo| DynamicalPlanetInput {
+                id: embryo.id.clone(),
+                mass_kg: embryo.final_mass_kg,
+                semi_major_axis_m: embryo.orbital_radius_m,
+                eccentricity: embryo.eccentricity,
+            }).collect(),
         })?)
     };
     let small_body_diagnostics = small_body_reservoirs.as_ref().map(|reservoirs| {
