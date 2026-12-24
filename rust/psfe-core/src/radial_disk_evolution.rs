@@ -517,33 +517,14 @@ impl RadialDiskEvolution {
         Fields {temperature,viscosity,pressure_gradient,gas_flux,dust_velocity,
             dust_diffusivity,gas_pressure_velocity,gas_viscous_factor,toomre_q}
     }
-    fn stable_dt(&self,f:&Fields)->f64 {
-        let mut limit=self.options.maximum_time_step_seconds;
-        let maximum_gas=self.gas.iter().copied().fold(0.0_f64,f64::max);
-        let maximum_dust=self.dust.iter().copied().fold(0.0_f64,f64::max);
-        // Velocities in nearly empty cells are not dynamically meaningful: the
-        // continuum closure divides by vanishing surface density and can return
-        // sound-speed-limited drift even when the cell carries negligible mass.
-        // Keep that trace material in the conservative ledger, but do not let it
-        // force millions of global steps. The outgoing-flux limiter in
-        // advance_step still prevents any cell from losing more than its inventory.
-        let gas_floor=maximum_gas*1.0e-12;
-        let dust_floor=maximum_dust*1.0e-12;
-        for i in 0..self.cells.len() {
-            let gas_speed=if self.gas[i]>gas_floor {
-                f.gas_pressure_velocity[i].abs()
-            } else {0.0};
-            let dust_speed=if self.dust[i]>dust_floor {
-                f.dust_velocity[i].abs()
-            } else {0.0};
-            let speed=gas_speed.max(dust_speed);
-            if speed>0.0 {limit=limit.min(0.8*self.cells[i].width/speed);}
-        }
-        // Photoevaporation is inventory-limited in advance_step: each cell
-        // loses min(available_mass, requested_wind_mass), so it cannot overdraw
-        // the local reservoir. A 10%-per-step depletion limit makes low-density
-        // wind tails decay geometrically and can stall a finite time interval.
-        limit
+    fn stable_dt(&self, _fields: &Fields) -> f64 {
+        // Gas advection, dust drift, dust diffusion and viscous transport are
+        // all advanced with conservative backward-Euler operators. An explicit
+        // radial CFL bound is therefore not a stability requirement and can
+        // force hundreds of thousands of redundant global steps in compact,
+        // low-mass-star disks. Keep the configured maximum step as the temporal
+        // accuracy control; inventory-limited sinks cannot overdraw a cell.
+        self.options.maximum_time_step_seconds
     }
     fn advance_viscosity(&mut self,dt:f64,f:&Fields)->Result<f64,String>{
         let n=self.cells.len(); let mut lower=vec![0.0;n]; let mut diagonal=vec![0.0;n];
@@ -912,6 +893,31 @@ mod tests {
             disk.options.maximum_time_step_seconds,
             "dust drift in a dust-free disk must not impose an irrelevant CFL limit",
         );
+    }
+
+    #[test]
+    fn implicit_radial_transport_uses_configured_accuracy_step_without_cfl_substeps() {
+        let mut value = input();
+        value.options.maximum_time_step_seconds = 1.0e9;
+        value.options.maximum_substeps = 20;
+        let mut disk = RadialDiskEvolution::new(value).unwrap();
+        let fields = disk.derive();
+        assert_eq!(
+            disk.stable_dt(&fields),
+            disk.options.maximum_time_step_seconds,
+            "implicit radial transport must not inherit an explicit velocity CFL limit",
+        );
+
+        let duration = 1.0e10;
+        let snapshot = disk.advance(duration).expect(
+            "ten configured implicit steps must cover this finite evolution interval",
+        );
+        assert!((snapshot.elapsed_time_seconds - duration).abs() <= duration * 1.0e-12);
+        let summary = disk.summary();
+        assert!(summary.gas_mass_conservation_error_kg.abs()
+            <= summary.initial_gas_mass_kg * 2.0e-9);
+        assert!(summary.dust_mass_conservation_error_kg.abs()
+            <= summary.initial_dust_mass_kg * 2.0e-9);
     }
 
     #[test]
