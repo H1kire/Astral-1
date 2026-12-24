@@ -258,14 +258,15 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
     let mut accreted = 0.0;
     let mut evaporated = 0.0;
     let mut max_dt: f64 = 0.0;
-    const HISTORY_INTERVALS: usize = 256;
+    // Keep output history bounded and within the caller's step budget.
+    let history_intervals = 256usize.min(max_steps);
     let mut accretion_history = vec![CircumplanetaryGasAccretionFrame {
         elapsed_time_seconds: 0.0,
         cumulative_accreted_by_planet_kg: 0.0,
         remaining_disk_gas_mass_kg: initial,
         instantaneous_accretion_rate_kg_s: 0.0,
     }];
-    let mut next_history_time = input.duration_seconds / HISTORY_INTERVALS as f64;
+    let mut next_history_time = input.duration_seconds / history_intervals as f64;
 
     while elapsed < input.duration_seconds {
         if steps >= max_steps { return Err(format!("2D CPD hydro exceeded maximumTimeSteps={max_steps}.")); }
@@ -285,7 +286,10 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
                     if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
                     dt = dt.min(0.4 * dphi / omega[k]);
                 }
-                if sink[k] > 0.0 && sigma[k] > 0.0 {
+                if !axisymmetric && sink[k] > 0.0 && sigma[k] > 0.0 {
+                    // Explicit non-axisymmetric sink update needs a positivity
+                    // limit. Axisymmetric sink loss is capped conservatively
+                    // by available cell mass in the update below.
                     dt = dt.min(0.2 * sigma[k] / sink[k]);
                 }
             }
@@ -404,7 +408,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
                 instantaneous_accretion_rate_kg_s: inner_rate.max(0.0),
             });
             while next_history_time <= elapsed + input.duration_seconds * 1.0e-14 {
-                next_history_time += input.duration_seconds / HISTORY_INTERVALS as f64;
+                next_history_time += input.duration_seconds / history_intervals as f64;
             }
         }
         max_dt = max_dt.max(dt);
@@ -499,6 +503,21 @@ mod tests {
         assert_eq!(result.accretion_history.len(), 257);
         assert!((result.elapsed_time_seconds - input.duration_seconds).abs()
             <= input.duration_seconds * 1.0e-12);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+        assert!(result.gas_surface_density_kg_m2.iter().all(|value| value.is_finite() && *value >= 0.0));
+    }
+
+    #[test]
+    fn axisymmetric_photoevaporation_respects_small_step_budget_without_subcycling() {
+        let mut input = fixture(8, 1.0e-3);
+        input.duration_seconds = 1.0e12;
+        input.initial_gas_surface_density_kg_m2 = vec![1000.0; 12 * 8];
+        input.photoevaporation_rate_kg_m2_s = Some(vec![1.0e-10; 12 * 8]);
+        input.maximum_time_steps = Some(100);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+
+        assert!(result.completed_steps <= 100);
+        assert!(result.photoevaporated_mass_kg > 0.0);
         assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
         assert!(result.gas_surface_density_kg_m2.iter().all(|value| value.is_finite() && *value >= 0.0));
     }
