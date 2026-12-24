@@ -82,6 +82,20 @@ pub struct SizeBin {
     pub mass_kg: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiameterSizeRangeCount {
+    pub minimum_diameter_m: f64,
+    pub maximum_diameter_m: f64,
+    pub expected_object_count: f64,
+}
+
+const DIAMETER_SIZE_RANGES_M: [(f64, f64); 10] = [
+    (1.0, 3.0), (3.0, 10.0), (10.0, 30.0), (30.0, 100.0),
+    (100.0, 300.0), (300.0, 1_000.0), (1_000.0, 3_000.0),
+    (3_000.0, 10_000.0), (10_000.0, 30_000.0), (30_000.0, 100_000.0),
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reservoir {
@@ -98,6 +112,8 @@ pub struct Reservoir {
     pub differential_size_exponent: f64,
     pub composition: Composition,
     pub size_bins: Vec<SizeBin>,
+    /// Expected counts in fixed diameter intervals from 1 m to 100 km.
+    pub diameter_size_ranges: Vec<DiameterSizeRangeCount>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -231,9 +247,14 @@ fn size_distribution(
     maximum_radius_m: f64,
     exponent: f64,
     bin_count: usize,
-) -> (f64, Vec<SizeBin>) {
+) -> (f64, Vec<SizeBin>, Vec<DiameterSizeRangeCount>) {
     if mass_kg <= 0.0 {
-        return (0.0, Vec::new());
+        let ranges = DIAMETER_SIZE_RANGES_M.iter().map(|(minimum, maximum)| DiameterSizeRangeCount {
+            minimum_diameter_m: *minimum,
+            maximum_diameter_m: *maximum,
+            expected_object_count: 0.0,
+        }).collect();
+        return (0.0, Vec::new(), ranges);
     }
     let number_integral = power_integral(minimum_radius_m, maximum_radius_m, 1.0 - exponent);
     let mass_integral = power_integral(minimum_radius_m, maximum_radius_m, 4.0 - exponent);
@@ -254,7 +275,20 @@ fn size_distribution(
             mass_kg: bin_mass,
         });
     }
-    (normalization * number_integral, bins)
+    let diameter_ranges = DIAMETER_SIZE_RANGES_M.iter().map(|(minimum_diameter, maximum_diameter)| {
+        // The distribution is parameterized by body radius; passport ranges are diameters.
+        let lower_radius = (minimum_diameter * 0.5).max(minimum_radius_m);
+        let upper_radius = (maximum_diameter * 0.5).min(maximum_radius_m);
+        let expected_object_count = if upper_radius > lower_radius {
+            normalization * power_integral(lower_radius, upper_radius, 1.0 - exponent)
+        } else { 0.0 };
+        DiameterSizeRangeCount {
+            minimum_diameter_m: *minimum_diameter,
+            maximum_diameter_m: *maximum_diameter,
+            expected_object_count,
+        }
+    }).collect();
+    (normalization * number_integral, bins, diameter_ranges)
 }
 
 /// Partition an annular residual-solid disk into non-overlapping statistical reservoirs.
@@ -337,7 +371,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         let kept = dynamically_stable_mass * region.retention_fraction;
         let unretained = dynamically_stable_mass - kept;
         let cleared = dynamically_unstable_mass;
-        let (count, bins) = size_distribution(
+        let (count, bins, diameter_size_ranges) = size_distribution(
             kept, region.bulk_density_kg_m3, region.minimum_body_radius_m,
             region.maximum_body_radius_m, region.differential_size_exponent,
             region.size_bin_count.unwrap_or(DEFAULT_SIZE_BIN_COUNT),
@@ -358,6 +392,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
             differential_size_exponent: region.differential_size_exponent,
             composition: region.composition,
             size_bins: bins,
+            diameter_size_ranges,
         });
     }
     let cleared_mass: f64 = reservoirs.iter().map(|r| r.dynamically_cleared_mass_kg).sum();
@@ -392,7 +427,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
             "The residual disk is represented by annulus-averaged surface density; individual orbits and collisions are not integrated.".into(),
             "Dynamically cleared mass is limited to material inside estimated planetary chaotic zones; the separate unretained mass is stable-zone material excluded by the supplied retention fraction.".into(),
             "The Wisdom 2/7 zone and eccentric-orbit broadening are a statistical clearing approximation, not an N-body stability proof.".into(),
-            "Size distributions are statistical power laws; expected counts may be non-integer and individual bodies are not spawned.".into(),
+            "Size distributions are statistical power laws; expected counts may be non-integer and individual bodies are not spawned. Fixed passport diameter ranges cover 1 m through 100 km.".into(),
             "The detached-comet reservoir is parameterized; galactic tides, stellar passages and Oort-cloud formation are not modeled.".into(),
             "Ejected bodies are reported separately because their masses may already have been removed by earlier stages.".into(),
         ],
