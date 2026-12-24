@@ -1,0 +1,60 @@
+use psfe_core::stellar_population::{
+    generate_stellar_population_systems, PopulationBatchConfig, PopulationScenario,
+};
+
+#[test]
+fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
+    let config = PopulationBatchConfig {
+        seed: "astral1-large-molecular-cloud-cluster-passport-01".into(),
+        scenario: PopulationScenario::MolecularCloud,
+        // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
+        star_count: 0,
+        parallelism: 4,
+        cluster_half_mass_radius_pc: 3.0,
+        mean_metallicity_dex: 0.0,
+        metallicity_scatter_dex: 0.12,
+        virial_ratio: 0.5,
+        molecular_cloud_radius_pc: 10.0,
+        molecular_cloud_temperature_k: 12.0,
+        global_star_formation_efficiency: 0.002,
+        cloud_mass_solar: 10_000.0,
+        nebula_clump_count: 6,
+    };
+
+    let result = generate_stellar_population_systems(&config)
+        .expect("large molecular-cloud cluster generation should complete");
+
+    assert!(result.generated_star_count > 0, "cloud should produce a stellar population");
+    assert!(result.cloud_audit.as_ref().is_some_and(|audit| audit.gravitationally_unstable));
+    assert!(result.completed_system_count > 0, "at least one complete stellar system is expected");
+
+    let mut interesting = result.systems.clone();
+    interesting.sort_by(|a, b| {
+        (b.planet_count, b.satellite_count)
+            .cmp(&(a.planet_count, a.satellite_count))
+            .then_with(|| b.stellar_mass_solar.total_cmp(&a.stellar_mass_solar))
+    });
+    interesting.truncate(12);
+
+    let report = serde_json::json!({
+        "reportType": "large-molecular-cloud-stellar-cluster",
+        "seed": result.seed,
+        "scenario": result.scenario,
+        "cloudAudit": result.cloud_audit,
+        "population": {
+            "generatedStars": result.generated_star_count,
+            "completedSystems": result.completed_system_count,
+            "incompleteSystems": result.incomplete_system_count,
+            "totalPlanets": result.total_planet_count,
+            "totalSatellites": result.total_satellite_count,
+            "totalRuntimeMs": result.total_wall_time_milliseconds,
+            "averageSystemRuntimeMs": result.average_system_wall_time_milliseconds,
+            "parallelism": result.parallelism_used
+        },
+        "diskPopulationAudit": result.disk_population_audit,
+        "interestingSystemPassports": interesting,
+        "caveats": result.caveats
+    });
+
+    println!("PSFE_STELLAR_CLUSTER_PASSPORT_REPORT={}", report);
+}
