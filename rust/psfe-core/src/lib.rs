@@ -295,6 +295,18 @@ mod wasm_api {
             .map_err(|error| JsValue::from_str(&format!("Could not serialize cluster: {error}")))
     }
 
+    /// Resolve one explicitly parameterized small-body collision into a remnant and fragment spectrum.
+    #[wasm_bindgen]
+    pub fn resolve_small_body_impact_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::small_bodies::SmallBodyImpactInput =
+            serde_json::from_str(input_json)
+                .map_err(|error| JsValue::from_str(&format!("Invalid small-body impact input: {error}")))?;
+        let result = crate::small_bodies::resolve_small_body_impact(&input)
+            .map_err(|error| JsValue::from_str(&error))?;
+        serde_json::to_string(&result)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize small-body impact result: {error}")))
+    }
+
     /// Build mass-conserving statistical asteroid/comet reservoirs from JSON.
     #[wasm_bindgen]
     pub fn build_small_body_reservoirs_json(input_json: &str) -> Result<String, JsValue> {
