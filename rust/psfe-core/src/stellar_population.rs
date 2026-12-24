@@ -122,6 +122,24 @@ pub struct PopulationSystemRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct SmallBodyDiameterRangeSummary {
+    pub minimum_diameter_m: f64,
+    pub maximum_diameter_m: f64,
+    pub expected_object_count: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SmallBodyReservoirSizeSummary {
+    pub reservoir_id: String,
+    pub reservoir_kind: String,
+    pub expected_object_count: f64,
+    pub retained_mass_kg: f64,
+    pub diameter_size_ranges: Vec<SmallBodyDiameterRangeSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct SmallBodyPopulationSummary {
     pub asteroid_expected_object_count: f64,
     pub asteroid_belt_mass_kg: f64,
@@ -135,6 +153,7 @@ pub struct SmallBodyPopulationSummary {
     pub total_retained_small_body_mass_kg: f64,
     pub initial_residual_disk_mass_kg: f64,
     pub mass_conservation_error_kg: f64,
+    pub size_distribution_by_reservoir: Vec<SmallBodyReservoirSizeSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -556,16 +575,16 @@ fn population_small_body_regions(spec: &StarSpec) -> Vec<RegionInput> {
     };
     vec![
         make_region("asteroid-reservoir", ReservoirKind::AsteroidBelt, 0.08, 0.25,
-            2_500.0, 1.0, 5.0e5,
+            2_500.0, 0.5, 50_000.0,
             Composition { silicates: 0.55, carbonaceous: 0.25, water_ice: 0.05, metals: 0.15 }),
         make_region("classical-kuiper-reservoir", ReservoirKind::ClassicalKuiperBelt, 0.35, 0.60,
-            1_200.0, 10.0, 1.0e6,
+            1_200.0, 0.5, 50_000.0,
             Composition { silicates: 0.20, carbonaceous: 0.10, water_ice: 0.60, metals: 0.10 }),
         make_region("scattered-disk-reservoir", ReservoirKind::ScatteredDisk, 0.60, 0.80,
-            1_000.0, 10.0, 5.0e5,
+            1_000.0, 0.5, 50_000.0,
             Composition { silicates: 0.20, carbonaceous: 0.10, water_ice: 0.60, metals: 0.10 }),
         make_region("detached-comet-reservoir", ReservoirKind::DetachedCometReservoir, 0.82, 0.97,
-            800.0, 10.0, 1.0e6,
+            800.0, 0.5, 50_000.0,
             Composition { silicates: 0.10, carbonaceous: 0.05, water_ice: 0.75, metals: 0.10 }),
     ]
 }
@@ -580,6 +599,22 @@ fn small_body_population_summary(system: &serde_json::Value) -> Option<SmallBody
     };
     for reservoir in reservoirs {
         let kind = reservoir.get("kind")?.as_str()?;
+        let mut range_summaries = Vec::new();
+        let ranges = reservoir.get("diameterSizeRanges")?.as_array()?;
+        for range in ranges {
+            range_summaries.push(SmallBodyDiameterRangeSummary {
+                minimum_diameter_m: read_number(range, "minimumDiameterM")?,
+                maximum_diameter_m: read_number(range, "maximumDiameterM")?,
+                expected_object_count: read_number(range, "expectedObjectCount")?,
+            });
+        }
+        summary.size_distribution_by_reservoir.push(SmallBodyReservoirSizeSummary {
+            reservoir_id: reservoir.get("id")?.as_str()?.to_owned(),
+            reservoir_kind: kind.to_owned(),
+            expected_object_count: read_number(reservoir, "expectedObjectCount")?,
+            retained_mass_kg: read_number(reservoir, "retainedMassKg")?,
+            diameter_size_ranges: range_summaries,
+        });
         let count = read_number(reservoir, "expectedObjectCount").unwrap_or(0.0);
         let mass = read_number(reservoir, "retainedMassKg").unwrap_or(0.0);
         match kind {
