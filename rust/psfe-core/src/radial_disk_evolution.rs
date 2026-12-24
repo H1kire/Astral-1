@@ -209,6 +209,58 @@ fn solve_tridiagonal(lower: &[f64], diagonal: &[f64], upper: &[f64], rhs: &[f64]
     Ok(result)
 }
 
+
+/// Conservative backward-Euler upwind transport on a radial finite-volume mesh.
+fn implicit_upwind_radial_transport(
+    surface_density: &[f64], cells: &[Cell], edges: &[f64],
+    radial_velocity: &[f64], inner_boundary_velocity: f64, dt: f64,
+) -> Result<(Vec<f64>, f64), String> {
+    let n = cells.len();
+    if n == 0 || surface_density.len() != n || radial_velocity.len() != n
+        || edges.len() != n + 1 || !dt.is_finite() || dt <= 0.0
+        || !inner_boundary_velocity.is_finite()
+        || surface_density.iter().any(|x| !x.is_finite() || *x < 0.0)
+        || radial_velocity.iter().any(|x| !x.is_finite()) {
+        return Err("Implicit radial transport received invalid mesh, state, or timestep data.".into());
+    }
+    let mut lower = vec![0.0; n];
+    let mut diagonal = vec![0.0; n];
+    let mut upper = vec![0.0; n];
+    let mut rhs = vec![0.0; n];
+    for i in 0..n {
+        diagonal[i] = cells[i].area;
+        rhs[i] = surface_density[i] * cells[i].area;
+    }
+    let inner_coefficient = if inner_boundary_velocity < 0.0 {
+        2.0 * PI * edges[0] * -inner_boundary_velocity
+    } else { 0.0 };
+    diagonal[0] += dt * inner_coefficient / cells[0].area;
+    for edge in 1..n {
+        let left = edge - 1;
+        let right = edge;
+        let velocity = 0.5 * (radial_velocity[left] + radial_velocity[right]);
+        let inward_flux = -2.0 * PI * edges[edge] * velocity;
+        if inward_flux > 0.0 {
+            let coefficient = inward_flux / cells[right].area;
+            diagonal[right] += dt * coefficient;
+            upper[left] -= dt * coefficient;
+        } else if inward_flux < 0.0 {
+            let coefficient = -inward_flux / cells[left].area;
+            diagonal[left] += dt * coefficient;
+            lower[right] -= dt * coefficient;
+        }
+    }
+    let next_mass = solve_tridiagonal(&lower, &diagonal, &upper, &rhs)?;
+    let next_density: Vec<f64> = next_mass.iter().zip(cells)
+        .map(|(mass, cell)| mass / cell.area).collect();
+    let accreted = dt * inner_coefficient * next_density[0];
+    if !accreted.is_finite() || accreted < 0.0
+        || next_density.iter().any(|x| !x.is_finite() || *x < 0.0) {
+        return Err("Implicit radial transport produced a non-physical state.".into());
+    }
+    Ok((next_density, accreted))
+}
+
 pub struct RadialDiskEvolution {
     disk: DiskModelParameters,
     gas_normalization: f64,
@@ -534,53 +586,49 @@ impl RadialDiskEvolution {
         self.dust=solve_tridiagonal(&lower,&diagonal,&upper,&rhs)?;
         Ok(())
     }
-    fn advance_step(&mut self,dt:f64,f:&Fields)->Result<(),String>{
-        let n=self.cells.len();
-        let viscous_accreted=self.advance_viscosity(dt,f)?;
-        self.advance_dust_diffusion(dt,f)?;
-        let mut gas_flux=vec![0.0;n+1]; let mut dust_flux=vec![0.0;n+1];
-        for edge in 1..n {
-            let left=edge-1;let right=edge;let radius=self.edges[edge];
-            let vd=0.5*(f.dust_velocity[left]+f.dust_velocity[right]);
-            let upstream_d=if vd<0.0{self.dust[right]}else{self.dust[left]};
-            dust_flux[edge]=-2.0*PI*radius*vd*upstream_d;
-            let vg=0.5*(f.gas_pressure_velocity[left]+f.gas_pressure_velocity[right]);
-            let upstream_g=if vg<0.0{self.gas[right]}else{self.gas[left]};
-            gas_flux[edge]=-2.0*PI*radius*vg*upstream_g;
+    fn advance_step(&mut self, dt: f64, f: &Fields) -> Result<(), String> {
+        let viscous_accreted = self.advance_viscosity(dt, f)?;
+        self.advance_dust_diffusion(dt, f)?;
+        let (next_gas, advective_gas_accreted) = implicit_upwind_radial_transport(
+            &self.gas, &self.cells, &self.edges, &f.gas_pressure_velocity,
+            f.gas_pressure_velocity[0], dt,
+        )?;
+        let total_gas_rate = (viscous_accreted + advective_gas_accreted) / dt;
+        let dust_inner_velocity = if total_gas_rate > 0.0 && next_gas[0] > 0.0 {
+            -total_gas_rate / (2.0 * PI * self.edges[0] * next_gas[0])
+        } else { 0.0 };
+        let (next_dust, advective_dust_accreted) = implicit_upwind_radial_transport(
+            &self.dust, &self.cells, &self.edges, &f.dust_velocity,
+            dust_inner_velocity, dt,
+        )?;
+        let weights = self.wind_weights();
+        let weight_sum: f64 = weights.iter().sum();
+        let mut wind_gas = 0.0;
+        let mut wind_dust = 0.0;
+        let mut final_gas = vec![0.0; self.cells.len()];
+        let mut final_dust = vec![0.0; self.cells.len()];
+        for i in 0..self.cells.len() {
+            let area = self.cells[i].area;
+            let gas_mass = next_gas[i] * area;
+            let dust_mass = next_dust[i] * area;
+            let requested = if weight_sum > 0.0 {
+                self.options.photoevaporation_rate_kg_per_second * weights[i] / weight_sum * dt
+            } else { 0.0 };
+            let gas_loss = gas_mass.min(requested);
+            let dust_loss = dust_mass.min(gas_loss * dust_ratio(dust_mass, gas_mass));
+            final_gas[i] = (gas_mass - gas_loss).max(0.0) / area;
+            final_dust[i] = (dust_mass - dust_loss).max(0.0) / area;
+            wind_gas += gas_loss;
+            wind_dust += dust_loss;
         }
-        let inner_v=f.gas_pressure_velocity[0];
-        gas_flux[0]=if inner_v<0.0{-2.0*PI*self.edges[0]*inner_v*self.gas[0]}else{0.0};
-        dust_flux[0]=(viscous_accreted/dt+gas_flux[0])*dust_ratio(self.dust[0],self.gas[0]);
-        let limit_outgoing=|flux:&mut Vec<f64>,sigma:&[f64],cells:&[Cell]|{
-            let mut outgoing=vec![0.0;n];
-            for i in 0..n {outgoing[i]+=flux[i].max(0.0);outgoing[i]+=(-flux[i+1]).max(0.0);}
-            let factors:Vec<f64>=(0..n).map(|i|if outgoing[i]>0.0{
-                (sigma[i]*cells[i].area/(dt*outgoing[i])).min(1.0)
-            }else{1.0}).collect();
-            if flux[0]<0.0{flux[0]=0.0}else{flux[0]*=factors[0];}
-            for edge in 1..n {flux[edge]*=if flux[edge]>=0.0{factors[edge]}else{factors[edge-1]};}
-            if flux[n]>0.0{flux[n]=0.0}else{flux[n]*=factors[n-1];}
-        };
-        limit_outgoing(&mut gas_flux,&self.gas,&self.cells);
-        limit_outgoing(&mut dust_flux,&self.dust,&self.cells);
-        let weights=self.wind_weights();let sum:f64=weights.iter().sum();
-        let mut next_gas=vec![0.0;n];let mut next_dust=vec![0.0;n];
-        let(mut wind_g,mut wind_d)=(0.0,0.0);
-        for i in 0..n {
-            let c=&self.cells[i];let gm=self.gas[i]*c.area;let dm=self.dust[i]*c.area;
-            let gt=(gas_flux[i+1]-gas_flux[i])*dt;let dust_t=(dust_flux[i+1]-dust_flux[i])*dt;
-            let requested=if sum>0.0{self.options.photoevaporation_rate_kg_per_second*weights[i]/sum*dt}else{0.0};
-            let available=(gm+gt).max(0.0);let loss_g=available.min(requested);
-            let loss_d=(dm+dust_t).max(0.0).min(loss_g*dust_ratio(dm,gm));
-            next_gas[i]=(gm+gt-loss_g).max(0.0)/c.area;
-            next_dust[i]=(dm+dust_t-loss_d).max(0.0)/c.area;
-            wind_g+=loss_g;wind_d+=loss_d;
-        }
-        let acc_g=viscous_accreted+gas_flux[0]*dt;let acc_d=dust_flux[0]*dt;
-        self.gas=next_gas;self.dust=next_dust;
-        self.accreted_gas+=acc_g;self.accreted_dust+=acc_d;
-        self.wind_gas+=wind_g;self.wind_dust+=wind_d;
-        self.accretion_rate=acc_g/dt;
+        let accreted_gas = viscous_accreted + advective_gas_accreted;
+        self.gas = final_gas;
+        self.dust = final_dust;
+        self.accreted_gas += accreted_gas;
+        self.accreted_dust += advective_dust_accreted;
+        self.wind_gas += wind_gas;
+        self.wind_dust += wind_dust;
+        self.accretion_rate = accreted_gas / dt;
         Ok(())
     }
     fn snow_line(&self,temperature:&[f64])->Option<f64>{
@@ -907,6 +955,44 @@ mod tests {
         assert!(sum.gas_mass_conservation_error_kg.abs()<sum.initial_gas_mass_kg*1e-12);
         assert!(sum.dust_mass_conservation_error_kg.abs()<sum.initial_dust_mass_kg*1e-12);
     }
+    #[test]
+    fn implicit_radial_upwind_transport_conserves_mass_and_accretes_at_inner_boundary() {
+        let cells = vec![
+            Cell { inner: 1.0, outer: 2.0, centre: 1.5, area: 1.0, width: 1.0 },
+            Cell { inner: 2.0, outer: 3.0, centre: 2.5, area: 1.0, width: 1.0 },
+            Cell { inner: 3.0, outer: 4.0, centre: 3.5, area: 1.0, width: 1.0 },
+        ];
+        let edges = vec![1.0, 2.0, 3.0, 4.0];
+        let initial = vec![0.5, 1.0, 2.0];
+        let velocity = vec![-0.2, -0.2, -0.2];
+        let initial_mass: f64 = initial.iter().zip(&cells).map(|(sigma, cell)| sigma * cell.area).sum();
+        let (next, accreted) = implicit_upwind_radial_transport(
+            &initial, &cells, &edges, &velocity, velocity[0], 1.0e5,
+        ).unwrap();
+        let remaining: f64 = next.iter().zip(&cells).map(|(sigma, cell)| sigma * cell.area).sum();
+        assert!(next.iter().all(|sigma| sigma.is_finite() && *sigma >= 0.0));
+        assert!(accreted > 0.0);
+        assert!((initial_mass - remaining - accreted).abs() <= initial_mass * 2.0e-12);
+    }
+
+    #[test]
+    fn implicit_radial_upwind_transport_remains_stable_for_long_intervals() {
+        let cells = vec![
+            Cell { inner: 1.0, outer: 2.0, centre: 1.5, area: 1.0, width: 1.0 },
+            Cell { inner: 2.0, outer: 3.0, centre: 2.5, area: 1.0, width: 1.0 },
+        ];
+        let edges = vec![1.0, 2.0, 3.0];
+        let initial = vec![1.0, 0.0];
+        let velocity = vec![1.0, 1.0];
+        let (next, accreted) = implicit_upwind_radial_transport(
+            &initial, &cells, &edges, &velocity, 0.0, 1.0e15,
+        ).unwrap();
+        assert!(next.iter().all(|sigma| sigma.is_finite() && *sigma >= 0.0));
+        assert!(next.iter().sum::<f64>() > 0.0);
+        assert_eq!(accreted, 0.0);
+        assert!((next.iter().sum::<f64>() - 1.0).abs() < 2.0e-12);
+    }
+
     #[test]
     fn dispersal_moves_all_remaining_gas_to_wind_sink(){
         let mut s=RadialDiskEvolution::new(input()).unwrap();
