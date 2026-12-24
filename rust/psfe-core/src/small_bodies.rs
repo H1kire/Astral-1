@@ -73,7 +73,7 @@ pub struct ReservoirInput {
     pub dynamical_planets: Vec<DynamicalPlanetInput>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SizeBin {
     pub minimum_radius_m: f64,
