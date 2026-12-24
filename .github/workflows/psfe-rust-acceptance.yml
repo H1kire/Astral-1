@@ -26,6 +26,8 @@ jobs:
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_birth_acceptance -- --nocapture
       - name: Generate one complete system and report asteroid/comet reservoirs
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test single_star_small_body_acceptance -- --nocapture
+      - name: Generate a large molecular-cloud stellar cluster and system passports
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
   rust-unit-tests:
     name: Rust PSFE core unit tests
     runs-on: ubuntu-latest
