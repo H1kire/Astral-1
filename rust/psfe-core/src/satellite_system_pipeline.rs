@@ -208,6 +208,18 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
     input: &SatelliteSystemPipelineInput,
     seeded_satellites: &[SatelliteLifecycleRecord],
 ) -> Result<SatelliteSystemPipelineResult, String> {
+    // Validate request identity before executing any expensive lifecycle stage.
+    // This keeps duplicate-parent errors deterministic and side-effect free.
+    let mut requested_hydro_parents = std::collections::HashSet::new();
+    for request in &input.circumplanetary_hydrodynamics_2d {
+        if request.parent_id.trim().is_empty() {
+            return Err("2D circumplanetary hydrodynamics parentId must not be empty.".into());
+        }
+        if !requested_hydro_parents.insert(request.parent_id.as_str()) {
+            return Err(format!("More than one 2D CPD hydrodynamics request was supplied for parent '{}'.", request.parent_id));
+        }
+    }
+
     let cpd = match &input.circumplanetary_formation {
         Some(request) => Some(form_circumplanetary_satellite_systems(request)?),
         None => None,
