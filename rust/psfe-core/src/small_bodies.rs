@@ -92,6 +92,7 @@ pub struct Reservoir {
     pub source_mass_kg: f64,
     pub retained_mass_kg: f64,
     pub dynamically_cleared_mass_kg: f64,
+    pub unretained_mass_kg: f64,
     pub expected_object_count: f64,
     pub bulk_density_kg_m3: f64,
     pub differential_size_exponent: f64,
@@ -107,6 +108,7 @@ pub struct ReservoirSnapshot {
     pub assigned_source_mass_kg: f64,
     pub retained_reservoir_mass_kg: f64,
     pub dynamically_cleared_mass_kg: f64,
+    pub unretained_reservoir_mass_kg: f64,
     pub unassigned_disk_mass_kg: f64,
     pub ejected_body_count: usize,
     pub ejected_mass_kg: f64,
@@ -333,7 +335,8 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         }
         let dynamically_stable_mass = (source_mass - dynamically_unstable_mass).max(0.0);
         let kept = dynamically_stable_mass * region.retention_fraction;
-        let cleared = source_mass - kept;
+        let unretained = dynamically_stable_mass - kept;
+        let cleared = dynamically_unstable_mass;
         let (count, bins) = size_distribution(
             kept, region.bulk_density_kg_m3, region.minimum_body_radius_m,
             region.maximum_body_radius_m, region.differential_size_exponent,
@@ -349,6 +352,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
             source_mass_kg: source_mass,
             retained_mass_kg: kept,
             dynamically_cleared_mass_kg: cleared,
+            unretained_mass_kg: unretained,
             expected_object_count: count,
             bulk_density_kg_m3: region.bulk_density_kg_m3,
             differential_size_exponent: region.differential_size_exponent,
@@ -357,8 +361,9 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         });
     }
     let cleared_mass: f64 = reservoirs.iter().map(|r| r.dynamically_cleared_mass_kg).sum();
+    let unretained_mass: f64 = reservoirs.iter().map(|r| r.unretained_mass_kg).sum();
     let unassigned = (initial_mass - assigned_mass).max(0.0);
-    let conservation_error = initial_mass - retained_mass - cleared_mass - unassigned;
+    let conservation_error = initial_mass - retained_mass - cleared_mass - unretained_mass - unassigned;
 
     let ejected = input.ejected_bodies.as_deref().unwrap_or(&[]);
     let mut ejected_ids = std::collections::HashSet::new();
@@ -377,6 +382,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         assigned_source_mass_kg: assigned_mass,
         retained_reservoir_mass_kg: retained_mass,
         dynamically_cleared_mass_kg: cleared_mass,
+        unretained_reservoir_mass_kg: unretained_mass,
         unassigned_disk_mass_kg: unassigned,
         ejected_body_count: ejected.len(),
         ejected_mass_kg: ejected_mass,
@@ -384,7 +390,8 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         reservoirs,
         caveats: vec![
             "The residual disk is represented by annulus-averaged surface density; individual orbits and collisions are not integrated.".into(),
-            "Retention fractions apply to material outside the estimated planetary chaotic zones; the Wisdom 2/7 zone and eccentric-orbit broadening are a statistical clearing approximation, not an N-body stability proof.".into(),
+            "Dynamically cleared mass is limited to material inside estimated planetary chaotic zones; the separate unretained mass is stable-zone material excluded by the supplied retention fraction.".into(),
+            "The Wisdom 2/7 zone and eccentric-orbit broadening are a statistical clearing approximation, not an N-body stability proof.".into(),
             "Size distributions are statistical power laws; expected counts may be non-integer and individual bodies are not spawned.".into(),
             "The detached-comet reservoir is parameterized; galactic tides, stellar passages and Oort-cloud formation are not modeled.".into(),
             "Ejected bodies are reported separately because their masses may already have been removed by earlier stages.".into(),
@@ -428,7 +435,7 @@ mod tests {
     fn mass_is_conserved_and_ejected_mass_is_separate() {
         let result = build_reservoirs(&test_input()).unwrap();
         let accounted = result.retained_reservoir_mass_kg + result.dynamically_cleared_mass_kg
-            + result.unassigned_disk_mass_kg;
+            + result.unretained_reservoir_mass_kg + result.unassigned_disk_mass_kg;
         assert!((accounted - result.initial_residual_disk_mass_kg).abs()
             / result.initial_residual_disk_mass_kg < 1e-12);
         assert!(result.mass_conservation_error_kg.abs() / result.initial_residual_disk_mass_kg < 1e-12);
@@ -492,14 +499,17 @@ mod tests {
         let result = build_reservoirs(&input).unwrap();
         for (region, expected) in result.reservoirs.iter().zip(input.regions.iter()) {
             let expected_retained = region.source_mass_kg * expected.retention_fraction;
-            let expected_cleared = region.source_mass_kg - expected_retained;
+            let expected_unretained = region.source_mass_kg - expected_retained;
             assert!((region.retained_mass_kg - expected_retained).abs()
                 / region.source_mass_kg.max(1.0) < 1e-12);
-            assert!((region.dynamically_cleared_mass_kg - expected_cleared).abs()
+            assert!(region.dynamically_cleared_mass_kg.abs()
+                / region.source_mass_kg.max(1.0) < 1e-12);
+            assert!((region.unretained_mass_kg - expected_unretained).abs()
                 / region.source_mass_kg.max(1.0) < 1e-12);
         }
         assert!(result.mass_conservation_error_kg.abs()
             / result.initial_residual_disk_mass_kg < 1e-12);
+        assert!(result.unretained_reservoir_mass_kg > 0.0);
     }
 
     #[test]
