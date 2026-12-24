@@ -2,8 +2,6 @@ name: CI
 on:
   push:
     branches: [main, "тест"]
-  pull_request:
-    branches: [main, "тест"]
 permissions:
   contents: read
 concurrency:
