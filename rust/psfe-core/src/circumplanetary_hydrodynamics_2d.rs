@@ -266,10 +266,19 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         remaining_disk_gas_mass_kg: initial,
         instantaneous_accretion_rate_kg_s: 0.0,
     }];
-    let mut next_history_time = input.duration_seconds / history_intervals as f64;
+    let mut history_index = 0usize;
 
     while elapsed < input.duration_seconds {
         if steps >= max_steps { return Err(format!("2D CPD hydro exceeded maximumTimeSteps={max_steps}.")); }
+        let final_history_interval = history_index + 1 >= history_intervals;
+        // Derive each frame boundary from its integer index rather than
+        // repeatedly adding a floating-point interval (which can leave a
+        // tiny remainder after the caller's exact step budget is exhausted).
+        let next_history_time = if final_history_interval {
+            input.duration_seconds
+        } else {
+            input.duration_seconds * (history_index + 1) as f64 / history_intervals as f64
+        };
         let mut dt = input.duration_seconds - elapsed;
         for r in 0..nr {
             let dr = input.radial_edges_m[r + 1] - input.radial_edges_m[r];
@@ -397,8 +406,12 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         accreted += dt * inner_rate.max(0.0);
         sigma = next_sigma;
         elapsed += dt;
+        let history_tolerance = input.duration_seconds * 1.0e-14;
+        if final_history_interval && elapsed + history_tolerance >= input.duration_seconds {
+            elapsed = input.duration_seconds;
+        }
         steps += 1;
-        if elapsed + input.duration_seconds * 1.0e-14 >= next_history_time
+        if elapsed + history_tolerance >= next_history_time
             || elapsed >= input.duration_seconds {
             let remaining = total_mass(&input.radial_edges_m, np, &sigma, dphi);
             accretion_history.push(CircumplanetaryGasAccretionFrame {
@@ -407,8 +420,14 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
                 remaining_disk_gas_mass_kg: remaining,
                 instantaneous_accretion_rate_kg_s: inner_rate.max(0.0),
             });
-            while next_history_time <= elapsed + input.duration_seconds * 1.0e-14 {
-                next_history_time += input.duration_seconds / history_intervals as f64;
+            while history_index < history_intervals {
+                let following_time = if history_index + 1 >= history_intervals {
+                    input.duration_seconds
+                } else {
+                    input.duration_seconds * (history_index + 1) as f64 / history_intervals as f64
+                };
+                if following_time > elapsed + history_tolerance { break; }
+                history_index += 1;
             }
         }
         max_dt = max_dt.max(dt);
