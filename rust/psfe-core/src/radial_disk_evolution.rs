@@ -241,13 +241,14 @@ fn implicit_upwind_radial_transport(
         let velocity = 0.5 * (radial_velocity[left] + radial_velocity[right]);
         let inward_flux = -2.0 * PI * edges[edge] * velocity;
         if inward_flux > 0.0 {
-            let coefficient = inward_flux / cells[right].area;
-            diagonal[right] += dt * coefficient;
-            upper[left] -= dt * coefficient;
+            // The unknowns are surface densities; face transport therefore
+            // multiplies sigma directly, while cell area stays on the mass term.
+            diagonal[right] += dt * inward_flux;
+            upper[left] -= dt * inward_flux;
         } else if inward_flux < 0.0 {
-            let coefficient = -inward_flux / cells[left].area;
-            diagonal[left] += dt * coefficient;
-            lower[right] -= dt * coefficient;
+            let outward_flux = -inward_flux;
+            diagonal[left] += dt * outward_flux;
+            lower[right] -= dt * outward_flux;
         }
     }
     let next_mass = solve_tridiagonal(&lower, &diagonal, &upper, &rhs)?;
@@ -970,6 +971,30 @@ mod tests {
             &initial, &cells, &edges, &velocity, velocity[0], 1.0e5,
         ).unwrap();
         let remaining: f64 = next.iter().zip(&cells).map(|(sigma, cell)| sigma * cell.area).sum();
+        assert!(next.iter().all(|sigma| sigma.is_finite() && *sigma >= 0.0));
+        assert!(accreted > 0.0);
+        assert!((initial_mass - remaining - accreted).abs() <= initial_mass * 2.0e-12);
+    }
+
+    #[test]
+    fn implicit_radial_upwind_transport_conserves_mass_on_logarithmic_annuli() {
+        let edges = vec![1.0e10, 2.0e10, 4.0e10, 8.0e10];
+        let cells: Vec<Cell> = (0..3).map(|i| Cell {
+            inner: edges[i],
+            outer: edges[i + 1],
+            centre: (edges[i] * edges[i + 1]).sqrt(),
+            area: PI * (edges[i + 1].powi(2) - edges[i].powi(2)),
+            width: edges[i + 1] - edges[i],
+        }).collect();
+        let initial = vec![2.0e3, 7.0e2, 1.0e2];
+        let velocity = vec![-3.0, -2.0, -1.0];
+        let initial_mass: f64 = initial.iter().zip(&cells)
+            .map(|(sigma, cell)| sigma * cell.area).sum();
+        let (next, accreted) = implicit_upwind_radial_transport(
+            &initial, &cells, &edges, &velocity, velocity[0], 5.0e8,
+        ).unwrap();
+        let remaining: f64 = next.iter().zip(&cells)
+            .map(|(sigma, cell)| sigma * cell.area).sum();
         assert!(next.iter().all(|sigma| sigma.is_finite() && *sigma >= 0.0));
         assert!(accreted > 0.0);
         assert!((initial_mass - remaining - accreted).abs() <= initial_mass * 2.0e-12);
