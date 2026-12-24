@@ -24,6 +24,12 @@ const YEAR_S: f64 = 365.25 * 24.0 * 3600.0;
 pub struct FormedStar {
     pub id: String,
     pub seed: String,
+    pub parent_cloud_mass_kg: Option<f64>,
+    pub parent_cloud_radius_m: Option<f64>,
+    pub parent_cloud_mean_density_kg_m3: Option<f64>,
+    pub parent_cloud_mean_h2_number_density_per_m3: Option<f64>,
+    pub parent_cloud_jeans_mass_kg: Option<f64>,
+    pub parent_cloud_mass_to_jeans_ratio: Option<f64>,
     pub cloud_temperature_k: f64,
     pub cloud_h2_number_density_per_m3: f64,
     pub cloud_mass_density_kg_m3: f64,
@@ -152,6 +158,12 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
     Ok(FormedStar {
         id: stable_id,
         seed: seed.into(),
+        parent_cloud_mass_kg: None,
+        parent_cloud_radius_m: None,
+        parent_cloud_mean_density_kg_m3: None,
+        parent_cloud_mean_h2_number_density_per_m3: None,
+        parent_cloud_jeans_mass_kg: None,
+        parent_cloud_mass_to_jeans_ratio: None,
         cloud_temperature_k: temperature_k,
         cloud_h2_number_density_per_m3: number_density,
         cloud_mass_density_kg_m3: density,
@@ -184,6 +196,48 @@ pub fn form_star_from_cloud(seed: &str) -> Result<FormedStar, String> {
             "The centrifugal radius is a characteristic angular-momentum scale for a seed disk, not a solved viscous disk profile.".into(),
         ],
     })
+}
+
+
+/// Generate one dense prestellar core embedded in an explicitly sized parent
+/// molecular cloud. The parent cloud supplies a global mass/radius context;
+/// the local collapsing core remains a separately sampled dense subregion.
+pub fn form_star_in_molecular_cloud(
+    seed: &str,
+    parent_cloud_mass_kg: f64,
+    parent_cloud_radius_m: f64,
+) -> Result<FormedStar, String> {
+    if !parent_cloud_mass_kg.is_finite() || parent_cloud_mass_kg <= 0.0
+        || !parent_cloud_radius_m.is_finite() || parent_cloud_radius_m <= 0.0
+    {
+        return Err("Parent molecular-cloud mass and radius must be finite and positive.".into());
+    }
+
+    let mut star = form_star_from_cloud(seed)?;
+    if star.core_mass_kg > parent_cloud_mass_kg {
+        return Err(format!(
+            "Sampled prestellar core mass {:.6} M_sun exceeds parent-cloud mass {:.6} M_sun.",
+            star.core_mass_kg / M_SUN,
+            parent_cloud_mass_kg / M_SUN
+        ));
+    }
+
+    let volume = 4.0 / 3.0 * std::f64::consts::PI * parent_cloud_radius_m.powi(3);
+    let mean_density = parent_cloud_mass_kg / volume;
+    let mean_h2_number_density = mean_density / (MU * M_H);
+    let jeans_mass = (5.0 * K_B * star.cloud_temperature_k / (G * MU * M_H)).powf(1.5)
+        * (3.0 / (4.0 * std::f64::consts::PI * mean_density)).sqrt();
+
+    star.parent_cloud_mass_kg = Some(parent_cloud_mass_kg);
+    star.parent_cloud_radius_m = Some(parent_cloud_radius_m);
+    star.parent_cloud_mean_density_kg_m3 = Some(mean_density);
+    star.parent_cloud_mean_h2_number_density_per_m3 = Some(mean_h2_number_density);
+    star.parent_cloud_jeans_mass_kg = Some(jeans_mass);
+    star.parent_cloud_mass_to_jeans_ratio = Some(parent_cloud_mass_kg / jeans_mass);
+    star.caveats.push(
+        "The parent molecular cloud mass and radius define a global environment around one sampled dense prestellar core; the full parsec-scale cloud dynamics, turbulence, magnetic support and fragmentation are not simulated.".into()
+    );
+    Ok(star)
 }
 
 #[cfg(test)]

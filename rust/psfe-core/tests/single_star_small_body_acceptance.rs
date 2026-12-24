@@ -3,13 +3,14 @@ use psfe_core::contracts::{
     PSFE_SCHEMA_VERSION,
 };
 use psfe_core::pipeline::run_formation_pipeline;
-use psfe_core::stellar_birth::form_star_from_cloud;
+use psfe_core::stellar_birth::form_star_in_molecular_cloud;
 use psfe_core::small_bodies::{Composition, RegionInput, ReservoirKind};
 use serde_json::json;
 
 const AU_M: f64 = 1.495978707e11;
 const SOLAR_MASS_KG: f64 = 1.98847e30;
 const SOLAR_LUMINOSITY_W: f64 = 3.828e26;
+const PARSEC_M: f64 = 3.085677581491367e16;
 const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 
 fn region(
@@ -39,9 +40,17 @@ fn region(
 
 #[test]
 fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
-    let seed = "astral1-single-cloud-star-small-bodies-01";
-    let star = form_star_from_cloud(seed)
-        .expect("the selected molecular-cloud core must form one supported star");
+    let seed = "astral1-molecular-cloud-10pc-10000msun-small-bodies-01";
+    // Parent cloud: 10 pc radius and 10,000 solar masses; one dense core is selected.
+    let parent_cloud_mass_kg = 10_000.0 * SOLAR_MASS_KG;
+    let parent_cloud_radius_m = 10.0 * PARSEC_M;
+    let star = form_star_in_molecular_cloud(seed, parent_cloud_mass_kg, parent_cloud_radius_m)
+        .expect("one dense core inside the parent molecular cloud must form one supported star");
+    assert!(star.core_mass_kg < parent_cloud_mass_kg, "the selected dense core must fit inside the parent cloud");
+    assert!(star.parent_cloud_mass_to_jeans_ratio.unwrap_or(0.0) > 1.0,
+        "the selected parent cloud must be thermally Jeans-unstable");
+    assert!(star.parent_cloud_mean_h2_number_density_per_m3.unwrap_or(0.0) > 0.0,
+        "the parent cloud mean density must be reported");
 
     let inner_radius = (5.0 * star.stellar_radius_m).max(0.01 * AU_M);
     let characteristic_radius = star.centrifugal_disk_radius_m.max(inner_radius * 2.0);
@@ -183,6 +192,15 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
         "engine": "rust-psfe",
         "seed": seed,
         "formedStar": star,
+        "parentMolecularCloud": {
+            "massSolar": parent_cloud_mass_kg / SOLAR_MASS_KG,
+            "radiusParsecs": parent_cloud_radius_m / PARSEC_M,
+            "meanDensityKgM3": star.parent_cloud_mean_density_kg_m3,
+            "meanH2NumberDensityPerCm3": star.parent_cloud_mean_h2_number_density_per_m3.map(|n| n / 1.0e6),
+            "jeansMassSolar": star.parent_cloud_jeans_mass_kg.map(|m| m / SOLAR_MASS_KG),
+            "massToJeansRatio": star.parent_cloud_mass_to_jeans_ratio,
+            "selectedCoreMassSolar": star.core_mass_kg / SOLAR_MASS_KG
+        },
         "circumstellarDisk": {
             "massKg": request.disk.mass_kg,
             "innerRadiusAu": request.disk.inner_radius_m / AU_M,
@@ -207,7 +225,7 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
             "radialZones": "rocky reservoir scaled to the stellar snow line; outer icy/comet reservoirs scaled to the generated disk edge"
         },
         "caveats": [
-            "The current star-birth model samples one dense prestellar core; it does not yet simulate the full parsec-scale molecular cloud, turbulence, magnetic fields or cloud fragmentation.",
+            "The parent cloud is represented by its 10 pc radius and 10,000 solar-mass global properties; one dense prestellar core is sampled inside it, while full cloud-scale turbulence, magnetic fields and fragmentation are not simulated.",
             "Small-body counts depend on the explicit minimum/maximum body radii, size-law exponent and retention assumption.",
             "The reservoir model uses post-solid-accretion residual disk mass and planetary chaotic-zone clearing, but is not a multi-billion-year small-body N-body integration.",
             "The reported counts are statistical expectations, not individually tracked asteroid/comet identities and orbits."
