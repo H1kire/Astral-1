@@ -289,6 +289,10 @@ mod tests {
     fn gravitational_focusing_increases_rate_at_lower_velocity() {
         let mut slow = input();
         let mut fast = input();
+        // Keep the expected number of participants below the finite-bin inventory
+        // while isolating the velocity dependence of gravitational focusing.
+        slow.time_step_seconds = 1.0e5;
+        fast.time_step_seconds = 1.0e5;
         for pair in &mut slow.pair_kernels { pair.relative_speed_m_per_second = 10.0; }
         for pair in &mut fast.pair_kernels { pair.relative_speed_m_per_second = 10_000.0; }
         let slow_result = estimate_small_body_collision_rates(&slow).unwrap();
