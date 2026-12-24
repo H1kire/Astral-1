@@ -532,3 +532,226 @@ mod tests {
         assert_eq!(first, second);
     }
 }
+
+
+/// Explicit material-strength law for a reduced-order small-body impact closure.
+/// Q*_D(R) = Q_s (R/R_t)^a + Q_g (R/R_t)^b, with all energy terms in J/kg.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DisruptionStrengthLaw {
+    pub strength_regime_j_per_kg: f64,
+    pub gravity_regime_j_per_kg: f64,
+    pub transition_radius_m: f64,
+    pub strength_exponent: f64,
+    pub gravity_exponent: f64,
+}
+
+/// One explicitly specified collision; collision frequencies are not inferred here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SmallBodyImpactInput {
+    pub target_mass_kg: f64,
+    pub impactor_mass_kg: f64,
+    pub relative_speed_m_per_second: f64,
+    pub bulk_density_kg_m3: f64,
+    pub strength_law: DisruptionStrengthLaw,
+    pub minimum_fragment_radius_m: f64,
+    pub fragment_size_exponent: f64,
+    pub fragment_size_bin_count: usize,
+}
+
+/// Statistical mass distribution of fragments from one collision.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SmallBodyImpactResult {
+    pub total_mass_before_kg: f64,
+    pub impact_specific_energy_j_per_kg: f64,
+    pub catastrophic_disruption_threshold_j_per_kg: f64,
+    pub disruption_ratio: f64,
+    pub largest_remnant_mass_kg: f64,
+    pub fragment_mass_kg: f64,
+    pub largest_remnant_radius_m: f64,
+    pub fragments: Vec<SizeBin>,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn sphere_radius_from_mass(mass_kg: f64, density_kg_m3: f64) -> f64 {
+    (mass_kg / (FOUR_PI_OVER_THREE * density_kg_m3)).cbrt()
+}
+
+/// Resolve one collision into a largest remnant and a statistical fragment spectrum.
+///
+/// The caller supplies the material strength law and the collision kinematics.
+/// Sub-catastrophic impacts use a continuous cratering approximation; above Q*_D,
+/// the largest-remnant fraction follows a declining power law. This is deliberately
+/// a reduced-order closure, not an SPH-calibrated universal fragmentation law.
+pub fn resolve_small_body_impact(input: &SmallBodyImpactInput) -> Result<SmallBodyImpactResult, String> {
+    positive(input.target_mass_kg, "targetMassKg")?;
+    positive(input.impactor_mass_kg, "impactorMassKg")?;
+    positive(input.relative_speed_m_per_second, "relativeSpeedMPerSecond")?;
+    positive(input.bulk_density_kg_m3, "bulkDensityKgM3")?;
+    positive(input.strength_law.strength_regime_j_per_kg, "strengthLaw.strengthRegimeJPerKg")?;
+    positive(input.strength_law.gravity_regime_j_per_kg, "strengthLaw.gravityRegimeJPerKg")?;
+    positive(input.strength_law.transition_radius_m, "strengthLaw.transitionRadiusM")?;
+    if !input.strength_law.strength_exponent.is_finite()
+        || !input.strength_law.gravity_exponent.is_finite()
+    {
+        return Err("Strength-law exponents must be finite.".into());
+    }
+    positive(input.minimum_fragment_radius_m, "minimumFragmentRadiusM")?;
+    if !input.fragment_size_exponent.is_finite()
+        || !(1.0..4.0).contains(&input.fragment_size_exponent)
+    {
+        return Err("fragmentSizeExponent must be finite and in [1, 4).".into());
+    }
+    if !(2..=256).contains(&input.fragment_size_bin_count) {
+        return Err("fragmentSizeBinCount must be between 2 and 256.".into());
+    }
+
+    let total_mass = input.target_mass_kg + input.impactor_mass_kg;
+    positive(total_mass, "total collision mass")?;
+    let reduced_mass = input.target_mass_kg * input.impactor_mass_kg / total_mass;
+    let impact_energy = 0.5 * reduced_mass * input.relative_speed_m_per_second.powi(2) / total_mass;
+    if !impact_energy.is_finite() {
+        return Err("Impact specific energy is not representable.".into());
+    }
+    let equivalent_radius = sphere_radius_from_mass(total_mass, input.bulk_density_kg_m3);
+    let scaled_radius = equivalent_radius / input.strength_law.transition_radius_m;
+    let q_star = input.strength_law.strength_regime_j_per_kg
+        * scaled_radius.powf(input.strength_law.strength_exponent)
+        + input.strength_law.gravity_regime_j_per_kg
+        * scaled_radius.powf(input.strength_law.gravity_exponent);
+    positive(q_star, "derived catastrophic disruption threshold")?;
+
+    let ratio = impact_energy / q_star;
+    let largest_fraction = if ratio < 1.0 {
+        1.0 - 0.5 * ratio
+    } else {
+        0.5 * ratio.powf(-1.5)
+    }.clamp(0.0, 1.0);
+    let largest_mass = total_mass * largest_fraction;
+    let fragment_mass = total_mass - largest_mass;
+    let largest_radius = sphere_radius_from_mass(largest_mass, input.bulk_density_kg_m3);
+    let mut fragments = Vec::new();
+
+    if fragment_mass > 0.0 {
+        if input.minimum_fragment_radius_m >= largest_radius {
+            return Err("minimumFragmentRadiusM must be smaller than the largest-remnant radius when fragments exist.".into());
+        }
+        let q = input.fragment_size_exponent;
+        let number_integral = power_integral(
+            input.minimum_fragment_radius_m, largest_radius, 1.0 - q,
+        );
+        let mass_integral = power_integral(
+            input.minimum_fragment_radius_m, largest_radius, 4.0 - q,
+        );
+        let normalization = fragment_mass
+            / (FOUR_PI_OVER_THREE * input.bulk_density_kg_m3 * mass_integral);
+        for index in 0..input.fragment_size_bin_count {
+            let lower = input.minimum_fragment_radius_m
+                * (largest_radius / input.minimum_fragment_radius_m)
+                    .powf(index as f64 / input.fragment_size_bin_count as f64);
+            let upper = input.minimum_fragment_radius_m
+                * (largest_radius / input.minimum_fragment_radius_m)
+                    .powf((index + 1) as f64 / input.fragment_size_bin_count as f64);
+            fragments.push(SizeBin {
+                minimum_radius_m: lower,
+                maximum_radius_m: upper,
+                expected_object_count: normalization * power_integral(lower, upper, 1.0 - q),
+                mass_kg: normalization * FOUR_PI_OVER_THREE * input.bulk_density_kg_m3
+                    * power_integral(lower, upper, 4.0 - q),
+            });
+        }
+        let _ = number_integral;
+    }
+
+    let binned_fragment_mass: f64 = fragments.iter().map(|bin| bin.mass_kg).sum();
+    let conservation_error = total_mass - largest_mass - binned_fragment_mass;
+    if !conservation_error.is_finite()
+        || conservation_error.abs() > total_mass * 1e-10
+    {
+        return Err("Fragment spectrum failed the collision mass-conservation check.".into());
+    }
+
+    Ok(SmallBodyImpactResult {
+        total_mass_before_kg: total_mass,
+        impact_specific_energy_j_per_kg: impact_energy,
+        catastrophic_disruption_threshold_j_per_kg: q_star,
+        disruption_ratio: ratio,
+        largest_remnant_mass_kg: largest_mass,
+        fragment_mass_kg: binned_fragment_mass,
+        largest_remnant_radius_m: largest_radius,
+        fragments,
+        mass_conservation_error_kg: conservation_error,
+        caveats: vec![
+            "Collision frequency and encounter geometry are caller-supplied; this closure resolves one specified impact only.".into(),
+            "The strength law and fragment power law are explicit parameterizations, not universal material constants.".into(),
+            "The sub-catastrophic and super-catastrophic largest-remnant relations are reduced-order approximations, not SPH or hydrocode results.".into(),
+            "Fragment bins are statistical expected counts; individual fragments, their velocities, reaccretion and dynamical loss are not integrated.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod small_body_impact_tests {
+    use super::*;
+
+    fn input(speed: f64) -> SmallBodyImpactInput {
+        SmallBodyImpactInput {
+            target_mass_kg: 1.0e12,
+            impactor_mass_kg: 1.0e11,
+            relative_speed_m_per_second: speed,
+            bulk_density_kg_m3: 2500.0,
+            strength_law: DisruptionStrengthLaw {
+                strength_regime_j_per_kg: 1.0e4,
+                gravity_regime_j_per_kg: 1.0e3,
+                transition_radius_m: 100.0,
+                strength_exponent: -0.3,
+                gravity_exponent: 1.2,
+            },
+            minimum_fragment_radius_m: 0.01,
+            fragment_size_exponent: 3.5,
+            fragment_size_bin_count: 12,
+        }
+    }
+
+    #[test]
+    fn impact_closes_mass_ledger_and_fragment_bins() {
+        let result = resolve_small_body_impact(&input(100.0)).unwrap();
+        let binned: f64 = result.fragments.iter().map(|bin| bin.mass_kg).sum();
+        assert!((result.total_mass_before_kg
+            - result.largest_remnant_mass_kg - binned).abs()
+            / result.total_mass_before_kg < 1e-10);
+        assert_eq!(result.fragments.len(), 12);
+        assert!(result.fragments.iter().all(|bin| bin.mass_kg >= 0.0
+            && bin.expected_object_count >= 0.0));
+    }
+
+    #[test]
+    fn higher_impact_energy_reduces_largest_remnant() {
+        let gentle = resolve_small_body_impact(&input(1.0)).unwrap();
+        let energetic = resolve_small_body_impact(&input(10_000.0)).unwrap();
+        assert!(energetic.largest_remnant_mass_kg < gentle.largest_remnant_mass_kg);
+        assert!(energetic.disruption_ratio > gentle.disruption_ratio);
+    }
+
+    #[test]
+    fn rejects_invalid_material_and_fragment_parameters() {
+        let mut invalid = input(100.0);
+        invalid.strength_law.gravity_regime_j_per_kg = f64::NAN;
+        assert!(resolve_small_body_impact(&invalid).is_err());
+        let mut invalid = input(100.0);
+        invalid.minimum_fragment_radius_m = 1.0e12;
+        assert!(resolve_small_body_impact(&invalid).is_err());
+    }
+
+    #[test]
+    fn repeated_impact_resolution_is_deterministic() {
+        let request = input(500.0);
+        assert_eq!(
+            resolve_small_body_impact(&request).unwrap(),
+            resolve_small_body_impact(&request).unwrap()
+        );
+    }
+}
