@@ -5,7 +5,7 @@ use psfe_core::stellar_population::{
 #[test]
 fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
     let config = PopulationBatchConfig {
-        seed: "astral1-large-molecular-cloud-cluster-passport-01".into(),
+        seed: "astral1-large-molecular-cloud-cluster-passport-02".into(),
         scenario: PopulationScenario::MolecularCloud,
         // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
         star_count: 0,
@@ -27,6 +27,20 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
     assert!(result.generated_star_count > 0, "cloud should produce a stellar population");
     assert!(result.cloud_audit.as_ref().is_some_and(|audit| audit.gravitationally_unstable));
     assert!(result.completed_system_count > 0, "at least one complete stellar system is expected");
+    assert_eq!(result.completed_system_count, result.systems.len(),
+        "every generated stellar system must complete its small-body reservoir accounting");
+    for system in &result.systems {
+        let small_bodies = system.small_body_population.as_ref()
+            .expect("every system passport must include a small-body population summary");
+        assert!(small_bodies.total_expected_object_count.is_finite()
+            && small_bodies.total_expected_object_count >= 0.0);
+        assert!(small_bodies.total_retained_small_body_mass_kg.is_finite()
+            && small_bodies.total_retained_small_body_mass_kg >= 0.0);
+        assert!(small_bodies.mass_conservation_error_kg.is_finite());
+        assert!(small_bodies.mass_conservation_error_kg.abs()
+            <= small_bodies.initial_residual_disk_mass_kg.abs().max(1.0) * 1.0e-9,
+            "small-body mass ledger must close for system {}", system.ordinal);
+    }
 
     let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
@@ -52,7 +66,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
             "parallelism": result.parallelism_used
         },
         "diskPopulationAudit": result.disk_population_audit,
-        "interestingSystemPassports": interesting,
+        "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({\n            "ordinal": system.ordinal,\n            "starId": system.star_id,\n            "status": system.status,\n            "smallBodyPopulation": system.small_body_population\n        })).collect::<Vec<_>>(),\n        "interestingSystemPassports": interesting,
         "caveats": result.caveats
     });
 
