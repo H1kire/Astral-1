@@ -690,62 +690,6 @@ pub fn run_formation_pipeline(
         caveats: solid_accretion.caveats.clone(),
     };
 
-    // Convert the actual post-accretion planetesimal inventory into optional,
-    // explicitly configured asteroid/comet reservoirs. No retention fractions,
-    // compositions or belt boundaries are invented by the pipeline.
-    let small_body_started = Instant::now();
-    let small_body_reservoirs = if request.small_body_regions.is_empty() {
-        None
-    } else {
-        let radial_edges_m = grown_snapshot.radial_edges_m.clone();
-        let residual_solid_surface_density_kg_m2 =
-            solid_accretion.remaining_mass_by_cell_kg.iter().enumerate()
-                .map(|(index, mass)| {
-                    let inner = radial_edges_m[index];
-                    let outer = radial_edges_m[index + 1];
-                    mass / (std::f64::consts::PI * (outer * outer - inner * inner))
-                })
-                .collect::<Vec<_>>();
-        Some(build_reservoirs(&ReservoirInput {
-            id: format!("{}-small-body-reservoirs", request.scenario.id),
-            radial_edges_m,
-            residual_solid_surface_density_kg_m2,
-            regions: request.small_body_regions.clone(),
-            ejected_bodies: None,
-            stellar_mass_kg: Some(request.star.mass_kg),
-            dynamical_planets: solid_accretion.embryos.iter().map(|embryo| DynamicalPlanetInput {
-                id: embryo.id.clone(),
-                mass_kg: embryo.final_mass_kg,
-                semi_major_axis_m: embryo.orbital_radius_m,
-                eccentricity: embryo.eccentricity,
-            }).collect(),
-        })?)
-    };
-    let small_body_diagnostics = small_body_reservoirs.as_ref().map(|reservoirs| {
-        StageDiagnostics {
-            stage: FormationStage::SmallBodyReservoirs,
-            wall_time_milliseconds: small_body_started.elapsed().as_secs_f64() * 1000.0,
-            step_count: reservoirs.reservoirs.len() as u64,
-            mesh_cell_count: Some(grown_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
-            conservation: Some(ConservationDiagnostics {
-                initial_mass_kg: Some(reservoirs.initial_residual_disk_mass_kg),
-                // Stable material excluded by a configured retention fraction remains
-                // part of the final inventory; only dynamically cleared material is a loss.
-                final_mass_kg: Some(
-                    reservoirs.retained_reservoir_mass_kg
-                        + reservoirs.unretained_reservoir_mass_kg
-                        + reservoirs.unassigned_disk_mass_kg
-                ),
-                mass_boundary_loss_kg: Some(reservoirs.dynamically_cleared_mass_kg),
-                mass_residual_kg: Some(reservoirs.mass_conservation_error_kg),
-                angular_momentum_residual: None,
-                energy_residual_j: None,
-            }),
-            warnings: Vec::new(),
-            caveats: reservoirs.caveats.clone(),
-        }
-    });
-
     // Advance the residual disk lifetime through the live pebble/dust sink.
     let remaining_disk_lifetime_seconds = (
         request.scenario.disk_lifetime_seconds - request.scenario.solid_growth_duration_seconds
@@ -1373,6 +1317,60 @@ pub fn run_formation_pipeline(
         embryos: post_processing_embryos,
         pre_accreted_envelope_mass_kg_by_body: Some(pre_accreted_envelopes),
     })?;
+
+    // Build the residual planetesimal reservoirs after the final planetary bodies
+    // have been post-processed. Early embryos that later merge or disappear must not
+    // clear the long-lived asteroid/comet reservoirs as if they were surviving planets.
+    let small_body_started = Instant::now();
+    let small_body_reservoirs = if request.small_body_regions.is_empty() {
+        None
+    } else {
+        let radial_edges_m = grown_snapshot.radial_edges_m.clone();
+        let residual_solid_surface_density_kg_m2 =
+            solid_accretion.remaining_mass_by_cell_kg.iter().enumerate()
+                .map(|(index, mass)| {
+                    let inner = radial_edges_m[index];
+                    let outer = radial_edges_m[index + 1];
+                    mass / (std::f64::consts::PI * (outer * outer - inner * inner))
+                })
+                .collect::<Vec<_>>();
+        Some(build_reservoirs(&ReservoirInput {
+            id: format!("{}-small-body-reservoirs", request.scenario.id),
+            radial_edges_m,
+            residual_solid_surface_density_kg_m2,
+            regions: request.small_body_regions.clone(),
+            ejected_bodies: None,
+            stellar_mass_kg: Some(request.star.mass_kg),
+            dynamical_planets: planetary_post_processing.bodies.iter().map(|body| DynamicalPlanetInput {
+                id: body.id.clone(),
+                mass_kg: body.final_mass_kg,
+                semi_major_axis_m: body.semi_major_axis_m,
+                eccentricity: body.eccentricity,
+            }).collect(),
+        })?)
+    };
+    let small_body_diagnostics = small_body_reservoirs.as_ref().map(|reservoirs| {
+        StageDiagnostics {
+            stage: FormationStage::SmallBodyReservoirs,
+            wall_time_milliseconds: small_body_started.elapsed().as_secs_f64() * 1000.0,
+            step_count: reservoirs.reservoirs.len() as u64,
+            mesh_cell_count: Some(grown_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
+            conservation: Some(ConservationDiagnostics {
+                initial_mass_kg: Some(reservoirs.initial_residual_disk_mass_kg),
+                final_mass_kg: Some(
+                    reservoirs.retained_reservoir_mass_kg
+                        + reservoirs.unretained_reservoir_mass_kg
+                        + reservoirs.unassigned_disk_mass_kg
+                ),
+                mass_boundary_loss_kg: Some(reservoirs.dynamically_cleared_mass_kg),
+                mass_residual_kg: Some(reservoirs.mass_conservation_error_kg),
+                angular_momentum_residual: None,
+                energy_residual_j: None,
+            }),
+            warnings: Vec::new(),
+            caveats: reservoirs.caveats.clone(),
+        }
+    });
 
     // Match TypeScript: circumplanetary formation consumes the live
     // pre-dispersal gas-coupling snapshot, not the post-dispersal disk state.
