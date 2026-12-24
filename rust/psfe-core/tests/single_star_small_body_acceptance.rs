@@ -9,6 +9,7 @@ use serde_json::json;
 
 const AU_M: f64 = 1.495978707e11;
 const SOLAR_MASS_KG: f64 = 1.98847e30;
+const SOLAR_LUMINOSITY_W: f64 = 3.828e26;
 const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 
 fn region(
@@ -44,17 +45,28 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
 
     let inner_radius = (5.0 * star.stellar_radius_m).max(0.01 * AU_M);
     let characteristic_radius = star.centrifugal_disk_radius_m.max(inner_radius * 2.0);
-    let outer_radius = characteristic_radius * 5.0;
-    let radial_span = outer_radius - inner_radius;
+    // The outer edge is a multiple of the core-derived centrifugal scale, not a fixed AU value.
+    let outer_radius = characteristic_radius * 15.0;
+    let snow_line_m = 2.7 * (star.stellar_luminosity_w / SOLAR_LUMINOSITY_W).sqrt() * AU_M;
 
-    // Four non-overlapping diagnostic annuli scale with this star's derived disk.
-    // They are not fixed Solar-System AU boundaries or a claim of long-term N-body evolution.
+    // The rocky zone follows the stellar snow-line scale; icy reservoirs follow
+    // the available outer disk. These are explicit diagnostic regions, not
+    // a claim that resonant Kuiper/Oort-cloud dynamics are already integrated.
+    let asteroid_inner = inner_radius.max(0.7 * snow_line_m);
+    let asteroid_outer = (1.8 * snow_line_m).min(0.25 * outer_radius);
+    let kuiper_inner = (5.0 * snow_line_m).max(0.30 * outer_radius);
+    let kuiper_outer = 0.60 * outer_radius;
+    let scattered_outer = 0.82 * outer_radius;
+    let detached_outer = 0.97 * outer_radius;
+    assert!(asteroid_outer > asteroid_inner, "the generated disk must contain a non-empty rocky reservoir");
+    assert!(kuiper_outer > kuiper_inner, "the generated disk must contain a non-empty outer icy reservoir");
+
     let regions = vec![
         region(
             "rocky-asteroid-reservoir",
             ReservoirKind::AsteroidBelt,
-            inner_radius + 0.08 * radial_span,
-            inner_radius + 0.18 * radial_span,
+            asteroid_inner,
+            asteroid_outer,
             2_500.0,
             1.0,
             5.0e5,
@@ -63,8 +75,8 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
         region(
             "classical-icy-reservoir",
             ReservoirKind::ClassicalKuiperBelt,
-            inner_radius + 0.30 * radial_span,
-            inner_radius + 0.48 * radial_span,
+            kuiper_inner,
+            kuiper_outer,
             1_200.0,
             10.0,
             1.0e6,
@@ -73,8 +85,8 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
         region(
             "scattered-icy-reservoir",
             ReservoirKind::ScatteredDisk,
-            inner_radius + 0.48 * radial_span,
-            inner_radius + 0.72 * radial_span,
+            kuiper_outer,
+            scattered_outer,
             1_000.0,
             10.0,
             5.0e5,
@@ -83,8 +95,8 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
         region(
             "detached-comet-reservoir",
             ReservoirKind::DetachedCometReservoir,
-            inner_radius + 0.72 * radial_span,
-            inner_radius + 0.95 * radial_span,
+            scattered_outer,
+            detached_outer,
             800.0,
             10.0,
             1.0e6,
@@ -192,7 +204,7 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
             "countType": "statistical expected counts; not individually generated N-body objects",
             "retentionAssumption": "100% of dynamically stable mass retained in configured reservoirs",
             "sizeLaw": "differential power law exponent 3.5; radii 1 m to 1000 km depending on reservoir",
-            "radialZones": "non-overlapping annuli scaled to this generated disk, not fixed Solar-System distances"
+            "radialZones": "rocky reservoir scaled to the stellar snow line; outer icy/comet reservoirs scaled to the generated disk edge"
         },
         "caveats": [
             "The current star-birth model samples one dense prestellar core; it does not yet simulate the full parsec-scale molecular cloud, turbulence, magnetic fields or cloud fragmentation.",
