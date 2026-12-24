@@ -486,6 +486,7 @@ mod tests {
         assert!(result.retained_reservoir_mass_kg < baseline.retained_reservoir_mass_kg);
         let accounted = result.retained_reservoir_mass_kg
             + result.dynamically_cleared_mass_kg
+            + result.unretained_reservoir_mass_kg
             + result.unassigned_disk_mass_kg;
         assert!((accounted - result.initial_residual_disk_mass_kg).abs()
             / result.initial_residual_disk_mass_kg < 1e-12);
