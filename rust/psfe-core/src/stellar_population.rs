@@ -11,6 +11,7 @@ use crate::contracts::{
     PSFE_SCHEMA_VERSION,
 };
 use crate::n_body::{integrate_n_body, NBody, NBodyInput};
+use crate::small_bodies::{Composition, RegionInput, ReservoirKind};
 use crate::pipeline::run_formation_pipeline;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -115,7 +116,25 @@ pub struct PopulationSystemRecord {
     pub stellar_evolution: Option<serde_json::Value>,
     pub satellite_systems: Option<serde_json::Value>,
     pub circumplanetary_material_ledger: Option<serde_json::Value>,
+    pub small_body_population: Option<SmallBodyPopulationSummary>,
     pub completed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SmallBodyPopulationSummary {
+    pub asteroid_expected_object_count: f64,
+    pub asteroid_belt_mass_kg: f64,
+    pub classical_kuiper_expected_object_count: f64,
+    pub classical_kuiper_belt_mass_kg: f64,
+    pub scattered_disk_expected_object_count: f64,
+    pub scattered_disk_mass_kg: f64,
+    pub detached_comet_expected_object_count: f64,
+    pub detached_comet_reservoir_mass_kg: f64,
+    pub total_expected_object_count: f64,
+    pub total_retained_small_body_mass_kg: f64,
+    pub initial_residual_disk_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -509,10 +528,89 @@ fn formation_request(spec: &StarSpec) -> FormationRequest {
             encounter_integration_seconds: 1.0e8,
             maximum_embryos: 48,
         },
-        impact_events: Vec::new(), small_body_regions: Vec::new(),
+        impact_events: Vec::new(), small_body_regions: population_small_body_regions(spec),
         collision_radii_m: Default::default(), collision_impact_settings: Vec::new(),
         satellite_lifecycle: None, solvers: SolverSettings::default(),
     }
+}
+
+fn population_small_body_regions(spec: &StarSpec) -> Vec<RegionInput> {
+    let span = spec.disk_outer_radius_m - spec.disk_inner_radius_m;
+    if !span.is_finite() || span <= 0.0 {
+        return Vec::new();
+    }
+    let make_region = |id: &str, kind: ReservoirKind, start: f64, end: f64,
+                       density: f64, min_radius: f64, max_radius: f64,
+                       composition: Composition| RegionInput {
+        id: format!("{}-{id}", spec.id),
+        kind,
+        inner_radius_m: spec.disk_inner_radius_m + span * start,
+        outer_radius_m: spec.disk_inner_radius_m + span * end,
+        retention_fraction: 1.0,
+        bulk_density_kg_m3: density,
+        minimum_body_radius_m: min_radius,
+        maximum_body_radius_m: max_radius,
+        differential_size_exponent: 3.5,
+        size_bin_count: Some(12),
+        composition,
+    };
+    vec![
+        make_region("asteroid-reservoir", ReservoirKind::AsteroidBelt, 0.08, 0.25,
+            2_500.0, 1.0, 5.0e5,
+            Composition { silicates: 0.55, carbonaceous: 0.25, water_ice: 0.05, metals: 0.15 }),
+        make_region("classical-kuiper-reservoir", ReservoirKind::ClassicalKuiperBelt, 0.35, 0.60,
+            1_200.0, 10.0, 1.0e6,
+            Composition { silicates: 0.20, carbonaceous: 0.10, water_ice: 0.60, metals: 0.10 }),
+        make_region("scattered-disk-reservoir", ReservoirKind::ScatteredDisk, 0.60, 0.80,
+            1_000.0, 10.0, 5.0e5,
+            Composition { silicates: 0.20, carbonaceous: 0.10, water_ice: 0.60, metals: 0.10 }),
+        make_region("detached-comet-reservoir", ReservoirKind::DetachedCometReservoir, 0.82, 0.97,
+            800.0, 10.0, 1.0e6,
+            Composition { silicates: 0.10, carbonaceous: 0.05, water_ice: 0.75, metals: 0.10 }),
+    ]
+}
+
+fn small_body_population_summary(system: &serde_json::Value) -> Option<SmallBodyPopulationSummary> {
+    let reservoirs = system.get("smallBodyReservoirs")?.get("reservoirs")?.as_array()?;
+    let ledger = system.get("smallBodyReservoirs")?;
+    let mut summary = SmallBodyPopulationSummary {
+        initial_residual_disk_mass_kg: read_number(ledger, "initialResidualDiskMassKg")?,
+        mass_conservation_error_kg: read_number(ledger, "massConservationErrorKg")?,
+        ..Default::default()
+    };
+    for reservoir in reservoirs {
+        let kind = reservoir.get("kind")?.as_str()?;
+        let count = read_number(reservoir, "expectedObjectCount").unwrap_or(0.0);
+        let mass = read_number(reservoir, "retainedMassKg").unwrap_or(0.0);
+        match kind {
+            "asteroid-belt" => {
+                summary.asteroid_expected_object_count += count;
+                summary.asteroid_belt_mass_kg += mass;
+            }
+            "classical-kuiper-belt" => {
+                summary.classical_kuiper_expected_object_count += count;
+                summary.classical_kuiper_belt_mass_kg += mass;
+            }
+            "scattered-disk" => {
+                summary.scattered_disk_expected_object_count += count;
+                summary.scattered_disk_mass_kg += mass;
+            }
+            "detached-comet-reservoir" => {
+                summary.detached_comet_expected_object_count += count;
+                summary.detached_comet_reservoir_mass_kg += mass;
+            }
+            _ => {}
+        }
+    }
+    summary.total_expected_object_count = summary.asteroid_expected_object_count
+        + summary.classical_kuiper_expected_object_count
+        + summary.scattered_disk_expected_object_count
+        + summary.detached_comet_expected_object_count;
+    summary.total_retained_small_body_mass_kg = summary.asteroid_belt_mass_kg
+        + summary.classical_kuiper_belt_mass_kg
+        + summary.scattered_disk_mass_kg
+        + summary.detached_comet_reservoir_mass_kg;
+    Some(summary)
 }
 
 fn read_number(value: &serde_json::Value, key: &str) -> Option<f64> {
@@ -583,7 +681,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
         stellar_evolution: None, satellite_systems: None,
-        circumplanetary_material_ledger: None, completed: false,
+        circumplanetary_material_ledger: None, small_body_population: None, completed: false,
     };
     let pipeline_started = Instant::now();
     match run_formation_pipeline(&formation_request(spec)) {
@@ -598,14 +696,16 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
                 record.stellar_evolution = system.get("stellarEvolution").cloned();
                 record.satellite_systems = system.get("satelliteSystems").cloned();
                 record.circumplanetary_material_ledger = system.get("circumplanetaryMaterialLedger").cloned();
+                record.small_body_population = small_body_population_summary(system);
                 // A star is a valid completed result even when its disk never forms
                 // planets. Planet and satellite inventories may legitimately be empty.
                 record.completed = system.get("stellar").is_some()
-                    && record.stellar_evolution.is_some();
+                    && record.stellar_evolution.is_some()
+                    && record.small_body_population.is_some();
             }
             record.status = if record.completed { "complete".into() } else { "incomplete".into() };
             if !record.completed {
-                record.error = Some("Rust PSFE did not produce finalized stellar data and stellar evolution.".into());
+                record.error = Some("Rust PSFE did not produce finalized stellar data, stellar evolution, and small-body reservoir accounting.".into());
             }
         }
         Err(error) => {
@@ -790,7 +890,7 @@ pub fn generate_stellar_population_systems(
 
     let mut caveats = vec![
         "Each listed star receives a separate full Rust PSFE run. A star is complete when stellar data and stellar evolution are finalized; zero planets and zero moons are valid outcomes.".into(),
-        "Planetary systems are separate local circumstellar calculations. Only the gravitational-cluster scenario integrates mutual stellar gravity; it does not yet feed cluster perturbations into each planetary architecture.".into(),
+        "Planetary systems are separate local circumstellar calculations. Each completed system now runs the small-body reservoir ledger; only the gravitational-cluster scenario integrates mutual stellar gravity, and it does not yet feed cluster perturbations into each planetary architecture.".into(),
         "Stellar radius and luminosity use approximate mass-metallicity main-sequence fits; detailed pre-main-sequence evolution and binary formation are not included.".into(),
     ];
     match config.scenario {
