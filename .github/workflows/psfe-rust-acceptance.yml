@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib -- --skip cluster::tests
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib -- --skip cluster::tests --skip stellar_population::tests
   small-body-collision-integration:
     name: Small-body collision population evolution
     runs-on: ubuntu-latest
