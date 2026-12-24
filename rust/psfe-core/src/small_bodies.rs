@@ -52,12 +52,25 @@ pub struct EjectedBodyInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DynamicalPlanetInput {
+    pub id: String,
+    pub mass_kg: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReservoirInput {
     pub id: String,
     pub radial_edges_m: Vec<f64>,
     pub residual_solid_surface_density_kg_m2: Vec<f64>,
     pub regions: Vec<RegionInput>,
     pub ejected_bodies: Option<Vec<EjectedBodyInput>>,
+    #[serde(default)]
+    pub stellar_mass_kg: Option<f64>,
+    #[serde(default)]
+    pub dynamical_planets: Vec<DynamicalPlanetInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +161,65 @@ fn annular_mass(surface_density: f64, inner: f64, outer: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Estimate low-eccentricity planetary chaotic zones using the Wisdom 2/7 scaling.
+/// The eccentric orbital excursion broadens the cleared interval; overlapping zones merge.
+fn dynamical_clearing_zones(input: &ReservoirInput) -> Result<Vec<(f64, f64)>, String> {
+    if input.dynamical_planets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stellar_mass = input.stellar_mass_kg
+        .ok_or("stellarMassKg is required when dynamicalPlanets are supplied.")?;
+    positive(stellar_mass, "stellarMassKg")?;
+
+    let mut zones = Vec::with_capacity(input.dynamical_planets.len());
+    let mut ids = std::collections::HashSet::new();
+    for planet in &input.dynamical_planets {
+        if planet.id.trim().is_empty() || !ids.insert(planet.id.clone()) {
+            return Err("Dynamical planet IDs must be non-empty and unique.".into());
+        }
+        positive(planet.mass_kg, &format!("{}.massKg", planet.id))?;
+        positive(planet.semi_major_axis_m, &format!("{}.semiMajorAxisM", planet.id))?;
+        if !planet.eccentricity.is_finite() || !(0.0..1.0).contains(&planet.eccentricity) {
+            return Err(format!("{}.eccentricity must be finite and in [0, 1).", planet.id));
+        }
+        let mass_ratio = planet.mass_kg / stellar_mass;
+        if !mass_ratio.is_finite() || mass_ratio <= 0.0 {
+            return Err(format!("{}.massKg / stellarMassKg is not representable.", planet.id));
+        }
+        let chaotic_half_width = 1.5 * mass_ratio.powf(2.0 / 7.0) * planet.semi_major_axis_m;
+        let inner = (planet.semi_major_axis_m * (1.0 - planet.eccentricity) - chaotic_half_width).max(0.0);
+        let outer = planet.semi_major_axis_m * (1.0 + planet.eccentricity) + chaotic_half_width;
+        if !inner.is_finite() || !outer.is_finite() || outer <= inner {
+            return Err(format!("Could not derive a finite clearing zone for {}.", planet.id));
+        }
+        zones.push((inner, outer));
+    }
+
+    zones.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(zones.len());
+    for (inner, outer) in zones {
+        if let Some(last) = merged.last_mut() {
+            if inner <= last.1 {
+                last.1 = last.1.max(outer);
+                continue;
+            }
+        }
+        merged.push((inner, outer));
+    }
+    Ok(merged)
+}
+
+fn cleared_annular_mass(
+    surface_density: f64,
+    inner: f64,
+    outer: f64,
+    zones: &[(f64, f64)],
+) -> f64 {
+    zones.iter().map(|(zone_inner, zone_outer)| {
+        annular_mass(surface_density, inner.max(*zone_inner), outer.min(*zone_outer))
+    }).sum()
 }
 
 fn size_distribution(
@@ -241,6 +313,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         validate_composition(&region.composition, &format!("{}.composition", region.id))?;
     }
 
+    let clearing_zones = dynamical_clearing_zones(input)?;
     let initial_mass: f64 = input.residual_solid_surface_density_kg_m2.iter().enumerate()
         .map(|(index, density)| annular_mass(
             *density, input.radial_edges_m[index], input.radial_edges_m[index + 1]
@@ -251,12 +324,15 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
     let mut reservoirs = Vec::with_capacity(regions.len());
     for region in regions {
         let mut source_mass = 0.0;
+        let mut dynamically_unstable_mass = 0.0;
         for (index, density) in input.residual_solid_surface_density_kg_m2.iter().enumerate() {
             let inner = input.radial_edges_m[index].max(region.inner_radius_m);
             let outer = input.radial_edges_m[index + 1].min(region.outer_radius_m);
             source_mass += annular_mass(*density, inner, outer);
+            dynamically_unstable_mass += cleared_annular_mass(*density, inner, outer, &clearing_zones);
         }
-        let kept = source_mass * region.retention_fraction;
+        let dynamically_stable_mass = (source_mass - dynamically_unstable_mass).max(0.0);
+        let kept = dynamically_stable_mass * region.retention_fraction;
         let cleared = source_mass - kept;
         let (count, bins) = size_distribution(
             kept, region.bulk_density_kg_m3, region.minimum_body_radius_m,
@@ -308,7 +384,7 @@ pub fn build_reservoirs(input: &ReservoirInput) -> Result<ReservoirSnapshot, Str
         reservoirs,
         caveats: vec![
             "The residual disk is represented by annulus-averaged surface density; individual orbits and collisions are not integrated.".into(),
-            "Retention fractions are explicit inputs; long-term secular chaos, resonance sweeping and planetary scattering are not yet solved.".into(),
+            "Retention fractions apply to material outside the estimated planetary chaotic zones; the Wisdom 2/7 zone and eccentric-orbit broadening are a statistical clearing approximation, not an N-body stability proof.".into(),
             "Size distributions are statistical power laws; expected counts may be non-integer and individual bodies are not spawned.".into(),
             "The detached-comet reservoir is parameterized; galactic tides, stellar passages and Oort-cloud formation are not modeled.".into(),
             "Ejected bodies are reported separately because their masses may already have been removed by earlier stages.".into(),
@@ -326,6 +402,8 @@ mod tests {
             id: "small-body-test".into(),
             radial_edges_m: vec![1.0, 2.0, 3.0, 4.0, 10.0, 30.0],
             residual_solid_surface_density_kg_m2: vec![5.0, 3.0, 2.0, 1.0, 0.5],
+            stellar_mass_kg: None,
+            dynamical_planets: Vec::new(),
             regions: vec![
                 RegionInput {
                     id: "asteroids".into(), kind: ReservoirKind::AsteroidBelt,
@@ -374,6 +452,61 @@ mod tests {
         assert!(build_reservoirs(&input).is_err());
         let mut input = test_input();
         input.regions[0].composition.metals = 0.5;
+        assert!(build_reservoirs(&input).is_err());
+    }
+
+    #[test]
+    fn planetary_chaotic_zones_reduce_retention_without_double_counting() {
+        let mut input = test_input();
+        input.stellar_mass_kg = Some(1.0);
+        input.dynamical_planets = vec![
+            DynamicalPlanetInput {
+                id: "planet-a".into(),
+                mass_kg: 1.0e-6,
+                semi_major_axis_m: 3.0,
+                eccentricity: 0.1,
+            },
+            DynamicalPlanetInput {
+                id: "planet-b".into(),
+                mass_kg: 1.0e-6,
+                semi_major_axis_m: 3.08,
+                eccentricity: 0.05,
+            },
+        ];
+        let baseline = build_reservoirs(&test_input()).unwrap();
+        let result = build_reservoirs(&input).unwrap();
+        assert!(result.dynamically_cleared_mass_kg > baseline.dynamically_cleared_mass_kg);
+        assert!(result.retained_reservoir_mass_kg < baseline.retained_reservoir_mass_kg);
+        let accounted = result.retained_reservoir_mass_kg
+            + result.dynamically_cleared_mass_kg
+            + result.unassigned_disk_mass_kg;
+        assert!((accounted - result.initial_residual_disk_mass_kg).abs()
+            / result.initial_residual_disk_mass_kg < 1e-12);
+        assert!(result.mass_conservation_error_kg.abs()
+            / result.initial_residual_disk_mass_kg < 1e-12);
+    }
+
+    #[test]
+    fn planet_free_system_does_not_require_stellar_mass_or_clear_residual_solids() {
+        let input = test_input();
+        let result = build_reservoirs(&input).unwrap();
+        let expected_retained: f64 = result.reservoirs.iter()
+            .map(|region| region.source_mass_kg * 0.0 + region.retained_mass_kg)
+            .sum();
+        assert!(expected_retained > 0.0);
+        assert_eq!(result.dynamically_cleared_mass_kg,
+            result.reservoirs.iter().map(|region| region.dynamically_cleared_mass_kg).sum());
+    }
+
+    #[test]
+    fn dynamical_planets_require_valid_stellar_mass_and_orbits() {
+        let mut input = test_input();
+        input.dynamical_planets.push(DynamicalPlanetInput {
+            id: "planet-a".into(), mass_kg: 1.0, semi_major_axis_m: 3.0, eccentricity: 0.0,
+        });
+        assert!(build_reservoirs(&input).is_err());
+        input.stellar_mass_kg = Some(1.0);
+        input.dynamical_planets[0].eccentricity = 1.0;
         assert!(build_reservoirs(&input).is_err());
     }
 
