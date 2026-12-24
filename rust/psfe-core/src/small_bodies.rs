@@ -487,15 +487,19 @@ mod tests {
     }
 
     #[test]
-    fn planet_free_system_does_not_require_stellar_mass_or_clear_residual_solids() {
+    fn planet_free_system_preserves_explicit_retention_without_stellar_mass() {
         let input = test_input();
         let result = build_reservoirs(&input).unwrap();
-        let expected_retained: f64 = result.reservoirs.iter()
-            .map(|region| region.source_mass_kg * 0.0 + region.retained_mass_kg)
-            .sum();
-        assert!(expected_retained > 0.0);
-        assert_eq!(result.dynamically_cleared_mass_kg,
-            result.reservoirs.iter().map(|region| region.dynamically_cleared_mass_kg).sum());
+        for (region, expected) in result.reservoirs.iter().zip(input.regions.iter()) {
+            let expected_retained = region.source_mass_kg * expected.retention_fraction;
+            let expected_cleared = region.source_mass_kg - expected_retained;
+            assert!((region.retained_mass_kg - expected_retained).abs()
+                / region.source_mass_kg.max(1.0) < 1e-12);
+            assert!((region.dynamically_cleared_mass_kg - expected_cleared).abs()
+                / region.source_mass_kg.max(1.0) < 1e-12);
+        }
+        assert!(result.mass_conservation_error_kg.abs()
+            / result.initial_residual_disk_mass_kg < 1e-12);
     }
 
     #[test]
