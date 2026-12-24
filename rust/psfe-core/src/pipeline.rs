@@ -729,8 +729,12 @@ pub fn run_formation_pipeline(
             mesh_cell_count: Some(grown_snapshot.radial_edges_m.len().saturating_sub(1) as u64),
             conservation: Some(ConservationDiagnostics {
                 initial_mass_kg: Some(reservoirs.initial_residual_disk_mass_kg),
+                // Stable material excluded by a configured retention fraction remains
+                // part of the final inventory; only dynamically cleared material is a loss.
                 final_mass_kg: Some(
-                    reservoirs.retained_reservoir_mass_kg + reservoirs.unassigned_disk_mass_kg
+                    reservoirs.retained_reservoir_mass_kg
+                        + reservoirs.unretained_reservoir_mass_kg
+                        + reservoirs.unassigned_disk_mass_kg
                 ),
                 mass_boundary_loss_kg: Some(reservoirs.dynamically_cleared_mass_kg),
                 mass_residual_kg: Some(reservoirs.mass_conservation_error_kg),
@@ -2274,8 +2278,13 @@ mod tests {
         assert!(snapshot["snapshot"]["initialResidualDiskMassKg"].as_f64().unwrap() >= 0.0);
         let conservation = diagnostic.conservation.as_ref().unwrap();
         let initial = conservation.initial_mass_kg.unwrap();
+        let final_mass = conservation.final_mass_kg.unwrap();
+        let boundary_loss = conservation.mass_boundary_loss_kg.unwrap();
         let residual = conservation.mass_residual_kg.unwrap();
         assert!(residual.abs() <= initial.max(1.0) * 1e-10);
+        assert!((initial - final_mass - boundary_loss).abs()
+            <= initial.max(1.0) * 1e-10,
+            "small-body stage diagnostics must close the physical mass ledger");
     }
 
     #[test]
