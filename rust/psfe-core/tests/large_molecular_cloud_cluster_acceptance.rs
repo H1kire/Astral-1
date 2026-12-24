@@ -66,7 +66,13 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
             "parallelism": result.parallelism_used
         },
         "diskPopulationAudit": result.disk_population_audit,
-        "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({\n            "ordinal": system.ordinal,\n            "starId": system.star_id,\n            "status": system.status,\n            "smallBodyPopulation": system.small_body_population\n        })).collect::<Vec<_>>(),\n        "interestingSystemPassports": interesting,
+        "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({
+            "ordinal": system.ordinal,
+            "starId": system.star_id,
+            "status": system.status,
+            "smallBodyPopulation": system.small_body_population
+        })).collect::<Vec<_>>(),
+        "interestingSystemPassports": interesting,
         "caveats": result.caveats
     });
 
