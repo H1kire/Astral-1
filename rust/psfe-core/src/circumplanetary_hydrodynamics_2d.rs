@@ -275,12 +275,12 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
             for p in 0..np {
                 let k = r * np + p;
                 if axisymmetric {
-                    // Implicit radial diffusion is unconditionally stable; retain
-                    // a temporal-accuracy limit based on the local viscous time,
-                    // not the much smaller explicit finite-volume CFL time.
-                    if nu[k] > 0.0 {
-                        dt = dt.min(0.5 * radii[r] * radii[r] / nu[k]);
-                    }
+                    // The radial operator is solved with positivity-preserving
+                    // backward Euler. Advance to the next retained history frame
+                    // rather than taking millions of substeps below the temporal
+                    // resolution exposed by this API (256 intervals).
+                    // Sink depletion may still impose a smaller accuracy step.
+                    dt = dt.min((next_history_time - elapsed).max(0.0));
                 } else {
                     if nu[k] > 0.0 { dt = dt.min(0.08 * dr * dr / nu[k]); }
                     dt = dt.min(0.4 * dphi / omega[k]);
@@ -483,6 +483,22 @@ mod tests {
         let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
         assert!(result.completed_steps < 20_000);
         assert!(result.final_gas_mass_kg < result.initial_gas_mass_kg);
+        assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
+        assert!(result.gas_surface_density_kg_m2.iter().all(|value| value.is_finite() && *value >= 0.0));
+    }
+
+    #[test]
+    fn axisymmetric_implicit_transport_respects_history_resolution_for_very_long_intervals() {
+        let mut input = fixture(8, 1.0e-3);
+        input.initial_gas_surface_density_kg_m2 = vec![1000.0; 12 * 8];
+        input.duration_seconds = 1.0e15;
+        input.maximum_time_steps = Some(300);
+        let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
+
+        assert!(result.completed_steps <= 256);
+        assert_eq!(result.accretion_history.len(), 257);
+        assert!((result.elapsed_time_seconds - input.duration_seconds).abs()
+            <= input.duration_seconds * 1.0e-12);
         assert!(result.mass_conservation_error_kg.abs() / result.initial_gas_mass_kg < 1.0e-7);
         assert!(result.gas_surface_density_kg_m2.iter().all(|value| value.is_finite() && *value >= 0.0));
     }
