@@ -234,7 +234,9 @@ fn implicit_upwind_radial_transport(
     let inner_coefficient = if inner_boundary_velocity < 0.0 {
         2.0 * PI * edges[0] * -inner_boundary_velocity
     } else { 0.0 };
-    diagonal[0] += dt * inner_coefficient / cells[0].area;
+    // Surface density is the unknown; keep the boundary flux coefficient
+    // in the same area units as the finite-volume cell mass term.
+    diagonal[0] += dt * inner_coefficient;
     for edge in 1..n {
         let left = edge - 1;
         let right = edge;
