@@ -40,6 +40,20 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
         assert!(small_bodies.mass_conservation_error_kg.abs()
             <= small_bodies.initial_residual_disk_mass_kg.abs().max(1.0) * 1.0e-9,
             "small-body mass ledger must close for system {}", system.ordinal);
+        assert_eq!(small_bodies.size_distribution_by_reservoir.len(), 4);
+        for reservoir in &small_bodies.size_distribution_by_reservoir {
+            assert_eq!(reservoir.diameter_size_ranges.len(), 10);
+            let mut binned_count = 0.0;
+            for (index, range) in reservoir.diameter_size_ranges.iter().enumerate() {
+                assert!(range.expected_object_count.is_finite() && range.expected_object_count >= 0.0);
+                assert_eq!(range.minimum_diameter_m, [1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1_000.0, 3_000.0, 10_000.0, 30_000.0][index]);
+                assert_eq!(range.maximum_diameter_m, [3.0, 10.0, 30.0, 100.0, 300.0, 1_000.0, 3_000.0, 10_000.0, 30_000.0, 100_000.0][index]);
+                binned_count += range.expected_object_count;
+            }
+            let tolerance = reservoir.expected_object_count.abs().max(1.0) * 1.0e-9;
+            assert!((binned_count - reservoir.expected_object_count).abs() <= tolerance,
+                "diameter ranges must cover the full expected population for {}", reservoir.reservoir_id);
+        }
     }
 
     let mut interesting = result.systems.clone();
