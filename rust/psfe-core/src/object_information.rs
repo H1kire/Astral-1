@@ -189,7 +189,7 @@ mod tests {
             }],
             system_wall_time_milliseconds: 1.0, pipeline_wall_time_milliseconds: 1.0,
             stage_wall_time_milliseconds: 1.0, stellar_evolution: None, satellite_systems: None,
-            circumplanetary_material_ledger: None, small_body_population: None, completed: true,
+            circumplanetary_material_ledger: None, small_body_population: None, passport_catalog: None, completed: true,
         };
         let catalog = build_system_passport_catalog(&system);
         assert_eq!(catalog.passports.len(), 3);
