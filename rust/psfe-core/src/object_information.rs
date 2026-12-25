@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PassportObjectKind { Cluster, Star, Planet, Satellite }
 
@@ -101,7 +101,7 @@ pub fn build_system_passport_catalog(system: &crate::stellar_population::Populat
         ("luminositySolar", system.stellar_luminosity_solar), ("effectiveTemperatureK", system.effective_temperature_k),
         ("metallicityDex", system.metallicity_dex),
     ] { put(&mut star.sections.physical, key, serde_json::json!(value), "calculated", "stellar-population pipeline"); }
-    put(&mut star.sections.evolution, "stellarEvolution", system.stellar_evolution.clone().unwrap_or(Value::Null),
+    for (key, value) in [("diskMassSolar", system.disk_mass_solar), ("diskInnerRadiusAu", system.disk_inner_radius_au), ("diskOuterRadiusAu", system.disk_outer_radius_au), ("diskLifetimeMyr", system.disk_lifetime_myr)] {\n        put(&mut star.sections.environment, key, serde_json::json!(value), "calculated", "circumstellar disk model");\n    }\n    put(&mut star.sections.evolution, "stellarEvolution", system.stellar_evolution.clone().unwrap_or(Value::Null),
         if system.stellar_evolution.is_some() { "modelled" } else { "unknown" }, "stellar evolution pipeline");
     if system.stellar_evolution.is_none() { star.caveats.push("Detailed stellar-evolution state was not supplied by this run.".into()); }
     passports.push(star);
