@@ -9,6 +9,7 @@ use std::f64::consts::PI;
 
 use crate::planetary_crust::{build_planetary_crust_with_surface_offsets, PlanetaryCrustInput, PlanetaryCrustSnapshot};
 use crate::planetary_interior::{build_planetary_interior_with_surface_offset, PlanetaryInteriorInput, PlanetaryInteriorSnapshot};
+use crate::planetary_core::{build_planetary_core, PlanetaryCoreInput, PlanetaryCoreSnapshot};
 use crate::planetary_surface_materials::{surface_material_catalog, SurfaceMaterialKind};
 
 const FOUR_PI: f64 = 4.0 * PI;
@@ -62,6 +63,7 @@ pub struct PlanetaryStructureAssemblyInput {
     pub body_radius_m: f64,
     pub crust: Option<PlanetaryCrustInput>,
     pub interior: Option<PlanetaryInteriorInput>,
+    pub core: Option<PlanetaryCoreInput>,
     pub surface_regions: Vec<SurfaceDepositRegionInput>,
 }
 
@@ -100,6 +102,8 @@ pub struct PlanetaryStructureAssemblySnapshot {
     pub body_radius_m: f64,
     pub crust: Option<PlanetaryCrustSnapshot>,
     pub interior: Option<PlanetaryInteriorSnapshot>,
+    pub core: Option<PlanetaryCoreSnapshot>,
+    pub core_mass_kg: f64,
     pub surface_regions: Vec<SurfaceDepositRegionSnapshot>,
     pub surface_deposit_mass_kg: f64,
     pub crust_mass_kg: f64,
@@ -169,6 +173,20 @@ pub fn assemble_planetary_structure(
             .map(|region| region.layers.iter().map(|layer| layer.thickness_m).sum::<f64>() * region.surface_coverage_fraction)
             .sum::<f64>();
         Some(build_planetary_interior_with_surface_offset(interior_input, mean_surface_offset)?)
+    } else { None };
+
+    let core = if let Some(core_input) = &input.core {
+        if core_input.body_id != input.body_id
+            || !close(core_input.body_mass_kg, input.body_mass_kg, 1.0e-10)
+            || !close(core_input.body_radius_m, input.body_radius_m, 1.0e-10) {
+            return Err("Core input body identity, mass and radius must match the assembly.".into());
+        }
+        let interior_snapshot = interior.as_ref()
+            .ok_or_else(|| "A core attached to the unified solid-body assembly requires an explicit mantle/interior boundary.".to_string())?;
+        let core_outer_radius = interior_snapshot.mantle.last()
+            .map(|shell| shell.bottom_radius_m)
+            .ok_or_else(|| "A core requires at least one mantle shell to define its outer boundary.".to_string())?;
+        Some(build_planetary_core(core_input, core_outer_radius)?)
     } else { None };
 
     let catalog = surface_material_catalog();
@@ -245,7 +263,8 @@ pub fn assemble_planetary_structure(
 
     let crust_mass = crust.as_ref().map_or(0.0, |value| value.crust_mass_kg);
     let mantle_mass = interior.as_ref().map_or(0.0, |value| value.mantle_mass_kg);
-    let accounted = surface_mass + crust_mass + mantle_mass;
+    let core_mass = core.as_ref().map_or(0.0, |value| value.core_mass_kg);
+    let accounted = surface_mass + crust_mass + mantle_mass + core_mass;
     if !accounted.is_finite() || accounted >= input.body_mass_kg {
         return Err("Surface deposits, crust and mantle must have a finite combined mass smaller than the body's total mass.".into());
     }
@@ -259,11 +278,12 @@ pub fn assemble_planetary_structure(
     ];
     if let Some(value) = &crust { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &interior { caveats.extend(value.caveats.clone()); }
+    if let Some(value) = &core { caveats.extend(value.caveats.clone()); }
 
     Ok(PlanetaryStructureAssemblySnapshot {
         body_id: input.body_id.clone(), archetype: input.archetype,
         body_mass_kg: input.body_mass_kg, body_radius_m: input.body_radius_m,
-        crust, interior, surface_regions, surface_deposit_mass_kg: surface_mass,
+        crust, interior, core, core_mass_kg: core_mass, surface_regions, surface_deposit_mass_kg: surface_mass,
         crust_mass_kg: crust_mass, mantle_mass_kg: mantle_mass,
         accounted_solid_mass_kg: accounted, unassigned_mass_kg: input.body_mass_kg - accounted,
         caveats,
@@ -282,6 +302,7 @@ mod tests {
             body_radius_m: 200_000.0,
             crust: None,
             interior: None,
+            core: None,
             surface_regions: vec![SurfaceDepositRegionInput {
                 id: "global-regolith".into(), surface_coverage_fraction: 1.0,
                 layers: vec![SurfaceDepositLayerInput {
