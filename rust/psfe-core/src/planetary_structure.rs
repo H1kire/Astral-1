@@ -11,6 +11,8 @@ use crate::planetary_crust::{build_planetary_crust, PlanetaryCrustInput, Planeta
 use crate::planetary_interior::{build_planetary_interior, PlanetaryInteriorInput, PlanetaryInteriorSnapshot};
 use crate::planetary_surface_materials::{surface_material_catalog, SurfaceMaterialKind};
 
+const FOUR_PI: f64 = 4.0 * PI;
+
 fn positive(value: f64, name: &str) -> Result<(), String> {
     if value.is_finite() && value > 0.0 { Ok(()) }
     else { Err(format!("{name} must be finite and positive.")) }
