@@ -52,6 +52,43 @@ pub mod satellite_system_pipeline;
 mod wasm_api {
     use wasm_bindgen::prelude::*;
 
+    /// Return the precomputed information catalog for one generated stellar system.
+    #[wasm_bindgen]
+    pub fn get_system_object_information_json(system_json: &str) -> Result<String, JsValue> {
+        let system: crate::stellar_population::PopulationSystemRecord = serde_json::from_str(system_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid stellar-system record: {error}")))?;
+        let information = system.object_information.unwrap_or_else(|| {
+            crate::object_information::build_system_object_information(&system)
+        });
+        serde_json::to_string(&information)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize object information: {error}")))
+    }
+
+    /// Resolve one celestial object by ID from a generated system without rerunning formation.
+    #[wasm_bindgen]
+    pub fn get_celestial_object_information_json(system_json: &str, object_id: &str) -> Result<String, JsValue> {
+        let system: crate::stellar_population::PopulationSystemRecord = serde_json::from_str(system_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid stellar-system record: {error}")))?;
+        let information = system.object_information.unwrap_or_else(|| {
+            crate::object_information::build_system_object_information(&system)
+        });
+        let object = information.get(object_id)
+            .ok_or_else(|| JsValue::from_str(&format!("Object '{object_id}' was not found in this system.")))?;
+        serde_json::to_string(object)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize celestial object information: {error}")))
+    }
+
+    /// Return the cluster-level information prepared during population generation.
+    #[wasm_bindgen]
+    pub fn get_cluster_object_information_json(batch_json: &str) -> Result<String, JsValue> {
+        let batch: crate::stellar_population::PopulationBatchResult = serde_json::from_str(batch_json)
+            .map_err(|error| JsValue::from_str(&format!("Invalid population batch: {error}")))?;
+        let information = batch.cluster_information
+            .ok_or_else(|| JsValue::from_str("Cluster information was not prepared for this batch."))?;
+        serde_json::to_string(&information)
+            .map_err(|error| JsValue::from_str(&format!("Could not serialize cluster information: {error}")))
+    }
+
     /// Generate a batch of complete star systems in a dedicated browser worker.
     #[wasm_bindgen]
     pub fn generate_stellar_population_systems_json(request_json: &str) -> Result<String, JsValue> {
