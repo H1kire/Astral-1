@@ -96,7 +96,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
 
     // Prepare and validate a complete searchable passport catalog for every formed system.
     for system in &result.systems {
-        let catalog = psfe_core::object_information::build_system_passport_catalog(system);
+        let catalog = system.passport_catalog.as_ref().expect("PSFE must precompute passports before returning each completed system");
         assert_eq!(catalog.system_id, system.star_id);
         assert_eq!(catalog.passports.len(), 1 + system.planet_count + system.satellite_count);
         assert!(catalog.get(&system.star_id).is_some(), "star passport must be indexed");
