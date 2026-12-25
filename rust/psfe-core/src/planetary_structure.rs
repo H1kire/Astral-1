@@ -11,8 +11,6 @@ use crate::planetary_crust::{build_planetary_crust, PlanetaryCrustInput, Planeta
 use crate::planetary_interior::{build_planetary_interior, PlanetaryInteriorInput, PlanetaryInteriorSnapshot};
 use crate::planetary_surface_materials::{surface_material_catalog, SurfaceMaterialKind};
 
-const FOUR_PI: f64 = 4.0 * PI;
-
 fn positive(value: f64, name: &str) -> Result<(), String> {
     if value.is_finite() && value > 0.0 { Ok(()) }
     else { Err(format!("{name} must be finite and positive.")) }
@@ -154,7 +152,6 @@ pub fn assemble_planetary_structure(
     let mut region_ids = BTreeSet::new();
     let mut coverage = 0.0;
     let mut surface_regions = Vec::with_capacity(input.surface_regions.len());
-    let surface_area = FOUR_PI * input.body_radius_m.powi(2);
     let mut surface_mass = 0.0;
 
     for region in &input.surface_regions {
@@ -231,7 +228,8 @@ pub fn assemble_planetary_structure(
     let mut caveats = vec![
         "This assembly links supplied submodels; it does not generate missing core, volatile-rich, gas-envelope or phase-transition layers.".into(),
         "Surface deposit bulk density is an explicit input; catalogue values are reference guidance and are not silently substituted.".into(),
-        "Surface deposits are represented as thin spherical shells over regional area fractions; slopes, topography and lateral transport are unresolved.".into(),
+        "Surface deposits are mass-accounted as thin spherical shells, but the crust snapshot still uses the un-offset body radius; simultaneous deposits and crust are not yet a gap-free concentric radial mesh.".into(),
+        "Surface slopes, topography and lateral transport are unresolved.".into(),
         "Unassigned mass is a bookkeeping remainder, not an inferred iron core or any other specific material reservoir.".into(),
     ];
     if let Some(value) = &crust { caveats.extend(value.caveats.clone()); }
