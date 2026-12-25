@@ -950,6 +950,10 @@ pub fn generate_stellar_population_systems(
         ),
     }
 
+    let cluster_information = Some(crate::object_information::build_cluster_object_information(
+        &cluster, cloud.as_ref(), &clumps, dynamics.as_ref(),
+    ));
+
     Ok(PopulationBatchResult {
         schema_version: PSFE_SCHEMA_VERSION, seed: config.seed.clone(),
         scenario: config.scenario,
@@ -963,7 +967,7 @@ pub fn generate_stellar_population_systems(
         maximum_system_wall_time_milliseconds: maximum,
         parallelism_used: parallelism, cloud_audit: cloud,
         nebula_clumps: clumps, cluster_dynamics: dynamics,
-        cluster_information: Some(crate::object_information::build_cluster_object_information(&cluster, cloud.as_ref(), &clumps, dynamics.as_ref())),
+        cluster_information,
         disk_population_audit: disk_audit,
         systems, caveats,
     })
