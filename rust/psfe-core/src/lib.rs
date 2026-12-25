@@ -35,6 +35,7 @@ pub mod planetary_materials;
 pub mod planetary_surface_materials;
 pub mod planetary_crust;
 pub mod planetary_interior;
+pub mod planetary_core;
 pub mod planetary_structure;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
