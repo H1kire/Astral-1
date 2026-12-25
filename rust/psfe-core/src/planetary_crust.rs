@@ -57,6 +57,13 @@ fn mineral_density_kg_m3(rock: RockType) -> Result<f64, String> {
         crate::planetary_materials::Mineral::WaterIce => 917.0,
         crate::planetary_materials::Mineral::Serpentine => 2550.0,
         crate::planetary_materials::Mineral::Spinel => 4600.0,
+        crate::planetary_materials::Mineral::Muscovite => 2830.0,
+        crate::planetary_materials::Mineral::Biotite => 3000.0,
+        crate::planetary_materials::Mineral::Tremolite => 2980.0,
+        crate::planetary_materials::Mineral::Calcite => 2710.0,
+        crate::planetary_materials::Mineral::Dolomite => 2850.0,
+        crate::planetary_materials::Mineral::Gypsum => 2320.0,
+        crate::planetary_materials::Mineral::Kaolinite => 2600.0,
     };
     let specific_volume: f64 = recipe.mineral_fractions.iter()
         .map(|part| part.mass_fraction / density(part.mineral))
