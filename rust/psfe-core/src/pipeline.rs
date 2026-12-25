@@ -54,6 +54,9 @@ use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
     CircumplanetaryParent,
 };
+use crate::circumplanetary_small_bodies::{
+    build_circumplanetary_small_body_population, CircumplanetarySmallBodyInput,
+};
 use crate::polar_hydrodynamics::{
     PolarHydroConfig, PolarHydroInitial, PolarProtoplanetaryHydro,
 };
@@ -1409,6 +1412,34 @@ pub fn run_formation_pipeline(
         solid_capture_efficiency: None,
     })?;
 
+    // Build statistical ring/debris populations only from the residual solid mass
+    // already closed by the circumplanetary moon-formation ledger. Uncircularized
+    // dust remains exclusively in the separate 2D CPD dust/accretion pipeline.
+    let mut circumplanetary_small_body_by_parent =
+        std::collections::BTreeMap::<String, crate::circumplanetary_small_bodies::CircumplanetarySmallBodyPopulation>::new();
+    for cpd_planet in &satellite_systems.planets {
+        let Some(formation) = cpd_planet.formation.as_ref() else { continue; };
+        let parent = planetary_post_processing.bodies.iter()
+            .find(|body| body.id == cpd_planet.parent_id)
+            .ok_or_else(|| format!("Missing parent planet '{}' for circumplanetary small-body accounting.", cpd_planet.parent_id))?;
+        let icy_regime = parent.semi_major_axis_m > snow_line_m;
+        let population = build_circumplanetary_small_body_population(&CircumplanetarySmallBodyInput {
+            parent_id: cpd_planet.parent_id.clone(),
+            parent_radius_m: formation.parent_radius_m,
+            fluid_roche_limit_m: formation.fluid_roche_limit_m,
+            stable_outer_radius_m: formation.stable_outer_radius_m.min(formation.hill_radius_m / 3.0),
+            bulk_density_kg_m3: if icy_regime { 1_800.0 } else { 3_000.0 },
+            material_regime: if icy_regime { "icy-rock-mixed".into() } else { "rocky-silicate-metal-rich".into() },
+            initial_disk_solid_mass_kg: formation.initial_disk_solid_mass_kg,
+            formed_satellite_mass_kg: formation.formed_satellite_mass_kg,
+            ring_reservoir_mass_kg: formation.ring_reservoir_mass_kg,
+            remaining_disk_solid_mass_kg: formation.remaining_disk_solid_mass_kg,
+        })?;
+        circumplanetary_small_body_by_parent.insert(cpd_planet.parent_id.clone(), population);
+    }
+    let circumplanetary_small_body_populations = circumplanetary_small_body_by_parent
+        .values().collect::<Vec<_>>();
+
     // Debit captured gas and solids from the canonical circumstellar disk state.
     // The corresponding mass is now held in CPD gas, formed moons and the
     // uncircularized CPD dust reservoir; it is not silently duplicated.
@@ -1809,7 +1840,8 @@ pub fn run_formation_pipeline(
             "interior": body.interior,
             "atmosphere": body.atmosphere,
             "thermal": body.thermal,
-            "satellites": moons
+            "satellites": moons,
+            "circumplanetarySmallBodyPopulation": circumplanetary_small_body_by_parent.get(&body.id)
         })
     }).collect::<Vec<_>>();
     // A star without planets is still a complete stellar-system result.
@@ -1830,6 +1862,7 @@ pub fn run_formation_pipeline(
             },
             "planets": final_planets,
             "satelliteSystems": satellite_systems,
+            "circumplanetarySmallBodyPopulations": circumplanetary_small_body_populations,
             "satelliteLifecycle": satellite_lifecycle_result,
             "circumplanetaryMaterialLedger": circumplanetary_material_ledger,
             "smallBodyReservoirs": small_body_reservoirs,
