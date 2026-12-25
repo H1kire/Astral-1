@@ -41,6 +41,7 @@ pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planetary_cloud_microphysics;
 pub mod planetary_atmosphere_column;
+pub mod planetary_radiative_transfer;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -530,6 +531,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-column result: {e}")))
+    }
+
+    /// Advance a grey atmospheric column through shortwave and longwave radiative transfer.
+    #[wasm_bindgen]
+    pub fn evolve_atmospheric_radiative_transfer_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_radiative_transfer::AtmosphericRadiativeTransferInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid radiative-transfer input: {e}")))?;
+        let result = crate::planetary_radiative_transfer::evolve_atmospheric_radiative_transfer(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-transfer result: {e}")))
     }
 
     #[wasm_bindgen]
