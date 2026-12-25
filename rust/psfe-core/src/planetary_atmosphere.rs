@@ -693,9 +693,10 @@ mod atmospheric_condensation_tests {
     #[test]
     fn rejects_duplicate_species_and_invalid_inventory() {
         let mut input = water_layer(250.0, 100.0, 100.0);
-        input.layers[0].condensables.push(input.layers[0].condensables[0].clone());
+        let duplicate = input.layers[0].condensables[0].clone();
+        input.layers[0].condensables.push(duplicate);
         assert!(evaluate_atmospheric_condensation(&input).is_err());
-        let mut invalid = water_layer(250.0, 10.0, 11.0);
+        let invalid = water_layer(250.0, 10.0, 11.0);
         assert!(evaluate_atmospheric_condensation(&invalid).is_err());
     }
 }
