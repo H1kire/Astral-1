@@ -2,8 +2,6 @@ name: CI
 on:
   push:
     branches: [main, "тест"]
-  pull_request:
-    branches: [main, "тест"]
 permissions:
   contents: read
 concurrency:
@@ -18,5 +16,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: 'latest'
+      - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
       - run: npm install --no-audit --no-fund
       - run: npm run check
+      - name: Test Rust PSFE core unit suite
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib
+      - name: Check Rust WebAssembly build
+        run: cargo check --manifest-path rust/psfe-core/Cargo.toml --target wasm32-unknown-unknown --features wasm

@@ -1,0 +1,54 @@
+name: PSFE Rust single-star and small-body acceptance
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-rust-acceptance.yml"
+      - "rust/psfe-core/**"
+      - "src/formation/wasm-small-body-population-evolution.ts"
+      - "src/formation/psfe-small-body-population-evolution.worker.ts"
+      - "tests/psfe-small-body-population-worker.test.ts"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-rust-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  single-star-small-body:
+    name: One cloud-core star and small-body population statistics
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Form one star from a prestellar cloud core
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_birth_acceptance -- --nocapture
+      - name: Generate one complete system and report asteroid/comet reservoirs
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test single_star_small_body_acceptance -- --nocapture
+      - name: Generate a large molecular-cloud stellar cluster and system passports
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
+  rust-unit-tests:
+    name: Rust PSFE core unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib -- --skip cluster::tests --skip stellar_population::tests
+  small-body-collision-integration:
+    name: Small-body collision population evolution
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test complete Rust collision-to-population evolution
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test small_body_population_evolution_acceptance -- --nocapture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test population-evolution Worker request and response contract
+        run: npx vitest run tests/psfe-small-body-population-worker.test.ts
