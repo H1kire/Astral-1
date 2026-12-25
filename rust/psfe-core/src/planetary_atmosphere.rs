@@ -337,9 +337,9 @@ mod vertical_profile_tests {
     use super::*;
 
     fn sample() -> AtmosphericVerticalProfileInput {
-        let mass = 5.15e18;
-        let radius = 6.371e6;
-        let body_mass = 5.9722e24;
+        let mass: f64 = 5.15e18;
+        let radius: f64 = 6.371e6;
+        let body_mass: f64 = 5.9722e24;
         let pressure = mass * G * body_mass / radius.powi(2) / (4.0 * PI * radius.powi(2));
         let composition = vec![
             AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.755 },
