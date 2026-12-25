@@ -185,15 +185,15 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
             let belt_count = population.get("reservoirs").and_then(Value::as_array).map(|items| items.len()).unwrap_or(1);
             put(&mut p.sections.populations, "smallBodyBeltCount", serde_json::json!(belt_count), "calculated", "circumplanetary small-body population", Some("belts"));
         } else {
-            put(&mut p.sections.populations, "hasSmallBodyBelt", serde_json::json!(false), "modelled", "planet physics output", None);
+            put(&mut p.sections.populations, "hasSmallBodyBelt", Value::Null, "unknown", "no planet-local population supplied", None);
             put(&mut p.sections.populations, "smallBodyExpectedObjectCount", Value::Null, "unknown", "no planet-local population supplied", Some("objects (expected)"));
         }
         if let Some(count) = ring_count(&planet.game_data) {
             put(&mut p.sections.populations, "hasRings", serde_json::json!(count > 0), "modelled", "planet physics output", None);
             put(&mut p.sections.populations, "ringCount", serde_json::json!(count), "calculated", "planet physics output", Some("rings"));
         } else {
-            put(&mut p.sections.populations, "hasRings", serde_json::json!(false), "modelled", "planet physics output", None);
-            put(&mut p.sections.populations, "ringCount", serde_json::json!(0), "modelled", "no ring system supplied", Some("rings"));
+            put(&mut p.sections.populations, "hasRings", Value::Null, "unknown", "no ring-system result supplied", None);
+            put(&mut p.sections.populations, "ringCount", Value::Null, "unknown", "no ring-system result supplied", Some("rings"));
         }
         if p.sections.composition.is_empty() { p.caveats.push("Detailed bulk and elemental composition is not available in the source physics record.".into()); }
         if p.sections.interior.is_empty() { p.caveats.push("Resolved interior layers are not available in the source physics record.".into()); }
@@ -292,6 +292,13 @@ mod tests {
         assert!(catalog.get("planet-a").unwrap().sections.atmosphere.contains_key("atmosphere"));
         assert!(catalog.get("moon-a").is_some());
         assert!(catalog.small_body_populations.is_empty());
+        let planet = catalog.get("planet-a").unwrap();
+        let gravity = planet.sections.physical.get("surfaceGravityMPerS2").unwrap().value.as_f64().unwrap();
+        assert!((gravity - 9.82).abs() < 0.1);
+        assert_eq!(planet.sections.populations.get("hasRings").unwrap().status, "unknown");
+        let moon = catalog.get("moon-a").unwrap();
+        assert!(moon.sections.physical.contains_key("surfaceGravityMPerS2"));
+        assert!(moon.classification.is_none());
         assert_eq!(catalog.by_kind(ObjectInformationKind::Planet).count(), 1);
     }
 }
