@@ -125,3 +125,279 @@ mod tests{
  }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
+
+
+// -----------------------------------------------------------------------------
+// Reduced-order vertical atmosphere structure (pressure-coordinate layers).
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum AtmosphericConstituent {
+    Hydrogen, Helium, WaterVapour, CarbonDioxide, Nitrogen, Oxygen,
+    CarbonMonoxide, Methane, Ammonia, SulfurDioxide, Argon, Neon,
+    Ozone, HydrogenSulfide, OrganicHazes, MineralAerosols,
+}
+
+impl AtmosphericConstituent {
+    pub fn molar_mass_kg_per_mol(self) -> f64 {
+        match self {
+            Self::Hydrogen => 2.016e-3, Self::Helium => 4.0026e-3,
+            Self::WaterVapour => 18.01528e-3, Self::CarbonDioxide => 44.0095e-3,
+            Self::Nitrogen => 28.0134e-3, Self::Oxygen => 31.998e-3,
+            Self::CarbonMonoxide => 28.010e-3, Self::Methane => 16.043e-3,
+            Self::Ammonia => 17.031e-3, Self::SulfurDioxide => 64.066e-3,
+            Self::Argon => 39.948e-3, Self::Neon => 20.180e-3,
+            Self::Ozone => 47.998e-3, Self::HydrogenSulfide => 34.081e-3,
+            Self::OrganicHazes => 0.100, Self::MineralAerosols => 0.060,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericConstituentFraction {
+    pub constituent: AtmosphericConstituent,
+    pub mass_fraction: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericVerticalLayerInput {
+    pub id: String,
+    /// Pressure at the top of this layer, in Pa.
+    pub top_pressure_pa: f64,
+    /// Pressure at the bottom of this layer, in Pa.
+    pub bottom_pressure_pa: f64,
+    pub top_temperature_k: f64,
+    pub bottom_temperature_k: f64,
+    /// Gas and suspended aerosol fractions; condensate/cloud mass is separate.
+    pub composition: Vec<AtmosphericConstituentFraction>,
+    pub cloud_condensate_mass_fraction: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericVerticalProfileInput {
+    pub body_id: String,
+    pub body_mass_kg: f64,
+    pub body_radius_m: f64,
+    pub atmosphere_mass_kg: f64,
+    pub surface_temperature_k: f64,
+    pub layers: Vec<AtmosphericVerticalLayerInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericVerticalLayerSnapshot {
+    pub id: String,
+    pub top_pressure_pa: f64,
+    pub bottom_pressure_pa: f64,
+    pub top_temperature_k: f64,
+    pub bottom_temperature_k: f64,
+    pub top_altitude_m: f64,
+    pub bottom_altitude_m: f64,
+    pub mean_temperature_k: f64,
+    pub mean_molecular_mass_kg_per_mol: f64,
+    pub mean_density_kg_m3: f64,
+    pub scale_height_m: f64,
+    pub cloud_condensate_mass_fraction: f64,
+    pub composition: Vec<AtmosphericConstituentFraction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericVerticalProfileSnapshot {
+    pub body_id: String,
+    pub atmosphere_regime: String,
+    pub surface_pressure_pa: f64,
+    pub atmospheric_mass_kg: f64,
+    pub surface_gravity_m_per_s2: f64,
+    pub mean_molecular_mass_kg_per_mol: f64,
+    pub total_profile_thickness_m: f64,
+    pub layers: Vec<AtmosphericVerticalLayerSnapshot>,
+    pub caveats: Vec<String>,
+}
+
+/// Build a hydrostatic, ideal-gas vertical profile from explicit pressure/temperature
+/// layers. Layers must be ordered from the surface upward.
+pub fn build_atmospheric_vertical_profile(
+    input: &AtmosphericVerticalProfileInput,
+) -> Result<AtmosphericVerticalProfileSnapshot, String> {
+    if input.body_id.trim().is_empty() { return Err("bodyId must not be empty.".into()); }
+    positive(input.body_mass_kg, "bodyMassKg")?;
+    positive(input.body_radius_m, "bodyRadiusM")?;
+    nonneg(input.atmosphere_mass_kg, "atmosphereMassKg")?;
+    positive(input.surface_temperature_k, "surfaceTemperatureK")?;
+    let gravity = G * input.body_mass_kg / input.body_radius_m.powi(2);
+    let area = 4.0 * PI * input.body_radius_m.powi(2);
+    let surface_pressure = input.atmosphere_mass_kg * gravity / area;
+    if input.atmosphere_mass_kg == 0.0 {
+        if !input.layers.is_empty() { return Err("An airless body cannot contain atmospheric profile layers.".into()); }
+        return Ok(AtmosphericVerticalProfileSnapshot {
+            body_id: input.body_id.clone(), atmosphere_regime: "airless".into(),
+            surface_pressure_pa: 0.0, atmospheric_mass_kg: 0.0,
+            surface_gravity_m_per_s2: gravity, mean_molecular_mass_kg_per_mol: 0.0,
+            total_profile_thickness_m: 0.0, layers: Vec::new(),
+            caveats: vec!["No atmosphere was supplied; exosphere or transient particles require a separate tenuous-atmosphere model.".into()],
+        });
+    }
+    if input.layers.is_empty() { return Err("A non-zero atmosphere requires at least one vertical layer.".into()); }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut expected_bottom = surface_pressure;
+    let mut altitude = 0.0;
+    let mut weighted_mu = 0.0;
+    let mut total_pressure_weight = 0.0;
+    let mut output = Vec::with_capacity(input.layers.len());
+    for layer in &input.layers {
+        if layer.id.trim().is_empty() || !ids.insert(layer.id.clone()) {
+            return Err("Atmospheric layer IDs must be non-empty and unique.".into());
+        }
+        positive(layer.top_pressure_pa, "topPressurePa")?;
+        positive(layer.bottom_pressure_pa, "bottomPressurePa")?;
+        positive(layer.top_temperature_k, "topTemperatureK")?;
+        positive(layer.bottom_temperature_k, "bottomTemperatureK")?;
+        if layer.top_pressure_pa >= layer.bottom_pressure_pa {
+            return Err("Each atmospheric layer must have greater pressure at its bottom than at its top.".into());
+        }
+        if (layer.bottom_pressure_pa - expected_bottom).abs() > 1.0e-5 * expected_bottom.max(1.0) {
+            return Err("Atmospheric pressure layers must be contiguous and begin at the derived surface pressure.".into());
+        }
+        if !layer.cloud_condensate_mass_fraction.is_finite()
+            || !(0.0..=1.0).contains(&layer.cloud_condensate_mass_fraction) {
+            return Err("Cloud condensate mass fraction must be in [0, 1].".into());
+        }
+        if layer.composition.is_empty() { return Err("Atmospheric layer composition must not be empty.".into()); }
+        let mut species = std::collections::BTreeSet::new();
+        let mut sum = 0.0;
+        let mut inverse_mu = 0.0;
+        for item in &layer.composition {
+            if !species.insert(item.constituent) {
+                return Err("Atmospheric layer contains duplicate constituents.".into());
+            }
+            if !item.mass_fraction.is_finite() || item.mass_fraction < 0.0 || item.mass_fraction > 1.0 {
+                return Err("Atmospheric constituent fractions must be in [0, 1].".into());
+            }
+            sum += item.mass_fraction;
+            inverse_mu += item.mass_fraction / item.constituent.molar_mass_kg_per_mol();
+        }
+        if (sum - 1.0).abs() > 1.0e-6 || inverse_mu <= 0.0 {
+            return Err("Atmospheric constituent mass fractions must sum to one.".into());
+        }
+        let mu = 1.0 / inverse_mu;
+        let mean_t = 0.5 * (layer.top_temperature_k + layer.bottom_temperature_k);
+        let scale = 8.314462618 * mean_t / (mu * gravity);
+        let thickness = scale * (layer.bottom_pressure_pa / layer.top_pressure_pa).ln();
+        if !thickness.is_finite() || thickness <= 0.0 {
+            return Err("Atmospheric layer produced an invalid hydrostatic thickness.".into());
+        }
+        let mean_pressure = (layer.bottom_pressure_pa - layer.top_pressure_pa)
+            / (layer.bottom_pressure_pa / layer.top_pressure_pa).ln();
+        let density = mean_pressure * mu / (8.314462618 * mean_t);
+        let top_altitude = altitude + thickness;
+        let pressure_weight = layer.bottom_pressure_pa - layer.top_pressure_pa;
+        weighted_mu += mu * pressure_weight;
+        total_pressure_weight += pressure_weight;
+        output.push(AtmosphericVerticalLayerSnapshot {
+            id: layer.id.clone(), top_pressure_pa: layer.top_pressure_pa,
+            bottom_pressure_pa: layer.bottom_pressure_pa,
+            top_temperature_k: layer.top_temperature_k,
+            bottom_temperature_k: layer.bottom_temperature_k,
+            top_altitude_m: top_altitude, bottom_altitude_m: altitude,
+            mean_temperature_k: mean_t, mean_molecular_mass_kg_per_mol: mu,
+            mean_density_kg_m3: density, scale_height_m: scale,
+            cloud_condensate_mass_fraction: layer.cloud_condensate_mass_fraction,
+            composition: layer.composition.clone(),
+        });
+        altitude = top_altitude;
+        expected_bottom = layer.top_pressure_pa;
+    }
+    let regime = if surface_pressure < 1.0 { "tenuous" }
+        else if surface_pressure < 1.0e5 { "thin" }
+        else if surface_pressure < 1.0e7 { "substantial" }
+        else { "deep" };
+    Ok(AtmosphericVerticalProfileSnapshot {
+        body_id: input.body_id.clone(), atmosphere_regime: regime.into(),
+        surface_pressure_pa: surface_pressure, atmospheric_mass_kg: input.atmosphere_mass_kg,
+        surface_gravity_m_per_s2: gravity,
+        mean_molecular_mass_kg_per_mol: weighted_mu / total_pressure_weight,
+        total_profile_thickness_m: altitude, layers: output,
+        caveats: vec![
+            "Vertical structure uses hydrostatic balance, ideal-gas behaviour and constant surface gravity; non-ideal high-pressure envelopes require a separate equation-of-state model.".into(),
+            "Layer temperatures, pressure boundaries, cloud condensate and composition are explicit inputs; radiative-convective equilibrium and cloud microphysics are not solved here.".into(),
+            "Aerosols are represented as suspended bulk constituents; particle-size distributions, sedimentation and wavelength-dependent opacity are not resolved.".into(),
+            "The surface pressure is derived from total atmospheric mass and surface gravity; the supplied layer stack must close to this boundary.".into(),
+            "Pressure-regime labels are descriptive game categories, not universal atmospheric classification thresholds.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod vertical_profile_tests {
+    use super::*;
+
+    fn sample() -> AtmosphericVerticalProfileInput {
+        let mass = 5.15e18;
+        let radius = 6.371e6;
+        let body_mass = 5.9722e24;
+        let pressure = mass * G * body_mass / radius.powi(2) / (4.0 * PI * radius.powi(2));
+        let composition = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.755 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Oxygen, mass_fraction: 0.232 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Argon, mass_fraction: 0.013 },
+        ];
+        AtmosphericVerticalProfileInput {
+            body_id: "profile-world".into(), body_mass_kg: body_mass,
+            body_radius_m: radius, atmosphere_mass_kg: mass, surface_temperature_k: 288.0,
+            layers: vec![
+                AtmosphericVerticalLayerInput { id: "lower".into(), top_pressure_pa: pressure * 0.1,
+                    bottom_pressure_pa: pressure, top_temperature_k: 220.0, bottom_temperature_k: 288.0,
+                    composition: composition.clone(), cloud_condensate_mass_fraction: 0.001 },
+                AtmosphericVerticalLayerInput { id: "upper".into(), top_pressure_pa: pressure * 0.001,
+                    bottom_pressure_pa: pressure * 0.1, top_temperature_k: 200.0, bottom_temperature_k: 220.0,
+                    composition, cloud_condensate_mass_fraction: 0.0001 },
+            ],
+        }
+    }
+
+    #[test]
+    fn resolves_vertical_pressure_temperature_density_and_altitude() {
+        let result = build_atmospheric_vertical_profile(&sample()).unwrap();
+        assert_eq!(result.layers.len(), 2);
+        assert!(result.layers[0].bottom_altitude_m < result.layers[0].top_altitude_m);
+        assert!((result.layers[0].top_altitude_m - result.layers[1].bottom_altitude_m).abs() < 1e-8);
+        assert!(result.layers.iter().all(|layer| layer.mean_density_kg_m3 > 0.0));
+        assert!(result.surface_pressure_pa > result.layers[1].top_pressure_pa);
+    }
+
+    #[test]
+    fn supports_airless_worlds_without_fake_exospheres() {
+        let mut input = sample();
+        input.atmosphere_mass_kg = 0.0;
+        input.layers.clear();
+        let result = build_atmospheric_vertical_profile(&input).unwrap();
+        assert_eq!(result.atmosphere_regime, "airless");
+        assert!(result.layers.is_empty());
+    }
+
+    #[test]
+    fn rejects_non_contiguous_pressure_layers() {
+        let mut input = sample();
+        input.layers[1].bottom_pressure_pa *= 0.9;
+        assert!(build_atmospheric_vertical_profile(&input).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_species_fractions() {
+        let mut input = sample();
+        input.layers[0].composition[0].mass_fraction = 0.5;
+        assert!(build_atmospheric_vertical_profile(&input).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_layer_ids() {
+        let mut input = sample();
+        input.layers[1].id = input.layers[0].id.clone();
+        assert!(build_atmospheric_vertical_profile(&input).is_err());
+    }
+}
