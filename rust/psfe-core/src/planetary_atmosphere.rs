@@ -401,3 +401,301 @@ mod vertical_profile_tests {
         assert!(build_atmospheric_vertical_profile(&input).is_err());
     }
 }
+
+
+// -----------------------------------------------------------------------------
+// Reduced-order equilibrium condensation and cloud-phase diagnostics.
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum CondensableSpecies {
+    Water,
+    CarbonDioxide,
+    Methane,
+    Ammonia,
+    SulfurDioxide,
+    HydrogenSulfide,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CondensatePhase {
+    None,
+    Solid,
+    Liquid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CondensableInventoryInput {
+    pub species: CondensableSpecies,
+    /// Total local inventory: vapour plus material available to condense.
+    pub total_mass_kg: f64,
+    /// Vapour mass before this equilibrium adjustment.
+    pub initial_vapour_mass_kg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCondensationLayerInput {
+    pub id: String,
+    pub pressure_pa: f64,
+    pub temperature_k: f64,
+    /// Mass of the non-condensing background gas in this layer.
+    pub dry_gas_mass_kg: f64,
+    pub dry_gas_mean_molecular_mass_kg_per_mol: f64,
+    pub condensables: Vec<CondensableInventoryInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCondensationInput {
+    pub body_id: String,
+    pub layers: Vec<AtmosphericCondensationLayerInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CondensableSpeciesSnapshot {
+    pub species: CondensableSpecies,
+    pub saturation_vapour_pressure_pa: f64,
+    pub initial_vapour_partial_pressure_pa: f64,
+    pub saturation_ratio: f64,
+    pub final_vapour_mass_kg: f64,
+    pub condensate_mass_kg: f64,
+    pub condensate_phase: CondensatePhase,
+    /// Positive means latent heat is absorbed by evaporation; negative means released.
+    pub latent_energy_change_j: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCondensationLayerSnapshot {
+    pub id: String,
+    pub pressure_pa: f64,
+    pub temperature_k: f64,
+    pub species: Vec<CondensableSpeciesSnapshot>,
+    pub total_condensate_mass_kg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCondensationSnapshot {
+    pub body_id: String,
+    pub layers: Vec<AtmosphericCondensationLayerSnapshot>,
+    pub total_condensate_mass_kg: f64,
+    pub total_latent_energy_change_j: f64,
+    pub caveats: Vec<String>,
+}
+
+impl CondensableSpecies {
+    fn thermodynamic_data(self) -> (f64, f64, f64, f64, f64, f64) {
+        // (molar mass kg/mol, triple-point T K, triple-point P Pa,
+        //  effective latent heat J/kg, critical T K, lower validity T K).
+        match self {
+            Self::Water => (18.01528e-3, 273.16, 611.657, 2.50e6, 647.096, 150.0),
+            Self::CarbonDioxide => (44.0095e-3, 216.592, 517950.0, 5.90e5, 304.13, 70.0),
+            Self::Methane => (16.043e-3, 90.694, 11696.0, 5.10e5, 190.56, 35.0),
+            Self::Ammonia => (17.031e-3, 195.40, 6060.0, 405.5, 1.37e6, 80.0),
+            Self::SulfurDioxide => (64.066e-3, 197.7, 1.67e5, 430.7, 3.50e5, 100.0),
+            Self::HydrogenSulfide => (34.081e-3, 187.7, 2.30e5, 373.2, 5.50e5, 80.0),
+        }
+    }
+}
+
+/// Estimate local vapour saturation and equilibrium condensate using a
+/// constant-latent-heat Clausius-Clapeyron approximation.
+pub fn evaluate_atmospheric_condensation(
+    input: &AtmosphericCondensationInput,
+) -> Result<AtmosphericCondensationSnapshot, String> {
+    if input.body_id.trim().is_empty() {
+        return Err("bodyId must not be empty.".into());
+    }
+    if input.layers.is_empty() {
+        return Err("At least one atmospheric condensation layer is required.".into());
+    }
+    let mut layer_ids = std::collections::BTreeSet::new();
+    let mut output_layers = Vec::with_capacity(input.layers.len());
+    let mut total_condensate = 0.0;
+    let mut total_latent = 0.0;
+
+    for layer in &input.layers {
+        if layer.id.trim().is_empty() || !layer_ids.insert(layer.id.clone()) {
+            return Err("Condensation layer IDs must be non-empty and unique.".into());
+        }
+        positive(layer.pressure_pa, "pressurePa")?;
+        positive(layer.temperature_k, "temperatureK")?;
+        positive(layer.dry_gas_mass_kg, "dryGasMassKg")?;
+        positive(layer.dry_gas_mean_molecular_mass_kg_per_mol, "dryGasMeanMolecularMassKgPerMol")?;
+        if layer.condensables.is_empty() {
+            return Err("Each layer must explicitly list its condensable inventories.".into());
+        }
+
+        let dry_moles = layer.dry_gas_mass_kg / layer.dry_gas_mean_molecular_mass_kg_per_mol;
+        let mut species_ids = std::collections::BTreeSet::new();
+        let mut species_output = Vec::with_capacity(layer.condensables.len());
+        let mut layer_condensate = 0.0;
+
+        for inventory in &layer.condensables {
+            if !species_ids.insert(inventory.species) {
+                return Err("A condensation layer contains a duplicate condensable species.".into());
+            }
+            nonneg(inventory.total_mass_kg, "totalMassKg")?;
+            nonneg(inventory.initial_vapour_mass_kg, "initialVapourMassKg")?;
+            if inventory.initial_vapour_mass_kg > inventory.total_mass_kg + 1.0e-12 {
+                return Err("Initial vapour mass cannot exceed the total local volatile inventory.".into());
+            }
+
+            let (molar_mass, triple_t, triple_p, latent_heat, critical_t, minimum_t) =
+                inventory.species.thermodynamic_data();
+            if layer.temperature_k < minimum_t {
+                return Err(format!(
+                    "Temperature is outside the supported saturation approximation for {:?}.",
+                    inventory.species
+                ));
+            }
+            let gas_constant_specific = 8.314462618 / molar_mass;
+            let saturation_pressure = if layer.temperature_k >= critical_t {
+                layer.pressure_pa
+            } else {
+                let exponent = latent_heat / gas_constant_specific
+                    * (1.0 / triple_t - 1.0 / layer.temperature_k);
+                (triple_p.ln() + exponent).exp().min(layer.pressure_pa)
+            };
+
+            let initial_vapour_moles = inventory.initial_vapour_mass_kg / molar_mass;
+            let initial_partial_pressure = layer.pressure_pa * initial_vapour_moles
+                / (dry_moles + initial_vapour_moles);
+            let saturation_ratio = if saturation_pressure > 0.0 {
+                initial_partial_pressure / saturation_pressure
+            } else {
+                0.0
+            };
+
+            let can_condense = layer.temperature_k < critical_t
+                && saturation_pressure < layer.pressure_pa;
+            let saturation_capacity = if can_condense {
+                dry_moles * saturation_pressure / (layer.pressure_pa - saturation_pressure)
+                    * molar_mass
+            } else {
+                inventory.total_mass_kg
+            };
+            let final_vapour = inventory.total_mass_kg.min(saturation_capacity.max(0.0));
+            let condensate = (inventory.total_mass_kg - final_vapour).max(0.0);
+            let phase = if condensate <= inventory.total_mass_kg.max(1.0) * 1.0e-12 {
+                CondensatePhase::None
+            } else if layer.temperature_k < triple_t {
+                CondensatePhase::Solid
+            } else {
+                CondensatePhase::Liquid
+            };
+            let latent_change = (final_vapour - inventory.initial_vapour_mass_kg) * latent_heat;
+
+            layer_condensate += condensate;
+            total_latent += latent_change;
+            species_output.push(CondensableSpeciesSnapshot {
+                species: inventory.species,
+                saturation_vapour_pressure_pa: saturation_pressure,
+                initial_vapour_partial_pressure_pa: initial_partial_pressure,
+                saturation_ratio,
+                final_vapour_mass_kg: final_vapour,
+                condensate_mass_kg: condensate,
+                condensate_phase: phase,
+                latent_energy_change_j: latent_change,
+            });
+        }
+
+        total_condensate += layer_condensate;
+        output_layers.push(AtmosphericCondensationLayerSnapshot {
+            id: layer.id.clone(),
+            pressure_pa: layer.pressure_pa,
+            temperature_k: layer.temperature_k,
+            species: species_output,
+            total_condensate_mass_kg: layer_condensate,
+        });
+    }
+
+    Ok(AtmosphericCondensationSnapshot {
+        body_id: input.body_id.clone(),
+        layers: output_layers,
+        total_condensate_mass_kg: total_condensate,
+        total_latent_energy_change_j: total_latent,
+        caveats: vec![
+            "This is a local equilibrium closure, not a time-dependent cloud microphysics or nucleation model.".into(),
+            "Saturation pressure uses a constant-latent-heat Clausius-Clapeyron approximation anchored at the triple point; validity is limited to the documented temperature interval for each species.".into(),
+            "The caller supplies dry-gas mass and the total local volatile inventory per layer; no vertical transport, precipitation, sedimentation, droplet growth or resupply is inferred.".into(),
+            "Liquid/solid selection uses the triple-point temperature as a simplified phase boundary; pressure-dependent phase diagrams and supercritical mixtures are not resolved.".into(),
+            "Latent energy is reported as a diagnostic and is not fed back into the temperature profile in this stage.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod atmospheric_condensation_tests {
+    use super::*;
+
+    fn water_layer(temperature_k: f64, total: f64, vapour: f64) -> AtmosphericCondensationInput {
+        AtmosphericCondensationInput {
+            body_id: "cloud-world".into(),
+            layers: vec![AtmosphericCondensationLayerInput {
+                id: "troposphere".into(),
+                pressure_pa: 100_000.0,
+                temperature_k,
+                dry_gas_mass_kg: 1.0e6,
+                dry_gas_mean_molecular_mass_kg_per_mol: 0.029,
+                condensables: vec![CondensableInventoryInput {
+                    species: CondensableSpecies::Water,
+                    total_mass_kg: total,
+                    initial_vapour_mass_kg: vapour,
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn supersaturated_water_inventory_forms_liquid_condensate() {
+        let result = evaluate_atmospheric_condensation(&water_layer(280.0, 1.0e5, 1.0e5)).unwrap();
+        let water = &result.layers[0].species[0];
+        assert!(water.condensate_mass_kg > 0.0);
+        assert_eq!(water.condensate_phase, CondensatePhase::Liquid);
+        assert!((water.final_vapour_mass_kg + water.condensate_mass_kg - 1.0e5).abs() < 1.0e-6);
+        assert!(water.latent_energy_change_j < 0.0);
+    }
+
+    #[test]
+    fn cold_water_condensate_is_ice() {
+        let result = evaluate_atmospheric_condensation(&water_layer(240.0, 1.0e5, 1.0e5)).unwrap();
+        assert_eq!(result.layers[0].species[0].condensate_phase, CondensatePhase::Solid);
+    }
+
+    #[test]
+    fn undersaturated_inventory_does_not_create_condensate() {
+        let result = evaluate_atmospheric_condensation(&water_layer(300.0, 1.0, 1.0)).unwrap();
+        assert_eq!(result.total_condensate_mass_kg, 0.0);
+        assert_eq!(result.layers[0].species[0].condensate_phase, CondensatePhase::None);
+    }
+
+    #[test]
+    fn volatile_inventory_caps_condensation_and_closes_mass() {
+        let result = evaluate_atmospheric_condensation(&water_layer(250.0, 25.0, 25.0)).unwrap();
+        let water = &result.layers[0].species[0];
+        assert!((water.final_vapour_mass_kg + water.condensate_mass_kg - 25.0).abs() < 1.0e-9);
+        assert!(water.final_vapour_mass_kg <= 25.0);
+    }
+
+    #[test]
+    fn supercritical_temperature_does_not_make_clouds() {
+        let result = evaluate_atmospheric_condensation(&water_layer(700.0, 1.0e5, 1.0e5)).unwrap();
+        assert_eq!(result.total_condensate_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn rejects_duplicate_species_and_invalid_inventory() {
+        let mut input = water_layer(250.0, 100.0, 100.0);
+        input.layers[0].condensables.push(input.layers[0].condensables[0].clone());
+        assert!(evaluate_atmospheric_condensation(&input).is_err());
+        let mut invalid = water_layer(250.0, 10.0, 11.0);
+        assert!(evaluate_atmospheric_condensation(&invalid).is_err());
+    }
+}
