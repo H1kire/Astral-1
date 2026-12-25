@@ -42,6 +42,7 @@ pub mod planetary_atmosphere;
 pub mod planetary_cloud_microphysics;
 pub mod planetary_atmosphere_column;
 pub mod planetary_radiative_transfer;
+pub mod planetary_atmospheric_opacity;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -543,6 +544,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-transfer result: {e}")))
+    }
+
+    /// Derive grey shortwave/longwave optical depths from atmospheric composition.
+    #[wasm_bindgen]
+    pub fn derive_atmospheric_composition_opacity_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_atmospheric_opacity::CompositionOpacityInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-opacity input: {e}")))?;
+        let result = crate::planetary_atmospheric_opacity::derive_atmospheric_composition_opacity(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-opacity result: {e}")))
     }
 
     #[wasm_bindgen]
