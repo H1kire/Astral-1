@@ -96,9 +96,9 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
 
     // Prepare and validate a complete searchable passport catalog for every formed system.
     for system in &result.systems {
-        let catalog = system.passport_catalog.as_ref().expect("PSFE must precompute passports before returning each completed system");
+        let catalog = system.object_information.as_ref().expect("PSFE must precompute object information before returning each completed system");
         assert_eq!(catalog.system_id, system.star_id);
-        assert_eq!(catalog.passports.len(), 1 + system.planet_count + system.satellite_count);
+        assert_eq!(catalog.objects.len(), 1 + system.planet_count + system.satellite_count);
         assert!(catalog.get(&system.star_id).is_some(), "star passport must be indexed");
         for planet in &system.planets {
             assert!(catalog.get(&planet.id).is_some(), "planet passport must be indexed");
@@ -106,10 +106,10 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
                 assert!(catalog.get(&moon.id).is_some(), "satellite passport must be indexed");
             }
         }
-        assert!(catalog.passports.iter().all(|passport| passport.schema_version == 1));
+        assert!(catalog.objects.iter().all(|passport| passport.schema_version == 1));
     }
 
-    let mut interesting = result.systems.clone();
+    assert!(result.cluster_information.is_some(), "PSFE must prepare cluster-level object information");\n\n    let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
         (b.planet_count, b.satellite_count)
             .cmp(&(a.planet_count, a.satellite_count))
@@ -139,7 +139,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
             "status": system.status,
             "smallBodyPopulation": system.small_body_population
         })).collect::<Vec<_>>(),
-        "interestingSystemPassports": interesting,
+        "interestingSystemObjectInformation": interesting,
         "caveats": result.caveats
     });
 
