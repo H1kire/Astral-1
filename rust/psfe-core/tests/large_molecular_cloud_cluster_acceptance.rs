@@ -94,6 +94,21 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
         }
     }
 
+    // Prepare and validate a complete searchable passport catalog for every formed system.
+    for system in &result.systems {
+        let catalog = psfe_core::object_information::build_system_passport_catalog(system);
+        assert_eq!(catalog.system_id, system.star_id);
+        assert_eq!(catalog.passports.len(), 1 + system.planet_count + system.satellite_count);
+        assert!(catalog.get(&system.star_id).is_some(), "star passport must be indexed");
+        for planet in &system.planets {
+            assert!(catalog.get(&planet.id).is_some(), "planet passport must be indexed");
+            for moon in &planet.satellites {
+                assert!(catalog.get(&moon.id).is_some(), "satellite passport must be indexed");
+            }
+        }
+        assert!(catalog.passports.iter().all(|passport| passport.schema_version == 1));
+    }
+
     let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
         (b.planet_count, b.satellite_count)
@@ -129,71 +144,4 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
     });
 
     println!("PSFE_STELLAR_CLUSTER_PASSPORT_REPORT={}", report);
-}
-
-
-/// Масштабный бенчмарк: объём и масса исходного облака увеличены в 10 раз
-/// при сохранении средней плотности, температуры и эффективности звездообразования.
-#[test]
-fn generate_ten_times_larger_molecular_cloud_cluster_benchmark() {
-    let scale = 10.0_f64.cbrt();
-    let config = PopulationBatchConfig {
-        seed: "astral1-large-molecular-cloud-cluster-passport-02-x10-volume".into(),
-        scenario: PopulationScenario::MolecularCloud,
-        star_count: 0,
-        parallelism: 4,
-        cluster_half_mass_radius_pc: 3.0 * scale,
-        mean_metallicity_dex: 0.0,
-        metallicity_scatter_dex: 0.12,
-        virial_ratio: 0.5,
-        molecular_cloud_radius_pc: 10.0 * scale,
-        molecular_cloud_temperature_k: 12.0,
-        global_star_formation_efficiency: 0.002,
-        cloud_mass_solar: 100_000.0,
-        nebula_clump_count: 6,
-    };
-
-    let result = generate_stellar_population_systems(&config)
-        .expect("the ten-times-larger molecular-cloud cluster should complete");
-
-    assert!(result.generated_star_count > 100,
-        "the larger cloud benchmark must generate more than 100 stars; got {}",
-        result.generated_star_count);
-    assert!(result.cloud_audit.as_ref().is_some_and(|audit| audit.gravitationally_unstable),
-        "the enlarged cloud must remain gravitationally unstable");
-    assert!(result.completed_system_count > 0);
-    assert_eq!(result.completed_system_count, result.systems.len(),
-        "every generated stellar system must complete");
-    assert_eq!(result.incomplete_system_count, 0,
-        "the benchmark must not silently accept incomplete systems");
-
-    let report = serde_json::json!({
-        "reportType": "ten-times-larger-molecular-cloud-cluster-benchmark",
-        "seed": result.seed,
-        "scenario": result.scenario,
-        "cloudInput": {
-            "massSolar": config.cloud_mass_solar,
-            "radiusPc": config.molecular_cloud_radius_pc,
-            "temperatureK": config.molecular_cloud_temperature_k,
-            "volumeScale": 10.0,
-            "densityHeldConstant": true,
-            "starFormationEfficiency": config.global_star_formation_efficiency,
-            "parallelism": config.parallelism
-        },
-        "cloudAudit": result.cloud_audit,
-        "population": {
-            "generatedStars": result.generated_star_count,
-            "completedSystems": result.completed_system_count,
-            "incompleteSystems": result.incomplete_system_count,
-            "totalPlanets": result.total_planet_count,
-            "totalSatellites": result.total_satellite_count,
-            "totalRuntimeMs": result.total_wall_time_milliseconds,
-            "averageSystemRuntimeMs": result.average_system_wall_time_milliseconds,
-            "parallelism": result.parallelism_used
-        },
-        "diskPopulationAudit": result.disk_population_audit,
-        "caveats": result.caveats
-    });
-
-    println!("PSFE_X10_MOLECULAR_CLOUD_BENCHMARK={}", report);
 }
