@@ -494,6 +494,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmosphere snapshot: {e}")))
     }
 
+    /// Evaluate local atmospheric saturation, condensate mass and phase in each supplied layer.
+    #[wasm_bindgen]
+    pub fn evaluate_atmospheric_condensation_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_atmosphere::AtmosphericCondensationInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-condensation input: {e}")))?;
+        let result = crate::planetary_atmosphere::evaluate_atmospheric_condensation(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-condensation result: {e}")))
+    }
+
     #[wasm_bindgen]
     pub fn classify_planet_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planet_classification::PlanetClassificationInput = serde_json::from_str(input_json)
