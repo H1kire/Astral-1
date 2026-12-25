@@ -117,8 +117,8 @@ pub struct PopulationSystemRecord {
     pub satellite_systems: Option<serde_json::Value>,
     pub circumplanetary_material_ledger: Option<serde_json::Value>,
     pub small_body_population: Option<SmallBodyPopulationSummary>,
-    /// Precomputed lookup-ready passports for the star, planets and satellites.
-    pub passport_catalog: Option<crate::object_information::PassportCatalog>,
+    /// Precomputed lookup-ready information for the star, planets and satellites.
+    pub object_information: Option<crate::object_information::ObjectInformationCatalog>,
     pub completed: bool,
 }
 
@@ -241,6 +241,8 @@ pub struct PopulationBatchResult {
     pub cloud_audit: Option<CloudAudit>,
     pub nebula_clumps: Vec<NebulaClumpRecord>,
     pub cluster_dynamics: Option<ClusterDynamicsAudit>,
+    /// Precomputed information about the parent stellar cluster / birth cloud.
+    pub cluster_information: Option<crate::object_information::CelestialObjectInformation>,
     pub disk_population_audit: DiskPopulationAudit,
     pub systems: Vec<PopulationSystemRecord>,
     pub caveats: Vec<String>,
@@ -718,7 +720,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
         stellar_evolution: None, satellite_systems: None,
-        circumplanetary_material_ledger: None, small_body_population: None, passport_catalog: None, completed: false,
+        circumplanetary_material_ledger: None, small_body_population: None, object_information: None, completed: false,
     };
     let pipeline_started = Instant::now();
     match run_formation_pipeline(&formation_request(spec)) {
@@ -752,7 +754,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
     }
     record.system_wall_time_milliseconds = started.elapsed().as_secs_f64() * 1000.0;
     if record.completed {
-        record.passport_catalog = Some(crate::object_information::build_system_passport_catalog(&record));
+        record.object_information = Some(crate::object_information::build_system_object_information(&record));
     }
     record
 }
@@ -961,6 +963,7 @@ pub fn generate_stellar_population_systems(
         maximum_system_wall_time_milliseconds: maximum,
         parallelism_used: parallelism, cloud_audit: cloud,
         nebula_clumps: clumps, cluster_dynamics: dynamics,
+        cluster_information: Some(crate::object_information::build_cluster_object_information(&cluster, cloud.as_ref(), &clumps, dynamics.as_ref())),
         disk_population_audit: disk_audit,
         systems, caveats,
     })
