@@ -15,11 +15,11 @@ pub enum Element {
     Potassium, Calcium, Titanium, Chromium, Manganese, Iron, Nickel,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ElementDefinition {
     pub element: Element,
-    pub symbol: &'static str,
+    pub symbol: String,
     /// Standard atomic weight in grams per mole. Representative terrestrial values.
     pub atomic_weight_g_mol: f64,
 }
@@ -27,21 +27,21 @@ pub struct ElementDefinition {
 pub fn element_catalog() -> Vec<ElementDefinition> {
     use Element::*;
     vec![
-        ElementDefinition { element: Hydrogen, symbol: "H", atomic_weight_g_mol: 1.008 },
-        ElementDefinition { element: Carbon, symbol: "C", atomic_weight_g_mol: 12.011 },
-        ElementDefinition { element: Oxygen, symbol: "O", atomic_weight_g_mol: 15.999 },
-        ElementDefinition { element: Sodium, symbol: "Na", atomic_weight_g_mol: 22.989769 },
-        ElementDefinition { element: Magnesium, symbol: "Mg", atomic_weight_g_mol: 24.305 },
-        ElementDefinition { element: Aluminium, symbol: "Al", atomic_weight_g_mol: 26.981538 },
-        ElementDefinition { element: Silicon, symbol: "Si", atomic_weight_g_mol: 28.085 },
-        ElementDefinition { element: Sulfur, symbol: "S", atomic_weight_g_mol: 32.06 },
-        ElementDefinition { element: Potassium, symbol: "K", atomic_weight_g_mol: 39.0983 },
-        ElementDefinition { element: Calcium, symbol: "Ca", atomic_weight_g_mol: 40.078 },
-        ElementDefinition { element: Titanium, symbol: "Ti", atomic_weight_g_mol: 47.867 },
-        ElementDefinition { element: Chromium, symbol: "Cr", atomic_weight_g_mol: 51.9961 },
-        ElementDefinition { element: Manganese, symbol: "Mn", atomic_weight_g_mol: 54.938044 },
-        ElementDefinition { element: Iron, symbol: "Fe", atomic_weight_g_mol: 55.845 },
-        ElementDefinition { element: Nickel, symbol: "Ni", atomic_weight_g_mol: 58.6934 },
+        ElementDefinition { element: Hydrogen, symbol: "H".into(), atomic_weight_g_mol: 1.008 },
+        ElementDefinition { element: Carbon, symbol: "C".into(), atomic_weight_g_mol: 12.011 },
+        ElementDefinition { element: Oxygen, symbol: "O".into(), atomic_weight_g_mol: 15.999 },
+        ElementDefinition { element: Sodium, symbol: "Na".into(), atomic_weight_g_mol: 22.989769 },
+        ElementDefinition { element: Magnesium, symbol: "Mg".into(), atomic_weight_g_mol: 24.305 },
+        ElementDefinition { element: Aluminium, symbol: "Al".into(), atomic_weight_g_mol: 26.981538 },
+        ElementDefinition { element: Silicon, symbol: "Si".into(), atomic_weight_g_mol: 28.085 },
+        ElementDefinition { element: Sulfur, symbol: "S".into(), atomic_weight_g_mol: 32.06 },
+        ElementDefinition { element: Potassium, symbol: "K".into(), atomic_weight_g_mol: 39.0983 },
+        ElementDefinition { element: Calcium, symbol: "Ca".into(), atomic_weight_g_mol: 40.078 },
+        ElementDefinition { element: Titanium, symbol: "Ti".into(), atomic_weight_g_mol: 47.867 },
+        ElementDefinition { element: Chromium, symbol: "Cr".into(), atomic_weight_g_mol: 51.9961 },
+        ElementDefinition { element: Manganese, symbol: "Mn".into(), atomic_weight_g_mol: 54.938044 },
+        ElementDefinition { element: Iron, symbol: "Fe".into(), atomic_weight_g_mol: 55.845 },
+        ElementDefinition { element: Nickel, symbol: "Ni".into(), atomic_weight_g_mol: 58.6934 },
     ]
 }
 
