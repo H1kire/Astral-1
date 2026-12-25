@@ -56,7 +56,7 @@ pub enum Mineral {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum MineralGroup {
-    Olivine, Pyroxene, Feldspar, Tectosilicate, Oxide, Sulfide, NativeElement, Ice, Phyllosilicate, Carbonate, Sulfate,
+    Olivine, Pyroxene, Feldspar, Tectosilicate, Amphibole, Oxide, Sulfide, NativeElement, Ice, Phyllosilicate, Carbonate, Sulfate,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -127,7 +127,7 @@ pub fn mineral_catalog() -> Vec<MineralDefinition> {
         mineral(Spinel, "Chromite-spinel end-member", "FeCr2O4", Oxide, &[(Iron,1.0),(Chromium,2.0),(Oxygen,4.0)]),
         mineral(Muscovite, "Muscovite", "KAl3Si3O12H2", Phyllosilicate, &[(Potassium,1.0),(Aluminium,3.0),(Silicon,3.0),(Oxygen,12.0),(Hydrogen,2.0)]),
         mineral(Biotite, "Magnesium-rich biotite end-member", "KMg3AlSi3O12H2", Phyllosilicate, &[(Potassium,1.0),(Magnesium,3.0),(Aluminium,1.0),(Silicon,3.0),(Oxygen,12.0),(Hydrogen,2.0)]),
-        mineral(Tremolite, "Tremolite amphibole end-member", "Ca2Mg5Si8O24H2", Pyroxene, &[(Calcium,2.0),(Magnesium,5.0),(Silicon,8.0),(Oxygen,24.0),(Hydrogen,2.0)]),
+        mineral(Tremolite, "Tremolite amphibole end-member", "Ca2Mg5Si8O24H2", Amphibole, &[(Calcium,2.0),(Magnesium,5.0),(Silicon,8.0),(Oxygen,24.0),(Hydrogen,2.0)]),
         mineral(Calcite, "Calcite", "CaCO3", Carbonate, &[(Calcium,1.0),(Carbon,1.0),(Oxygen,3.0)]),
         mineral(Dolomite, "Dolomite", "CaMg(CO3)2", Carbonate, &[(Calcium,1.0),(Magnesium,1.0),(Carbon,2.0),(Oxygen,6.0)]),
         mineral(Gypsum, "Gypsum", "CaSO4·2H2O", Sulfate, &[(Calcium,1.0),(Sulfur,1.0),(Oxygen,6.0),(Hydrogen,4.0)]),
@@ -185,7 +185,7 @@ pub fn rock_catalog() -> Vec<RockRecipe> {
         recipe(Rhyolite, "Rhyolite", &[(Quartz,0.30),(Orthoclase,0.30),(Albite,0.30),(Muscovite,0.08),(Magnetite,0.02)], "Silica-rich felsic volcanic rock."),
         recipe(Andesite, "Andesite", &[(Anorthite,0.30),(Albite,0.15),(Diopside,0.20),(Enstatite,0.15),(Tremolite,0.10),(Magnetite,0.10)], "Intermediate-composition volcanic rock; simplified amphibole-bearing recipe."),
         recipe(Limestone, "Limestone", &[(Calcite,0.90),(Dolomite,0.10)], "Carbonate sedimentary rock; clastic impurities are omitted."),
-        recipe(Serpentinite, "Serpentinite", &[(Serpentine,0.85),(Magnetite,0.10),(Forsterite,0.05)], "Serpentine-rich altered ultramafic rock."),
+        recipe(Serpentinite, "Serpentinite", &[(Serpentine,0.90),(Magnetite,0.10)], "Serpentine-rich altered ultramafic rock."),
     ]
 }
 
