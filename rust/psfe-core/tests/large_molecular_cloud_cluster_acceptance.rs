@@ -54,6 +54,36 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
             assert!((binned_count - reservoir.expected_object_count).abs() <= tolerance,
                 "diameter ranges must cover the full expected population for {}", reservoir.reservoir_id);
         }
+        for planet in &system.planets {
+            let Some(population) = planet.game_data.get("circumplanetarySmallBodyPopulation")
+                .filter(|value| !value.is_null()) else { continue; };
+            let mut reservoir_mass = 0.0;
+            for key in ["ringReservoir", "debrisBelt"] {
+                if let Some(reservoir) = population.get(key).filter(|value| !value.is_null()) {
+                    let ranges = reservoir.get("diameterSizeRanges")
+                        .and_then(serde_json::Value::as_array)
+                        .expect("circumplanetary reservoir must expose its size distribution");
+                    assert_eq!(ranges.len(), 10);
+                    for range in ranges {
+                        let count = range.get("expectedObjectCount")
+                            .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                        let mass = range.get("massKg")
+                            .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                        assert!(count.is_finite() && count >= 0.0);
+                        assert!(mass.is_finite() && mass >= 0.0);
+                    }
+                    reservoir_mass += reservoir.get("retainedMassKg")
+                        .and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+                }
+            }
+            let total_mass = population.get("totalRetainedMassKg")
+                .and_then(serde_json::Value::as_f64).expect("total circumplanetary small-body mass");
+            let error = population.get("massConservationErrorKg")
+                .and_then(serde_json::Value::as_f64).expect("circumplanetary mass closure");
+            assert!(total_mass.is_finite() && total_mass >= 0.0);
+            assert!(error.is_finite());
+            assert!((reservoir_mass - total_mass).abs() <= total_mass.max(1.0) * 1.0e-9);
+        }
     }
 
     let mut interesting = result.systems.clone();
