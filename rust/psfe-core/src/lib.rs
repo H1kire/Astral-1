@@ -44,6 +44,7 @@ pub mod circumplanetary_hydrodynamics;
 pub mod circumplanetary_hydrodynamics_2d;
 pub mod circumplanetary_dust_2d;
 pub mod circumplanetary_solid_accretion;
+pub mod circumplanetary_small_bodies;
 pub mod satellite_system_pipeline;
 
 #[cfg(feature = "wasm")]
