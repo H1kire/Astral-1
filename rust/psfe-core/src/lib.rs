@@ -40,6 +40,7 @@ pub mod planetary_structure;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planetary_cloud_microphysics;
+pub mod planetary_atmosphere_column;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -517,6 +518,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize cloud-microphysics result: {e}")))
+    }
+
+    /// Evolve a coupled vertical atmospheric column with precipitation transfer and latent heat feedback.
+    #[wasm_bindgen]
+    pub fn evolve_atmospheric_column_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_atmosphere_column::AtmosphericColumnInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-column input: {e}")))?;
+        let result = crate::planetary_atmosphere_column::evolve_atmospheric_column(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-column result: {e}")))
     }
 
     #[wasm_bindgen]
