@@ -3,9 +3,9 @@ use psfe_core::stellar_population::{
 };
 
 #[test]
-fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
+fn generate_large_molecular_cloud_stellar_cluster_and_system_object informations() {
     let config = PopulationBatchConfig {
-        seed: "astral1-large-molecular-cloud-cluster-passport-02".into(),
+        seed: "astral1-large-molecular-cloud-cluster-object information-02".into(),
         scenario: PopulationScenario::MolecularCloud,
         // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
         star_count: 0,
@@ -31,7 +31,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
         "every generated stellar system must complete its small-body reservoir accounting");
     for system in &result.systems {
         let small_bodies = system.small_body_population.as_ref()
-            .expect("every system passport must include a small-body population summary");
+            .expect("every system object information must include a small-body population summary");
         assert!(small_bodies.total_expected_object_count.is_finite()
             && small_bodies.total_expected_object_count >= 0.0);
         assert!(small_bodies.total_retained_small_body_mass_kg.is_finite()
@@ -94,22 +94,24 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
         }
     }
 
-    // Prepare and validate a complete searchable passport catalog for every formed system.
+    // Prepare and validate a complete searchable object information catalog for every formed system.
     for system in &result.systems {
         let catalog = system.object_information.as_ref().expect("PSFE must precompute object information before returning each completed system");
         assert_eq!(catalog.system_id, system.star_id);
         assert_eq!(catalog.objects.len(), 1 + system.planet_count + system.satellite_count);
-        assert!(catalog.get(&system.star_id).is_some(), "star passport must be indexed");
+        assert!(catalog.get(&system.star_id).is_some(), "star object information must be indexed");
         for planet in &system.planets {
-            assert!(catalog.get(&planet.id).is_some(), "planet passport must be indexed");
+            assert!(catalog.get(&planet.id).is_some(), "planet object information must be indexed");
             for moon in &planet.satellites {
-                assert!(catalog.get(&moon.id).is_some(), "satellite passport must be indexed");
+                assert!(catalog.get(&moon.id).is_some(), "satellite object information must be indexed");
             }
         }
-        assert!(catalog.objects.iter().all(|passport| passport.schema_version == 1));
+        assert!(catalog.objects.iter().all(|object information| object information.schema_version == 1));
     }
 
-    assert!(result.cluster_information.is_some(), "PSFE must prepare cluster-level object information");\n\n    let mut interesting = result.systems.clone();
+    assert!(result.cluster_information.is_some(), "PSFE must prepare cluster-level object information");
+
+    let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
         (b.planet_count, b.satellite_count)
             .cmp(&(a.planet_count, a.satellite_count))
@@ -118,7 +120,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
     interesting.truncate(12);
 
     let report = serde_json::json!({
-        "reportType": "large-molecular-cloud-stellar-cluster",
+        "reportType": "large-molecular-cloud-stellar-cluster-object-information",
         "seed": result.seed,
         "scenario": result.scenario,
         "cloudAudit": result.cloud_audit,
@@ -133,6 +135,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
             "parallelism": result.parallelism_used
         },
         "diskPopulationAudit": result.disk_population_audit,
+        "preparedObjectInformation": { "cluster": result.cluster_information, "systemCatalogCount": result.systems.iter().filter(|system| system.object_information.is_some()).count(), "resolvedObjectCount": result.systems.iter().filter_map(|system| system.object_information.as_ref()).map(|catalog| catalog.objects.len()).sum::<usize>() },
         "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({
             "ordinal": system.ordinal,
             "starId": system.star_id,
