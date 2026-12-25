@@ -33,7 +33,7 @@ fn non_negative(value: f64, name: &str) -> Result<(), String> {
     Ok(())
 }
 fn power_integral(lower: f64, upper: f64, exponent: f64) -> f64 {
-    if (exponent).abs() < 1.0e-12 {
+    if exponent.abs() < 1.0e-12 {
         (upper / lower).ln()
     } else {
         (upper.powf(exponent) - lower.powf(exponent)) / exponent
@@ -49,6 +49,12 @@ pub struct CircumplanetarySizeBin {
     pub mass_kg: f64,
 }
 
+/// One independently addressable circumplanetary population.
+///
+/// Multiple rings and multiple debris belts are represented as separate entries
+/// in the parent population's `reservoirs` array. The current formation ledger
+/// resolves one aggregate Roche-interior ring component and one outer debris
+/// component; it does not fabricate extra gaps or rings without physical input.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetarySmallBodyReservoir {
@@ -83,8 +89,9 @@ pub struct CircumplanetarySmallBodyInput {
 #[serde(rename_all = "camelCase")]
 pub struct CircumplanetarySmallBodyPopulation {
     pub parent_id: String,
-    pub ring_reservoir: Option<CircumplanetarySmallBodyReservoir>,
-    pub debris_belt: Option<CircumplanetarySmallBodyReservoir>,
+    /// Independent rings, debris belts, and future circumplanetary reservoirs.
+    /// Natural satellites remain in the separate `satellites[]` collection.
+    pub reservoirs: Vec<CircumplanetarySmallBodyReservoir>,
     pub total_expected_object_count: f64,
     pub total_retained_mass_kg: f64,
     pub source_disk_mass_kg: f64,
@@ -157,9 +164,9 @@ fn build_reservoir(
     }))
 }
 
-/// Convert the post-moon-formation circumplanetary solid ledger into statistical
-/// ring and debris populations. No mass is invented and no uncircularized 2D dust
-/// is counted a second time.
+/// Convert the post-moon-formation circumplanetary solid ledger into a list of
+/// independently addressable statistical reservoirs. No mass is invented and
+/// no uncircularized 2D dust is counted a second time.
 pub fn build_circumplanetary_small_body_population(
     input: &CircumplanetarySmallBodyInput,
 ) -> Result<CircumplanetarySmallBodyPopulation, String> {
@@ -199,11 +206,12 @@ pub fn build_circumplanetary_small_body_population(
         return Err("A non-zero debris belt requires stable space outside the Roche limit.".into());
     }
 
-    // The ring is represented from the immediate planetary vicinity to the fluid
-    // Roche limit. Its actual radial optical-depth profile remains unresolved.
-    let ring_reservoir = build_reservoir(
-        format!("{}-ring-particles", input.parent_id),
-        "ring-particle-population",
+    let mut reservoirs = Vec::with_capacity(2);
+    // The current input ledger resolves one aggregate ring population. Additional
+    // rings can be appended independently when a physical radial-gap model exists.
+    if let Some(ring) = build_reservoir(
+        format!("{}-ring-01", input.parent_id),
+        "ring",
         input.parent_radius_m * 1.02,
         input.fluid_roche_limit_m,
         input.ring_reservoir_mass_kg,
@@ -212,12 +220,14 @@ pub fn build_circumplanetary_small_body_population(
         &RING_DIAMETER_RANGES_M,
         1.0e-6,
         1.0e3,
-    )?;
+    )? {
+        reservoirs.push(ring);
+    }
     // Unaccreted circularized solids remain outside the Roche limit and inside the
     // first-order stable circumplanetary boundary.
-    let debris_belt = build_reservoir(
-        format!("{}-circumplanetary-debris", input.parent_id),
-        "circumplanetary-debris-belt",
+    if let Some(belt) = build_reservoir(
+        format!("{}-debris-belt-01", input.parent_id),
+        "debris_belt",
         input.fluid_roche_limit_m,
         input.stable_outer_radius_m,
         input.remaining_disk_solid_mass_kg,
@@ -226,22 +236,23 @@ pub fn build_circumplanetary_small_body_population(
         &DEBRIS_DIAMETER_RANGES_M,
         0.5,
         50_000.0,
-    )?;
-    let total_expected_object_count = ring_reservoir.as_ref().map(|r| r.expected_object_count).unwrap_or(0.0)
-        + debris_belt.as_ref().map(|r| r.expected_object_count).unwrap_or(0.0);
-    let total_retained_mass_kg = input.ring_reservoir_mass_kg + input.remaining_disk_solid_mass_kg;
+    )? {
+        reservoirs.push(belt);
+    }
+    let total_expected_object_count = reservoirs.iter().map(|r| r.expected_object_count).sum();
+    let total_retained_mass_kg = reservoirs.iter().map(|r| r.retained_mass_kg).sum();
     Ok(CircumplanetarySmallBodyPopulation {
         parent_id: input.parent_id.clone(),
-        ring_reservoir,
-        debris_belt,
+        reservoirs,
         total_expected_object_count,
         total_retained_mass_kg,
         source_disk_mass_kg: input.initial_disk_solid_mass_kg,
         formed_satellite_mass_kg: input.formed_satellite_mass_kg,
         mass_conservation_error_kg: error,
         caveats: vec![
-            "Ring and debris counts are statistical expectations from an explicit differential size power law; individual particles are not spawned here.".into(),
+            "Reservoir counts are statistical expectations from an explicit differential size power law; individual particles are not spawned here.".into(),
             "Ring particles span diameters from 1 micrometre to 2 kilometres; circumplanetary debris bodies span 1 metre to 100 kilometres.".into(),
+            "The current ledger resolves one aggregate ring and one outer debris belt; multiple independently resolved components require a physical radial-structure model.".into(),
             "The ring radial extent is approximated by the planetary surface-to-Roche region; detailed optical depth, self-gravity wakes, collisions and viscous spreading are not resolved.".into(),
             "The debris belt occupies the residual circularized solid reservoir between the Roche limit and the first-order stable Hill boundary; long-term N-body survival is not proven.".into(),
             "Uncircularized solids are excluded because they are handled separately by the 2D circumplanetary dust/accretion pipeline.".into(),
@@ -269,18 +280,21 @@ mod tests {
     }
 
     #[test]
-    fn ring_and_debris_populations_are_mass_conserving_and_binned() {
+    fn ring_and_debris_populations_are_independent_and_mass_conserving() {
         let result = build_circumplanetary_small_body_population(&input()).unwrap();
-        let ring = result.ring_reservoir.unwrap();
-        let debris = result.debris_belt.unwrap();
+        assert_eq!(result.reservoirs.len(), 2);
+        let ring = result.reservoirs.iter().find(|r| r.kind == "ring").unwrap();
+        let debris = result.reservoirs.iter().find(|r| r.kind == "debris_belt").unwrap();
         assert_eq!(ring.diameter_size_ranges.len(), 10);
         assert_eq!(debris.diameter_size_ranges.len(), 10);
-        assert!((ring.diameter_size_ranges.iter().map(|b| b.mass_kg).sum::<f64>()
-            - ring.retained_mass_kg).abs() / ring.retained_mass_kg < 1.0e-10);
-        assert!((debris.diameter_size_ranges.iter().map(|b| b.mass_kg).sum::<f64>()
-            - debris.retained_mass_kg).abs() / debris.retained_mass_kg < 1.0e-10);
+        for reservoir in &result.reservoirs {
+            let binned_mass: f64 = reservoir.diameter_size_ranges.iter().map(|b| b.mass_kg).sum();
+            assert!((binned_mass - reservoir.retained_mass_kg).abs()
+                / reservoir.retained_mass_kg < 1.0e-10);
+        }
         assert!(result.total_expected_object_count.is_finite());
         assert!(result.total_expected_object_count > 0.0);
+        assert!((result.total_retained_mass_kg - 4.0e21).abs() < 1.0e10);
         assert!(result.mass_conservation_error_kg.abs() < 1.0e10);
     }
 
@@ -291,10 +305,25 @@ mod tests {
         request.ring_reservoir_mass_kg = 0.0;
         request.remaining_disk_solid_mass_kg = 0.0;
         let result = build_circumplanetary_small_body_population(&request).unwrap();
-        assert!(result.ring_reservoir.is_none());
-        assert!(result.debris_belt.is_none());
+        assert!(result.reservoirs.is_empty());
         assert_eq!(result.total_expected_object_count, 0.0);
         assert_eq!(result.total_retained_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn serialization_supports_multiple_independent_rings_and_belts() {
+        let mut result = build_circumplanetary_small_body_population(&input()).unwrap();
+        let mut second_ring = result.reservoirs.iter().find(|r| r.kind == "ring").unwrap().clone();
+        second_ring.id = "giant-01-ring-02".into();
+        second_ring.inner_radius_m = 2.2e8;
+        second_ring.outer_radius_m = 2.8e8;
+        result.reservoirs.push(second_ring);
+        let encoded = serde_json::to_value(&result).unwrap();
+        let reservoirs = encoded.get("reservoirs").and_then(serde_json::Value::as_array).unwrap();
+        assert_eq!(reservoirs.len(), 3);
+        assert_ne!(reservoirs[0]["id"], reservoirs[2]["id"]);
+        assert!(encoded.get("ringReservoir").is_none());
+        assert!(encoded.get("debrisBelt").is_none());
     }
 
     #[test]
