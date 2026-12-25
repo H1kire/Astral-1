@@ -358,6 +358,15 @@ mod tests {
     }
 
     #[test]
+    fn surface_offset_moves_crust_below_deposits() {
+        let input = sample();
+        let offsets = vec![120.0, 35.0];
+        let result = build_planetary_crust_with_surface_offsets(&input, &offsets).unwrap();
+        assert!((result.regions[0].layers[0].outer_radius_m - (input.body_radius_m - 120.0)).abs() < 1e-8);
+        assert!((result.regions[1].layers[0].outer_radius_m - (input.body_radius_m - 35.0)).abs() < 1e-8);
+    }
+
+    #[test]
     fn rejects_incomplete_regional_coverage() {
         let mut input = sample();
         input.regions[0].surface_coverage_fraction = 0.2;
