@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
-use crate::planetary_crust::{build_planetary_crust, PlanetaryCrustInput, PlanetaryCrustSnapshot};
-use crate::planetary_interior::{build_planetary_interior, PlanetaryInteriorInput, PlanetaryInteriorSnapshot};
+use crate::planetary_crust::{build_planetary_crust_with_surface_offsets, PlanetaryCrustInput, PlanetaryCrustSnapshot};
+use crate::planetary_interior::{build_planetary_interior_with_surface_offset, PlanetaryInteriorInput, PlanetaryInteriorSnapshot};
 use crate::planetary_surface_materials::{surface_material_catalog, SurfaceMaterialKind};
 
 const FOUR_PI: f64 = 4.0 * PI;
@@ -71,6 +71,8 @@ pub struct SurfaceDepositLayerSnapshot {
     pub id: String,
     pub material: SurfaceMaterialKind,
     pub thickness_m: f64,
+    pub outer_radius_m: f64,
+    pub inner_radius_m: f64,
     pub bulk_density_kg_m3: f64,
     pub porosity: f64,
     pub characteristic_grain_size_m: f64,
@@ -123,13 +125,29 @@ pub fn assemble_planetary_structure(
         return Err("At least one explicit crust, interior or surface-deposit model is required.".into());
     }
 
+    let surface_offset_for_region = |region_id: &str, coverage_fraction: f64| -> Result<f64, String> {
+        if input.surface_regions.is_empty() { return Ok(0.0); }
+        let region = input.surface_regions.iter().find(|item| item.id == region_id)
+            .ok_or_else(|| format!("Surface deposits are missing for crust region {region_id}."))?;
+        if !close(region.surface_coverage_fraction, coverage_fraction, 1.0e-8) {
+            return Err(format!("Surface and crust coverage differ for region {region_id}."));
+        }
+        Ok(region.layers.iter().map(|layer| layer.thickness_m).sum())
+    };
+
     let crust = if let Some(crust_input) = &input.crust {
         if crust_input.body_id != input.body_id
             || !close(crust_input.body_mass_kg, input.body_mass_kg, 1.0e-10)
             || !close(crust_input.body_radius_m, input.body_radius_m, 1.0e-10) {
             return Err("Crust input body identity, mass and radius must match the assembly.".into());
         }
-        Some(build_planetary_crust(crust_input)?)
+        if !input.surface_regions.is_empty() && input.surface_regions.len() != crust_input.regions.len() {
+            return Err("When crust and surface deposits are combined, their regional partitions must match.".into());
+        }
+        let offsets = crust_input.regions.iter()
+            .map(|region| surface_offset_for_region(&region.id, region.surface_coverage_fraction))
+            .collect::<Result<Vec<_>, _>>()?;
+        Some(build_planetary_crust_with_surface_offsets(crust_input, &offsets)?)
     } else { None };
 
     let interior = if let Some(interior_input) = &input.interior {
@@ -147,7 +165,10 @@ pub fn assemble_planetary_structure(
         } else if interior_input.crust_thickness_m > 0.0 {
             return Err("Interior crust thickness was supplied without a corresponding crust model.".into());
         }
-        Some(build_planetary_interior(interior_input)?)
+        let mean_surface_offset = input.surface_regions.iter()
+            .map(|region| region.layers.iter().map(|layer| layer.thickness_m).sum::<f64>() * region.surface_coverage_fraction)
+            .sum::<f64>();
+        Some(build_planetary_interior_with_surface_offset(interior_input, mean_surface_offset)?)
     } else { None };
 
     let catalog = surface_material_catalog();
@@ -203,6 +224,8 @@ pub fn assemble_planetary_structure(
             region_mass += layer_mass;
             layers.push(SurfaceDepositLayerSnapshot {
                 id: layer.id.clone(), material: layer.material, thickness_m: layer.thickness_m,
+                outer_radius_m: input.body_radius_m - previous_depth,
+                inner_radius_m: input.body_radius_m - depth,
                 bulk_density_kg_m3: layer.bulk_density_kg_m3, porosity: layer.porosity,
                 characteristic_grain_size_m: layer.characteristic_grain_size_m,
                 mass_kg: layer_mass,
@@ -230,7 +253,7 @@ pub fn assemble_planetary_structure(
     let mut caveats = vec![
         "This assembly links supplied submodels; it does not generate missing core, volatile-rich, gas-envelope or phase-transition layers.".into(),
         "Surface deposit bulk density is an explicit input; catalogue values are reference guidance and are not silently substituted.".into(),
-        "Surface deposits are mass-accounted as thin spherical shells, but the crust snapshot still uses the un-offset body radius; simultaneous deposits and crust are not yet a gap-free concentric radial mesh.".into(),
+        "Surface deposits and crust columns share regional offsets; the mantle/interior uses the coverage-weighted mean deposit thickness, so lateral relief remains a reduced-order approximation.".into(),
         "Surface slopes, topography and lateral transport are unresolved.".into(),
         "Unassigned mass is a bookkeeping remainder, not an inferred iron core or any other specific material reservoir.".into(),
     ];
