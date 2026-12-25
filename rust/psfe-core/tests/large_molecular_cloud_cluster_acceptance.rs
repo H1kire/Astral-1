@@ -106,7 +106,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
                 assert!(catalog.get(&moon.id).is_some(), "satellite object information must be indexed");
             }
         }
-        assert!(catalog.objects.iter().all(|object information| object information.schema_version == 1));
+        assert!(catalog.objects.iter().all(|object_information| object_information.schema_version == 1));
     }
 
     assert!(result.cluster_information.is_some(), "PSFE must prepare cluster-level object information");
