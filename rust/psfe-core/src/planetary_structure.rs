@@ -302,6 +302,14 @@ mod tests {
     }
 
     #[test]
+    fn surface_layers_expose_contiguous_radial_boundaries() {
+        let result = assemble_planetary_structure(&sample()).unwrap();
+        let layer = &result.surface_regions[0].layers[0];
+        assert!((layer.outer_radius_m - result.body_radius_m).abs() < 1e-8);
+        assert!((layer.outer_radius_m - layer.inner_radius_m - layer.thickness_m).abs() < 1e-8);
+    }
+
+    #[test]
     fn surface_region_coverage_must_close() {
         let mut input = sample();
         input.surface_regions[0].surface_coverage_fraction = 0.8;
