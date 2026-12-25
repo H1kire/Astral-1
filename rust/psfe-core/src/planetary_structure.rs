@@ -190,15 +190,17 @@ pub fn assemble_planetary_structure(
                 || layer.characteristic_grain_size_m > definition.maximum_grain_size_m {
                 return Err(format!("Grain size for surface layer {} is outside the selected material's catalogue range.", layer.id));
             }
+            let previous_depth = depth;
             depth += layer.thickness_m;
-            let volume = surface_area * region.surface_coverage_fraction
-                * (input.body_radius_m.powi(2) - (input.body_radius_m - depth).powi(2))
-                / (2.0 * input.body_radius_m);
-            let previous_depth = depth - layer.thickness_m;
-            let previous_volume = surface_area * region.surface_coverage_fraction
-                * (input.body_radius_m.powi(2) - (input.body_radius_m - previous_depth).powi(2))
-                / (2.0 * input.body_radius_m);
-            let layer_mass = (volume - previous_volume) * layer.bulk_density_kg_m3;
+            if depth >= input.body_radius_m {
+                return Err(format!("Surface deposits in region {} extend beyond the body's centre.", region.id));
+            }
+            let shell_volume = |outer_depth: f64| {
+                FOUR_PI / 3.0 * region.surface_coverage_fraction
+                    * (input.body_radius_m.powi(3) - (input.body_radius_m - outer_depth).powi(3))
+            };
+            let layer_volume = shell_volume(depth) - shell_volume(previous_depth);
+            let layer_mass = layer_volume * layer.bulk_density_kg_m3;
             region_mass += layer_mass;
             layers.push(SurfaceDepositLayerSnapshot {
                 id: layer.id.clone(), material: layer.material, thickness_m: layer.thickness_m,
