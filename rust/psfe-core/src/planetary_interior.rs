@@ -363,6 +363,15 @@ mod tests {
     }
 
     #[test]
+    fn surface_deposit_offset_moves_interior_inward() {
+        let input = sample();
+        let result = build_planetary_interior_with_surface_offset(&input, 120.0).unwrap();
+        let expected = input.body_radius_m - input.crust_thickness_m - 120.0
+            - input.lithosphere.iter().map(|layer| layer.thickness_m).sum::<f64>();
+        assert!((result.mantle[0].top_radius_m - expected).abs() < 1e-8);
+    }
+
+    #[test]
     fn rejects_duplicate_layer_ids() {
         let mut input = sample();
         input.lithosphere[1].id = input.lithosphere[0].id.clone();
