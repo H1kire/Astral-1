@@ -153,6 +153,18 @@ pub struct PlanetaryCrustSnapshot {
 
 /// Build regional crust columns, conserving their mineral-derived mass.
 pub fn build_planetary_crust(input: &PlanetaryCrustInput) -> Result<PlanetaryCrustSnapshot, String> {
+    let offsets = vec![0.0; input.regions.len()];
+    build_planetary_crust_with_surface_offsets(input, &offsets)
+}
+
+/// Build crust columns below regional surface deposits, preserving the legacy zero-offset API.
+pub fn build_planetary_crust_with_surface_offsets(
+    input: &PlanetaryCrustInput,
+    surface_offsets_m: &[f64],
+) -> Result<PlanetaryCrustSnapshot, String> {
+    if surface_offsets_m.len() != input.regions.len() {
+        return Err("Surface offset count must match crust region count.".into());
+    }
     if input.body_id.trim().is_empty() {
         return Err("bodyId must not be empty.".into());
     }
@@ -168,7 +180,7 @@ pub fn build_planetary_crust(input: &PlanetaryCrustInput) -> Result<PlanetaryCru
     let mut regions = Vec::with_capacity(input.regions.len());
     let mut crust_mass = 0.0;
 
-    for region in &input.regions {
+    for (region_index, region) in input.regions.iter().enumerate() {
         if region.id.trim().is_empty() || !region_ids.insert(region.id.clone()) {
             return Err("Crust region IDs must be non-empty and unique.".into());
         }
@@ -196,11 +208,16 @@ pub fn build_planetary_crust(input: &PlanetaryCrustInput) -> Result<PlanetaryCru
             non_negative(layer.bottom_temperature_k, "bottomTemperatureK")?;
             total_thickness += layer.thickness_m;
         }
-        if !total_thickness.is_finite() || total_thickness >= input.body_radius_m {
+        let surface_offset = surface_offsets_m[region_index];
+        if !surface_offset.is_finite() || surface_offset < 0.0 || surface_offset >= input.body_radius_m {
+            return Err(format!("Surface offset for crust region {} is invalid.", region.id));
+        }
+        let available_radius = input.body_radius_m - surface_offset;
+        if !total_thickness.is_finite() || total_thickness >= available_radius {
             return Err(format!("Crust region {} is thicker than the body's radius.", region.id));
         }
 
-        let mut outer_radius = input.body_radius_m;
+        let mut outer_radius = available_radius;
         let mut pressure = 0.0;
         let mut layer_snapshots = Vec::with_capacity(region.layers.len());
         let mut regional_mass = 0.0;
