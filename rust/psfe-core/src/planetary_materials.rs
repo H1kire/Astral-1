@@ -171,7 +171,7 @@ pub fn rock_catalog() -> Vec<RockRecipe> {
     vec![
         recipe(Basalt, "Basalt", &[(Anorthite,0.30),(Albite,0.15),(Diopside,0.25),(Enstatite,0.15),(Forsterite,0.10),(Magnetite,0.05)], "Mafic volcanic crust; plagioclase and pyroxene dominated."),
         recipe(Gabbro, "Gabbro", &[(Anorthite,0.40),(Albite,0.10),(Diopside,0.25),(Enstatite,0.15),(Forsterite,0.10)], "Coarse-grained mafic intrusive crust."),
-        recipe(Granite, "Granite", &[(Quartz,0.30),(Orthoclase,0.30),(Albite,0.25),(Anorthite,0.05),(Magnetite,0.05),(BiotitePlaceholder(),0.05)], "Felsic continental-type crust; biotite is not yet represented as a mineral species."),
+        recipe(Granite, "Granite", &[(Quartz,0.30),(Orthoclase,0.32),(Albite,0.28),(Anorthite,0.05),(Magnetite,0.05)], "Felsic continental-type crust; accessory mica and amphibole phases are not yet represented."),
         recipe(Anorthosite, "Anorthosite", &[(Anorthite,0.80),(Albite,0.15),(Diopside,0.05)], "Plagioclase-rich differentiated crust."),
         recipe(Peridotite, "Peridotite", &[(Forsterite,0.65),(Enstatite,0.20),(Diopside,0.10),(Spinel,0.05)], "Ultramafic upper-mantle-like rock."),
         recipe(Dunite, "Dunite", &[(Forsterite,0.90),(Enstatite,0.08),(Spinel,0.02)], "Olivine-dominated ultramafic rock."),
