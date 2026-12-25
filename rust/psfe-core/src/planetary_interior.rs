@@ -130,13 +130,22 @@ pub struct PlanetaryInteriorSnapshot {
 
 /// Build a layered lithosphere and reduced-order silicate mantle profile.
 pub fn build_planetary_interior(input: &PlanetaryInteriorInput) -> Result<PlanetaryInteriorSnapshot, String> {
+    build_planetary_interior_with_surface_offset(input, 0.0)
+}
+
+/// Build the interior below an explicit surface-deposit stack.
+pub fn build_planetary_interior_with_surface_offset(
+    input: &PlanetaryInteriorInput,
+    surface_deposit_thickness_m: f64,
+) -> Result<PlanetaryInteriorSnapshot, String> {
     if input.body_id.trim().is_empty() {
         return Err("bodyId must not be empty.".into());
     }
     positive(input.body_mass_kg, "bodyMassKg")?;
     positive(input.body_radius_m, "bodyRadiusM")?;
     non_negative(input.crust_thickness_m, "crustThicknessM")?;
-    if input.crust_thickness_m >= input.body_radius_m {
+    non_negative(surface_deposit_thickness_m, "surfaceDepositThicknessM")?;
+    if input.crust_thickness_m + surface_deposit_thickness_m >= input.body_radius_m {
         return Err("Crust thickness must be smaller than body radius.".into());
     }
     if input.lithosphere.is_empty() || input.mantle.is_empty() {
@@ -145,7 +154,7 @@ pub fn build_planetary_interior(input: &PlanetaryInteriorInput) -> Result<Planet
 
     let gravity = G * input.body_mass_kg / input.body_radius_m.powi(2);
     let mut layer_ids = BTreeSet::new();
-    let mut lithosphere_depth = input.crust_thickness_m;
+    let mut lithosphere_depth = input.crust_thickness_m + surface_deposit_thickness_m;
     let mut lithosphere = Vec::with_capacity(input.lithosphere.len());
 
     for layer in &input.lithosphere {
@@ -271,7 +280,7 @@ pub fn build_planetary_interior(input: &PlanetaryInteriorInput) -> Result<Planet
         body_id: input.body_id.clone(),
         surface_gravity_m_s2: gravity,
         crust_thickness_m: input.crust_thickness_m,
-        lithosphere_thickness_m: lithosphere_depth - input.crust_thickness_m,
+        lithosphere_thickness_m: lithosphere_depth - input.crust_thickness_m - surface_deposit_thickness_m,
         mantle_thickness_m: mantle_thickness,
         lithosphere,
         mantle,
