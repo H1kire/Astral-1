@@ -57,24 +57,32 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_passports() {
         for planet in &system.planets {
             let Some(population) = planet.game_data.get("circumplanetarySmallBodyPopulation")
                 .filter(|value| !value.is_null()) else { continue; };
+            let reservoirs = population.get("reservoirs")
+                .and_then(serde_json::Value::as_array)
+                .expect("circumplanetary population must expose independent reservoirs");
             let mut reservoir_mass = 0.0;
-            for key in ["ringReservoir", "debrisBelt"] {
-                if let Some(reservoir) = population.get(key).filter(|value| !value.is_null()) {
-                    let ranges = reservoir.get("diameterSizeRanges")
-                        .and_then(serde_json::Value::as_array)
-                        .expect("circumplanetary reservoir must expose its size distribution");
-                    assert_eq!(ranges.len(), 10);
-                    for range in ranges {
-                        let count = range.get("expectedObjectCount")
-                            .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
-                        let mass = range.get("massKg")
-                            .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
-                        assert!(count.is_finite() && count >= 0.0);
-                        assert!(mass.is_finite() && mass >= 0.0);
-                    }
-                    reservoir_mass += reservoir.get("retainedMassKg")
-                        .and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let mut reservoir_ids = std::collections::HashSet::new();
+            for reservoir in reservoirs {
+                let id = reservoir.get("id").and_then(serde_json::Value::as_str)
+                    .expect("each circumplanetary reservoir must have an ID");
+                assert!(reservoir_ids.insert(id), "reservoir IDs must be unique per planet");
+                let kind = reservoir.get("kind").and_then(serde_json::Value::as_str)
+                    .expect("each circumplanetary reservoir must have a kind");
+                assert!(["ring", "debris_belt"].contains(&kind));
+                let ranges = reservoir.get("diameterSizeRanges")
+                    .and_then(serde_json::Value::as_array)
+                    .expect("circumplanetary reservoir must expose its size distribution");
+                assert_eq!(ranges.len(), 10);
+                for range in ranges {
+                    let count = range.get("expectedObjectCount")
+                        .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                    let mass = range.get("massKg")
+                        .and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                    assert!(count.is_finite() && count >= 0.0);
+                    assert!(mass.is_finite() && mass >= 0.0);
                 }
+                reservoir_mass += reservoir.get("retainedMassKg")
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0);
             }
             let total_mass = population.get("totalRetainedMassKg")
                 .and_then(serde_json::Value::as_f64).expect("total circumplanetary small-body mass");
