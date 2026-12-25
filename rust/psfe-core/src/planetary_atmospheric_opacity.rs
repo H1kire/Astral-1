@@ -139,7 +139,7 @@ pub fn derive_atmospheric_composition_opacity(
     }
 
     let mut ids = std::collections::BTreeSet::new();
-    let mut previous_top_pressure = f64::INFINITY;
+    let mut previous_bottom_pressure: Option<f64> = None;
     let mut output = Vec::with_capacity(input.layers.len());
     for layer in &input.layers {
         if layer.id.trim().is_empty() || !ids.insert(layer.id.clone()) {
@@ -151,10 +151,14 @@ pub fn derive_atmospheric_composition_opacity(
         if layer.bottom_pressure_pa <= layer.top_pressure_pa {
             return Err("Each opacity layer bottom pressure must exceed its top pressure.".into());
         }
-        if layer.top_pressure_pa > previous_top_pressure {
-            return Err("Opacity layers must be ordered from top to bottom.".into());
+        if let Some(previous_bottom) = previous_bottom_pressure {
+            if (layer.top_pressure_pa - previous_bottom).abs()
+                > 1.0e-5 * previous_bottom.max(1.0)
+            {
+                return Err("Opacity layers must be contiguous and ordered from top to bottom.".into());
+            }
         }
-        previous_top_pressure = layer.top_pressure_pa;
+        previous_bottom_pressure = Some(layer.bottom_pressure_pa);
         fraction(layer.cloud_condensate_mass_fraction, "cloudCondensateMassFraction")?;
         if layer.composition.is_empty() {
             return Err("Opacity layer composition must not be empty.".into());
