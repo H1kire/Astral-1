@@ -90,6 +90,31 @@ fn copy_fields(target: &mut BTreeMap<String, InformationField>, source: &Value, 
     }
 }
 
+fn classification_name(source: &Value) -> Option<String> {
+    source.get("classification")
+        .and_then(|value| value.get("classification").or(Some(value)))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn expected_small_body_count(source: &Value) -> Option<f64> {
+    for key in ["expectedObjectCount", "totalExpectedObjectCount", "expectedCount"] {
+        if let Some(value) = source.get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn ring_count(source: &Value) -> Option<usize> {
+    let rings = source.get("rings").or_else(|| source.get("ringSystem"))?;
+    if rings.is_null() { return None; }
+    if let Some(items) = rings.as_array() { return Some(items.len()); }
+    if let Some(count) = rings.get("ringCount").and_then(Value::as_u64) { return Some(count as usize); }
+    if let Some(items) = rings.get("rings").and_then(Value::as_array) { return Some(items.len()); }
+    Some(1)
+}
+
 /// Build the complete object-information index once, after a stellar system has formed.
 /// This function indexes existing physics outputs; it does not invent missing physical values.
 pub fn build_system_object_information(system: &crate::stellar_population::PopulationSystemRecord) -> ObjectInformationCatalog {
@@ -132,11 +157,14 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         let mut p = CelestialObjectInformation {
             schema_version: 1, object_id: planet.id.clone(), parent_id: Some(system.star_id.clone()),
             kind: ObjectInformationKind::Planet, display_name: planet.id.clone(),
-            classification: None, sections: ObjectInformationSections::default(), caveats: Vec::new(),
+            classification: classification_name(&planet.game_data), sections: ObjectInformationSections::default(), caveats: Vec::new(),
         };
         number(&mut p.sections.physical, "massKg", Some(planet.mass_kg), "kg", "planet formation pipeline");
         number(&mut p.sections.physical, "radiusM", Some(planet.radius_m), "m", "planet formation pipeline");
         number(&mut p.sections.physical, "bulkDensityKgM3", planet.bulk_density_kg_m3, "kg/m^3", "planet formation pipeline");
+        number(&mut p.sections.physical, "surfaceGravityMPerS2",
+            Some(6.67430e-11 * planet.mass_kg / planet.radius_m.powi(2)),
+            "m/s^2", "Newtonian surface gravity from total mass and reference radius");
         number(&mut p.sections.orbit, "semiMajorAxisM", planet.semi_major_axis_m, "m", "orbital solution");
         number(&mut p.sections.orbit, "eccentricity", planet.eccentricity, "1", "orbital solution");
         number(&mut p.sections.orbit, "inclinationRad", planet.inclination_rad, "rad", "orbital solution");
@@ -149,6 +177,24 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         copy_fields(&mut p.sections.evolution, &planet.game_data, &["formationHistory","evolution","ageSeconds","differentiationState","geologicalActivity"], "planet physics output");
         copy_fields(&mut p.sections.environment, &planet.game_data, &["hillRadiusM","sphereOfInfluenceM","habitableZoneStatus","stellarFluxWm2","escapeVelocityMS","surfaceGravityMS2"], "planet physics output");
         copy_fields(&mut p.sections.populations, &planet.game_data, &["circumplanetarySmallBodyPopulation","rings","ringSystem"], "planet physics output");
+        if let Some(population) = planet.game_data.get("circumplanetarySmallBodyPopulation").filter(|v| !v.is_null()) {
+            put(&mut p.sections.populations, "hasSmallBodyBelt", serde_json::json!(true), "modelled", "circumplanetary small-body population", None);
+            if let Some(count) = expected_small_body_count(population) {
+                number(&mut p.sections.populations, "smallBodyExpectedObjectCount", Some(count), "objects (expected)", "circumplanetary small-body population");
+            }
+            let belt_count = population.get("reservoirs").and_then(Value::as_array).map(|items| items.len()).unwrap_or(1);
+            put(&mut p.sections.populations, "smallBodyBeltCount", serde_json::json!(belt_count), "calculated", "circumplanetary small-body population", Some("belts"));
+        } else {
+            put(&mut p.sections.populations, "hasSmallBodyBelt", serde_json::json!(false), "modelled", "planet physics output", None);
+            put(&mut p.sections.populations, "smallBodyExpectedObjectCount", Value::Null, "unknown", "no planet-local population supplied", Some("objects (expected)"));
+        }
+        if let Some(count) = ring_count(&planet.game_data) {
+            put(&mut p.sections.populations, "hasRings", serde_json::json!(count > 0), "modelled", "planet physics output", None);
+            put(&mut p.sections.populations, "ringCount", serde_json::json!(count), "calculated", "planet physics output", Some("rings"));
+        } else {
+            put(&mut p.sections.populations, "hasRings", serde_json::json!(false), "modelled", "planet physics output", None);
+            put(&mut p.sections.populations, "ringCount", serde_json::json!(0), "modelled", "no ring system supplied", Some("rings"));
+        }
         if p.sections.composition.is_empty() { p.caveats.push("Detailed bulk and elemental composition is not available in the source physics record.".into()); }
         if p.sections.interior.is_empty() { p.caveats.push("Resolved interior layers are not available in the source physics record.".into()); }
         if p.sections.atmosphere.is_empty() { p.caveats.push("Atmospheric data is not resolved; missing data does not imply an airless body.".into()); }
@@ -161,14 +207,18 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
             let mut m = CelestialObjectInformation {
                 schema_version: 1, object_id: moon.id.clone(), parent_id: Some(planet.id.clone()),
                 kind: ObjectInformationKind::Satellite, display_name: moon.id.clone(),
-                classification: moon.origin.clone(), sections: ObjectInformationSections::default(), caveats: Vec::new(),
+                classification: None, sections: ObjectInformationSections::default(), caveats: Vec::new(),
             };
             number(&mut m.sections.physical, "massKg", Some(moon.mass_kg), "kg", "satellite formation pipeline");
             number(&mut m.sections.physical, "radiusM", Some(moon.radius_m), "m", "satellite formation pipeline");
+            number(&mut m.sections.physical, "surfaceGravityMPerS2",
+                Some(6.67430e-11 * moon.mass_kg / moon.radius_m.powi(2)),
+                "m/s^2", "Newtonian surface gravity from satellite mass and reference radius");
             number(&mut m.sections.orbit, "semiMajorAxisM", moon.semi_major_axis_m, "m", "satellite orbit solution");
             number(&mut m.sections.orbit, "eccentricity", moon.eccentricity, "1", "satellite orbit solution");
             number(&mut m.sections.orbit, "inclinationRad", moon.inclination_rad, "rad", "satellite orbit solution");
             number(&mut m.sections.orbit, "orbitalPeriodSeconds", moon.orbital_period_seconds, "s", "satellite orbit solution");
+            m.caveats.push("A physical class is not assigned until satellite composition or a dedicated satellite-classification result is available; mass and radius alone are insufficient to distinguish rocky, icy and volatile-rich bodies.".into());
             m.caveats.push("Composition, interior, atmosphere and thermal state are only populated when a dedicated satellite model supplies them.".into());
             objects.push(m);
         }
