@@ -2,6 +2,7 @@
 //! `wasm` feature exposes a JSON boundary for browser Web Workers.
 
 pub mod cluster;
+pub mod object_information;
 pub mod stellar_population;
 pub mod contracts;
 pub mod pipeline;
