@@ -39,6 +39,7 @@ pub mod planetary_core;
 pub mod planetary_structure;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
+pub mod planetary_cloud_microphysics;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -504,6 +505,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-condensation result: {e}")))
+    }
+
+    /// Advance one atmospheric layer through cloud phase adjustment and sedimentation.
+    #[wasm_bindgen]
+    pub fn evolve_cloud_microphysics_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_cloud_microphysics::CloudMicrophysicsInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid cloud-microphysics input: {e}")))?;
+        let result = crate::planetary_cloud_microphysics::evolve_cloud_microphysics(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize cloud-microphysics result: {e}")))
     }
 
     #[wasm_bindgen]
