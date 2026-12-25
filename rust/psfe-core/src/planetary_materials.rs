@@ -50,13 +50,13 @@ pub fn element_catalog() -> Vec<ElementDefinition> {
 pub enum Mineral {
     Forsterite, Fayalite, Enstatite, Ferrosilite, Diopside,
     Anorthite, Albite, Orthoclase, Quartz, Magnetite, Hematite,
-    Troilite, Graphite, WaterIce, Serpentine, Spinel,
+    Troilite, Graphite, WaterIce, Serpentine, Spinel, Muscovite, Biotite, Tremolite, Calcite, Dolomite, Gypsum, Kaolinite,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum MineralGroup {
-    Olivine, Pyroxene, Feldspar, Oxide, Sulfide, NativeElement, Ice, Phyllosilicate,
+    Olivine, Pyroxene, Feldspar, Tectosilicate, Oxide, Sulfide, NativeElement, Ice, Phyllosilicate, Carbonate, Sulfate,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -117,7 +117,7 @@ pub fn mineral_catalog() -> Vec<MineralDefinition> {
         mineral(Anorthite, "Anorthite", "CaAl2Si2O8", Feldspar, &[(Calcium,1.0),(Aluminium,2.0),(Silicon,2.0),(Oxygen,8.0)]),
         mineral(Albite, "Albite", "NaAlSi3O8", Feldspar, &[(Sodium,1.0),(Aluminium,1.0),(Silicon,3.0),(Oxygen,8.0)]),
         mineral(Orthoclase, "Orthoclase", "KAlSi3O8", Feldspar, &[(Potassium,1.0),(Aluminium,1.0),(Silicon,3.0),(Oxygen,8.0)]),
-        mineral(Quartz, "Quartz", "SiO2", NativeElement, &[(Silicon,1.0),(Oxygen,2.0)]),
+        mineral(Quartz, "Quartz", "SiO2", Tectosilicate, &[(Silicon,1.0),(Oxygen,2.0)]),
         mineral(Magnetite, "Magnetite", "Fe3O4", Oxide, &[(Iron,3.0),(Oxygen,4.0)]),
         mineral(Hematite, "Hematite", "Fe2O3", Oxide, &[(Iron,2.0),(Oxygen,3.0)]),
         mineral(Troilite, "Troilite", "FeS", Sulfide, &[(Iron,1.0),(Sulfur,1.0)]),
@@ -125,12 +125,19 @@ pub fn mineral_catalog() -> Vec<MineralDefinition> {
         mineral(WaterIce, "Water ice", "H2O", Ice, &[(Hydrogen,2.0),(Oxygen,1.0)]),
         mineral(Serpentine, "Serpentine", "Mg3Si2O5(OH)4", Phyllosilicate, &[(Magnesium,3.0),(Silicon,2.0),(Oxygen,9.0),(Hydrogen,4.0)]),
         mineral(Spinel, "Chromite-spinel end-member", "FeCr2O4", Oxide, &[(Iron,1.0),(Chromium,2.0),(Oxygen,4.0)]),
+        mineral(Muscovite, "Muscovite", "KAl3Si3O12H2", Phyllosilicate, &[(Potassium,1.0),(Aluminium,3.0),(Silicon,3.0),(Oxygen,12.0),(Hydrogen,2.0)]),
+        mineral(Biotite, "Magnesium-rich biotite end-member", "KMg3AlSi3O12H2", Phyllosilicate, &[(Potassium,1.0),(Magnesium,3.0),(Aluminium,1.0),(Silicon,3.0),(Oxygen,12.0),(Hydrogen,2.0)]),
+        mineral(Tremolite, "Tremolite amphibole end-member", "Ca2Mg5Si8O24H2", Pyroxene, &[(Calcium,2.0),(Magnesium,5.0),(Silicon,8.0),(Oxygen,24.0),(Hydrogen,2.0)]),
+        mineral(Calcite, "Calcite", "CaCO3", Carbonate, &[(Calcium,1.0),(Carbon,1.0),(Oxygen,3.0)]),
+        mineral(Dolomite, "Dolomite", "CaMg(CO3)2", Carbonate, &[(Calcium,1.0),(Magnesium,1.0),(Carbon,2.0),(Oxygen,6.0)]),
+        mineral(Gypsum, "Gypsum", "CaSO4·2H2O", Sulfate, &[(Calcium,1.0),(Sulfur,1.0),(Oxygen,6.0),(Hydrogen,4.0)]),
+        mineral(Kaolinite, "Kaolinite", "Al2Si2O9H4", Phyllosilicate, &[(Aluminium,2.0),(Silicon,2.0),(Oxygen,9.0),(Hydrogen,4.0)]),
     ]
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-pub enum RockType { Basalt, Gabbro, Granite, Anorthosite, Peridotite, Dunite }
+pub enum RockType { Basalt, Gabbro, Granite, Anorthosite, Peridotite, Dunite, Rhyolite, Andesite, Limestone, Serpentinite }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +182,10 @@ pub fn rock_catalog() -> Vec<RockRecipe> {
         recipe(Anorthosite, "Anorthosite", &[(Anorthite,0.80),(Albite,0.15),(Diopside,0.05)], "Plagioclase-rich differentiated crust."),
         recipe(Peridotite, "Peridotite", &[(Forsterite,0.65),(Enstatite,0.20),(Diopside,0.10),(Spinel,0.05)], "Ultramafic upper-mantle-like rock."),
         recipe(Dunite, "Dunite", &[(Forsterite,0.90),(Enstatite,0.08),(Spinel,0.02)], "Olivine-dominated ultramafic rock."),
+        recipe(Rhyolite, "Rhyolite", &[(Quartz,0.30),(Orthoclase,0.30),(Albite,0.30),(Muscovite,0.08),(Magnetite,0.02)], "Silica-rich felsic volcanic rock."),
+        recipe(Andesite, "Andesite", &[(Anorthite,0.30),(Albite,0.15),(Diopside,0.20),(Enstatite,0.15),(Tremolite,0.10),(Magnetite,0.10)], "Intermediate-composition volcanic rock; simplified amphibole-bearing recipe."),
+        recipe(Limestone, "Limestone", &[(Calcite,0.90),(Dolomite,0.10)], "Carbonate sedimentary rock; clastic impurities are omitted."),
+        recipe(Serpentinite, "Serpentinite", &[(Serpentine,0.85),(Magnetite,0.10),(Forsterite,0.05)], "Serpentine-rich altered ultramafic rock."),
     ]
 }
 
