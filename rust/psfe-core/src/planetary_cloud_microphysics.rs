@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 const R: f64 = 8.314462618;
-const G0: f64 = 6.67430e-11;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
