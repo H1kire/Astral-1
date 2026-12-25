@@ -218,7 +218,7 @@ pub fn build_circumplanetary_small_body_population(
         input.bulk_density_kg_m3,
         &input.material_regime,
         &RING_DIAMETER_RANGES_M,
-        1.0e-6,
+        0.5e-6,
         1.0e3,
     )? {
         reservoirs.push(ring);
