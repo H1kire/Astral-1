@@ -32,6 +32,7 @@ pub mod pebble_accretion_pipeline;
 pub mod stellar_evolution;
 pub mod stellar_birth;
 pub mod planetary_materials;
+pub mod planetary_crust;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planet_classification;
