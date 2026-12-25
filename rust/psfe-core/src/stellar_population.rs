@@ -117,6 +117,8 @@ pub struct PopulationSystemRecord {
     pub satellite_systems: Option<serde_json::Value>,
     pub circumplanetary_material_ledger: Option<serde_json::Value>,
     pub small_body_population: Option<SmallBodyPopulationSummary>,
+    /// Precomputed lookup-ready passports for the star, planets and satellites.
+    pub passport_catalog: Option<crate::object_information::PassportCatalog>,
     pub completed: bool,
 }
 
@@ -716,7 +718,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
         stellar_evolution: None, satellite_systems: None,
-        circumplanetary_material_ledger: None, small_body_population: None, completed: false,
+        circumplanetary_material_ledger: None, small_body_population: None, passport_catalog: None, completed: false,
     };
     let pipeline_started = Instant::now();
     match run_formation_pipeline(&formation_request(spec)) {
@@ -749,6 +751,9 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         }
     }
     record.system_wall_time_milliseconds = started.elapsed().as_secs_f64() * 1000.0;
+    if record.completed {
+        record.passport_catalog = Some(crate::object_information::build_system_passport_catalog(&record));
+    }
     record
 }
 
