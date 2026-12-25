@@ -114,13 +114,10 @@ pub fn evolve_cloud_microphysics(
     for (value, name) in [
         (input.vapour_mass_kg, "vapourMassKg"),
         (input.suspended_condensate_mass_kg, "suspendedCondensateMassKg"),
-        (input.particle_number, "particleNumber"),
     ] {
         nonnegative(value, name)?;
     }
-    if input.suspended_condensate_mass_kg > 0.0 && input.particle_number <= 0.0 {
-        return Err("Positive suspended condensate requires a positive particleNumber.".into());
-    }
+    positive(input.particle_number, "particleNumber")?;
 
     let (molar_mass, triple_t, triple_p, latent_heat, critical_t, minimum_t) =
         input.species.data();
@@ -308,9 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_cloud_mass_without_particles() {
+    fn rejects_missing_condensation_nuclei() {
         let mut input = sample();
         input.particle_number = 0.0;
+        input.suspended_condensate_mass_kg = 0.0;
         assert!(evolve_cloud_microphysics(&input).is_err());
     }
 }
