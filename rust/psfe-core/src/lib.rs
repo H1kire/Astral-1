@@ -69,7 +69,7 @@ mod wasm_api {
     pub fn get_celestial_object_information_json(system_json: &str, object_id: &str) -> Result<String, JsValue> {
         let system: crate::stellar_population::PopulationSystemRecord = serde_json::from_str(system_json)
             .map_err(|error| JsValue::from_str(&format!("Invalid stellar-system record: {error}")))?;
-        let information = system.object_information.unwrap_or_else(|| {
+        let information = system.object_information.as_ref().cloned().unwrap_or_else(|| {
             crate::object_information::build_system_object_information(&system)
         });
         let object = information.get(object_id)
