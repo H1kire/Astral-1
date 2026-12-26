@@ -565,7 +565,6 @@ mod tests {
     }
 
     fn post_processed_satellite(icy: bool) -> crate::planetary_postprocessing::PlanetaryPostProcessedBody {
-        let au = 1.495978707e11;
         let composition = if icy {
             crate::planetary_postprocessing::PostProcessingComposition {
                 iron: 0.20, silicates: 0.45, water_ice: 0.20, carbonaceous: 0.15,
@@ -575,6 +574,19 @@ mod tests {
                 iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
             }
         };
+        post_processed_satellite_with_composition(
+            if icy { "icy-satellite-test" } else { "rocky-satellite-test" },
+            1.0e24,
+            composition,
+        )
+    }
+
+    fn post_processed_satellite_with_composition(
+        id: &str,
+        mass_kg: f64,
+        composition: crate::planetary_postprocessing::PostProcessingComposition,
+    ) -> crate::planetary_postprocessing::PlanetaryPostProcessedBody {
+        let au = 1.495978707e11;
         let input = crate::planetary_postprocessing::PlanetaryPostProcessingInput {
             stellar_mass_kg: 1.98847e30,
             stellar_luminosity_w: 3.828e26,
@@ -586,8 +598,8 @@ mod tests {
             gas_surface_density_kg_m2: vec![0.0; 128],
             temperature_k: vec![200.0; 128],
             embryos: vec![crate::planetary_postprocessing::PostProcessingEmbryo {
-                id: if icy { "icy-satellite-test" } else { "rocky-satellite-test" }.into(),
-                mass_kg: 1.0e24,
+                id: id.into(),
+                mass_kg,
                 semi_major_axis_m: au,
                 eccentricity: 0.0,
                 inclination_rad: 0.0,
@@ -617,6 +629,40 @@ mod tests {
         assert_eq!(clouds.profile.body_id, body.id);
         assert_eq!(clouds.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
         assert_eq!(clouds.condensation.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
+        assert!(result.export.atmosphere_profile.is_some());
+        assert!(result.export.cloud_condensation.is_some());
+    }
+
+    #[test]
+    fn super_earth_mass_moon_gets_rocky_crust_and_its_own_atmosphere() {
+        let composition = crate::planetary_postprocessing::PostProcessingComposition {
+            iron: 0.32,
+            silicates: 0.63,
+            water_ice: 0.02,
+            carbonaceous: 0.03,
+        };
+        let body = post_processed_satellite_with_composition(
+            "super-earth-moon-test",
+            1.5e25,
+            composition,
+        );
+        assert_eq!(
+            body.classification.classification,
+            crate::planet_classification::PlanetClass::SuperEarth,
+        );
+        assert!(body.atmosphere.atmospheric_mass_kg > 0.0,
+            "a massive rocky moon with an available volatile inventory must be able to retain a secondary atmosphere");
+        assert!(body.atmosphere.atmospheric_mass_kg / body.final_mass_kg < 0.01,
+            "the test body must remain solid-dominated rather than become a mini-Neptune");
+
+        let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
+        assert_eq!(result.structure.archetype, PlanetaryBodyArchetype::Terrestrial);
+        assert!(result.structure.crust.is_some());
+        assert!(body.interior.layers.iter().any(|layer|
+            layer.kind == crate::planetary_physics::InteriorLayerKind::SilicateMantle));
+        let clouds = result.atmosphere_clouds.as_ref()
+            .expect("a retained super-Earth moon atmosphere must receive a cloud profile");
+        assert_eq!(clouds.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
         assert!(result.export.atmosphere_profile.is_some());
         assert!(result.export.cloud_condensation.is_some());
     }
