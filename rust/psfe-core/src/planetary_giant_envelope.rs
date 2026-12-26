@@ -1,0 +1,278 @@
+//! Reduced-order molecular/metallic giant-planet envelope composition.
+//!
+//! The model separates H/He molecular and metallic regimes using a pressure
+//! diagnostic and preserves volatile gas species as an explicit deep envelope
+//! inventory. It is not a non-ideal H/He equation-of-state or radius solver.
+
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+const H2_METALLIZATION_PRESSURE_PA: f64 = 1.4e11;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum GiantEnvelopeRegime {
+    GasGiant,
+    IceGiant,
+    MiniNeptune,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum GiantEnvelopeLayerKind {
+    MolecularHydrogenHelium,
+    MetallicHydrogenHelium,
+    VolatileEnrichedGas,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GiantEnvelopeInput {
+    pub body_id: String,
+    pub regime: GiantEnvelopeRegime,
+    pub total_mass_kg: f64,
+    pub radius_m: f64,
+    pub solid_mass_kg: f64,
+    pub envelope_mass_kg: f64,
+    pub equilibrium_temperature_k: f64,
+    pub intrinsic_temperature_k: Option<f64>,
+    pub hydrogen_helium_mass_kg: f64,
+    pub water_vapour_mass_kg: f64,
+    pub carbon_dioxide_mass_kg: f64,
+    pub nitrogen_mass_kg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GiantEnvelopeLayerSnapshot {
+    pub kind: GiantEnvelopeLayerKind,
+    pub mass_kg: f64,
+    pub pressure_top_pa: f64,
+    pub pressure_bottom_pa: f64,
+    pub temperature_top_k: f64,
+    pub temperature_bottom_k: f64,
+    pub hydrogen_mass_fraction: f64,
+    pub helium_mass_fraction: f64,
+    pub water_vapour_mass_fraction: f64,
+    pub carbon_dioxide_mass_fraction: f64,
+    pub nitrogen_mass_fraction: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GiantEnvelopeSnapshot {
+    pub body_id: String,
+    pub regime: GiantEnvelopeRegime,
+    pub envelope_mass_kg: f64,
+    pub hydrogen_helium_mass_kg: f64,
+    pub volatile_gas_mass_kg: f64,
+    pub characteristic_interior_pressure_pa: f64,
+    pub hydrogen_metallization_pressure_pa: f64,
+    pub estimated_metallic_hydrogen_mass_fraction: f64,
+    pub layers: Vec<GiantEnvelopeLayerSnapshot>,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn positive(value: f64, name: &str) -> Result<(), String> {
+    if value.is_finite() && value > 0.0 { Ok(()) }
+    else { Err(format!("{name} must be finite and positive.")) }
+}
+
+fn non_negative(value: f64, name: &str) -> Result<(), String> {
+    if value.is_finite() && value >= 0.0 { Ok(()) }
+    else { Err(format!("{name} must be finite and non-negative.")) }
+}
+
+/// Build a generation-time envelope passport for gas giants, ice giants and mini-Neptunes.
+pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEnvelopeSnapshot, String> {
+    if input.body_id.trim().is_empty() { return Err("bodyId must not be empty.".into()); }
+    positive(input.total_mass_kg, "totalMassKg")?;
+    positive(input.radius_m, "radiusM")?;
+    positive(input.solid_mass_kg, "solidMassKg")?;
+    positive(input.envelope_mass_kg, "envelopeMassKg")?;
+    positive(input.equilibrium_temperature_k, "equilibriumTemperatureK")?;
+    if let Some(value) = input.intrinsic_temperature_k { positive(value, "intrinsicTemperatureK")?; }
+    for (value, name) in [
+        (input.hydrogen_helium_mass_kg, "hydrogenHeliumMassKg"),
+        (input.water_vapour_mass_kg, "waterVapourMassKg"),
+        (input.carbon_dioxide_mass_kg, "carbonDioxideMassKg"),
+        (input.nitrogen_mass_kg, "nitrogenMassKg"),
+    ] { non_negative(value, name)?; }
+
+    let volatile_mass = input.water_vapour_mass_kg
+        + input.carbon_dioxide_mass_kg + input.nitrogen_mass_kg;
+    let envelope_species_mass = input.hydrogen_helium_mass_kg + volatile_mass;
+    let total_error = input.solid_mass_kg + input.envelope_mass_kg - input.total_mass_kg;
+    let species_error = envelope_species_mass - input.envelope_mass_kg;
+    let tolerance = input.total_mass_kg.max(1.0) * 1.0e-8;
+    if total_error.abs() > tolerance {
+        return Err("Solid and envelope masses must close to total planet mass.".into());
+    }
+    if species_error.abs() > input.envelope_mass_kg.max(1.0) * 1.0e-8 {
+        return Err("H/He and volatile gas species must close to the envelope mass.".into());
+    }
+    if input.hydrogen_helium_mass_kg <= 0.0 {
+        return Err("A giant-planet envelope requires a non-zero hydrogen/helium inventory.".into());
+    }
+
+    // Virial-scale pressure diagnostic for a self-gravitating sphere. It is
+    // used only to estimate the molecular-to-metallic H/He transition fraction.
+    let characteristic_pressure = 3.0 * G * input.total_mass_kg.powi(2)
+        / (8.0 * std::f64::consts::PI * input.radius_m.powi(4));
+    positive(characteristic_pressure, "characteristicInteriorPressurePa")?;
+    let log_ratio = (characteristic_pressure / H2_METALLIZATION_PRESSURE_PA).log10();
+    let metallic_fraction = (1.0 / (1.0 + (-log_ratio / 0.55).exp())).clamp(0.0, 1.0);
+    let molecular_fraction = 1.0 - metallic_fraction;
+
+    let surface_gravity = G * input.total_mass_kg / input.radius_m.powi(2);
+    let surface_area = 4.0 * std::f64::consts::PI * input.radius_m.powi(2);
+    let surface_pressure = input.envelope_mass_kg * surface_gravity / surface_area;
+    let transition_pressure = characteristic_pressure
+        .min(H2_METALLIZATION_PRESSURE_PA)
+        .max(surface_pressure * 1.01)
+        .max(1.0);
+    let base_pressure = characteristic_pressure.max(transition_pressure * 1.01);
+    let surface_temperature = input.intrinsic_temperature_k
+        .unwrap_or(input.equilibrium_temperature_k)
+        .max(input.equilibrium_temperature_k);
+    let molecular_gamma = 7.0 / 5.0;
+    let metallic_gamma = 5.0 / 3.0;
+    let molecular_bottom_temperature = (surface_temperature
+        * (transition_pressure / surface_pressure.max(1.0)).powf((molecular_gamma - 1.0) / molecular_gamma))
+        .min(50_000.0);
+    let metallic_bottom_temperature = (molecular_bottom_temperature
+        * (base_pressure / transition_pressure).powf((metallic_gamma - 1.0) / metallic_gamma))
+        .min(100_000.0);
+
+    let h2_mass = input.hydrogen_helium_mass_kg * 0.75;
+    let helium_mass = input.hydrogen_helium_mass_kg * 0.25;
+    let mut layers = Vec::with_capacity(3);
+    if molecular_fraction > 1.0e-12 {
+        layers.push(GiantEnvelopeLayerSnapshot {
+            kind: GiantEnvelopeLayerKind::MolecularHydrogenHelium,
+            mass_kg: input.hydrogen_helium_mass_kg * molecular_fraction,
+            pressure_top_pa: surface_pressure.max(1.0),
+            pressure_bottom_pa: transition_pressure,
+            temperature_top_k: surface_temperature,
+            temperature_bottom_k: molecular_bottom_temperature,
+            hydrogen_mass_fraction: 0.75,
+            helium_mass_fraction: 0.25,
+            water_vapour_mass_fraction: 0.0,
+            carbon_dioxide_mass_fraction: 0.0,
+            nitrogen_mass_fraction: 0.0,
+        });
+    }
+    if metallic_fraction > 1.0e-12 {
+        layers.push(GiantEnvelopeLayerSnapshot {
+            kind: GiantEnvelopeLayerKind::MetallicHydrogenHelium,
+            mass_kg: input.hydrogen_helium_mass_kg * metallic_fraction,
+            pressure_top_pa: transition_pressure,
+            pressure_bottom_pa: base_pressure,
+            temperature_top_k: molecular_bottom_temperature,
+            temperature_bottom_k: metallic_bottom_temperature,
+            hydrogen_mass_fraction: 0.75,
+            helium_mass_fraction: 0.25,
+            water_vapour_mass_fraction: 0.0,
+            carbon_dioxide_mass_fraction: 0.0,
+            nitrogen_mass_fraction: 0.0,
+        });
+    }
+    if volatile_mass > 0.0 {
+        layers.push(GiantEnvelopeLayerSnapshot {
+            kind: GiantEnvelopeLayerKind::VolatileEnrichedGas,
+            mass_kg: volatile_mass,
+            pressure_top_pa: base_pressure,
+            pressure_bottom_pa: base_pressure * 1.2,
+            temperature_top_k: metallic_bottom_temperature,
+            temperature_bottom_k: (metallic_bottom_temperature * 1.2_f64.powf(0.25)).min(100_000.0),
+            hydrogen_mass_fraction: 0.0,
+            helium_mass_fraction: 0.0,
+            water_vapour_mass_fraction: input.water_vapour_mass_kg / volatile_mass,
+            carbon_dioxide_mass_fraction: input.carbon_dioxide_mass_kg / volatile_mass,
+            nitrogen_mass_fraction: input.nitrogen_mass_kg / volatile_mass,
+        });
+    }
+
+    let layer_mass: f64 = layers.iter().map(|layer| layer.mass_kg).sum();
+    let mass_conservation_error_kg = layer_mass - input.envelope_mass_kg;
+    if mass_conservation_error_kg.abs() > tolerance {
+        return Err("Giant-envelope layer masses failed envelope mass closure.".into());
+    }
+
+    // Keep the species mass split explicit for auditability; these are not
+    // additional reservoirs and must not be added to the layer masses again.
+    let _ = (h2_mass, helium_mass);
+    Ok(GiantEnvelopeSnapshot {
+        body_id: input.body_id.clone(),
+        regime: input.regime,
+        envelope_mass_kg: input.envelope_mass_kg,
+        hydrogen_helium_mass_kg: input.hydrogen_helium_mass_kg,
+        volatile_gas_mass_kg: volatile_mass,
+        characteristic_interior_pressure_pa: characteristic_pressure,
+        hydrogen_metallization_pressure_pa: H2_METALLIZATION_PRESSURE_PA,
+        estimated_metallic_hydrogen_mass_fraction: metallic_fraction,
+        layers,
+        mass_conservation_error_kg,
+        caveats: vec![
+            "The characteristic pressure is a virial-scale diagnostic, not a resolved central-pressure solution.".into(),
+            "Molecular-to-metallic hydrogen partition is a smooth pressure-threshold parameterization; the phase boundary depends on temperature and composition in real H/He mixtures.".into(),
+            "Temperature profiles use idealized adiabatic indices. Non-ideal H/He equations of state, helium rain, demixing, electron degeneracy and detailed heavy-element gradients are not solved.".into(),
+            "The model partitions envelope mass and composition for a static game passport; it does not independently solve the planet radius or time-dependent atmospheric evolution.".into(),
+            "Volatile gases are retained as an explicit deep enriched inventory. Their chemical reactions, dissolution in metallic hydrogen and high-pressure ice phases require a later thermochemical extension.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(regime: GiantEnvelopeRegime) -> GiantEnvelopeInput {
+        let total = 1.0e27;
+        let solid = 1.0e26;
+        let envelope = total - solid;
+        let water = 1.0e23;
+        let co2 = 1.0e22;
+        let nitrogen = 1.0e22;
+        GiantEnvelopeInput {
+            body_id: "giant-world".into(),
+            regime,
+            total_mass_kg: total,
+            radius_m: 7.0e7,
+            solid_mass_kg: solid,
+            envelope_mass_kg: envelope,
+            equilibrium_temperature_k: 120.0,
+            intrinsic_temperature_k: Some(500.0),
+            hydrogen_helium_mass_kg: envelope - water - co2 - nitrogen,
+            water_vapour_mass_kg: water,
+            carbon_dioxide_mass_kg: co2,
+            nitrogen_mass_kg: nitrogen,
+        }
+    }
+
+    #[test]
+    fn gas_giant_envelope_closes_mass_and_exposes_hydrogen_regimes() {
+        let result = build_giant_planet_envelope(&sample(GiantEnvelopeRegime::GasGiant)).unwrap();
+        assert!(result.layers.iter().any(|layer| layer.kind == GiantEnvelopeLayerKind::MolecularHydrogenHelium));
+        assert!(result.layers.iter().any(|layer| layer.kind == GiantEnvelopeLayerKind::MetallicHydrogenHelium));
+        assert!(result.mass_conservation_error_kg.abs() / result.envelope_mass_kg < 1.0e-10);
+        assert!(result.characteristic_interior_pressure_pa > 0.0);
+    }
+
+    #[test]
+    fn ice_giant_preserves_volatile_species_as_a_separate_deep_inventory() {
+        let result = build_giant_planet_envelope(&sample(GiantEnvelopeRegime::IceGiant)).unwrap();
+        let volatile = result.layers.iter().find(|layer| layer.kind == GiantEnvelopeLayerKind::VolatileEnrichedGas).unwrap();
+        assert!(volatile.water_vapour_mass_fraction > 0.0);
+        assert!(volatile.carbon_dioxide_mass_fraction > 0.0);
+        assert!((volatile.water_vapour_mass_fraction + volatile.carbon_dioxide_mass_fraction + volatile.nitrogen_mass_fraction - 1.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn rejects_non_closing_envelope_species() {
+        let mut input = sample(GiantEnvelopeRegime::GasGiant);
+        input.hydrogen_helium_mass_kg *= 0.5;
+        assert!(build_giant_planet_envelope(&input).is_err());
+    }
+}
