@@ -12,7 +12,7 @@ use crate::planetary_surface_materials::SurfaceMaterialKind;
 
 const GAS_CONSTANT_J_MOL_K: f64 = 8.314_462_618;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanetaryVolatileSpecies {
     H2O,
@@ -488,4 +488,79 @@ pub fn exchange_planetary_volatile_batch(
             "The batch is a generation-time calculation; it does not add runtime atmospheric evolution to Astral-1.".into(),
         ],
     })
+}
+
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    fn inventory(species: PlanetaryVolatileSpecies, temperature: f64) -> PlanetaryVolatileSpeciesInventory {
+        PlanetaryVolatileSpeciesInventory {
+            species,
+            surface_material: if species == PlanetaryVolatileSpecies::H2O {
+                SurfaceMaterialKind::WaterIceDeposit
+            } else {
+                SurfaceMaterialKind::SnowOrFrost
+            },
+            atmospheric_species_mass_kg: 1.0e10,
+            surface_reservoir_mass_kg: 1.0e14,
+            accommodation_coefficient: Some(0.5),
+            latent_heat_sublimation_j_kg: None,
+        }
+    }
+
+    fn batch(inventories: Vec<PlanetaryVolatileSpeciesInventory>) -> PlanetaryVolatileBatchInput {
+        PlanetaryVolatileBatchInput {
+            body_id: "batch-world".into(),
+            surface_area_m2: 5.1e14,
+            surface_gravity_m_per_s2: 9.8,
+            surface_temperature_k: 180.0,
+            atmospheric_mass_kg: 5.0e18,
+            time_step_seconds: 3600.0,
+            inventories,
+        }
+    }
+
+    #[test]
+    fn simultaneous_batch_conserves_each_species_and_total_volatile_mass() {
+        let result = exchange_planetary_volatile_batch(&batch(vec![
+            inventory(PlanetaryVolatileSpecies::CO2, 180.0),
+            inventory(PlanetaryVolatileSpecies::SO2, 180.0),
+            inventory(PlanetaryVolatileSpecies::H2S, 180.0),
+        ])).unwrap();
+        assert_eq!(result.species_exchanges.len(), 3);
+        assert!(result.mass_conservation_error_kg.abs()
+            <= 1.0e-10 * result.total_volatile_mass_before_kg.max(1.0));
+        assert_eq!(result.atmospheric_mass_after_kg,
+            result.atmospheric_mass_before_kg + result.total_surface_to_atmosphere_transfer_kg);
+        for exchange in result.species_exchanges {
+            assert!(exchange.surface_reservoir_mass_after_kg >= 0.0);
+            assert!(exchange.atmospheric_species_mass_after_kg >= 0.0);
+        }
+    }
+
+    #[test]
+    fn batch_result_is_independent_of_species_vector_order() {
+        let co2 = inventory(PlanetaryVolatileSpecies::CO2, 180.0);
+        let so2 = inventory(PlanetaryVolatileSpecies::SO2, 180.0);
+        let a = exchange_planetary_volatile_batch(&batch(vec![co2.clone(), so2.clone()])).unwrap();
+        let b = exchange_planetary_volatile_batch(&batch(vec![so2, co2])).unwrap();
+        assert_eq!(a.atmospheric_mass_after_kg, b.atmospheric_mass_after_kg);
+        for species in [PlanetaryVolatileSpecies::CO2, PlanetaryVolatileSpecies::SO2] {
+            let left = a.species_exchanges.iter().find(|x| x.species == species).unwrap();
+            let right = b.species_exchanges.iter().find(|x| x.species == species).unwrap();
+            assert_eq!(left.transferred_mass_surface_to_atmosphere_kg,
+                right.transferred_mass_surface_to_atmosphere_kg);
+        }
+    }
+
+    #[test]
+    fn batch_rejects_duplicate_species_and_excess_tracked_atmosphere() {
+        let duplicate = inventory(PlanetaryVolatileSpecies::CO2, 180.0);
+        assert!(exchange_planetary_volatile_batch(&batch(vec![duplicate.clone(), duplicate])).is_err());
+        let mut excessive = inventory(PlanetaryVolatileSpecies::CO2, 180.0);
+        excessive.atmospheric_species_mass_kg = 6.0e18;
+        assert!(exchange_planetary_volatile_batch(&batch(vec![excessive])).is_err());
+    }
 }
