@@ -735,5 +735,40 @@ mod batch_tests {
 
         let duplicate = inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16);
         assert!(evolve_planetary_volatile_geology_batch(&batch(vec![duplicate.clone(), duplicate])).is_err());
+
+
+    #[test]
+    fn geology_batch_can_be_packaged_as_static_planet_generation_export() {
+        let result = evolve_planetary_volatile_geology_batch(&batch(vec![
+            inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16),
+            inventory(PlanetaryVolatileSpecies::SO2, 2.0e17, 2.0e15),
+        ])).unwrap();
+        let structure = super::tests::structure();
+        let atmosphere = crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot {
+            body_id: structure.body_id.clone(),
+            atmosphere_regime: "temperate".into(),
+            surface_pressure_pa: 1.0e5,
+            atmospheric_mass_kg: result.surface_atmosphere_exchange.atmospheric_mass_after_kg,
+            surface_gravity_m_per_s2: 9.8,
+            mean_molecular_mass_kg_per_mol: 0.029,
+            total_profile_thickness_m: 1.0e5,
+            layers: vec![],
+            caveats: vec![],
+        };
+        let export = crate::planetary_generation_export::build_planetary_generation_export(
+            &crate::planetary_generation_export::PlanetaryGenerationExportInput {
+                body_id: structure.body_id.clone(),
+                body_mass_kg: structure.body_mass_kg,
+                body_radius_m: structure.body_radius_m,
+                structure: Some(structure),
+                atmosphere_profile: Some(atmosphere),
+                thermal_column: None,
+                volatile_inventory: None,
+                volatile_geology: Some(result),
+            },
+        ).unwrap();
+        assert!(export.volatile_geology.is_some());
+        assert_eq!(export.schema_version, 1);
+    }
     }
 }
