@@ -592,6 +592,31 @@ mod tests {
     }
 
     #[test]
+    fn satellite_pipeline_builds_profile_and_cloud_export_for_retained_atmosphere() {
+        let mut body = post_processed_satellite(true);
+        body.atmosphere.atmospheric_mass_kg = 1.0e18;
+        body.atmosphere.equilibrium_temperature_k = 140.0;
+        body.atmosphere.species_mass_kg = crate::planetary_atmosphere::AtmosphericMassInventory {
+            hydrogen_helium_kg: 5.0e17,
+            water_vapour_kg: 3.0e17,
+            carbon_dioxide_kg: 2.0e17,
+            nitrogen_kg: 0.0,
+        };
+
+        let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
+        let atmosphere = result.atmosphere_clouds.as_ref()
+            .expect("a retained satellite atmosphere must be converted into a vertical profile");
+        assert_eq!(atmosphere.profile.body_id, body.id);
+        assert_eq!(atmosphere.profile.atmosphere_mass_kg, body.atmosphere.atmospheric_mass_kg);
+        assert_eq!(atmosphere.profile.layers.len(), 2);
+        assert_eq!(atmosphere.condensation.layers.len(), atmosphere.profile.layers.len());
+        assert!(result.export.atmosphere_profile.is_some());
+        assert!(result.export.cloud_condensation.is_some());
+        assert_eq!(result.export.body_id, body.id);
+        assert!(result.caveats.iter().any(|item| item.contains("static planetary passport")));
+    }
+
+    #[test]
     fn satellite_pipeline_builds_rocky_crust_and_static_export() {
         let body = post_processed_satellite(false);
         let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
