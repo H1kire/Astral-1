@@ -655,7 +655,7 @@ mod tests {
         let silicate_inventory_mass_kg = body.solid_mass_kg * body.solid_composition.silicates;
         let crust_inventory_fraction = crust.crust_mass_kg / silicate_inventory_mass_kg;
         assert!((0.008..=0.012).contains(&crust_inventory_fraction),
-            "crust mass must close near the configured 1% silicate-inventory fraction");
+            "crust mass fraction of silicate inventory was {crust_inventory_fraction:.6}, expected near 1%");
         assert!(result.export.structure.as_ref().unwrap().crust.is_some());
     }
 
