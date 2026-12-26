@@ -253,7 +253,6 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: Some(atmosphere()),
             thermal_column: Some(thermal()),
-        volatile_inventory: None,
             volatile_inventory: None,
         }).unwrap();
         assert_eq!(result.schema_version, 1);
@@ -273,7 +272,6 @@ mod tests {
             structure: None,
             atmosphere_profile: Some(atmosphere()),
             thermal_column: None,
-        volatile_inventory: None,
             volatile_inventory: None,
         }).unwrap();
         assert!(result.structure.is_none());
@@ -294,7 +292,6 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: Some(profile),
             thermal_column: None,
-        volatile_inventory: None,
             volatile_inventory: None,
         }).is_err());
     }
@@ -308,7 +305,6 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: None,
             thermal_column: None,
-        volatile_inventory: None,
             volatile_inventory: None,
         }).is_err());
 
@@ -319,7 +315,6 @@ mod tests {
             structure: Some(solid),
             atmosphere_profile: None,
             thermal_column: None,
-        volatile_inventory: None,
             volatile_inventory: None,
         }).is_err());
     }
