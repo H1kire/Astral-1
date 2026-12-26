@@ -130,7 +130,8 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.atmosphere, passport,
         &["atmosphere", "atmosphereProfile", "atmosphericComposition",
-          "atmosphericElementalComposition", "surfacePressurePa", "meanMolecularWeight",
+          "atmosphericElementalComposition", "atmosphericElementalInventory",
+          "surfacePressurePa", "meanMolecularWeight",
           "atmosphereMassKg", "scaleHeightM", "cloudCondensation", "cloudLayers"],
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.thermal, passport,
