@@ -181,11 +181,14 @@ mod tests {
         let mut input = request();
         input.water_exchange.surface_temperature_k = 273.15;
         input.thermal_step.thermal_input.layers[0].temperature_k = 273.15;
-        input.water_exchange.atmospheric_water_vapour_mass_kg = 1.0e17;\n        input.water_exchange.time_step_seconds = 3600.0;\n        input.thermal_step.thermal_input.timestep_seconds = 3600.0;
+        input.water_exchange.atmospheric_water_vapour_mass_kg = 1.0e17;
+        input.water_exchange.time_step_seconds = 3600.0;
+        input.thermal_step.thermal_input.timestep_seconds = 3600.0;
         let result = evolve_surface_atmosphere_water_thermal_coupling(&input).unwrap();
         assert!(result.water_exchange.transferred_mass_from_surface_to_atmosphere_kg < 0.0);
         assert!(result.latent_surface_heat_flux_w_m2 > 0.0);
-        assert!(result.thermal_step.next_input.layers[0].temperature_k > 273.15);\n        assert_eq!(result.thermal_step.next_surface_phase_layers[0].liquid_mass_fraction, 1.0);
+        assert!(result.thermal_step.next_input.layers[0].temperature_k > 273.15);
+        assert_eq!(result.thermal_step.next_surface_phase_layers[0].liquid_mass_fraction, 1.0);
     }
 
     #[test]
