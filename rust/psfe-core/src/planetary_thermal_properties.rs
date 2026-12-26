@@ -464,6 +464,27 @@ mod tests {
     }
 
     #[test]
+    fn geothermal_profile_preserves_the_supplied_flux_across_every_interface() {
+        let basal_flux = 0.03;
+        let result = build_planetary_thermal_column_from_structure(&PlanetaryThermalColumnBuildInput {
+            structure: sample_structure(), region_id: "equatorial".into(),
+            surface_temperature_k: 290.0, timestep_seconds: 1.0,
+            basal_internal_heat_flux_w_m2: basal_flux,
+        }).unwrap();
+
+        for pair in result.thermal_input.layers.windows(2) {
+            let upper = &pair[0];
+            let lower = &pair[1];
+            let interface_resistance =
+                0.5 * upper.thickness_m / upper.thermal_conductivity_w_mk
+                + 0.5 * lower.thickness_m / lower.thermal_conductivity_w_mk;
+            let upward_flux =
+                (lower.temperature_k - upper.temperature_k) / interface_resistance;
+            assert!((upward_flux - basal_flux).abs() < 1.0e-10);
+        }
+    }
+
+    #[test]
     fn rejects_missing_region_or_missing_solid_layers() {
         let mut request = PlanetaryThermalColumnBuildInput {
             structure: sample_structure(), region_id: "missing".into(),
