@@ -120,8 +120,9 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
     info.classification = classification_name(passport);
     copy_fields(&mut info.sections.composition, passport,
         &["solidComposition", "mineralogicalComposition", "layeredMaterialComposition",
-          "composition", "bulkComposition", "elementalAbundances", "volatileInventory",
-          "elementMassFractions", "moleFractions", "materialInventory"],
+          "composition", "compositionSource", "cpdTemperatureK", "bulkComposition",
+          "elementalAbundances", "volatileInventory", "elementMassFractions",
+          "moleFractions", "materialInventory"],
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.interior, passport,
         &["planetaryPassport", "structure", "planetaryStructure", "generationPipeline",
