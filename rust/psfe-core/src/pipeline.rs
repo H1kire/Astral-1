@@ -1307,7 +1307,7 @@ pub fn run_formation_pipeline(
     let pre_accreted_envelopes = gas_accretion_snapshot.embryos.iter()
         .map(|body| (body.id.clone(), (body.final_mass_kg - body.core_mass_kg).max(0.0)))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let mut planetary_post_processing = post_process_planetary_system(&PlanetaryPostProcessingInput {
+    let planetary_post_processing_input = PlanetaryPostProcessingInput {
         stellar_mass_kg: request.star.mass_kg,
         stellar_luminosity_w: request.star.luminosity_w,
         stellar_age_at_start_seconds: request.scenario.solid_growth_duration_seconds,
@@ -1319,7 +1319,9 @@ pub fn run_formation_pipeline(
         temperature_k: final_disk_snapshot.temperature_k.clone(),
         embryos: post_processing_embryos,
         pre_accreted_envelope_mass_kg_by_body: Some(pre_accreted_envelopes),
-    })?;
+    };
+    let mut planetary_post_processing =
+        post_process_planetary_system(&planetary_post_processing_input)?;
 
     // Build the residual planetesimal reservoirs after the final planetary bodies
     // have been post-processed. Early embryos that later merge or disappear must not
@@ -1791,14 +1793,151 @@ pub fn run_formation_pipeline(
         encounter_stage_snapshot.clone()
     };
 
+    // Preserve the original CPD annulus provenance for every directly formed moon.
+    let satellite_source_annulus = satellite_systems.planets.iter()
+        .flat_map(|system| system.satellites.iter())
+        .map(|moon| (moon.id.clone(), moon.source_annulus_index))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let satellite_formation_inclination = satellite_systems.planets.iter()
+        .flat_map(|system| system.satellites.iter())
+        .map(|moon| (moon.id.clone(), moon.inclination_rad))
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    // Reuse the same planetary post-processing physics for every final satellite.
+    // The satellite's parent-star orbit sets irradiation; the moon's own mass and
+    // composition set its interior, atmosphere, material ledger and thermal state.
+    let satellite_passports = if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
+        let mut embryos = Vec::with_capacity(lifecycle.satellites.len());
+        for satellite in &lifecycle.satellites {
+            let parent = planetary_post_processing.bodies.iter()
+                .find(|body| body.id == satellite.parent_id)
+                .ok_or_else(|| format!("Missing parent '{}' while generating satellite passport '{}'.",
+                    satellite.parent_id, satellite.id))?;
+            let composition = if parent.semi_major_axis_m < snow_line_m {
+                PostProcessingComposition {
+                    iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
+                }
+            } else {
+                PostProcessingComposition {
+                    iron: 0.20, silicates: 0.45, water_ice: 0.20, carbonaceous: 0.15,
+                }
+            };
+            embryos.push(PostProcessingEmbryo {
+                id: satellite.id.clone(),
+                mass_kg: satellite.mass_kg,
+                // Stellar irradiation changes negligibly across the satellite's
+                // circumplanetary orbit, so use the parent body's stellar orbit.
+                semi_major_axis_m: parent.semi_major_axis_m,
+                eccentricity: satellite.eccentricity,
+                inclination_rad: satellite_formation_inclination
+                    .get(&satellite.id).copied().unwrap_or(0.0),
+                solid_composition: composition,
+            });
+        }
+        if embryos.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            let mut input = planetary_post_processing_input.clone();
+            input.embryos = embryos;
+            // No circumstellar nebular gas is allocated to moons at this terminal
+            // stage. Their secondary atmospheres are sourced only by their own
+            // volatile inventory and the existing atmosphere-evolution model.
+            input.pre_accreted_envelope_mass_kg_by_body =
+                Some(std::collections::BTreeMap::new());
+            let snapshot = post_process_planetary_system(&input)?;
+            let mut passports = std::collections::BTreeMap::new();
+            for satellite in &lifecycle.satellites {
+                let model = snapshot.bodies.iter().find(|body| body.id == satellite.id)
+                    .ok_or_else(|| format!("Satellite post-processing omitted '{}'.", satellite.id))?;
+                let parent = planetary_post_processing.bodies.iter()
+                    .find(|body| body.id == satellite.parent_id)
+                    .ok_or_else(|| format!("Missing parent '{}' for satellite '{}'.",
+                        satellite.parent_id, satellite.id))?;
+                let mut caveats = model.caveats.clone();
+                caveats.push("Satellite solid composition currently uses the parent system's two-zone water-snowline closure; local circumplanetary chemical gradients and isotopic chemistry are not yet resolved.".into());
+                caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
+                let passport = serde_json::json!({
+                    "id": model.id,
+                    "parentId": satellite.parent_id,
+                    "origin": satellite.origin,
+                    "sourceAnnulusIndex": satellite_source_annulus.get(&satellite.id),
+                    "massKg": satellite.mass_kg,
+                    "physicalRadiusM": model.physical_radius_m,
+                    "formationPhysicalRadiusM": satellite.physical_radius_m,
+                    "bulkDensityKgM3": model.bulk_density_kg_m3,
+                    "classification": model.classification,
+                    "solidComposition": model.solid_composition,
+                    "layeredMaterialComposition": model.layered_material_composition,
+                    "atmosphericElementalInventory": model.atmospheric_elemental_inventory,
+                    "materialInventory": model.material_inventory,
+                    "structure": model.structure,
+                    "interior": model.interior,
+                    "interiorPhaseProfile": model.interior_phase_profile,
+                    "giantStructure": model.giant_structure,
+                    "giantEnvelope": model.giant_envelope,
+                    "atmosphere": model.atmosphere,
+                    "thermal": model.thermal,
+                    "orbitalEnvironment": {
+                        "parentSemiMajorAxisM": parent.semi_major_axis_m,
+                        "satelliteSemiMajorAxisM": satellite.final_semi_major_axis_m,
+                        "stellarEquilibriumTemperatureK": model.atmosphere.equilibrium_temperature_k,
+                        "tidalHeating": "not-yet-coupled"
+                    },
+                    "caveats": caveats
+                });
+                passports.insert(satellite.id.clone(), passport);
+            }
+            passports
+        }
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
     let final_planets = planetary_post_processing.bodies.iter().map(|body| -> Result<serde_json::Value, String> {
-        let mut moons = satellite_systems.planets.iter()
-            .find(|system| system.parent_id == body.id)
-            .map(|system| system.satellites.clone())
-            .unwrap_or_default();
-        apply_tidal_lifecycle_to_satellites(
-            &body.id, body.final_mass_kg, &mut moons, satellite_lifecycle_result.as_ref(),
-        );
+        let moons = if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
+            lifecycle.satellites.iter()
+                .filter(|satellite| satellite.parent_id == body.id)
+                .map(|satellite| {
+                    let semi_major_axis_m = satellite.final_semi_major_axis_m;
+                    let orbital_period_seconds = 2.0 * std::f64::consts::PI
+                        * (semi_major_axis_m.powi(3)
+                            / (6.67430e-11 * body.final_mass_kg)).sqrt();
+                    let passport_radius_m = satellite_passports.get(&satellite.id)
+                        .and_then(|passport| passport.get("physicalRadiusM"))
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(satellite.physical_radius_m);
+                    serde_json::json!({
+                        "id": satellite.id,
+                        "massKg": satellite.mass_kg,
+                        "physicalRadiusM": passport_radius_m,
+                        "formationPhysicalRadiusM": satellite.physical_radius_m,
+                        "semiMajorAxisM": semi_major_axis_m,
+                        "orbitalPeriodSeconds": orbital_period_seconds,
+                        "eccentricity": satellite.eccentricity,
+                        "inclinationRad": satellite_formation_inclination
+                            .get(&satellite.id).copied().unwrap_or(0.0),
+                        "origin": satellite.origin,
+                        "sourceAnnulusIndex": satellite_source_annulus.get(&satellite.id)
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let mut formed = satellite_systems.planets.iter()
+                .find(|system| system.parent_id == body.id)
+                .map(|system| system.satellites.clone())
+                .unwrap_or_default();
+            apply_tidal_lifecycle_to_satellites(
+                &body.id, body.final_mass_kg, &mut formed, None,
+            );
+            formed.into_iter().map(|moon| serde_json::to_value(moon)
+                .map_err(|error| format!("Could not serialize satellite '{}': {error}", moon.id)))
+                .collect::<Result<Vec<_>, String>>()?
+        };
+        let satellite_passports_for_parent = satellite_passports.iter()
+            .filter(|(_, passport)| passport.get("parentId")
+                .and_then(serde_json::Value::as_str) == Some(body.id.as_str()))
+            .map(|(id, passport)| (id.clone(), passport.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
         // TypeScript final planets use osculating elements derived from the
         // post-encounter Cartesian state, while physical post-processing above
         // intentionally remains based on the pre-encounter migrated orbit.
@@ -1862,6 +2001,7 @@ pub fn run_formation_pipeline(
             "atmosphere": body.atmosphere,
             "thermal": body.thermal,
             "satellites": moons,
+            "satellitePassports": satellite_passports_for_parent,
             "circumplanetarySmallBodyPopulation": circumplanetary_small_body_by_parent.get(&body.id)
         }))
     }).collect::<Result<Vec<_>, String>>()?;
