@@ -1,7 +1,9 @@
-import init, { run_planetary_generation_pipeline_json } from "./wasm/pkg/psfe_core.js";
-import type { RustPlanetaryGenerationPipelineInput } from "./wasm-planetary-generation";
+import init, { run_planetary_generation_pipeline_json, run_planetary_giant_generation_pipeline_json } from "./wasm/pkg/psfe_core.js";
+import type { RustGiantPlanetGenerationPipelineInput, RustPlanetaryGenerationPipelineInput } from "./wasm-planetary-generation";
 
-type Request = { operation: "generate-planet"; input: RustPlanetaryGenerationPipelineInput };
+type Request =
+  | { operation: "generate-planet"; input: RustPlanetaryGenerationPipelineInput }
+  | { operation: "generate-giant-planet"; input: RustGiantPlanetGenerationPipelineInput };
 type Response =
   | { ok: true; operation: Request["operation"]; result: unknown }
   | { ok: false; error: string };
@@ -17,7 +19,9 @@ scope.onmessage = async (event) => {
     ready ??= init();
     await ready;
     const result = JSON.parse(
-      run_planetary_generation_pipeline_json(JSON.stringify(event.data.input))
+      event.data.operation === "generate-giant-planet"
+        ? run_planetary_giant_generation_pipeline_json(JSON.stringify(event.data.input))
+        : run_planetary_generation_pipeline_json(JSON.stringify(event.data.input))
     );
     scope.postMessage({ ok: true, operation: event.data.operation, result });
   } catch (error) {

@@ -1,4 +1,4 @@
-import { run_planetary_generation_pipeline_json } from "./wasm/pkg/psfe_core.js";
+import { run_planetary_generation_pipeline_json, run_planetary_giant_generation_pipeline_json } from "./wasm/pkg/psfe_core.js";
 
 /** JSON-compatible input for the unified, generation-time planetary pipeline. */
 export interface RustPlanetaryGenerationPipelineInput {
@@ -14,4 +14,17 @@ export function runRustPlanetaryGenerationPipeline(
   input: RustPlanetaryGenerationPipelineInput
 ): unknown {
   return JSON.parse(run_planetary_generation_pipeline_json(JSON.stringify(input)));
+}
+
+/** JSON-compatible input for unified gas/ice giant hydrostatic generation. */
+export interface RustGiantPlanetGenerationPipelineInput {
+  archetype: "gas-giant" | "ice-giant";
+  structure: Record<string, unknown>;
+}
+
+/** Generate a gas/ice giant and return its shared static planetary passport. */
+export function runRustGiantPlanetGenerationPipeline(
+  input: RustGiantPlanetGenerationPipelineInput
+): unknown {
+  return JSON.parse(run_planetary_giant_generation_pipeline_json(JSON.stringify(input)));
 }
