@@ -336,7 +336,7 @@ pub fn build_atmospheric_vertical_profile(
 mod vertical_profile_tests {
     use super::*;
 
-    fn sample() -> AtmosphericVerticalProfileInput {
+    pub(super) fn sample() -> AtmosphericVerticalProfileInput {
         let mass: f64 = 5.15e18;
         let radius: f64 = 6.371e6;
         let body_mass: f64 = 5.9722e24;
@@ -772,8 +772,7 @@ pub fn build_atmospheric_cloud_profile_coupling(
     for (profile_layer, condensation_layer) in profile_input.layers.iter_mut()
         .zip(condensation.layers.iter())
     {
-        let layer_mass = profile_layer.bottom_pressure_pa
-            .sub(profile_layer.top_pressure_pa) * area / gravity;
+        let layer_mass = (profile_layer.bottom_pressure_pa - profile_layer.top_pressure_pa) * area / gravity;
         if layer_mass <= 0.0 || !layer_mass.is_finite() {
             return Err("Atmospheric profile layer has invalid hydrostatic mass.".into());
         }
@@ -808,7 +807,7 @@ mod cloud_profile_coupling_tests {
         let area = 4.0 * PI * profile.body_radius_m.powi(2);
         let layers = profile.layers.iter().map(|layer| {
             let layer_mass = area * (layer.bottom_pressure_pa - layer.top_pressure_pa) / gravity;
-            let volatile_mass = layer_mass * 1.0e-8;
+            let volatile_mass = layer_mass * 0.1;
             AtmosphericCondensationLayerInput {
                 id: layer.id.clone(),
                 pressure_pa: (layer.top_pressure_pa * layer.bottom_pressure_pa).sqrt(),
