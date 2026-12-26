@@ -150,6 +150,7 @@ fn resolve_giant_envelope_layer_elements(
     *masses.entry(Element::Carbon).or_insert(0.0) += layer.carbon_dioxide_mass_fraction * co2_carbon_fraction;
     *masses.entry(Element::Oxygen).or_insert(0.0) += layer.carbon_dioxide_mass_fraction * (1.0 - co2_carbon_fraction);
     *masses.entry(Element::Nitrogen).or_insert(0.0) += layer.nitrogen_mass_fraction;
+    masses.retain(|_, mass_fraction| *mass_fraction > 0.0);
     let total = masses.values().sum::<f64>();
     if !total.is_finite() || (total - 1.0).abs() > 1.0e-10 {
         return Err(format!("Giant envelope layer {:?} elemental fractions do not close.", layer.kind));
@@ -416,8 +417,9 @@ mod tests {
         for layer in &result.layers {
             assert!((layer.elemental_mass_fractions.iter().map(|item| item.mass_fraction_of_layer).sum::<f64>() - 1.0).abs() < 1.0e-10);
         }
-        assert!(result.layers.iter().find(|layer| layer.kind == GiantEnvelopeLayerKind::MolecularHydrogenHelium)
-            .unwrap().elemental_mass_fractions.iter().any(|item| item.element == Element::Helium));
+        let molecular = result.layers.iter().find(|layer| layer.kind == GiantEnvelopeLayerKind::MolecularHydrogenHelium).unwrap();
+        assert!(molecular.elemental_mass_fractions.iter().any(|item| item.element == Element::Helium));
+        assert!(molecular.elemental_mass_fractions.iter().all(|item| matches!(item.element, Element::Hydrogen | Element::Helium)));
         assert!(result.interior_mass_conservation_error_kg.abs() / result.interior_layers.iter().map(|layer| layer.mass_kg).sum::<f64>() < 1.0e-10);
     }
 
