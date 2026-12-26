@@ -118,9 +118,8 @@ pub fn evolve_planetary_volatile_geology_coupling(
     }
     if input.mantle_volatile_mass_kg > structure.mantle_mass_kg
         || input.crust_volatile_mass_kg > structure.crust_mass_kg
-        || input.surface_volatile_mass_kg > structure.surface_deposit_mass_kg.max(0.0) + input.surface_volatile_mass_kg
     {
-        return Err("Volatile reservoir mass exceeds its represented host mass.".into());
+        return Err("Mantle or crust volatile reservoir mass exceeds its represented host mass.".into());
     }
 
     let total_before = input.mantle_volatile_mass_kg
@@ -132,6 +131,9 @@ pub fn evolve_planetary_volatile_geology_coupling(
         * input.mantle_to_crust_fraction_per_step;
     let mantle_after = input.mantle_volatile_mass_kg - mantle_to_crust;
     let crust_before_surface = input.crust_volatile_mass_kg + mantle_to_crust;
+    if crust_before_surface > structure.crust_mass_kg {
+        return Err("Mantle degassing would overfill the represented crust volatile reservoir.".into());
+    }
     let crust_to_surface = crust_before_surface * input.crust_to_surface_fraction_per_step;
     let crust_after = crust_before_surface - crust_to_surface;
     let surface_before_exchange = input.surface_volatile_mass_kg + crust_to_surface;
