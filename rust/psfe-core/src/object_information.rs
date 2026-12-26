@@ -170,7 +170,7 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         number(&mut p.sections.orbit, "inclinationRad", planet.inclination_rad, "rad", "orbital solution");
         copy_fields(&mut p.sections.composition, &planet.game_data, &["solidComposition","mineralogicalComposition","layeredMaterialComposition","composition","bulkComposition","elementalAbundances","volatileInventory","elementMassFractions","moleFractions"], "planetary material-composition pipeline");
         copy_fields(&mut p.sections.composition, &planet.game_data, &["materialInventory"], "conserved planetary material ledger");
-        copy_fields(&mut p.sections.interior, &planet.game_data, &["structure","interior","interiorPhaseProfile","interiorLayers","core","mantle","crust","layerMasses","layerRadii","giantEnvelope"], "planetary interior and giant-envelope pipeline");
+        copy_fields(&mut p.sections.interior, &planet.game_data, &["structure","interior","interiorPhaseProfile","interiorLayers","core","mantle","crust","layerMasses","layerRadii","giantEnvelope","giantStructure"], "planetary interior and giant-envelope pipeline");
         copy_fields(&mut p.sections.atmosphere, &planet.game_data, &["atmosphere","atmosphericComposition","atmosphericElementalComposition","surfacePressurePa","meanMolecularWeight","atmosphereMassKg","scaleHeightM"], "planetary atmosphere and elemental-inventory pipeline");
         copy_fields(&mut p.sections.thermal, &planet.game_data, &["temperatureK","equilibriumTemperatureK","surfaceTemperatureK","greenhouseEffect","internalHeatFluxWm2","albedo"], "planet physics output");
         copy_fields(&mut p.sections.rotation, &planet.game_data, &["rotationPeriodSeconds","obliquityRad","axialTiltRad","angularVelocityRadS"], "planet physics output");
@@ -282,7 +282,8 @@ mod tests {
                     "materialInventory":{"massConservationErrorKg":0.0},
                     "mineralogicalComposition":{"mineralInventory":[{"name":"Forsterite","massKg":1.0}],"elementalInventory":[{"symbol":"Mg","massKg":1.0}]},
                     "layeredMaterialComposition":{"layers":[{"layer":"mantle","massKg":1.0}]},
-                    "giantEnvelope":{"regime":"gas-giant","layers":[{"kind":"metallic-hydrogen-helium"}]}
+                    "giantEnvelope":{"regime":"gas-giant","layers":[{"kind":"metallic-hydrogen-helium"}]},
+                    "giantStructure":{"converged":true,"massConservationErrorKg":0.0}
                 }),
                 satellite_count: 1, satellites: vec![SatelliteRecord {
                     id: "moon-a".into(), mass_kg: 7.35e22, radius_m: 1.737e6,
@@ -303,6 +304,7 @@ mod tests {
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("solidComposition"));
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("materialInventory"));
         assert!(catalog.get("planet-a").unwrap().sections.interior.contains_key("giantEnvelope"));
+        assert!(catalog.get("planet-a").unwrap().sections.interior.contains_key("giantStructure"));
         assert!(catalog.get("moon-a").is_some());
         assert!(catalog.small_body_populations.is_empty());
         let planet = catalog.get("planet-a").unwrap();
