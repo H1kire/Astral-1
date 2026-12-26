@@ -43,6 +43,7 @@ pub mod planetary_cloud_microphysics;
 pub mod planetary_atmosphere_column;
 pub mod planetary_radiative_transfer;
 pub mod planetary_atmospheric_opacity;
+pub mod planetary_convection;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -556,6 +557,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-opacity result: {e}")))
+    }
+
+    /// Apply enthalpy-conserving dry convective adjustment to an atmospheric column.
+    #[wasm_bindgen]
+    pub fn adjust_atmospheric_convection_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_convection::ConvectiveAdjustmentInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid convective-adjustment input: {e}")))?;
+        let result = crate::planetary_convection::adjust_atmospheric_convection(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize convective-adjustment result: {e}")))
     }
 
     #[wasm_bindgen]
