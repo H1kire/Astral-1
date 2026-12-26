@@ -5,7 +5,7 @@ use psfe_core::stellar_population::{
 #[test]
 fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information() {
     let config = PopulationBatchConfig {
-        seed: "astral1-large-molecular-cloud-cluster-object-information-20261226-25x-volume-b84d21f6".into(),
+        seed: "astral1-ordinary-molecular-cloud-satellite-passports-20261226-7f3c9a21".into(),
         scenario: PopulationScenario::MolecularCloud,
         // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
         star_count: 0,
@@ -14,10 +14,10 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
         mean_metallicity_dex: 0.0,
         metallicity_scatter_dex: 0.12,
         virial_ratio: 0.5,
-        molecular_cloud_radius_pc: 29.24017738212866,
+        molecular_cloud_radius_pc: 10.0,
         molecular_cloud_temperature_k: 12.0,
         global_star_formation_efficiency: 0.002,
-        cloud_mass_solar: 250_000.0,
+        cloud_mass_solar: 10_000.0,
         nebula_clump_count: 6,
     };
 
@@ -165,6 +165,101 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
     assert_eq!(planets_with_interior, result.total_planet_count,
         "all generated planets must expose interior data in their passports");
 
+    // Every generated moon must carry its own completed static interior, surface,
+    // atmosphere/cloud (when retained), and versioned generation-export passport.
+    let mut satellites_with_passports = 0usize;
+    let mut satellites_with_interior = 0usize;
+    let mut satellites_with_rocky_crust = 0usize;
+    let mut satellites_with_ice_surface = 0usize;
+    let mut satellites_with_atmosphere_profile = 0usize;
+    let mut satellites_with_cloud_export = 0usize;
+    for system in &result.systems {
+        for planet in &system.planets {
+            let passports = planet.game_data.get("satellitePassports")
+                .and_then(serde_json::Value::as_object)
+                .expect("every generated planet must expose its satellite passport map");
+            assert_eq!(passports.len(), planet.satellite_count,
+                "every moon of planet {} must have exactly one passport", planet.id);
+            for moon in &planet.satellites {
+                let passport = passports.get(&moon.id)
+                    .unwrap_or_else(|| panic!("moon {} has no full passport", moon.id));
+                satellites_with_passports += 1;
+                assert_eq!(passport.get("id").and_then(serde_json::Value::as_str), Some(moon.id.as_str()));
+                assert_eq!(passport.get("parentId").and_then(serde_json::Value::as_str), Some(planet.id.as_str()));
+                let mass = passport.get("massKg").and_then(serde_json::Value::as_f64)
+                    .expect("moon passport must expose final mass");
+                let radius = passport.get("physicalRadiusM").and_then(serde_json::Value::as_f64)
+                    .expect("moon passport must expose physical radius");
+                assert!(mass.is_finite() && mass > 0.0);
+                assert!(radius.is_finite() && radius > 0.0);
+                assert!(passport.get("solidComposition").is_some_and(|value| value.is_object()));
+                let interior = passport.get("interior")
+                    .expect("every moon must export its own EOS interior");
+                let interior_layers = interior.get("layers").and_then(serde_json::Value::as_array)
+                    .expect("moon interior must expose radial material layers");
+                assert!(!interior_layers.is_empty(), "moon {} must have at least one interior layer", moon.id);
+                let interior_error = interior.get("massConservationErrorKg")
+                    .and_then(serde_json::Value::as_f64)
+                    .expect("moon interior must report mass-conservation residual");
+                assert!(interior_error.is_finite() && interior_error.abs() <= mass.max(1.0) * 1.0e-8);
+                satellites_with_interior += 1;
+
+                let structure = passport.get("planetaryStructure")
+                    .expect("moon must export its assembled crust/ice surface structure");
+                let archetype = structure.get("archetype").and_then(serde_json::Value::as_str)
+                    .expect("moon structure must expose its physical archetype");
+                if archetype == "icy" {
+                    let regions = structure.get("surfaceRegions").and_then(serde_json::Value::as_array)
+                        .expect("icy moon must expose surface ice regions");
+                    assert!(!regions.is_empty());
+                    satellites_with_ice_surface += 1;
+                } else {
+                    assert!(structure.get("crust").is_some_and(|value| !value.is_null()),
+                        "rocky moon {} must export a crust model", moon.id);
+                    satellites_with_rocky_crust += 1;
+                }
+
+                let atmosphere_regime = passport.get("atmosphereRegime")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("moon must declare whether its atmosphere is retained or absent");
+                if atmosphere_regime == "profiled" {
+                    let profile = passport.get("atmosphereProfile")
+                        .and_then(serde_json::Value::as_object)
+                        .expect("retained moon atmosphere must have a vertical profile");
+                    let layers = profile.get("layers").and_then(serde_json::Value::as_array)
+                        .expect("moon atmospheric profile must expose vertical layers");
+                    assert!(!layers.is_empty());
+                    satellites_with_atmosphere_profile += 1;
+                    let clouds = passport.get("cloudCondensation")
+                        .and_then(serde_json::Value::as_object)
+                        .expect("retained moon atmosphere must have a cloud-condensation result");
+                    let cloud_layers = clouds.get("layers").and_then(serde_json::Value::as_array)
+                        .expect("moon cloud export must expose layers");
+                    assert_eq!(cloud_layers.len(), layers.len());
+                    let export = passport.get("export")
+                        .expect("moon must export a versioned static generation artifact");
+                    assert_eq!(export.get("schemaVersion").and_then(serde_json::Value::as_u64), Some(1));
+                    assert!(export.get("atmosphereProfile").is_some_and(|value| !value.is_null()));
+                    assert!(export.get("cloudCondensation").is_some_and(|value| !value.is_null()));
+                    satellites_with_cloud_export += 1;
+                } else {
+                    assert_eq!(atmosphere_regime, "airless",
+                        "moon atmosphere regime must be either profiled or airless");
+                    assert!(passport.get("atmosphereProfile").is_none_or(serde_json::Value::is_null));
+                    assert!(passport.get("cloudCondensation").is_none_or(serde_json::Value::is_null));
+                }
+            }
+        }
+    }
+    assert!(result.total_satellite_count > 0,
+        "the ordinary molecular-cloud seed must exercise real satellite generation");
+    assert_eq!(satellites_with_passports, result.total_satellite_count,
+        "every generated satellite must receive a full passport");
+    assert_eq!(satellites_with_interior, result.total_satellite_count,
+        "every generated satellite must export its own interior");
+    assert_eq!(satellites_with_rocky_crust + satellites_with_ice_surface, result.total_satellite_count,
+        "every moon must have either a rocky crust or an icy surface model");
+
     let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
         (b.planet_count, b.satellite_count)
@@ -174,7 +269,7 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
     interesting.truncate(12);
 
     let report = serde_json::json!({
-        "reportType": "large-molecular-cloud-stellar-cluster-object-information",
+        "reportType": "ordinary-molecular-cloud-satellite-passport-acceptance",
         "seed": result.seed,
         "scenario": result.scenario,
         "cloudAudit": result.cloud_audit,
@@ -195,6 +290,12 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
             "planetCountWithAtmosphere": planets_with_atmosphere,
             "planetCountWithInterior": planets_with_interior,
             "planetCountWithUnifiedGiantStructure": planets_with_unified_giant_structure,
+            "satelliteCountWithPassports": satellites_with_passports,
+            "satelliteCountWithInterior": satellites_with_interior,
+            "satelliteCountWithRockyCrust": satellites_with_rocky_crust,
+            "satelliteCountWithIceSurface": satellites_with_ice_surface,
+            "satelliteCountWithAtmosphereProfile": satellites_with_atmosphere_profile,
+            "satelliteCountWithCloudExport": satellites_with_cloud_export,
             "representativePlanetPassportsByClass": representative_planet_passports
         },
         "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({
