@@ -336,11 +336,12 @@ fn build_unified_giant_structure_snapshot(
     use crate::planetary_giant_eos::{
         model_unified_giant_structure, HydrogenHeliumComposition, UnifiedGiantStructureInput,
     };
-    let archetype = match classification.classification {
-        PlanetClass::GasGiant => crate::planetary_structure::PlanetaryBodyArchetype::GasGiant,
-        PlanetClass::IceGiant => crate::planetary_structure::PlanetaryBodyArchetype::IceGiant,
-        _ => return Ok(None),
-    };
+    if !matches!(
+        &classification.classification,
+        PlanetClass::GasGiant | PlanetClass::IceGiant
+    ) {
+        return Ok(None);
+    }
     let envelope_mass = atmosphere.atmospheric_mass_kg;
     positive(total_mass_kg, "giantTotalMassKg")?;
     positive(solid_mass_kg, "giantSolidMassKg")?;
@@ -385,7 +386,6 @@ fn build_unified_giant_structure_snapshot(
             result.maximum_relative_density_residual,
         ));
     }
-    let _ = archetype;
     Ok(Some(result))
 }
 
