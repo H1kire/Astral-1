@@ -1856,6 +1856,7 @@ pub fn run_formation_pipeline(
                 let mut caveats = model.caveats.clone();
                 caveats.push("Satellite solid composition currently uses the parent system's two-zone water-snowline closure; local circumplanetary chemical gradients and isotopic chemistry are not yet resolved.".into());
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
+                let stellar_equilibrium_temperature_k = model.atmosphere.equilibrium_temperature_k;
                 let passport = serde_json::json!({
                     "id": model.id,
                     "parentId": satellite.parent_id,
@@ -1880,7 +1881,7 @@ pub fn run_formation_pipeline(
                     "orbitalEnvironment": {
                         "parentSemiMajorAxisM": parent.semi_major_axis_m,
                         "satelliteSemiMajorAxisM": satellite.final_semi_major_axis_m,
-                        "stellarEquilibriumTemperatureK": model.atmosphere.equilibrium_temperature_k,
+                        "stellarEquilibriumTemperatureK": stellar_equilibrium_temperature_k,
                         "tidalHeating": "not-yet-coupled"
                     },
                     "caveats": caveats
@@ -1929,9 +1930,11 @@ pub fn run_formation_pipeline(
             apply_tidal_lifecycle_to_satellites(
                 &body.id, body.final_mass_kg, &mut formed, None,
             );
-            formed.into_iter().map(|moon| serde_json::to_value(moon)
-                .map_err(|error| format!("Could not serialize satellite '{}': {error}", moon.id)))
-                .collect::<Result<Vec<_>, String>>()?
+            formed.into_iter().map(|moon| {
+                let satellite_id = moon.id.clone();
+                serde_json::to_value(moon)
+                    .map_err(|error| format!("Could not serialize satellite '{satellite_id}': {error}"))
+            }).collect::<Result<Vec<_>, String>>()?
         };
         let satellite_passports_for_parent = satellite_passports.iter()
             .filter(|(_, passport)| passport.get("parentId")
