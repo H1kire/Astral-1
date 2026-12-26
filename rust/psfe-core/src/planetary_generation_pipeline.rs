@@ -147,6 +147,11 @@ pub fn run_planetary_generation_pipeline(
             if !close(thermal_input.timestep_seconds, geology_input.timestep_seconds, REL_TOL) {
                 return Err("Thermal and volatile-geology timesteps must match.".into());
             }
+            let thermal_surface = thermal_input.layers.first()
+                .ok_or_else(|| "Thermal column requires a surface layer when volatile geology is coupled.".to_string())?;
+            if !close(thermal_surface.temperature_k, geology_input.surface_temperature_k, 1.0e-5) {
+                return Err("Thermal surface temperature must match the volatile-geology surface temperature.".into());
+            }
             if let Some(geology) = &volatile_geology {
                 if let Some(latent_flux) = geology.latent_surface_heat_flux_w_m2 {
                     thermal_input.surface_net_heat_flux_w_m2 += latent_flux;
