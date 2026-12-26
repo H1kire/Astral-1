@@ -337,7 +337,7 @@ mod tests {
         input.structure.interior = None;
         assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
         let mut input = sample();
-        input.mantle_volatile_mass_kg = input.structure.mantle_mass_kg + 1.0;
+        input.mantle_volatile_mass_kg = input.structure.mantle_mass_kg * 1.01;
         assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
     }
 
@@ -378,7 +378,7 @@ mod tests {
         let thermal = result.thermal_column.as_ref().unwrap();
         assert!((thermal.surface_energy_input_j_m2 - (25.0 + latent_flux) * dt).abs() < 1.0e-5);
         assert!((latent_flux - result.surface_atmosphere_exchange.surface_energy_change_j / (area * dt)).abs() < 1.0e-12);
-        assert!(thermal.energy_closure_error_j_m2.abs() < 1.0e-6);
+        assert!(thermal.energy_closure_relative_error < 1.0e-12);
     }
 
     #[test]
