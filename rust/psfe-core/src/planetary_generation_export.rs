@@ -19,8 +19,11 @@ pub struct PlanetaryGenerationExportInput {
     pub body_id: String,
     pub body_mass_kg: f64,
     pub body_radius_m: f64,
-    /// At least one of structure, giant_structure or atmosphere_profile must be supplied.
+    /// At least one of structure or atmosphere_profile must be supplied.
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
+    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
+    #[serde(default)]
+    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
     #[serde(default)]
     pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
@@ -46,9 +49,6 @@ pub struct PlanetaryGenerationExportSnapshot {
     pub body_mass_kg: f64,
     pub body_radius_m: f64,
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
-    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
-    #[serde(default)]
-    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     pub cloud_condensation: Option<AtmosphericCondensationSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,

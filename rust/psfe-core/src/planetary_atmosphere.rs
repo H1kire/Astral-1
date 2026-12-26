@@ -866,6 +866,7 @@ mod cloud_profile_coupling_tests {
                 body_mass_kg: super::vertical_profile_tests::sample().body_mass_kg,
                 body_radius_m: super::vertical_profile_tests::sample().body_radius_m,
                 structure: None,
+                giant_structure: None,
                 atmosphere_profile: Some(result.profile.clone()),
                 cloud_condensation: Some(result.condensation.clone()),
                 thermal_column: None,

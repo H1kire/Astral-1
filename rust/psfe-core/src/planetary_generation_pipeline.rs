@@ -233,7 +233,6 @@ pub fn run_planetary_generation_pipeline(
             body_mass_kg,
             body_radius_m,
             structure: Some(structure.clone()),
-            giant_structure: None,
             atmosphere_profile: atmosphere_clouds.as_ref().map(|value| value.profile.clone()),
             cloud_condensation: atmosphere_clouds.as_ref().map(|value| value.condensation.clone()),
             thermal_column: thermal_column.clone(),

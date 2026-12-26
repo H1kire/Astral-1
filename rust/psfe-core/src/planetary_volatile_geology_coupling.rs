@@ -762,6 +762,7 @@ mod batch_tests {
                 body_mass_kg: structure.body_mass_kg,
                 body_radius_m: structure.body_radius_m,
                 structure: Some(structure),
+                giant_structure: None,
                 atmosphere_profile: Some(atmosphere),
                 cloud_condensation: None,
                 thermal_column: None,
