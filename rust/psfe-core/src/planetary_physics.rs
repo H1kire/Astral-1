@@ -355,7 +355,7 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
     }).collect::<Vec<_>>();
     let accounted_solid_mass: f64 = layers.iter().map(|layer| layer.mass).sum();
     let central_density = shells.first().map(|shell| shell.rho).unwrap_or(0.0);
-    let central_radius = shells.first().map(|shell| shell.ro).unwrap_or(1.0);
+    let central_radius = shells.first().map(|shell| 0.5 * shell.ro).unwrap_or(1.0);
     let central_pressure = shells.first().map(|shell| shell.p).unwrap_or(0.0)
         + (2.0 * std::f64::consts::PI / 3.0) * G * central_density.powi(2) * central_radius.powi(2);
 
@@ -458,6 +458,10 @@ mod tests {
         assert!(result.radial_profile.windows(2).all(|pair| pair[0].radius_m < pair[1].radius_m));
         assert!(result.radial_profile.windows(2).all(|pair| pair[0].pressure_pa >= pair[1].pressure_pa));
         assert!(result.radial_profile.iter().all(|sample| sample.density_kg_m3.is_finite() && sample.density_kg_m3 > 0.0));
+        assert!(result.radial_profile.windows(2).any(|pair| {
+            pair[0].layer == pair[1].layer
+                && (pair[0].density_kg_m3 - pair[1].density_kg_m3).abs() / pair[0].density_kg_m3 > 1.0e-7
+        }));
         assert!(result.layers.iter().all(|layer| layer.effective_bulk_modulus_pa > 0.0 && !layer.eos_materials.is_empty()));
         assert!(result.central_pressure_pa > result.radial_profile.first().unwrap().pressure_pa);
     }
