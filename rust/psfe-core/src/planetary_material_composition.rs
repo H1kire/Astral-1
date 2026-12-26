@@ -39,6 +39,40 @@ pub struct MineralMassInventory {
     pub mass_fraction_of_solid: f64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlanetaryMaterialLayerKind {
+    Core,
+    Mantle,
+    Crust,
+    VolatileRichSurface,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryLayerMaterialSnapshot {
+    pub layer: PlanetaryMaterialLayerKind,
+    pub mass_kg: f64,
+    pub iron_nickel_alloy_mass_kg: f64,
+    pub organic_matter_mass_kg: f64,
+    pub mineral_inventory: Vec<MineralMassInventory>,
+    pub elemental_inventory: Vec<ElementMassInventory>,
+    pub mineral_mass_kg: f64,
+    pub elemental_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryLayeredMaterialCompositionSnapshot {
+    pub body_id: String,
+    pub solid_mass_kg: f64,
+    pub layers: Vec<PlanetaryLayerMaterialSnapshot>,
+    pub mass_conservation_error_kg: f64,
+    pub partition_basis: String,
+    pub caveats: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgassedVolatileFractions {
@@ -239,6 +273,108 @@ fn add_recipe(
 /// Resolve iron alloy, silicate rock recipes, water ice and carbonaceous phases
 /// into explicit mineral and elemental masses. Every output mass closes to the
 /// supplied solid-body mass; no untracked mass is silently discarded.
+/// Split the closed bulk inventory into core, mantle, crust and volatile-rich surface reservoirs.
+pub fn resolve_planetary_layered_material_composition(
+    input: &PlanetaryMaterialCompositionInput,
+) -> Result<PlanetaryLayeredMaterialCompositionSnapshot, String> {
+    validate(input)?;
+    let c = &input.solid_composition;
+    let mass = input.solid_mass_kg;
+    let iron = mass * c.iron;
+    let silicates = mass * c.silicates;
+    let water_ice = mass * c.water_ice;
+    let carbonaceous = mass * c.carbonaceous;
+    let mut mineral_maps = BTreeMap::<PlanetaryMaterialLayerKind, BTreeMap<Mineral, f64>>::new();
+    let mut alloy = BTreeMap::<PlanetaryMaterialLayerKind, f64>::new();
+    let mut organics = BTreeMap::<PlanetaryMaterialLayerKind, f64>::new();
+    alloy.insert(PlanetaryMaterialLayerKind::Core, iron);
+    add_recipe(mineral_maps.entry(PlanetaryMaterialLayerKind::Mantle).or_default(),
+        RockType::Peridotite, silicates * 0.85)?;
+    add_recipe(mineral_maps.entry(PlanetaryMaterialLayerKind::Crust).or_default(),
+        RockType::Basalt, silicates * 0.15)?;
+    for (layer, mineral, fraction) in [
+        (PlanetaryMaterialLayerKind::Mantle, Mineral::Graphite, 0.30),
+        (PlanetaryMaterialLayerKind::Crust, Mineral::Calcite, 0.15),
+        (PlanetaryMaterialLayerKind::Crust, Mineral::Dolomite, 0.10),
+        (PlanetaryMaterialLayerKind::Mantle, Mineral::Troilite, 0.15),
+        (PlanetaryMaterialLayerKind::Mantle, Mineral::Serpentine, 0.10),
+    ] {
+        *mineral_maps.entry(layer).or_default().entry(mineral).or_insert(0.0)
+            += carbonaceous * fraction;
+    }
+    let organic_mass = carbonaceous * 0.20;
+    organics.insert(PlanetaryMaterialLayerKind::Crust, organic_mass);
+    *mineral_maps.entry(PlanetaryMaterialLayerKind::VolatileRichSurface).or_default()
+        .entry(Mineral::WaterIce).or_insert(0.0) += water_ice;
+
+    let mineral_catalogue = mineral_catalog();
+    let element_catalogue = element_catalog();
+    let mut layers = Vec::new();
+    for layer in [PlanetaryMaterialLayerKind::Core, PlanetaryMaterialLayerKind::Mantle,
+        PlanetaryMaterialLayerKind::Crust, PlanetaryMaterialLayerKind::VolatileRichSurface] {
+        let minerals = mineral_maps.remove(&layer).unwrap_or_default();
+        let alloy_mass = alloy.get(&layer).copied().unwrap_or(0.0);
+        let organic_mass = organics.get(&layer).copied().unwrap_or(0.0);
+        let mineral_mass = minerals.values().sum::<f64>();
+        let mut elements = BTreeMap::<Element, f64>::new();
+        for (mineral, mineral_kg) in &minerals {
+            let definition = mineral_catalogue.iter().find(|item| item.mineral == *mineral)
+                .ok_or_else(|| format!("Missing mineral definition for {mineral:?}."))?;
+            for (element, fraction) in &definition.elemental_mass_fractions {
+                *elements.entry(*element).or_insert(0.0) += mineral_kg * fraction;
+            }
+        }
+        if alloy_mass > 0.0 {
+            *elements.entry(Element::Iron).or_insert(0.0) += alloy_mass * 0.90;
+            *elements.entry(Element::Nickel).or_insert(0.0) += alloy_mass * 0.10;
+        }
+        if organic_mass > 0.0 {
+            for (element, fraction) in [(Element::Carbon, 0.55), (Element::Hydrogen, 0.10),
+                (Element::Oxygen, 0.20), (Element::Nitrogen, 0.10), (Element::Sulfur, 0.05)] {
+                *elements.entry(element).or_insert(0.0) += organic_mass * fraction;
+            }
+        }
+        let layer_mass = mineral_mass + alloy_mass + organic_mass;
+        if layer_mass <= 0.0 { continue; }
+        let elemental_mass = elements.values().sum::<f64>();
+        let error = elemental_mass - layer_mass;
+        if error.abs() > layer_mass.max(1.0) * 1.0e-10 {
+            return Err(format!("Layer {layer:?} elemental inventory does not close."));
+        }
+        let mineral_inventory = minerals.into_iter().map(|(mineral, mass_kg)| {
+            let definition = mineral_catalogue.iter().find(|item| item.mineral == mineral)
+                .expect("mineral catalogue entry checked above");
+            MineralMassInventory { mineral, name: definition.name.clone(), formula: definition.formula.clone(),
+                mass_kg, mass_fraction_of_solid: mass_kg / mass }
+        }).collect();
+        let elemental_inventory = elements.into_iter().map(|(element, mass_kg)| {
+            let definition = element_catalogue.iter().find(|item| item.element == element)
+                .expect("element catalogue contains every resolved element");
+            ElementMassInventory { element, symbol: definition.symbol.clone(), mass_kg,
+                mass_fraction_of_solid: mass_kg / mass }
+        }).collect();
+        layers.push(PlanetaryLayerMaterialSnapshot { layer, mass_kg: layer_mass,
+            iron_nickel_alloy_mass_kg: alloy_mass, organic_matter_mass_kg: organic_mass,
+            mineral_inventory, elemental_inventory, mineral_mass_kg: mineral_mass,
+            elemental_mass_kg: elemental_mass, mass_conservation_error_kg: error });
+    }
+    let accounted = layers.iter().map(|layer| layer.mass_kg).sum::<f64>();
+    let error = accounted - mass;
+    if error.abs() > mass.max(1.0) * 1.0e-10 {
+        return Err("Layered mineral reservoirs do not close to the supplied solid mass.".into());
+    }
+    Ok(PlanetaryLayeredMaterialCompositionSnapshot {
+        body_id: input.body_id.clone(), solid_mass_kg: mass, layers,
+        mass_conservation_error_kg: error,
+        partition_basis: "Iron-nickel alloy is assigned to the core; silicates use an 85% peridotite mantle and 15% basaltic crust split; carbonaceous phases follow explicit graphite/sulfide/serpentine mantle and carbonate/organic crust recipes; water ice is retained in a volatile-rich surface reservoir.".into(),
+        caveats: vec![
+            "The 85/15 silicate mantle/crust split and carbonaceous layer partition are reduced-order differentiation priors, not a solved magma-ocean crystallization or fractional-crystallization history.".into(),
+            "Mineral identities and elemental abundances use ideal end-member stoichiometry; pressure-dependent polymorphs, solid solutions, trace elements and isotopes are not resolved.".into(),
+            "The volatile-rich surface reservoir is a material inventory, not a claim that all water ice remains exposed at the final surface; burial, ocean formation and atmospheric exchange are separate coupled processes.".into(),
+        ],
+    })
+}
+
 pub fn resolve_planetary_material_composition(
     input: &PlanetaryMaterialCompositionInput,
 ) -> Result<PlanetaryMaterialCompositionSnapshot, String> {
@@ -402,6 +538,21 @@ mod tests {
         assert!((result.water_vapour + result.carbon_dioxide + result.nitrogen - 1.0).abs() < 1.0e-10);
         assert!(result.carbon_dioxide > 0.0);
         assert!(result.nitrogen > 0.0);
+    }
+
+    #[test]
+    fn layered_material_inventory_closes_and_separates_core_mantle_crust_and_ice() {
+        let result = resolve_planetary_layered_material_composition(&sample()).unwrap();
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Core));
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Mantle));
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Crust));
+        assert!((result.layers.iter().map(|layer| layer.mass_kg).sum::<f64>()
+            - result.solid_mass_kg).abs() / result.solid_mass_kg < 1.0e-10);
+        let mantle = result.layers.iter().find(|layer| layer.layer == PlanetaryMaterialLayerKind::Mantle).unwrap();
+        assert!(mantle.mineral_inventory.iter().any(|item| item.mineral == Mineral::Forsterite));
+        let crust = result.layers.iter().find(|layer| layer.layer == PlanetaryMaterialLayerKind::Crust).unwrap();
+        assert!(crust.mineral_inventory.iter().any(|item| item.mineral == Mineral::Calcite));
+        assert!(crust.organic_matter_mass_kg > 0.0);
     }
 
     #[test]
