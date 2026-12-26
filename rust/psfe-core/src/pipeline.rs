@@ -1829,15 +1829,8 @@ pub fn run_formation_pipeline(
                 },
             },
         )?;
-        let atmospheric_elemental_composition = crate::planetary_material_composition::resolve_atmospheric_elemental_inventory(
-            &crate::planetary_material_composition::AtmosphericElementalInventoryInput {
-                body_id: body.id.clone(),
-                hydrogen_helium_mass_kg: body.atmosphere.species_mass_kg.hydrogen_helium_kg,
-                water_vapour_mass_kg: body.atmosphere.species_mass_kg.water_vapour_kg,
-                carbon_dioxide_mass_kg: body.atmosphere.species_mass_kg.carbon_dioxide_kg,
-                nitrogen_mass_kg: body.atmosphere.species_mass_kg.nitrogen_kg,
-            },
-        )?;
+        let layered_material_composition = &body.layered_material_composition;
+        let atmospheric_elemental_composition = &body.atmospheric_elemental_inventory;
         let giant_envelope = if matches!(
             &body.classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
@@ -1892,6 +1885,7 @@ pub fn run_formation_pipeline(
             },
             "solidComposition": body.solid_composition,
             "mineralogicalComposition": mineralogical_composition,
+            "layeredMaterialComposition": layered_material_composition,
             "atmosphericElementalComposition": atmospheric_elemental_composition,
             "giantEnvelope": giant_envelope,
             "materialInventory": body.material_inventory,
