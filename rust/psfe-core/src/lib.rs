@@ -39,6 +39,7 @@ pub mod planetary_surface_atmosphere_thermal_coupling;
 pub mod planetary_surface_water_cycle;
 pub mod planetary_hydrology;
 pub mod planetary_hydrology_geology;
+pub mod planetary_geological_hydrology_pipeline;
 pub mod planetary_crust;
 pub mod planetary_interior;
 pub mod planetary_core;
@@ -692,6 +693,18 @@ mod wasm_api {
         ).map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize regional hydrology parameters: {e}")))
+    }
+
+    /// Derive regional soil capacity/conductivity and evolve one conservative hydrology step.
+    #[wasm_bindgen]
+    pub fn evolve_geological_hydrology_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_geological_hydrology_pipeline::GeologicalHydrologyStepInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid geological hydrology pipeline input: {e}")))?;
+        let result = crate::planetary_geological_hydrology_pipeline::evolve_geological_hydrology(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize geological hydrology pipeline result: {e}")))
     }
 
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
