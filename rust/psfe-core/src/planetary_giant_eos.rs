@@ -132,8 +132,8 @@ pub fn evaluate_hydrogen_helium_eos(input: &HydrogenHeliumEosInput) -> Result<Hy
     input.composition.validate()?;
 
     let target = input.pressure_pa.max(1.0e-3);
-    let mut low = 1.0e-10;
-    let mut high = 1.0e8;
+    let mut low: f64 = 1.0e-10;
+    let mut high: f64 = 1.0e8;
     for _ in 0..160 {
         let mid = (low * high).sqrt();
         let (pressure, _, _, _) = pressure_at_density(mid, input.pressure_pa, input.temperature_k, &input.composition);
@@ -166,7 +166,7 @@ pub fn evaluate_hydrogen_helium_eos(input: &HydrogenHeliumEosInput) -> Result<Hy
     Ok(HydrogenHeliumEosState {
         pressure_pa: input.pressure_pa, temperature_k: input.temperature_k,
         density_kg_m3: density, isothermal_bulk_modulus_pa: bulk,
-        mean_molecular_weight_kg_per_mol: mu,
+        mean_particle_mass_kg: mu,
         molecular_hydrogen_fraction: 1.0 - dissociation,
         dissociated_hydrogen_fraction: dissociation,
         ionization_fraction: ionization,
