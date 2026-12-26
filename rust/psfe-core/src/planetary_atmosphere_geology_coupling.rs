@@ -89,7 +89,8 @@ pub fn evolve_planetary_atmosphere_geology_coupling(
 
     let atmosphere_closure_j_m2 =
         -atmosphere.radiative_energy_closure_error_w_m2 * radiative_input.timestep_seconds;
-    let combined_closure = atmosphere_closure_j_m2 + geology.energy_closure_error_j_m2;
+    let geology_closure_j_m2 = geology.energy_closure_error_j_m2;
+    let combined_closure = atmosphere_closure_j_m2 + geology_closure_j_m2;
 
     Ok(PlanetaryAtmosphereGeologyCouplingSnapshot {
         body_id: geology.body_id.clone(),
@@ -97,7 +98,7 @@ pub fn evolve_planetary_atmosphere_geology_coupling(
         geology,
         transferred_surface_radiative_flux_w_m2: transferred_flux,
         atmosphere_radiative_closure_error_j_m2: atmosphere_closure_j_m2,
-        geology_energy_closure_error_j_m2: geology.energy_closure_error_j_m2,
+        geology_energy_closure_error_j_m2: geology_closure_j_m2,
         combined_energy_closure_error_j_m2: combined_closure,
         caveats: vec![
             "One split step is used: atmospheric grey radiation and dry convection, followed by conductive exchange through a representative surface-crust-upper-mantle column.".into(),
