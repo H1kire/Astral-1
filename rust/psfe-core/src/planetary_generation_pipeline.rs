@@ -607,7 +607,7 @@ mod tests {
         let atmosphere = result.atmosphere_clouds.as_ref()
             .expect("a retained satellite atmosphere must be converted into a vertical profile");
         assert_eq!(atmosphere.profile.body_id, body.id);
-        assert_eq!(atmosphere.profile.atmosphere_mass_kg, body.atmosphere.atmospheric_mass_kg);
+        assert_eq!(atmosphere.profile.atmospheric_mass_kg, body.atmosphere.atmospheric_mass_kg);
         assert_eq!(atmosphere.profile.layers.len(), 2);
         assert_eq!(atmosphere.condensation.layers.len(), atmosphere.profile.layers.len());
         assert!(result.export.atmosphere_profile.is_some());
