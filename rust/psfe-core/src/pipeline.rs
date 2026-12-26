@@ -1815,14 +1815,45 @@ pub fn run_formation_pipeline(
             // planet or attach a passport to a missing object.
             let Some(parent) = planetary_post_processing.bodies.iter()
                 .find(|body| body.id == satellite.parent_id) else { continue; };
-            let composition = if parent.semi_major_axis_m < snow_line_m {
-                PostProcessingComposition {
-                    iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
-                }
+            let cpd_temperature_k = if satellite.origin == "circumplanetary-disk" {
+                request.satellite_lifecycle.as_ref()
+                    .and_then(|lifecycle_input| lifecycle_input.circumplanetary_hydrodynamics_2d.iter()
+                        .find(|hydro| hydro.parent_id == satellite.parent_id))
+                    .and_then(|hydro| {
+                        let azimuthal_cells = hydro.input.azimuthal_cells;
+                        if azimuthal_cells == 0 { return None; }
+                        let radial_index = hydro.input.radial_edges_m.windows(2)
+                            .position(|edges| satellite.initial_semi_major_axis_m >= edges[0]
+                                && satellite.initial_semi_major_axis_m <= edges[1])?;
+                        let start = radial_index * azimuthal_cells;
+                        let end = start + azimuthal_cells;
+                        let ring_temperatures = hydro.input.temperature_k.get(start..end)?;
+                        if ring_temperatures.is_empty() { return None; }
+                        let mean = ring_temperatures.iter().sum::<f64>() / ring_temperatures.len() as f64;
+                        if mean.is_finite() && mean > 0.0 { Some(mean) } else { None }
+                    })
             } else {
-                PostProcessingComposition {
-                    iron: 0.20, silicates: 0.45, water_ice: 0.20, carbonaceous: 0.15,
-                }
+                None
+            };
+            let ice_fraction = if let Some(temperature_k) = cpd_temperature_k {
+                // A 150–190 K transition avoids an artificial discontinuity at
+                // the water condensation boundary in the supplied CPD field.
+                ((190.0 - temperature_k) / 40.0).clamp(0.0, 1.0)
+            } else if parent.semi_major_axis_m < snow_line_m {
+                0.0
+            } else {
+                1.0
+            };
+            let composition = PostProcessingComposition {
+                iron: 0.25 - 0.05 * ice_fraction,
+                silicates: 0.5625 - 0.1125 * ice_fraction,
+                water_ice: 0.20 * ice_fraction,
+                carbonaceous: 0.1875 - 0.0375 * ice_fraction,
+            };
+            let composition_source = if cpd_temperature_k.is_some() {
+                "supplied-circumplanetary-hydrodynamics-temperature"
+            } else {
+                "parent-star-water-snowline-fallback"
             };
             embryos.push(PostProcessingEmbryo {
                 id: satellite.id.clone(),
@@ -1857,9 +1888,16 @@ pub fn run_formation_pipeline(
                 let generation = crate::planetary_generation_pipeline::run_satellite_planetary_generation_pipeline(model)?;
                 let mut caveats = model.caveats.clone();
                 caveats.extend(generation.caveats.clone());
-                caveats.push("Satellite solid composition currently uses the parent system's two-zone water-snowline closure; local circumplanetary chemical gradients and isotopic chemistry are not yet resolved.".into());
+                if cpd_temperature_k.is_none() {
+                    caveats.push("No matching local 2D circumplanetary temperature field was supplied; this satellite uses the parent-star water-snowline fallback for bulk ice fraction.".into());
+                }
+                caveats.push("Isotopic chemistry, radial volatile fractionation and species-specific grain sorting in the circumplanetary disk are not yet resolved.".into());
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
                 let stellar_equilibrium_temperature_k = model.atmosphere.equilibrium_temperature_k;
+                let stellar_flux_wm2 = request.star.luminosity_w
+                    / (4.0 * std::f64::consts::PI * parent.semi_major_axis_m.powi(2));
+                let parent_hill_radius_m = parent.semi_major_axis_m
+                    * (parent.final_mass_kg / (3.0 * request.star.mass_kg)).cbrt();
                 let crust = generation.structure.crust.clone();
                 let atmosphere_profile = generation.atmosphere_clouds.as_ref()
                     .map(|result| result.profile.clone());
@@ -1896,6 +1934,8 @@ pub fn run_formation_pipeline(
                     "bulkDensityKgM3": model.bulk_density_kg_m3,
                     "classification": model.classification,
                     "solidComposition": model.solid_composition,
+                    "compositionSource": composition_source,
+                    "cpdTemperatureK": cpd_temperature_k,
                     "layeredMaterialComposition": model.layered_material_composition,
                     "atmosphericElementalInventory": model.atmospheric_elemental_inventory,
                     "materialInventory": model.material_inventory,
@@ -1915,8 +1955,13 @@ pub fn run_formation_pipeline(
                     "cloudCondensation": cloud_condensation,
                     "thermal": model.thermal,
                     "orbitalEnvironment": {
+                        "parentMassKg": parent.final_mass_kg,
+                        "parentRadiusM": parent.physical_radius_m,
                         "parentSemiMajorAxisM": parent.semi_major_axis_m,
+                        "parentHillRadiusM": parent_hill_radius_m,
                         "satelliteSemiMajorAxisM": satellite.final_semi_major_axis_m,
+                        "satelliteEccentricity": satellite.eccentricity,
+                        "stellarFluxWm2": stellar_flux_wm2,
                         "stellarEquilibriumTemperatureK": stellar_equilibrium_temperature_k,
                         "tidalHeating": "not-yet-coupled"
                     },
