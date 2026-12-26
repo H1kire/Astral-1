@@ -418,7 +418,8 @@ mod tests {
         assert_eq!(result.thermal_input.layers[2].thermal_conductivity_w_mk, 2.5);
         assert_eq!(result.thermal_input.surface_net_heat_flux_w_m2, 0.0);
         assert_eq!(result.thermal_input.layers[0].temperature_k, 290.0);
-        assert_eq!(result.thermal_input.layers[2].specific_heat_j_kg_k, 1200.0);
+        let expected_lithosphere_cp = derive_rock_thermal_properties(RockType::Basalt, 0.08).unwrap().specific_heat_j_kg_k;
+        assert!((result.thermal_input.layers[2].specific_heat_j_kg_k - expected_lithosphere_cp).abs() < 1.0e-10);
         assert!(result.thermal_input.layers.iter().all(|layer| layer.thermal_conductivity_w_mk > 0.0));
     }
 
