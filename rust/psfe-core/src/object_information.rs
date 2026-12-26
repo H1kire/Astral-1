@@ -133,9 +133,14 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
     copy_fields(&mut info.sections.atmosphere, passport,
         &["atmosphere", "atmosphereRegime", "atmosphereProfile", "atmosphericComposition",
           "atmosphericElementalComposition", "atmosphericElementalInventory",
-          "surfacePressurePa", "meanMolecularWeight",
-          "atmosphereMassKg", "scaleHeightM", "cloudCondensation", "cloudLayers"],
+          "cloudCondensation", "cloudLayers"],
         "satellite planetary-generation passport");
+    if let Some(atmosphere) = passport.get("atmosphere") {
+        copy_fields(&mut info.sections.atmosphere, atmosphere,
+            &["surfacePressurePa", "atmosphericMassKg", "atmosphericScaleHeightM",
+              "meanMolecularMassKg"],
+            "satellite atmosphere model");
+    }
     copy_fields(&mut info.sections.thermal, passport,
         &["thermal", "thermalColumn", "temperatureK", "equilibriumTemperatureK",
           "surfaceTemperatureK", "internalHeatFluxWm2", "albedo"],
@@ -369,9 +374,13 @@ mod tests {
                 "solidComposition": {"waterIce": 0.62, "silicates": 0.30, "iron": 0.08},
                 "structure": {"crust": {"iceShellThicknessM": 12000.0}},
                 "interior": {"subsurfaceOcean": {"present": true, "depthM": 25000.0}},
-                "atmosphere": {"surfacePressurePa": 1.0e5, "atmosphereMassKg": 1.0e16},
+                "atmosphere": {
+                    "surfacePressurePa": 1.0e5,
+                    "atmosphericMassKg": 1.0e16,
+                    "atmosphericScaleHeightM": 1.0e6,
+                    "meanMolecularMassKg": 2.3e-3
+                },
                 "atmosphereRegime": "profiled",
-                "surfacePressurePa": 1.0e5,
                 "thermal": {"surfaceTemperatureK": 110.0},
                 "cloudCondensation": {"totalCondensateMassKg": 1.0e9},
                 "export": {"schemaVersion": 1, "bodyId": "moon-a"},
@@ -386,6 +395,10 @@ mod tests {
         assert!(moon.sections.interior.contains_key("planetaryGenerationExport"));
         assert!(moon.sections.atmosphere.contains_key("atmosphere"));
         assert!(moon.sections.atmosphere.contains_key("atmosphereRegime"));
+        assert!(moon.sections.atmosphere.contains_key("surfacePressurePa"));
+        assert!(moon.sections.atmosphere.contains_key("atmosphericMassKg"));
+        assert!(moon.sections.atmosphere.contains_key("atmosphericScaleHeightM"));
+        assert!(moon.sections.atmosphere.contains_key("meanMolecularMassKg"));
         assert!(moon.sections.atmosphere.contains_key("cloudCondensation"));
         assert!(moon.sections.thermal.contains_key("thermal"));
         assert!(moon.caveats.iter().any(|item| item == "Synthetic test passport."));
