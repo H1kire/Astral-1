@@ -235,6 +235,8 @@ mod tests {
     #[test]
     fn positive_energy_melts_and_negative_energy_freezes_water() {
         let mut request = input();
+        // Isolate the phase-energy ledger from vapour exchange in this test.
+        request.water_exchange.accommodation_coefficient = Some(0.0);
         request.initial_surface_phase = surface_phase_state_from_enthalpy(
             &request.phase_parameters, 0.0,
         ).unwrap();
