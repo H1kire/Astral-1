@@ -184,7 +184,7 @@ pub fn run_planetary_generation_pipeline(
             {
                 return Err("Atmospheric radiative and solid thermal surface temperature/heat capacity must match.".into());
             }
-            thermal_input.surface_net_heat_flux_w_m2 += radiative.atmosphere.radiative.surface_net_radiative_flux_w_m2;
+            thermal_input.surface_net_heat_flux_w_m2 += radiative.radiative.surface_net_radiative_flux_w_m2;
         }
         if let Some(geology_input) = &input.volatile_geology {
             if !close(thermal_input.timestep_seconds, geology_input.timestep_seconds, REL_TOL) {
