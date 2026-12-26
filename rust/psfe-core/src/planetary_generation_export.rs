@@ -1,0 +1,288 @@
+//! Stable, static export package for generated planetary state.
+//!
+//! The package joins independently generated geology, atmospheric structure and a
+//! representative thermal column. It is a generation artifact for the game to read;
+//! it does not advance any of these systems during gameplay.
+
+use serde::{Deserialize, Serialize};
+
+use crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot;
+use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
+use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryGenerationExportInput {
+    /// At least one of structure or atmosphere_profile must be supplied.
+    pub structure: Option<PlanetaryStructureAssemblySnapshot>,
+    pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
+    /// Optional representative final thermal-column state, not a runtime simulation.
+    pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryGenerationExportSnapshot {
+    pub schema_version: u32,
+    pub body_id: String,
+    pub body_mass_kg: f64,
+    pub body_radius_m: f64,
+    pub structure: Option<PlanetaryStructureAssemblySnapshot>,
+    pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
+    pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
+    pub caveats: Vec<String>,
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0e-8 * a.abs().max(b.abs()).max(1.0)
+}
+
+fn positive(value: f64, name: &str) -> Result<(), String> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(format!("{name} must be finite and positive."));
+    }
+    Ok(())
+}
+
+/// Assemble final generation-side descriptors into one versioned, game-readable artifact.
+///
+/// The component solvers remain independent. This adapter checks shared identity and
+/// geometry, then preserves their outputs without inventing missing layers or physics.
+pub fn build_planetary_generation_export(
+    input: &PlanetaryGenerationExportInput,
+) -> Result<PlanetaryGenerationExportSnapshot, String> {
+    if input.structure.is_none() && input.atmosphere_profile.is_none() {
+        return Err("At least a solid structure or atmospheric profile is required.".into());
+    }
+
+    let (body_id, body_mass_kg, body_radius_m) = if let Some(structure) = &input.structure {
+        if structure.body_id.trim().is_empty() {
+            return Err("Structure body ID must not be empty.".into());
+        }
+        positive(structure.body_mass_kg, "structure.bodyMassKg")?;
+        positive(structure.body_radius_m, "structure.bodyRadiusM")?;
+        if !structure.accounted_solid_mass_kg.is_finite()
+            || structure.accounted_solid_mass_kg < 0.0
+            || !structure.unassigned_mass_kg.is_finite()
+            || structure.unassigned_mass_kg < 0.0
+            || !close(
+                structure.accounted_solid_mass_kg + structure.unassigned_mass_kg,
+                structure.body_mass_kg,
+            )
+        {
+            return Err("Structure mass ledger must close to its declared body mass.".into());
+        }
+        (
+            structure.body_id.clone(),
+            structure.body_mass_kg,
+            structure.body_radius_m,
+        )
+    } else {
+        let atmosphere = input.atmosphere_profile.as_ref().unwrap();
+        if atmosphere.body_id.trim().is_empty() {
+            return Err("Atmospheric profile body ID must not be empty.".into());
+        }
+        positive(atmosphere.body_mass_kg, "atmosphereProfile.bodyMassKg")?;
+        positive(atmosphere.body_radius_m, "atmosphereProfile.bodyRadiusM")?;
+        (
+            atmosphere.body_id.clone(),
+            atmosphere.body_mass_kg,
+            atmosphere.body_radius_m,
+        )
+    };
+
+    if let Some(atmosphere) = &input.atmosphere_profile {
+        if atmosphere.body_id != body_id {
+            return Err("Structure and atmosphere profile body IDs must match.".into());
+        }
+        if !close(atmosphere.body_mass_kg, body_mass_kg)
+            || !close(atmosphere.body_radius_m, body_radius_m)
+        {
+            return Err("Structure and atmosphere profile mass/radius must describe the same body.".into());
+        }
+        if !atmosphere.atmospheric_mass_kg.is_finite()
+            || atmosphere.atmospheric_mass_kg < 0.0
+            || !atmosphere.surface_pressure_pa.is_finite()
+            || atmosphere.surface_pressure_pa < 0.0
+        {
+            return Err("Atmospheric mass and surface pressure must be finite and non-negative.".into());
+        }
+    }
+
+    if let Some(thermal) = &input.thermal_column {
+        if thermal.body_id != body_id {
+            return Err("Thermal column body ID must match the planetary export.".into());
+        }
+        if !thermal.energy_closure_error_j_m2.is_finite()
+            || !thermal.energy_closure_relative_error.is_finite()
+            || !thermal.maximum_stability_ratio.is_finite()
+            || thermal.maximum_stability_ratio < 0.0
+        {
+            return Err("Thermal-column diagnostics must be finite and stability ratio non-negative.".into());
+        }
+    }
+
+    let mut caveats = vec![
+        "This is a static generation/export artifact. Astral-1 may render the supplied state but does not evolve geology, atmosphere or thermal layers at runtime.".into(),
+        "Only supplied component snapshots are exported; absent structure, atmosphere or thermal data are not inferred.".into(),
+        "The atmospheric vertical profile includes its own cloud-condensate fractions; cloud appearance remains a rendering concern.".into(),
+        "The thermal column is a representative reduced-order column and must not be interpreted as a globally resolved temperature map.".into(),
+    ];
+    if let Some(value) = &input.structure {
+        caveats.extend(value.caveats.clone());
+    }
+    if let Some(value) = &input.atmosphere_profile {
+        caveats.extend(value.caveats.clone());
+    }
+    if let Some(value) = &input.thermal_column {
+        caveats.extend(value.caveats.clone());
+    }
+
+    Ok(PlanetaryGenerationExportSnapshot {
+        schema_version: 1,
+        body_id,
+        body_mass_kg,
+        body_radius_m,
+        structure: input.structure.clone(),
+        atmosphere_profile: input.atmosphere_profile.clone(),
+        thermal_column: input.thermal_column.clone(),
+        caveats,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planetary_structure::PlanetaryBodyArchetype;
+    use crate::planetary_thermal_coupling::PlanetaryThermalLayerDomain;
+
+    fn structure() -> PlanetaryStructureAssemblySnapshot {
+        PlanetaryStructureAssemblySnapshot {
+            body_id: "world-a".into(),
+            archetype: PlanetaryBodyArchetype::Terrestrial,
+            body_mass_kg: 1.0e20,
+            body_radius_m: 1.0e6,
+            crust: None,
+            interior: None,
+            core: None,
+            core_mass_kg: 0.0,
+            surface_regions: vec![],
+            surface_deposit_mass_kg: 0.0,
+            crust_mass_kg: 0.0,
+            mantle_mass_kg: 0.0,
+            accounted_solid_mass_kg: 6.0e19,
+            unassigned_mass_kg: 4.0e19,
+            caveats: vec!["test geology".into()],
+        }
+    }
+
+    fn atmosphere() -> AtmosphericVerticalProfileSnapshot {
+        AtmosphericVerticalProfileSnapshot {
+            body_id: "world-a".into(),
+            atmosphere_regime: "thin".into(),
+            surface_pressure_pa: 8.0e4,
+            atmospheric_mass_kg: 1.0e16,
+            surface_gravity_m_per_s2: 6.67,
+            mean_molecular_mass_kg_per_mol: 0.029,
+            total_profile_thickness_m: 8.0e4,
+            layers: vec![],
+            caveats: vec!["test atmosphere".into()],
+        }
+    }
+
+    fn thermal() -> PlanetaryThermalCouplingSnapshot {
+        PlanetaryThermalCouplingSnapshot {
+            body_id: "world-a".into(),
+            timestep_seconds: 1.0e6,
+            layers: vec![crate::planetary_thermal_coupling::PlanetaryThermalLayerSnapshot {
+                id: "surface".into(),
+                domain: PlanetaryThermalLayerDomain::Surface,
+                areal_heat_capacity_j_m2_k: 1.0e6,
+                temperature_before_k: 280.0,
+                temperature_after_k: 281.0,
+                conductive_energy_change_j_m2: 0.0,
+                external_energy_change_j_m2: 1.0e6,
+                net_energy_change_j_m2: 1.0e6,
+            }],
+            surface_energy_input_j_m2: 1.0e6,
+            basal_internal_energy_input_j_m2: 0.0,
+            total_external_energy_input_j_m2: 1.0e6,
+            initial_column_energy_j_m2: 1.0e8,
+            final_column_energy_j_m2: 1.01e8,
+            energy_closure_error_j_m2: 0.0,
+            energy_closure_relative_error: 0.0,
+            maximum_stability_ratio: 0.25,
+            caveats: vec![],
+        }
+    }
+
+    #[test]
+    fn packages_solid_structure_and_atmosphere_under_one_body_identity() {
+        let result = build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: Some(structure()),
+            atmosphere_profile: Some(atmosphere()),
+            thermal_column: Some(thermal()),
+        }).unwrap();
+        assert_eq!(result.schema_version, 1);
+        assert_eq!(result.body_id, "world-a");
+        assert!(result.structure.is_some());
+        assert!(result.atmosphere_profile.is_some());
+        assert!(result.thermal_column.is_some());
+    }
+
+    #[test]
+    fn supports_atmosphere_only_giant_body_export() {
+        let result = build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: None,
+            atmosphere_profile: Some(atmosphere()),
+            thermal_column: None,
+        }).unwrap();
+        assert!(result.structure.is_none());
+        assert_eq!(result.body_mass_kg, 1.0e20);
+    }
+
+    #[test]
+    fn rejects_missing_components_and_mismatched_body_ids() {
+        assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: None, atmosphere_profile: None, thermal_column: None,
+        }).is_err());
+
+        let mut profile = atmosphere();
+        profile.body_id = "other".into();
+        assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: Some(structure()),
+            atmosphere_profile: Some(profile),
+            thermal_column: None,
+        }).is_err());
+    }
+
+    #[test]
+    fn rejects_geometry_mismatch_and_open_structure_mass_ledger() {
+        let mut profile = atmosphere();
+        profile.body_radius_m = 2.0e6;
+        assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: Some(structure()),
+            atmosphere_profile: Some(profile),
+            thermal_column: None,
+        }).is_err());
+
+        let mut solid = structure();
+        solid.unassigned_mass_kg = 1.0;
+        assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: Some(solid),
+            atmosphere_profile: None,
+            thermal_column: None,
+        }).is_err());
+    }
+
+    #[test]
+    fn rejects_thermal_snapshot_for_another_body() {
+        let mut column = thermal();
+        column.body_id = "other".into();
+        assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            structure: Some(structure()),
+            atmosphere_profile: None,
+            thermal_column: Some(column),
+        }).is_err());
+    }
+}
