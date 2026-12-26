@@ -316,6 +316,7 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
             water_vapour_mass_fraction: 0.0,
             carbon_dioxide_mass_fraction: 0.0,
             nitrogen_mass_fraction: 0.0,
+            elemental_mass_fractions: Vec::new(),
         });
     }
     if volatile_mass > 0.0 {
