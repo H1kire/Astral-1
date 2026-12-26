@@ -270,6 +270,30 @@ pub fn build_planetary_thermal_column_from_structure(
         temperature_k: mantle.mean_temperature_k,
     });
 
+    // When a non-zero basal geothermal flux is supplied, initialize a
+    // quasi-steady conductive gradient from the surface downward. A zero flux
+    // preserves the temperatures already produced by the geology/interior models.
+    if input.basal_internal_heat_flux_w_m2.abs() > 1.0e-12 {
+        let upward_heat_flux = input.basal_internal_heat_flux_w_m2;
+        let mut resistance_to_layer_top = 0.0;
+        for layer in &mut layers {
+            let half_layer_resistance =
+                0.5 * layer.thickness_m / layer.thermal_conductivity_w_mk;
+            let center_resistance = resistance_to_layer_top + half_layer_resistance;
+            let temperature = input.surface_temperature_k
+                + upward_heat_flux * center_resistance;
+            if !temperature.is_finite() || temperature <= 0.0 {
+                return Err(format!(
+                    "Geothermal initial profile produced a non-physical temperature in layer '{}'.",
+                    layer.id
+                ));
+            }
+            layer.temperature_k = temperature;
+            resistance_to_layer_top +=
+                layer.thickness_m / layer.thermal_conductivity_w_mk;
+        }
+    }
+
     Ok(PlanetaryThermalColumnBuildSnapshot {
         body_id: structure.body_id.clone(),
         region_id: input.region_id.clone(),
@@ -287,7 +311,8 @@ pub fn build_planetary_thermal_column_from_structure(
             "Mineral heat capacities are mass-weighted; matrix conductivity is a geometric mean weighted by mineral volume fractions.".into(),
             "Porosity is treated as an insulating pore phase with k_bulk = k_matrix * (1 - porosity)^1.5; pore-fluid conduction is omitted.".into(),
             "Mineral and surface-material properties are representative low-pressure game-scale references; temperature/pressure dependence, anisotropy and phase changes are omitted.".into(),
-            "All surface deposits start at the supplied surface temperature; no initial vertical temperature gradient inside the deposit stack is inferred.".into(),
+            "With non-zero basal heat flux, initial layer-centre temperatures use a steady 1D conductive gradient from the supplied surface temperature; zero flux preserves the temperatures from the geology/interior snapshots.".into(),
+            "The geothermal profile assumes the basal flux crosses every layer unchanged; it is an initialization approximation, not a planetary cooling-history or convective-mantle solver.".into(),
             "Lithosphere density and heat capacity are derived from its dominant rock recipe and porosity; the conductivity already used by the interior mechanics model is retained for consistency.".into(),
             "The returned surface heat flux is zero by design; the atmosphere-geology coupling supplies radiative flux exactly once.".into(),
         ],
@@ -417,10 +442,25 @@ mod tests {
         assert!(result.thermal_input.layers[2].specific_heat_j_kg_k > 0.0);
         assert_eq!(result.thermal_input.layers[2].thermal_conductivity_w_mk, 2.5);
         assert_eq!(result.thermal_input.surface_net_heat_flux_w_m2, 0.0);
-        assert_eq!(result.thermal_input.layers[0].temperature_k, 290.0);
+        assert!(result.thermal_input.layers[0].temperature_k > 290.0);
+        assert!(result.thermal_input.layers.windows(2).all(|pair| pair[1].temperature_k > pair[0].temperature_k));
         let expected_lithosphere_cp = derive_rock_thermal_properties(RockType::Basalt, 0.08).unwrap().specific_heat_j_kg_k;
         assert!((result.thermal_input.layers[2].specific_heat_j_kg_k - expected_lithosphere_cp).abs() < 1.0e-10);
         assert!(result.thermal_input.layers.iter().all(|layer| layer.thermal_conductivity_w_mk > 0.0));
+    }
+
+    #[test]
+    fn zero_geothermal_flux_preserves_snapshot_temperatures() {
+        let result = build_planetary_thermal_column_from_structure(&PlanetaryThermalColumnBuildInput {
+            structure: sample_structure(), region_id: "equatorial".into(),
+            surface_temperature_k: 290.0, timestep_seconds: 1.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+        }).unwrap();
+        assert_eq!(result.thermal_input.layers[0].temperature_k, 290.0);
+        assert_eq!(result.thermal_input.layers[1].temperature_k, 500.0);
+        assert_eq!(result.thermal_input.layers[2].temperature_k, 700.0);
+        assert_eq!(result.thermal_input.layers[3].temperature_k, 1050.0);
+        assert_eq!(result.thermal_input.layers[4].temperature_k, 1400.0);
     }
 
     #[test]
