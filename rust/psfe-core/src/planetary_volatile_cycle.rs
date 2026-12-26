@@ -355,3 +355,137 @@ mod tests {
         assert_eq!(result.surface_reservoir_mass_after_kg, 0.0);
     }
 }
+
+
+/// One species inventory participating in a simultaneous multi-species exchange.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryVolatileSpeciesInventory {
+    pub species: PlanetaryVolatileSpecies,
+    pub surface_material: SurfaceMaterialKind,
+    pub atmospheric_species_mass_kg: f64,
+    pub surface_reservoir_mass_kg: f64,
+    pub accommodation_coefficient: Option<f64>,
+    pub latent_heat_sublimation_j_kg: Option<f64>,
+}
+
+/// Shared atmospheric column and timestep for an order-independent volatile batch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryVolatileBatchInput {
+    pub body_id: String,
+    pub surface_area_m2: f64,
+    pub surface_gravity_m_per_s2: f64,
+    pub surface_temperature_k: f64,
+    pub atmospheric_mass_kg: f64,
+    pub time_step_seconds: f64,
+    pub inventories: Vec<PlanetaryVolatileSpeciesInventory>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryVolatileBatchSnapshot {
+    pub body_id: String,
+    pub atmospheric_mass_before_kg: f64,
+    pub atmospheric_mass_after_kg: f64,
+    pub species_exchanges: Vec<PlanetaryVolatileExchangeSnapshot>,
+    pub total_surface_to_atmosphere_transfer_kg: f64,
+    pub total_latent_energy_magnitude_j: f64,
+    pub total_volatile_mass_before_kg: f64,
+    pub total_volatile_mass_after_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+/// Evaluate every species against the same initial atmospheric state, then commit
+/// all transfers together. This prevents the result from depending on vector order.
+pub fn exchange_planetary_volatile_batch(
+    input: &PlanetaryVolatileBatchInput,
+) -> Result<PlanetaryVolatileBatchSnapshot, String> {
+    if input.body_id.trim().is_empty() {
+        return Err("bodyId must not be empty.".into());
+    }
+    positive(input.surface_area_m2, "surfaceAreaM2")?;
+    positive(input.surface_gravity_m_per_s2, "surfaceGravityMPerS2")?;
+    positive(input.surface_temperature_k, "surfaceTemperatureK")?;
+    positive(input.time_step_seconds, "timeStepSeconds")?;
+    nonnegative(input.atmospheric_mass_kg, "atmosphericMassKg")?;
+    if input.inventories.is_empty() {
+        return Err("At least one volatile species inventory is required.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut atmospheric_species_total = 0.0;
+    let mut total_volatile_before = 0.0;
+    for inventory in &input.inventories {
+        if !seen.insert(inventory.species) {
+            return Err("A volatile species may appear only once in a batch.".into());
+        }
+        nonnegative(inventory.atmospheric_species_mass_kg, "atmosphericSpeciesMassKg")?;
+        nonnegative(inventory.surface_reservoir_mass_kg, "surfaceReservoirMassKg")?;
+        atmospheric_species_total += inventory.atmospheric_species_mass_kg;
+        total_volatile_before += inventory.atmospheric_species_mass_kg + inventory.surface_reservoir_mass_kg;
+    }
+    if atmospheric_species_total > input.atmospheric_mass_kg
+        && atmospheric_species_total - input.atmospheric_mass_kg
+            > 1.0e-12 * input.atmospheric_mass_kg.max(1.0)
+    {
+        return Err("Sum of tracked atmospheric species cannot exceed total atmospheric mass.".into());
+    }
+
+    let mut exchanges = Vec::with_capacity(input.inventories.len());
+    let mut total_transfer = 0.0;
+    let mut total_latent = 0.0;
+    for inventory in &input.inventories {
+        let exchange_input = PlanetaryVolatileExchangeInput {
+            body_id: input.body_id.clone(),
+            species: inventory.species,
+            surface_material: inventory.surface_material,
+            surface_area_m2: input.surface_area_m2,
+            surface_gravity_m_per_s2: input.surface_gravity_m_per_s2,
+            surface_temperature_k: input.surface_temperature_k,
+            atmospheric_mass_kg: input.atmospheric_mass_kg,
+            atmospheric_species_mass_kg: inventory.atmospheric_species_mass_kg,
+            surface_reservoir_mass_kg: inventory.surface_reservoir_mass_kg,
+            time_step_seconds: input.time_step_seconds,
+            accommodation_coefficient: inventory.accommodation_coefficient,
+            latent_heat_sublimation_j_kg: inventory.latent_heat_sublimation_j_kg,
+        };
+        let mut exchange = exchange_planetary_volatile(&exchange_input)?;
+        total_transfer += exchange.transferred_mass_surface_to_atmosphere_kg;
+        total_latent += exchange.latent_energy_magnitude_j;
+        exchanges.push(exchange);
+    }
+    let atmosphere_after = input.atmospheric_mass_kg + total_transfer;
+    if !atmosphere_after.is_finite() || atmosphere_after < 0.0 {
+        return Err("Combined volatile exchange produced an invalid atmospheric mass.".into());
+    }
+    let total_volatile_after: f64 = exchanges.iter()
+        .map(|exchange| exchange.surface_reservoir_mass_after_kg + exchange.atmospheric_species_mass_after_kg)
+        .sum();
+    let mass_error = total_volatile_before - total_volatile_after;
+    let scale = total_volatile_before.abs().max(total_volatile_after.abs()).max(1.0);
+    if !mass_error.is_finite() || mass_error.abs() > 1.0e-10 * scale {
+        return Err("Multi-species volatile mass ledger did not close.".into());
+    }
+    for exchange in &mut exchanges {
+        exchange.atmospheric_mass_after_kg = atmosphere_after;
+    }
+
+    Ok(PlanetaryVolatileBatchSnapshot {
+        body_id: input.body_id.clone(),
+        atmospheric_mass_before_kg: input.atmospheric_mass_kg,
+        atmospheric_mass_after_kg: atmosphere_after,
+        species_exchanges: exchanges,
+        total_surface_to_atmosphere_transfer_kg: total_transfer,
+        total_latent_energy_magnitude_j: total_latent,
+        total_volatile_mass_before_kg: total_volatile_before,
+        total_volatile_mass_after_kg: total_volatile_after,
+        mass_conservation_error_kg: mass_error,
+        caveats: vec![
+            "All species fluxes are evaluated from the same initial atmospheric column and applied simultaneously; species do not see each other's within-step pressure changes.".into(),
+            "The tracked species are a subset of the atmosphere. Untracked background gases are represented only by total atmospheric mass.".into(),
+            "Each species retains the reduced-order saturation and kinetic-flux approximations documented by the single-species exchange model.".into(),
+            "The batch is a generation-time calculation; it does not add runtime atmospheric evolution to Astral-1.".into(),
+        ],
+    })
+}
