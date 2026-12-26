@@ -91,6 +91,37 @@ struct OsculatingOrbit {
     inclination_rad: f64,
 }
 
+fn supplied_cpd_temperature_k(
+    lifecycle: Option<&SatelliteSystemPipelineInput>,
+    parent_id: &str,
+    orbital_radius_m: f64,
+) -> Option<f64> {
+    if !orbital_radius_m.is_finite() || orbital_radius_m <= 0.0 {
+        return None;
+    }
+    let request = lifecycle?.circumplanetary_hydrodynamics_2d.iter()
+        .find(|request| request.parent_id == parent_id)?;
+    let azimuthal_cells = request.input.azimuthal_cells;
+    if azimuthal_cells == 0 || request.input.radial_edges_m.len() < 2 {
+        return None;
+    }
+    let radial_cells = request.input.radial_edges_m.len() - 1;
+    if request.input.temperature_k.len() != radial_cells.checked_mul(azimuthal_cells)? {
+        return None;
+    }
+    let radial_index = request.input.radial_edges_m.windows(2)
+        .position(|edges| orbital_radius_m >= edges[0] && orbital_radius_m <= edges[1])?;
+    let start = radial_index.checked_mul(azimuthal_cells)?;
+    let end = start.checked_add(azimuthal_cells)?;
+    let ring_temperatures = request.input.temperature_k.get(start..end)?;
+    if ring_temperatures.is_empty()
+        || ring_temperatures.iter().any(|temperature| !temperature.is_finite() || *temperature <= 0.0) {
+        return None;
+    }
+    let mean = ring_temperatures.iter().sum::<f64>() / ring_temperatures.len() as f64;
+    if mean.is_finite() && mean > 0.0 { Some(mean) } else { None }
+}
+
 fn json_vec3(value: &serde_json::Value, key: &str) -> Option<[f64; 3]> {
     let values = value.get(key)?.as_array()?;
     if values.len() != 3 { return None; }
@@ -1818,22 +1849,11 @@ pub fn run_formation_pipeline(
             let Some(parent) = planetary_post_processing.bodies.iter()
                 .find(|body| body.id == satellite.parent_id) else { continue; };
             let cpd_temperature_k = if satellite.origin == "circumplanetary-disk" {
-                request.satellite_lifecycle.as_ref()
-                    .and_then(|lifecycle_input| lifecycle_input.circumplanetary_hydrodynamics_2d.iter()
-                        .find(|hydro| hydro.parent_id == satellite.parent_id))
-                    .and_then(|hydro| {
-                        let azimuthal_cells = hydro.input.azimuthal_cells;
-                        if azimuthal_cells == 0 { return None; }
-                        let radial_index = hydro.input.radial_edges_m.windows(2)
-                            .position(|edges| satellite.initial_semi_major_axis_m >= edges[0]
-                                && satellite.initial_semi_major_axis_m <= edges[1])?;
-                        let start = radial_index * azimuthal_cells;
-                        let end = start + azimuthal_cells;
-                        let ring_temperatures = hydro.input.temperature_k.get(start..end)?;
-                        if ring_temperatures.is_empty() { return None; }
-                        let mean = ring_temperatures.iter().sum::<f64>() / ring_temperatures.len() as f64;
-                        if mean.is_finite() && mean > 0.0 { Some(mean) } else { None }
-                    })
+                supplied_cpd_temperature_k(
+                    request.satellite_lifecycle.as_ref(),
+                    &satellite.parent_id,
+                    satellite.initial_semi_major_axis_m,
+                )
             } else {
                 None
             };
@@ -2714,3 +2734,56 @@ mod tests {
         assert!(run_formation_pipeline(&value).is_err());
     }
 }
+#[cfg(test)]
+mod satellite_cpd_temperature_tests {
+    use super::*;
+
+    fn lifecycle_input() -> SatelliteSystemPipelineInput {
+        SatelliteSystemPipelineInput {
+            circumplanetary_formation: None,
+            satellite_captures: Vec::new(),
+            encounter_captures: Vec::new(),
+            ring_evolutions: Vec::new(),
+            tidal_evolutions: Vec::new(),
+            circumplanetary_accretion: Vec::new(),
+            circumplanetary_disk_evolution: Vec::new(),
+            circumplanetary_hydrodynamics_2d: vec![CircumplanetaryHydro2DRequest {
+                parent_id: "parent-a".into(),
+                input: CircumplanetaryHydro2DInput {
+                    id: "cpd-a".into(),
+                    planet_mass_kg: 1.0e27,
+                    planet_radius_m: 7.0e7,
+                    radial_edges_m: vec![1.0e8, 2.0e8, 3.0e8],
+                    azimuthal_cells: 2,
+                    initial_gas_surface_density_kg_m2: vec![1.0; 4],
+                    temperature_k: vec![100.0, 120.0, 140.0, 160.0],
+                    mean_molecular_weight: 2.34,
+                    alpha_viscosity: 1.0e-3,
+                    duration_seconds: 1.0e5,
+                    photoevaporation_rate_kg_m2_s: None,
+                    planet_accretion_inner_boundary: None,
+                    maximum_time_steps: None,
+                },
+            }],
+            circumplanetary_dust_2d: Vec::new(),
+            circumplanetary_solid_accretion: Vec::new(),
+            satellite_dynamics: None,
+        }
+    }
+
+    #[test]
+    fn reads_local_cpd_temperature_from_matching_radial_and_azimuthal_cells() {
+        let input = lifecycle_input();
+        assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-a", 1.5e8), Some(110.0));
+        assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-a", 2.5e8), Some(150.0));
+    }
+
+    #[test]
+    fn does_not_invent_temperature_for_missing_parent_or_outside_grid() {
+        let input = lifecycle_input();
+        assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-b", 1.5e8), None);
+        assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-a", 4.0e8), None);
+        assert_eq!(supplied_cpd_temperature_k(None, "parent-a", 1.5e8), None);
+    }
+}
+
