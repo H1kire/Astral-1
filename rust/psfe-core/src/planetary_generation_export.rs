@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot;
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
-use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;\nuse crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
+use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
+use crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
+use crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +23,9 @@ pub struct PlanetaryGenerationExportInput {
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     /// Optional representative final thermal-column state, not a runtime simulation.
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
+    /// Final generation-time volatile inventory; never advanced during gameplay.
+    #[serde(default)]
+    pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -33,6 +38,7 @@ pub struct PlanetaryGenerationExportSnapshot {
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
+    pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
     pub caveats: Vec<String>,
 }
 
@@ -248,12 +254,15 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: Some(atmosphere()),
             thermal_column: Some(thermal()),
+        volatile_inventory: None,
+            volatile_inventory: None,
         }).unwrap();
         assert_eq!(result.schema_version, 1);
         assert_eq!(result.body_id, "world-a");
         assert!(result.structure.is_some());
         assert!(result.atmosphere_profile.is_some());
-        assert!(result.thermal_column.is_some());\n        assert!(result.volatile_inventory.is_none());
+        assert!(result.thermal_column.is_some());
+        assert!(result.volatile_inventory.is_none());
     }
 
     #[test]
@@ -265,6 +274,8 @@ mod tests {
             structure: None,
             atmosphere_profile: Some(atmosphere()),
             thermal_column: None,
+        volatile_inventory: None,
+            volatile_inventory: None,
         }).unwrap();
         assert!(result.structure.is_none());
         assert_eq!(result.body_mass_kg, 1.0e20);
@@ -284,6 +295,8 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: Some(profile),
             thermal_column: None,
+        volatile_inventory: None,
+            volatile_inventory: None,
         }).is_err());
     }
 
@@ -296,6 +309,8 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: None,
             thermal_column: None,
+        volatile_inventory: None,
+            volatile_inventory: None,
         }).is_err());
 
         let mut solid = structure();
@@ -305,6 +320,8 @@ mod tests {
             structure: Some(solid),
             atmosphere_profile: None,
             thermal_column: None,
+        volatile_inventory: None,
+            volatile_inventory: None,
         }).is_err());
     }
 
