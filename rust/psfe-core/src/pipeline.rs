@@ -122,6 +122,62 @@ fn supplied_cpd_temperature_k(
     if mean.is_finite() && mean > 0.0 { Some(mean) } else { None }
 }
 
+fn satellite_subsurface_ocean_screen(
+    profile: &crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
+    body_radius_m: f64,
+    water_ice_fraction_of_volatile_inventory: f64,
+) -> serde_json::Value {
+    use crate::planetary_interior_phases::InteriorPhaseKind;
+
+    let volatile_samples = profile.samples.iter()
+        .filter(|sample| sample.layer == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
+        .collect::<Vec<_>>();
+    let liquid_water_samples = volatile_samples.iter().copied()
+        .filter(|sample| sample.dominant_phase == InteriorPhaseKind::LiquidWater)
+        .collect::<Vec<_>>();
+    let outer_liquid_radius_m = liquid_water_samples.iter()
+        .map(|sample| sample.radius_m).fold(0.0_f64, f64::max);
+    let overlying_ice_samples = volatile_samples.iter().copied()
+        .filter(|sample| sample.radius_m > outer_liquid_radius_m
+            && matches!(sample.dominant_phase,
+                InteriorPhaseKind::LowPressureWaterIce
+                | InteriorPhaseKind::HighPressureWaterIceVi
+                | InteriorPhaseKind::HighPressureWaterIceVii))
+        .collect::<Vec<_>>();
+    let water_dominated = water_ice_fraction_of_volatile_inventory >= 0.5;
+
+    if water_dominated && !liquid_water_samples.is_empty() && !overlying_ice_samples.is_empty() {
+        let inner_radius_m = liquid_water_samples.iter()
+            .map(|sample| sample.radius_m).fold(f64::INFINITY, f64::min);
+        serde_json::json!({
+            "status": "candidate",
+            "innerRadiusM": inner_radius_m,
+            "outerRadiusM": outer_liquid_radius_m,
+            "estimatedThicknessM": (outer_liquid_radius_m - inner_radius_m).max(0.0),
+            "depthBelowSurfaceM": (body_radius_m - outer_liquid_radius_m).max(0.0),
+            "liquidWaterSampleCount": liquid_water_samples.len(),
+            "overlyingIceSampleCount": overlying_ice_samples.len(),
+            "waterIceFractionOfVolatileInventory": water_ice_fraction_of_volatile_inventory,
+            "basis": "static-pressure-temperature-phase-screening"
+        })
+    } else {
+        let reason = if !water_dominated {
+            "volatile-inventory-not-water-dominated"
+        } else {
+            "no-liquid-layer-under-overlying-ice"
+        };
+        serde_json::json!({
+            "status": "not-indicated",
+            "reason": reason,
+            "liquidWaterSampleCount": liquid_water_samples.len(),
+            "overlyingIceSampleCount": overlying_ice_samples.len(),
+            "waterIceFractionOfVolatileInventory": water_ice_fraction_of_volatile_inventory,
+            "screeningThresholdWaterIceFraction": 0.5,
+            "basis": "static-pressure-temperature-phase-screening"
+        })
+    }
+}
+
 fn json_vec3(value: &serde_json::Value, key: &str) -> Option<[f64; 3]> {
     let values = value.get(key)?.as_array()?;
     if values.len() != 3 { return None; }
@@ -1937,42 +1993,18 @@ pub fn run_formation_pipeline(
                     .map(|result| result.profile.clone());
                 let cloud_condensation = generation.atmosphere_clouds.as_ref()
                     .map(|result| result.condensation.clone());
-                let volatile_samples = model.interior_phase_profile.samples.iter()
-                    .filter(|sample| sample.layer == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
-                    .collect::<Vec<_>>();
-                let liquid_water_samples = volatile_samples.iter().copied()
-                    .filter(|sample| sample.dominant_phase == crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater)
-                    .collect::<Vec<_>>();
-                let outer_liquid_radius_m = liquid_water_samples.iter()
-                    .map(|sample| sample.radius_m).fold(0.0_f64, f64::max);
-                let overlying_ice_samples = volatile_samples.iter().copied()
-                    .filter(|sample| sample.radius_m > outer_liquid_radius_m
-                        && matches!(sample.dominant_phase,
-                            crate::planetary_interior_phases::InteriorPhaseKind::LowPressureWaterIce
-                            | crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVi
-                            | crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVii))
-                    .collect::<Vec<_>>();
-                let subsurface_ocean = if !liquid_water_samples.is_empty() && !overlying_ice_samples.is_empty() {
-                    let inner_radius_m = liquid_water_samples.iter()
-                        .map(|sample| sample.radius_m).fold(f64::INFINITY, f64::min);
-                    serde_json::json!({
-                        "status": "candidate",
-                        "innerRadiusM": inner_radius_m,
-                        "outerRadiusM": outer_liquid_radius_m,
-                        "estimatedThicknessM": (outer_liquid_radius_m - inner_radius_m).max(0.0),
-                        "depthBelowSurfaceM": (model.physical_radius_m - outer_liquid_radius_m).max(0.0),
-                        "liquidWaterSampleCount": liquid_water_samples.len(),
-                        "overlyingIceSampleCount": overlying_ice_samples.len(),
-                        "basis": "static-pressure-temperature-phase-screening"
-                    })
+                let volatile_inventory_fraction = model.solid_composition.water_ice
+                    + model.solid_composition.carbonaceous;
+                let water_ice_fraction_of_volatile_inventory = if volatile_inventory_fraction > 0.0 {
+                    model.solid_composition.water_ice / volatile_inventory_fraction
                 } else {
-                    serde_json::json!({
-                        "status": "not-indicated",
-                        "liquidWaterSampleCount": liquid_water_samples.len(),
-                        "overlyingIceSampleCount": overlying_ice_samples.len(),
-                        "basis": "static-pressure-temperature-phase-screening"
-                    })
+                    0.0
                 };
+                let subsurface_ocean = satellite_subsurface_ocean_screen(
+                    &model.interior_phase_profile,
+                    model.physical_radius_m,
+                    water_ice_fraction_of_volatile_inventory,
+                );
                 let ice_shell = if model.solid_composition.water_ice >= 0.05 {
                     model.interior.layers.iter()
                         .find(|layer| layer.kind == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
@@ -1983,6 +2015,7 @@ pub fn run_formation_pipeline(
                             "massKg": layer.mass_kg,
                             "meanDensityKgM3": layer.mean_density_kg_m3,
                             "eosMaterials": layer.eos_materials,
+                            "waterIceFractionOfVolatileInventory": water_ice_fraction_of_volatile_inventory,
                             "subsurfaceOcean": subsurface_ocean
                         }))
                 } else {
@@ -2825,6 +2858,65 @@ mod satellite_cpd_temperature_tests {
         assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-b", 1.5e8), None);
         assert_eq!(supplied_cpd_temperature_k(Some(&input), "parent-a", 4.0e8), None);
         assert_eq!(supplied_cpd_temperature_k(None, "parent-a", 1.5e8), None);
+    }
+}
+
+#[cfg(test)]
+mod satellite_subsurface_ocean_tests {
+    use super::*;
+    use crate::planetary_interior_phases::{
+        InteriorPhaseKind, InteriorPhaseSample, PlanetaryInteriorPhaseProfile,
+    };
+    use crate::planetary_physics::InteriorLayerKind;
+
+    fn sample(radius_m: f64, phase: InteriorPhaseKind) -> InteriorPhaseSample {
+        InteriorPhaseSample {
+            radius_m,
+            layer: InteriorLayerKind::VolatileRichLayer,
+            pressure_pa: 1.0e8,
+            temperature_k: 250.0,
+            reference_density_kg_m3: 1_000.0,
+            phase_density_multiplier: 1.0,
+            phase_adjusted_density_kg_m3: 1_000.0,
+            dominant_phase: phase,
+            transition_margin_pa: None,
+            confidence: "synthetic-test".into(),
+        }
+    }
+
+    fn profile(samples: Vec<InteriorPhaseSample>) -> PlanetaryInteriorPhaseProfile {
+        PlanetaryInteriorPhaseProfile {
+            body_id: "icy-moon".into(),
+            samples,
+            phase_counts: Vec::new(),
+            caveats: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn identifies_liquid_layer_only_beneath_ice_in_water_dominated_moons() {
+        let candidate = profile(vec![
+            sample(5.0e5, InteriorPhaseKind::LiquidWater),
+            sample(8.0e5, InteriorPhaseKind::LowPressureWaterIce),
+            sample(9.9e5, InteriorPhaseKind::LowPressureWaterIce),
+        ]);
+        let result = satellite_subsurface_ocean_screen(&candidate, 1.0e6, 0.8);
+        assert_eq!(result["status"], "candidate");
+        assert_eq!(result["innerRadiusM"].as_f64(), Some(5.0e5));
+        assert_eq!(result["outerRadiusM"].as_f64(), Some(5.0e5));
+        assert_eq!(result["depthBelowSurfaceM"].as_f64(), Some(5.0e5));
+
+        let carbonaceous_dominated = satellite_subsurface_ocean_screen(&candidate, 1.0e6, 0.3);
+        assert_eq!(carbonaceous_dominated["status"], "not-indicated");
+        assert_eq!(carbonaceous_dominated["reason"], "volatile-inventory-not-water-dominated");
+
+        let no_overlying_ice = profile(vec![
+            sample(5.0e5, InteriorPhaseKind::LiquidWater),
+            sample(8.0e5, InteriorPhaseKind::DenseVolatileFluid),
+        ]);
+        let no_ocean = satellite_subsurface_ocean_screen(&no_overlying_ice, 1.0e6, 0.8);
+        assert_eq!(no_ocean["status"], "not-indicated");
+        assert_eq!(no_ocean["reason"], "no-liquid-layer-under-overlying-ice");
     }
 }
 
