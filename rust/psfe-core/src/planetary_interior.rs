@@ -105,6 +105,10 @@ pub struct MantleShellSnapshot {
     pub pressure_at_top_pa: f64,
     pub pressure_at_bottom_pa: f64,
     pub mass_kg: f64,
+    /// Specific heat capacity carried forward from the validated mantle input, J/(kg K).
+    pub specific_heat_j_kg_k: f64,
+    /// Effective thermal conductivity carried forward from the validated mantle input, W/(m K).
+    pub thermal_conductivity_w_mk: f64,
     pub mineral_mixture: crate::planetary_materials::MineralMixtureSnapshot,
     pub elemental_mass_fractions: Vec<crate::planetary_materials::ElementalMassFraction>,
     pub estimated_thermal_diffusivity_m2_s: f64,
@@ -261,6 +265,8 @@ pub fn build_planetary_interior_with_surface_offset(
             pressure_at_top_pa: pressure,
             pressure_at_bottom_pa: bottom_pressure,
             mass_kg: shell_mass,
+            specific_heat_j_kg_k: shell.heat_capacity_j_kgk,
+            thermal_conductivity_w_mk: shell.thermal_conductivity_w_mk,
             mineral_mixture: minerals.clone(),
             elemental_mass_fractions: minerals.elemental_mass_fractions.clone(),
             estimated_thermal_diffusivity_m2_s: diffusivity,
