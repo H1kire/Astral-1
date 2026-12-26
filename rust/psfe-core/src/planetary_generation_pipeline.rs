@@ -123,7 +123,10 @@ pub fn run_planetary_generation_pipeline(
             if !close(profile.atmosphere_mass_kg, final_atmosphere_mass, REL_TOL) {
                 return Err("Hydrostatic atmospheric mass must equal the post-geology volatile-exchange atmospheric mass.".into());
             }
-            let geology_temperature = input.volatile_geology.as_ref().unwrap().surface_temperature_k;
+            let geology_temperature = input.volatile_geology
+                .as_ref()
+                .map(|value| value.surface_temperature_k)
+                .ok_or_else(|| "Volatile-geology input disappeared during pipeline assembly.".to_string())?;
             if !close(profile.surface_temperature_k, geology_temperature, REL_TOL) {
                 return Err("Atmospheric profile surface temperature must match the volatile-geology surface temperature.".into());
             }
