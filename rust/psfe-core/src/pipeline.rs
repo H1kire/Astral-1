@@ -1808,6 +1808,8 @@ pub fn run_formation_pipeline(
     // composition set its interior, atmosphere, material ledger and thermal state.
     let satellite_passports = if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
         let mut embryos = Vec::with_capacity(lifecycle.satellites.len());
+        let mut satellite_cpd_temperature_by_id = std::collections::BTreeMap::new();
+        let mut satellite_composition_source_by_id = std::collections::BTreeMap::new();
         for satellite in &lifecycle.satellites {
             // A lifecycle may also contain caller-supplied satellites orbiting an
             // external parent that is not part of this generated stellar system.
@@ -1855,6 +1857,12 @@ pub fn run_formation_pipeline(
             } else {
                 "parent-star-water-snowline-fallback"
             };
+            if let Some(temperature_k) = cpd_temperature_k {
+                satellite_cpd_temperature_by_id.insert(satellite.id.clone(), temperature_k);
+            }
+            satellite_composition_source_by_id.insert(
+                satellite.id.clone(), composition_source.to_string(),
+            );
             embryos.push(PostProcessingEmbryo {
                 id: satellite.id.clone(),
                 mass_kg: satellite.mass_kg,
@@ -1888,6 +1896,11 @@ pub fn run_formation_pipeline(
                 let generation = crate::planetary_generation_pipeline::run_satellite_planetary_generation_pipeline(model)?;
                 let mut caveats = model.caveats.clone();
                 caveats.extend(generation.caveats.clone());
+                let cpd_temperature_k = satellite_cpd_temperature_by_id
+                    .get(&satellite.id).copied();
+                let composition_source = satellite_composition_source_by_id
+                    .get(&satellite.id).map(String::as_str)
+                    .unwrap_or("parent-star-water-snowline-fallback");
                 if cpd_temperature_k.is_none() {
                     caveats.push("No matching local 2D circumplanetary temperature field was supplied; this satellite uses the parent-star water-snowline fallback for bulk ice fraction.".into());
                 }
