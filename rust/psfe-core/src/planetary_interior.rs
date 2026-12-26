@@ -30,6 +30,10 @@ fn non_negative(value: f64, name: &str) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 pub struct LithosphereLayerInput {
     pub id: String,
+    /// Dominant effective rock recipe used to derive thermal mass properties.
+    pub rock: RockType,
+    /// Connected + isolated pore fraction used by the reduced-order rock mixture model.
+    pub porosity: f64,
     pub thickness_m: f64,
     pub temperature_top_k: f64,
     pub temperature_bottom_k: f64,
@@ -77,6 +81,8 @@ pub struct PlanetaryInteriorInput {
 #[serde(rename_all = "camelCase")]
 pub struct LithosphereLayerSnapshot {
     pub id: String,
+    pub rock: RockType,
+    pub porosity: f64,
     pub thickness_m: f64,
     pub top_depth_below_surface_m: f64,
     pub bottom_depth_below_surface_m: f64,
@@ -166,6 +172,10 @@ pub fn build_planetary_interior_with_surface_offset(
             return Err("Lithosphere layer IDs must be non-empty and unique.".into());
         }
         positive(layer.thickness_m, "lithosphereThicknessM")?;
+        if !layer.porosity.is_finite() || !(0.0..=0.8).contains(&layer.porosity) {
+            return Err("Lithosphere porosity must be finite and in [0, 0.8].".into());
+        }
+        resolve_rock_recipe(layer.rock)?;
         non_negative(layer.temperature_top_k, "temperatureTopK")?;
         non_negative(layer.temperature_bottom_k, "temperatureBottomK")?;
         positive(layer.young_modulus_pa, "youngModulusPa")?;
@@ -177,6 +187,8 @@ pub fn build_planetary_interior_with_surface_offset(
         let bottom_depth = lithosphere_depth + layer.thickness_m;
         lithosphere.push(LithosphereLayerSnapshot {
             id: layer.id.clone(),
+            rock: layer.rock,
+            porosity: layer.porosity,
             thickness_m: layer.thickness_m,
             top_depth_below_surface_m: lithosphere_depth,
             bottom_depth_below_surface_m: bottom_depth,
@@ -315,13 +327,13 @@ mod tests {
             crust_thickness_m: 35_000.0,
             lithosphere: vec![
                 LithosphereLayerInput {
-                    id: "crustal-lithosphere".into(), thickness_m: 25_000.0,
+                    id: "crustal-lithosphere".into(), rock: RockType::Basalt, porosity: 0.08, thickness_m: 25_000.0,
                     temperature_top_k: 290.0, temperature_bottom_k: 800.0,
                     young_modulus_pa: 7.0e10, yield_strength_pa: 1.0e8,
                     thermal_conductivity_w_mk: 2.5,
                 },
                 LithosphereLayerInput {
-                    id: "mantle-lithosphere".into(), thickness_m: 60_000.0,
+                    id: "mantle-lithosphere".into(), rock: RockType::Peridotite, porosity: 0.01, thickness_m: 60_000.0,
                     temperature_top_k: 800.0, temperature_bottom_k: 1600.0,
                     young_modulus_pa: 1.5e11, yield_strength_pa: 2.0e8,
                     thermal_conductivity_w_mk: 3.0,
