@@ -1,7 +1,7 @@
 //! Reduced-order H/He equation of state and unified giant-planet hydrostatic structure.
 //!
 //! This is a generation-time, game-scale model. It blends ideal thermal pressure
-//! with non-relativistic electron degeneracy and smooth molecular dissociation/
+//! with a relativistic ideal-electron Fermi gas and smooth molecular dissociation/
 //! pressure-ionization diagnostics. It is deliberately not presented as a
 //! SCvH, REOS, ab-initio or tabulated non-ideal hydrogen/helium EOS.
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,7 @@ pub struct HydrogenHeliumEosState {
     pub ionization_fraction: f64,
     pub thermal_pressure_pa: f64,
     pub electron_degeneracy_pressure_pa: f64,
+    pub electron_degeneracy_bulk_modulus_pa: f64,
     pub regime: HydrogenHeliumRegime,
     pub caveats: Vec<String>,
 }
@@ -92,6 +93,30 @@ fn transition_fractions(pressure_pa: f64, temperature_k: f64) -> (f64, f64) {
     let dissociation = logistic((log_p - 10.15) / 0.72 + (temperature_k - 4500.0) / 7000.0);
     let ionization = logistic((log_p - 12.05) / 0.62 + (temperature_k - 8500.0) / 5200.0);
     (dissociation, ionization)
+}
+
+/// Zero-temperature ideal Fermi-gas pressure with the relativistic correction.
+fn electron_degeneracy_pressure_and_bulk(electron_number_density: f64) -> (f64, f64) {
+    if electron_number_density <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let x_f = HBAR * (3.0 * std::f64::consts::PI.powi(2) * electron_number_density).cbrt()
+        / (M_E * 299_792_458.0);
+    let pressure_scale = M_E.powi(4) * 299_792_458.0_f64.powi(5)
+        / (24.0 * std::f64::consts::PI.powi(2) * HBAR.powi(3));
+    let (dimensionless_pressure, adiabatic_index) = if x_f < 1.0e-3 {
+        // Stable non-relativistic expansion avoids cancellation in the exact expression.
+        let p = (8.0 / 5.0) * x_f.powi(5) - (4.0 / 7.0) * x_f.powi(7);
+        (p, 5.0 / 3.0)
+    } else {
+        let root = (1.0 + x_f * x_f).sqrt();
+        let f = x_f * (2.0 * x_f * x_f - 3.0) * root + 3.0 * x_f.asinh();
+        let derivative = 8.0 * x_f.powi(4) / root;
+        let gamma = (x_f * derivative / (3.0 * f.max(1.0e-300))).clamp(4.0 / 3.0, 5.0 / 3.0);
+        (f, gamma)
+    };
+    let pressure = pressure_scale * dimensionless_pressure.max(0.0);
+    (pressure, adiabatic_index * pressure)
 }
 
 fn pressure_at_density(
@@ -117,11 +142,10 @@ fn pressure_at_density(
 
     let electrons_per_baryon = ionization * (x + 0.5 * y + 0.5 * z);
     let electron_number_density = density_kg_m3 / M_U * electrons_per_baryon;
-    let degeneracy_coefficient = (3.0 * std::f64::consts::PI.powi(2)).powf(2.0 / 3.0)
-        * HBAR.powi(2) / (5.0 * M_E);
-    let degeneracy_pressure = degeneracy_coefficient * electron_number_density.powf(5.0 / 3.0);
+    let (degeneracy_pressure, degeneracy_bulk) =
+        electron_degeneracy_pressure_and_bulk(electron_number_density);
     let total = thermal_pressure + degeneracy_pressure;
-    let bulk = (5.0 / 3.0) * degeneracy_pressure + thermal_pressure;
+    let bulk = thermal_pressure + degeneracy_bulk;
     (total, thermal_pressure, degeneracy_pressure, bulk)
 }
 
@@ -143,6 +167,9 @@ pub fn evaluate_hydrogen_helium_eos(input: &HydrogenHeliumEosInput) -> Result<Hy
     let density = (low * high).sqrt();
     let (_, thermal, degeneracy, bulk) =
         pressure_at_density(density, input.pressure_pa, input.temperature_k, &input.composition);
+    let (_, degeneracy_bulk) = electron_degeneracy_pressure_and_bulk(
+        density / M_U * ionization * (x + 0.5 * y + 0.5 * z),
+    );
     let (dissociation, ionization) = transition_fractions(input.pressure_pa, input.temperature_k);
     let x = input.composition.hydrogen_mass_fraction;
     let y = input.composition.helium_mass_fraction;
@@ -171,10 +198,11 @@ pub fn evaluate_hydrogen_helium_eos(input: &HydrogenHeliumEosInput) -> Result<Hy
         dissociated_hydrogen_fraction: dissociation,
         ionization_fraction: ionization,
         thermal_pressure_pa: thermal, electron_degeneracy_pressure_pa: degeneracy,
+        electron_degeneracy_bulk_modulus_pa: degeneracy_bulk,
         regime,
         caveats: vec![
             "The H/He EOS is a reduced-order ideal thermal plus non-relativistic electron-degeneracy blend with smooth transition diagnostics; it is not a calibrated non-ideal H/He free-energy table.".into(),
-            "Molecular dissociation and pressure ionization are smooth game-scale proxies; helium immiscibility, hydrogen-helium demixing, Coulomb corrections and relativistic degeneracy are omitted.".into(),
+            "Molecular dissociation and pressure ionization are smooth game-scale proxies; helium immiscibility, hydrogen-helium demixing and Coulomb corrections are omitted.".into(),
             "Heavy elements are represented by a water-like mean molecular mass and electron yield, not species-by-species chemistry.".into(),
         ],
     })
@@ -539,8 +567,22 @@ mod tests {
         assert_eq!(surface.regime, HydrogenHeliumRegime::Molecular);
         assert!(deep.density_kg_m3 > surface.density_kg_m3);
         assert!(deep.isothermal_bulk_modulus_pa > 0.0);
+        assert!(deep.electron_degeneracy_bulk_modulus_pa >= 0.0);
         assert!(deep.thermal_pressure_pa.is_finite() && deep.electron_degeneracy_pressure_pa.is_finite());
         assert!(deep.ionization_fraction > surface.ionization_fraction);
+    }
+
+    #[test]
+    fn relativistic_electron_degeneracy_softens_toward_four_thirds_index() {
+        let (non_rel_pressure, non_rel_bulk) = electron_degeneracy_pressure_and_bulk(1.0e30);
+        let (rel_pressure, rel_bulk) = electron_degeneracy_pressure_and_bulk(1.0e38);
+        assert!(non_rel_pressure > 0.0 && non_rel_bulk > 0.0);
+        assert!(rel_pressure > non_rel_pressure);
+        let non_rel_gamma = non_rel_bulk / non_rel_pressure;
+        let rel_gamma = rel_bulk / rel_pressure;
+        assert!((non_rel_gamma - 5.0 / 3.0).abs() < 1.0e-6);
+        assert!(rel_gamma < non_rel_gamma);
+        assert!(rel_gamma >= 4.0 / 3.0 && rel_gamma <= 5.0 / 3.0);
     }
 
     #[test]
