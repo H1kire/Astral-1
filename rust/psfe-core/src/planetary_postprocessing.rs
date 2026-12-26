@@ -123,6 +123,8 @@ pub struct PlanetaryPostProcessedBody {
     pub interior: InteriorModelSnapshot,
     pub interior_phase_profile: crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
     #[serde(default)]
+    pub giant_structure: Option<crate::planetary_giant_eos::UnifiedGiantStructureSnapshot>,
+    #[serde(default)]
     pub giant_envelope: Option<crate::planetary_giant_envelope::GiantEnvelopeSnapshot>,
     pub atmosphere: AtmosphereEvolutionSnapshot,
     pub thermal: PlanetaryThermalEvolutionSnapshot,
@@ -319,6 +321,72 @@ fn build_giant_envelope_snapshot(
         nitrogen_mass_kg: species.nitrogen_kg,
     })?;
     Ok(Some(snapshot))
+}
+
+/// Build the unified hydrostatic solid-interior/H-He structure for classified gas and ice giants.
+fn build_unified_giant_structure_snapshot(
+    body_id: &str,
+    classification: &PlanetClassificationResult,
+    total_mass_kg: f64,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<Option<crate::planetary_giant_eos::UnifiedGiantStructureSnapshot>, String> {
+    use crate::planet_classification::PlanetClass;
+    use crate::planetary_giant_eos::{
+        model_unified_giant_structure, HydrogenHeliumComposition, UnifiedGiantStructureInput,
+    };
+    let archetype = match classification.classification {
+        PlanetClass::GasGiant => crate::planetary_structure::PlanetaryBodyArchetype::GasGiant,
+        PlanetClass::IceGiant => crate::planetary_structure::PlanetaryBodyArchetype::IceGiant,
+        _ => return Ok(None),
+    };
+    let envelope_mass = atmosphere.atmospheric_mass_kg;
+    positive(total_mass_kg, "giantTotalMassKg")?;
+    positive(solid_mass_kg, "giantSolidMassKg")?;
+    positive(envelope_mass, "giantEnvelopeMassKg")?;
+    if (solid_mass_kg + envelope_mass - total_mass_kg).abs()
+        > total_mass_kg.max(1.0) * 1.0e-8
+    {
+        return Err("Unified giant solid and atmospheric envelope masses must close to total mass.".into());
+    }
+    let hhe_mass = atmosphere.species_mass_kg.hydrogen_helium_kg;
+    if !hhe_mass.is_finite() || hhe_mass <= 0.0 || hhe_mass > envelope_mass {
+        return Err("A gas/ice giant requires a positive, bounded H/He envelope inventory.".into());
+    }
+    // Preserve the evolved H/He mass while using a solar-like H:He split for the
+    // unresolved bulk H/He species. Water/CO2/N2 and the remaining H/He metals
+    // are carried by the heavy-element fraction.
+    let hydrogen = 0.71 * hhe_mass / envelope_mass;
+    let helium = 0.27 * hhe_mass / envelope_mass;
+    let heavy = 1.0 - hydrogen - helium;
+    let input = UnifiedGiantStructureInput {
+        body_id: body_id.into(),
+        total_mass_kg,
+        solid_composition: SolidCompositionFractions::from(composition),
+        envelope_mass_fraction: envelope_mass / total_mass_kg,
+        envelope_composition: HydrogenHeliumComposition {
+            hydrogen_mass_fraction: hydrogen,
+            helium_mass_fraction: helium,
+            heavy_element_mass_fraction: heavy,
+        },
+        equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        intrinsic_temperature_k: None,
+        photospheric_pressure_pa: None,
+        gas_adiabatic_gradient: None,
+        solid_geothermal_gradient_k_per_m: None,
+        radial_shell_count_per_layer: Some(12),
+        maximum_iterations: Some(60),
+    };
+    let result = model_unified_giant_structure(&input)?;
+    if !result.converged {
+        return Err(format!(
+            "Unified giant hydrostatic structure did not converge for {body_id}; density residual {:.3e}.",
+            result.maximum_relative_density_residual,
+        ));
+    }
+    let _ = archetype;
+    Ok(Some(result))
 }
 
 fn material_composition_input(
@@ -567,6 +635,23 @@ pub fn apply_circumplanetary_gas_accretion(
             solid_composition: ClassificationComposition::from(&body.solid_composition),
             hydrostatic_equilibrium_likely: None,
         })?;
+        let mut giant_structure = build_unified_giant_structure_snapshot(
+            &body.id, &body.classification, total_mass, atmosphere.solid_mass_kg,
+            &body.solid_composition, atmosphere,
+        )?;
+        if let Some(giant) = &giant_structure {
+            body.physical_radius_m = giant.physical_radius_m;
+            body.bulk_density_kg_m3 = giant.bulk_density_kg_m3;
+            body.classification = classify_planet(&PlanetClassificationInput {
+                id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
+                semi_major_axis_m: body.semi_major_axis_m,
+                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
+                solid_composition: ClassificationComposition::from(&body.solid_composition),
+                hydrostatic_equilibrium_likely: None,
+            })?;
+        }
+        body.giant_structure = giant_structure.take();
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
         body.giant_envelope = build_giant_envelope_snapshot(
             &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,
@@ -699,12 +784,30 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             interior.bulk_density_kg_m3,
             atmosphere.equilibrium_temperature_k,
         )?;
-        let classification = classify_planet(&PlanetClassificationInput {
+        let mut classification = classify_planet(&PlanetClassificationInput {
             id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
             semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
             gas_envelope_mass_fraction: envelope_fraction, solid_composition: ClassificationComposition::from(composition),
             hydrostatic_equilibrium_likely: None,
         })?;
+        let giant_structure = build_unified_giant_structure_snapshot(
+            &body.id, &classification, final_mass, atmosphere.solid_mass_kg, composition, &atmosphere,
+        )?;
+        let (density, physical_radius) = if let Some(giant) = &giant_structure {
+            (giant.bulk_density_kg_m3, giant.physical_radius_m)
+        } else {
+            (density, physical_radius)
+        };
+        if giant_structure.is_some() {
+            classification = classify_planet(&PlanetClassificationInput {
+                id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
+                semi_major_axis_m: body.semi_major_axis_m,
+                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction: envelope_fraction,
+                solid_composition: ClassificationComposition::from(composition),
+                hydrostatic_equilibrium_likely: None,
+            })?;
+        }
         let giant_architecture = matches!(
             &classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
@@ -739,13 +842,13 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
             solid_composition: composition.clone(), material_inventory: inventory,
             layered_material_composition, atmospheric_elemental_inventory: atmospheric_elements,
-            structure, classification, interior, interior_phase_profile, giant_envelope, atmosphere, thermal,
+            structure, classification, interior, interior_phase_profile, giant_structure, giant_envelope, atmosphere, thermal,
             caveats: vec![
                 "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
                 "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
-                "The envelope radius uses a two-component solid-plus-envelope volume closure with a parameterized mean envelope density; a non-ideal H/He hydrostatic equation-of-state solver is still required.".into(),
+                "Gas/ice giants use the unified reduced-order hydrostatic solid-interior/H-He EOS; bodies without that giant solution retain the two-component bulk-volume radius closure.".into(),
                 "Outgassed H2O/CO2/N2 proportions are derived from the modelled H/C/O/N inventory with bounded accessible fractions; atmospheric chemical equilibrium and photochemistry are not solved.".into(),
-                "The universal structure ledger is mass-closed; atmospheric bodies retain unresolved geometry until a gas-envelope equation of state is available.".into(),
+                "The universal material ledger remains mass-closed; gas/ice giants additionally carry a resolved reduced-order radial hydrostatic profile, while other atmospheric bodies retain unresolved geometry.".into(),
             ],
         });
     }
@@ -765,7 +868,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.".into(),
             "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.".into(),
             "Each body's capture is additionally capped by local 3πνΣ viscous supply, reduced with a Kanagawa-style gap parameter and capped by its finite allocated reservoir over the remaining disk lifetime. This local closure does not yet solve global gas-flow competition between planets.".into(),
-            "The H/He envelope radius is a first-order bulk-density closure, not a resolved hydrostatic envelope structure.".into(),
+            "The H/He envelope radius is resolved with the unified hydrostatic EOS for gas/ice giants; other envelope-bearing classes retain a first-order bulk-density closure.".into(),
             "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation.".into(),
         ],
     })
@@ -818,6 +921,17 @@ mod tests {
                 | crate::planet_classification::PlanetClass::MiniNeptune
         );
         assert_eq!(body.giant_envelope.is_some(), is_giant);
+        let is_hhe_giant = matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+        );
+        assert_eq!(body.giant_structure.is_some(), is_hhe_giant);
+        if let Some(giant) = &body.giant_structure {
+            assert!(giant.converged);
+            assert!(giant.mass_conservation_error_kg.abs() / giant.total_mass_kg < 1.0e-10);
+            assert!((giant.physical_radius_m - body.physical_radius_m).abs() / body.physical_radius_m < 1.0e-10);
+        }
         if let Some(envelope) = &body.giant_envelope {
             assert!((envelope.mass_conservation_error_kg / envelope.envelope_mass_kg.max(1.0)).abs() < 1e-8);
             assert!(!envelope.interior_layers.is_empty());
