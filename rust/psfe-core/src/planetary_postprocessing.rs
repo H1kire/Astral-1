@@ -121,6 +121,7 @@ pub struct PlanetaryPostProcessedBody {
     pub structure: CelestialBodyStructureSnapshot,
     pub classification: PlanetClassificationResult,
     pub interior: InteriorModelSnapshot,
+    pub interior_phase_profile: crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
     pub atmosphere: AtmosphereEvolutionSnapshot,
     pub thermal: PlanetaryThermalEvolutionSnapshot,
     pub caveats: Vec<String>,
@@ -505,6 +506,7 @@ pub fn apply_circumplanetary_gas_accretion(
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None,
             maximum_compression_iterations: None,
         })?;
+        body.interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&body.interior)?;
         body.structure = build_structure(&body.id, &body.interior, atmosphere, &body.solid_composition)?;
         let (density, radius) = estimate_bulk_density_and_radius(
             total_mass,
@@ -641,6 +643,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
         })?;
+        let interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&interior)?;
         let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
         // Treat the differentiated solid body and H/He/volatile envelope as
         // separate volume reservoirs; this same closure is reused after CPD gas capture.
@@ -688,7 +691,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
             solid_composition: composition.clone(), material_inventory: inventory,
             layered_material_composition, atmospheric_elemental_inventory: atmospheric_elements,
-            structure, classification, interior, atmosphere, thermal,
+            structure, classification, interior, interior_phase_profile, atmosphere, thermal,
             caveats: vec![
                 "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
                 "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
@@ -757,6 +760,9 @@ mod tests {
             / body.atmosphere.atmospheric_mass_kg.max(1.0) < 1e-10);
         assert!(body.atmosphere.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
         assert_eq!(body.thermal.integration_step_count, 256);
+        assert_eq!(body.interior_phase_profile.body_id, body.id);
+        assert_eq!(body.interior_phase_profile.samples.len(), body.interior.radial_profile.len());
+        assert!(body.interior_phase_profile.samples.iter().all(|sample| sample.phase_adjusted_density_kg_m3 > 0.0));
         assert_eq!(body.atmosphere.integration_step_count, 1024);
         assert_eq!(body.classification.id, "embryo-test");
         assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
