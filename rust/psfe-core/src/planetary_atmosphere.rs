@@ -670,6 +670,21 @@ mod atmospheric_condensation_tests {
     }
 
     #[test]
+    fn cold_water_ice_condensation_remains_supported_for_outer_satellites() {
+        let result = evaluate_atmospheric_condensation(&water_layer(90.0, 1.0e5, 1.0e5)).unwrap();
+        assert_eq!(result.layers[0].species[0].condensate_phase, CondensatePhase::Solid);
+        assert!(result.total_condensate_mass_kg > 0.0);
+    }
+
+    #[test]
+    fn pure_condensable_vapour_does_not_require_a_dry_background_gas() {
+        let mut input = water_layer(200.0, 1.0e5, 1.0e5);
+        input.layers[0].dry_gas_mass_kg = 0.0;
+        let result = evaluate_atmospheric_condensation(&input).unwrap();
+        assert!((result.total_condensate_mass_kg - 1.0e5).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn undersaturated_inventory_does_not_create_condensate() {
         let result = evaluate_atmospheric_condensation(&water_layer(300.0, 1.0, 1.0)).unwrap();
         assert_eq!(result.total_condensate_mass_kg, 0.0);
