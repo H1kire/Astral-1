@@ -104,20 +104,21 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
         return Err("The first thermal layer must represent the surface.".into());
     }
     let mut stage = 0_u8;
+    let mut surface_count = 0_usize;
     let mut crust_count = 0_usize;
     let mut mantle_count = 0_usize;
-    for (index, layer) in input.layers.iter().enumerate() {
+    for layer in &input.layers {
         let next_stage = match layer.domain {
-            ThermalLayerDomain::Surface if index == 0 && stage == 0 => 0,
+            ThermalLayerDomain::Surface if stage == 0 => { surface_count += 1; 0 },
             ThermalLayerDomain::Crust if stage <= 1 => { crust_count += 1; 1 },
             ThermalLayerDomain::Lithosphere if stage >= 1 && stage <= 2 => 2,
             ThermalLayerDomain::UpperMantle if stage >= 1 => { mantle_count += 1; 3 },
-            _ => return Err("Thermal layers must be ordered as surface, crust, optional lithosphere, then upper mantle.".into()),
+            _ => return Err("Thermal layers must be ordered as a contiguous surface stack, crust, optional lithosphere, then upper mantle.".into()),
         };
-        if index > 0 && layer.domain == ThermalLayerDomain::Surface {
-            return Err("Only the first thermal layer may represent the surface.".into());
-        }
         stage = next_stage;
+    }
+    if surface_count == 0 {
+        return Err("At least one surface layer is required before the crust.".into());
     }
     if crust_count == 0 || mantle_count == 0 || stage != 3 {
         return Err("At least one crust and one upper-mantle layer are required.".into());
@@ -569,6 +570,7 @@ pub struct PlanetaryThermalColumnBuildSnapshot {
     pub region_id: String,
     pub thermal_input: PlanetaryThermalCouplingInput,
     pub surface_layer_count: usize,
+    pub surface_material_models: Vec<TemperatureDependentSurfaceLayer>,
     pub crust_layer_count: usize,
     pub upper_mantle_layer_id: String,
     pub caveats: Vec<String>,
@@ -611,6 +613,7 @@ pub fn build_planetary_thermal_column_from_structure(
     // Keep the source recipe beside each layer so the geothermal profile can
     // iterate conductivity at the temperature it is estimating.
     let mut rock_models: Vec<Option<(RockType, f64)>> = Vec::new();
+    let mut surface_material_models = Vec::with_capacity(surface.layers.len());
     for deposit in &surface.layers {
         let properties = derive_surface_thermal_properties_at_temperature(
             deposit.material, deposit.bulk_density_kg_m3, deposit.porosity,
@@ -626,6 +629,12 @@ pub fn build_planetary_thermal_column_from_structure(
             temperature_k: input.surface_temperature_k,
         });
         rock_models.push(None);
+        surface_material_models.push(TemperatureDependentSurfaceLayer {
+            layer_id: format!("surface:{}:{}", surface.id, deposit.id),
+            material: deposit.material,
+            bulk_density_kg_m3: properties.bulk_density_kg_m3,
+            porosity: deposit.porosity,
+        });
     }
     if layers.is_empty() {
         return Err("The selected surface region must contain at least one deposit layer.".into());
@@ -693,6 +702,11 @@ pub fn build_planetary_thermal_column_from_structure(
                     derive_rock_thermal_properties_at_temperature(
                         rock, porosity, previous_temperatures[index],
                     )?.thermal_conductivity_w_mk
+                } else if let Some(model) = surface_material_models.iter().find(|model| model.layer_id == layer.id) {
+                    derive_surface_thermal_properties_at_temperature(
+                        model.material, model.bulk_density_kg_m3, model.porosity,
+                        previous_temperatures[index],
+                    )?.thermal_conductivity_w_mk
                 } else {
                     layer.thermal_conductivity_w_mk
                 };
@@ -723,6 +737,13 @@ pub fn build_planetary_thermal_column_from_structure(
                 )?;
                 layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
                 layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+            } else if let Some(model) = surface_material_models.iter().find(|model| model.layer_id == layer.id) {
+                let properties = derive_surface_thermal_properties_at_temperature(
+                    model.material, model.bulk_density_kg_m3, model.porosity,
+                    layer.temperature_k,
+                )?;
+                layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
+                layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
             }
         }
     } else {
@@ -732,6 +753,13 @@ pub fn build_planetary_thermal_column_from_structure(
             if let Some((rock, porosity)) = rock_models[index] {
                 let properties = derive_rock_thermal_properties_at_temperature(
                     rock, porosity, layer.temperature_k,
+                )?;
+                layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
+                layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+            } else if let Some(model) = surface_material_models.iter().find(|model| model.layer_id == layer.id) {
+                let properties = derive_surface_thermal_properties_at_temperature(
+                    model.material, model.bulk_density_kg_m3, model.porosity,
+                    layer.temperature_k,
                 )?;
                 layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
                 layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
@@ -750,6 +778,7 @@ pub fn build_planetary_thermal_column_from_structure(
             layers,
         },
         surface_layer_count: surface.layers.len(),
+        surface_material_models,
         crust_layer_count: crust_region.layers.len(),
         upper_mantle_layer_id: mantle.id.clone(),
         caveats: vec![
