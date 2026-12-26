@@ -282,7 +282,7 @@ mod tests {
     fn rejects_missing_components_and_mismatched_body_ids() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
-            structure: None, atmosphere_profile: None, thermal_column: None,
+            structure: None, atmosphere_profile: None, thermal_column: None, volatile_inventory: None,
         }).is_err());
 
         let mut profile = atmosphere();
@@ -328,6 +328,7 @@ mod tests {
             structure: Some(structure()),
             atmosphere_profile: None,
             thermal_column: Some(column),
+            volatile_inventory: None,
         }).is_err());
     }
 }
