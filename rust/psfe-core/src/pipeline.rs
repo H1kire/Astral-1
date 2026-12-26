@@ -1962,8 +1962,6 @@ pub fn run_formation_pipeline(
                     "origin": satellite.origin,
                     "sourceAnnulusIndex": satellite_source_annulus.get(&satellite.id),
                     "massKg": model.final_mass_kg,
-                    "solidMassKg": model.solid_mass_kg,
-                    "atmosphereMassKg": model.atmosphere.atmospheric_mass_kg,
                     "physicalRadiusM": model.physical_radius_m,
                     "formationPhysicalRadiusM": satellite.physical_radius_m,
                     "bulkDensityKgM3": model.bulk_density_kg_m3,
