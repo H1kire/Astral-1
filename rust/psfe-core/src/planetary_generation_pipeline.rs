@@ -79,17 +79,20 @@ pub fn run_planetary_generation_pipeline(
 
     let mut completed_stages = vec!["solid-structure-assembly".to_string()];
     let mut volatile_geology = None;
-    let mut standalone_thermal = None;
+    let mut thermal_request = input.thermal_column.clone();
 
     if let Some(geology_input) = &input.volatile_geology {
-        if input.thermal_column.is_some() && geology_input.thermal_column.is_some() {
+        if thermal_request.is_some() && geology_input.thermal_column.is_some() {
             return Err("Thermal column was supplied both at pipeline level and inside volatile geology.".into());
+        }
+        if thermal_request.is_none() {
+            thermal_request = geology_input.thermal_column.clone();
         }
         let mut geology_request = geology_input.clone();
         geology_request.structure = structure.clone();
-        if let Some(thermal) = &input.thermal_column {
-            geology_request.thermal_column = Some(thermal.clone());
-        }
+        // Thermal evolution is deferred until after cloud condensation so every
+        // generation-time latent-heat source is applied once in a single column step.
+        geology_request.thermal_column = None;
         if !close(geology_request.surface_area_m2, surface_area_m2, REL_TOL) {
             return Err("Volatile-geology surface area must match the assembled body's full spherical surface area.".into());
         }
@@ -101,16 +104,7 @@ pub fn run_planetary_generation_pipeline(
             return Err("Volatile-geology result body ID differs from the assembled body.".into());
         }
         completed_stages.push("multi-species-volatile-geology-transfer".into());
-        if result.thermal_column.is_some() {
-            completed_stages.push("volatile-latent-heat-thermal-coupling".into());
-        }
         volatile_geology = Some(result);
-    } else if let Some(thermal_input) = &input.thermal_column {
-        if thermal_input.body_id != body_id {
-            return Err("Thermal-column body ID must match the assembled body.".into());
-        }
-        standalone_thermal = Some(evolve_planetary_thermal_coupling(thermal_input)?);
-        completed_stages.push("thermal-column-evolution".into());
     }
 
     let mut atmosphere_clouds = None;
@@ -129,6 +123,10 @@ pub fn run_planetary_generation_pipeline(
             if !close(profile.atmosphere_mass_kg, final_atmosphere_mass, REL_TOL) {
                 return Err("Hydrostatic atmospheric mass must equal the post-geology volatile-exchange atmospheric mass.".into());
             }
+            let geology_temperature = input.volatile_geology.as_ref().unwrap().surface_temperature_k;
+            if !close(profile.surface_temperature_k, geology_temperature, REL_TOL) {
+                return Err("Atmospheric profile surface temperature must match the volatile-geology surface temperature.".into());
+            }
         }
         let result = build_atmospheric_cloud_profile_coupling(atmosphere_input)?;
         if result.profile.body_id != body_id || result.condensation.body_id != body_id {
@@ -138,9 +136,43 @@ pub fn run_planetary_generation_pipeline(
         atmosphere_clouds = Some(result);
     }
 
-    let thermal_column = volatile_geology.as_ref()
-        .and_then(|result| result.thermal_column.clone())
-        .or(standalone_thermal);
+    let thermal_column = if let Some(mut thermal_input) = thermal_request {
+        if thermal_input.body_id != body_id {
+            return Err("Thermal-column body ID must match the assembled body.".into());
+        }
+        if let Some(geology_input) = &input.volatile_geology {
+            if !close(thermal_input.timestep_seconds, geology_input.timestep_seconds, REL_TOL) {
+                return Err("Thermal and volatile-geology timesteps must match.".into());
+            }
+            if let Some(geology) = &volatile_geology {
+                if let Some(latent_flux) = geology.latent_surface_heat_flux_w_m2 {
+                    thermal_input.surface_net_heat_flux_w_m2 += latent_flux;
+                }
+            }
+        }
+        if let Some(clouds) = &atmosphere_clouds {
+            if !thermal_input.timestep_seconds.is_finite() || thermal_input.timestep_seconds <= 0.0 {
+                return Err("Thermal timestep must be finite and positive for cloud latent-heat coupling.".into());
+            }
+            thermal_input.surface_net_heat_flux_w_m2 += clouds.condensation.total_latent_energy_change_j
+                / (surface_area_m2 * thermal_input.timestep_seconds);
+        }
+        if let Some(profile) = &atmosphere_clouds {
+            let surface_layer = thermal_input.layers.first()
+                .ok_or_else(|| "Thermal column requires a surface layer when atmosphere coupling is enabled.".to_string())?;
+            if !close(surface_layer.temperature_k, profile.profile.layers.first()
+                .map(|layer| layer.bottom_temperature_k)
+                .unwrap_or(surface_layer.temperature_k), 1.0e-5)
+            {
+                return Err("Thermal surface temperature must match the bottom atmospheric-profile temperature.".into());
+            }
+        }
+        let result = evolve_planetary_thermal_coupling(&thermal_input)?;
+        completed_stages.push("combined-volatile-and-cloud-latent-heat-thermal-coupling".into());
+        Some(result)
+    } else {
+        None
+    };
 
     let volatile_inventory = volatile_geology.as_ref()
         .map(|result| result.surface_atmosphere_exchange.clone());
