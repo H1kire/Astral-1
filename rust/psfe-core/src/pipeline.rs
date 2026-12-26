@@ -1897,7 +1897,7 @@ pub fn run_formation_pipeline(
             "thermal": body.thermal,
             "satellites": moons,
             "circumplanetarySmallBodyPopulation": circumplanetary_small_body_by_parent.get(&body.id)
-        })
+        }))
     }).collect::<Result<Vec<_>, String>>()?;
     // A star without planets is still a complete stellar-system result.
     // The planet inventory may legitimately be empty after disk evolution.
