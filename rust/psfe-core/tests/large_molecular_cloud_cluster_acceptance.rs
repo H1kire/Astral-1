@@ -5,7 +5,7 @@ use psfe_core::stellar_population::{
 #[test]
 fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information() {
     let config = PopulationBatchConfig {
-        seed: "astral1-large-molecular-cloud-cluster-object-information-03".into(),
+        seed: "astral1-large-molecular-cloud-cluster-object-information-20261226-7f3a91c2".into(),
         scenario: PopulationScenario::MolecularCloud,
         // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
         star_count: 0,
