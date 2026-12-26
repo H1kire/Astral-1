@@ -7,7 +7,7 @@ use crate::planetary_physics::{InteriorLayerKind, InteriorRadialSample, Interior
 
 const GIGAPASCAL: f64 = 1.0e9;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum InteriorPhaseKind {
     SolidIronAlloy,
