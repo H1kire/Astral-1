@@ -41,6 +41,46 @@ pub struct MineralMassInventory {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct OutgassedVolatileFractions {
+    pub water_vapour: f64,
+    pub carbon_dioxide: f64,
+    pub nitrogen: f64,
+}
+
+/// Estimate the relative H2O/CO2/N2 outgassing mixture from the body's
+/// resolved H/C/O/N elemental reservoirs instead of a fixed universal split.
+pub fn derive_outgassed_volatile_fractions(
+    input: &PlanetaryMaterialCompositionInput,
+) -> Result<OutgassedVolatileFractions, String> {
+    let composition = resolve_planetary_material_composition(input)?;
+    let mass_of = |element: Element| composition.elemental_inventory.iter()
+        .find(|item| item.element == element).map(|item| item.mass_kg).unwrap_or(0.0);
+    let hydrogen = mass_of(Element::Hydrogen);
+    let carbon = mass_of(Element::Carbon);
+    let oxygen = mass_of(Element::Oxygen);
+    let nitrogen = mass_of(Element::Nitrogen);
+
+    // Only a bounded fraction of the available hydrogen/oxygen and carbon is
+    // treated as accessible to the reduced-order outgassing closure.
+    let water_equivalent = (hydrogen * 18.01528 / (2.0 * 1.008))
+        .min(oxygen * 18.01528 / 15.999) * 0.15;
+    let oxygen_after_water = (oxygen - water_equivalent * 15.999 / 18.01528).max(0.0);
+    let carbon_dioxide_equivalent = (carbon * 44.0095 / 12.011)
+        .min(oxygen_after_water * 44.0095 / 32.0) * 0.10;
+    let nitrogen_equivalent = nitrogen;
+    let total = water_equivalent + carbon_dioxide_equivalent + nitrogen_equivalent;
+    if !total.is_finite() || total <= 0.0 {
+        return Ok(OutgassedVolatileFractions { water_vapour: 1.0, carbon_dioxide: 0.0, nitrogen: 0.0 });
+    }
+    Ok(OutgassedVolatileFractions {
+        water_vapour: water_equivalent / total,
+        carbon_dioxide: carbon_dioxide_equivalent / total,
+        nitrogen: nitrogen_equivalent / total,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AtmosphericElementalInventoryInput {
     pub body_id: String,
     pub hydrogen_helium_mass_kg: f64,
@@ -153,6 +193,7 @@ pub struct PlanetaryMaterialCompositionSnapshot {
     pub body_id: String,
     pub solid_mass_kg: f64,
     pub iron_nickel_alloy_mass_kg: f64,
+    pub organic_matter_mass_kg: f64,
     pub mineral_inventory: Vec<MineralMassInventory>,
     pub elemental_inventory: Vec<ElementMassInventory>,
     pub mineral_mass_kg: f64,
@@ -219,13 +260,13 @@ pub fn resolve_planetary_material_composition(
     if ice_mass > 0.0 {
         *minerals.entry(Mineral::WaterIce).or_insert(0.0) += ice_mass;
     }
-    // Carbonaceous solids are represented by graphite, carbonate and sulfide
-    // end-members plus hydrated silicate. These are proxy phases, not a claim
-    // that all carbon-rich planetesimals share one universal mineralogy.
+    // Carbonaceous solids are represented by graphite, carbonate, sulfide,
+    // hydrated silicate and a separate CHON-bearing organic proxy reservoir.
+    // Organic matter is not mislabeled as a mineral phase.
     for (mineral, fraction) in [
-        (Mineral::Graphite, 0.40),
-        (Mineral::Calcite, 0.20),
-        (Mineral::Dolomite, 0.15),
+        (Mineral::Graphite, 0.30),
+        (Mineral::Calcite, 0.15),
+        (Mineral::Dolomite, 0.10),
         (Mineral::Troilite, 0.15),
         (Mineral::Serpentine, 0.10),
     ] {
@@ -234,6 +275,7 @@ pub fn resolve_planetary_material_composition(
         }
     }
 
+    let organic_matter_mass_kg = carbonaceous_mass * 0.20;
     let catalogue = mineral_catalog();
     let mut elements = BTreeMap::<Element, f64>::new();
     for (mineral, mineral_mass) in &minerals {
@@ -243,13 +285,22 @@ pub fn resolve_planetary_material_composition(
             *elements.entry(*element).or_insert(0.0) += mineral_mass * fraction;
         }
     }
+    // Carbonaceous organic proxy: CHON plus sulfur, represented by an explicit
+    // elemental recipe so nitrogen-bearing outgassing has a tracked source.
+    for (element, fraction) in [
+        (Element::Carbon, 0.55), (Element::Hydrogen, 0.10),
+        (Element::Oxygen, 0.20), (Element::Nitrogen, 0.10),
+        (Element::Sulfur, 0.05),
+    ] {
+        *elements.entry(element).or_insert(0.0) += organic_matter_mass_kg * fraction;
+    }
     // The metal reservoir is an explicit Fe-Ni alloy proxy, not a mineral.
     *elements.entry(Element::Iron).or_insert(0.0) += iron_mass * 0.90;
     *elements.entry(Element::Nickel).or_insert(0.0) += iron_mass * 0.10;
 
     let mineral_mass_kg: f64 = minerals.values().sum();
     let elemental_mass_kg: f64 = elements.values().sum();
-    let mass_conservation_error_kg = mineral_mass_kg + iron_mass - mass;
+    let mass_conservation_error_kg = mineral_mass_kg + iron_mass + organic_matter_mass_kg - mass;
     let tolerance = mass.max(1.0) * 1.0e-10;
     if mass_conservation_error_kg.abs() > tolerance
         || (elemental_mass_kg - mass).abs() > tolerance
@@ -283,6 +334,7 @@ pub fn resolve_planetary_material_composition(
         body_id: input.body_id.clone(),
         solid_mass_kg: mass,
         iron_nickel_alloy_mass_kg: iron_mass,
+        organic_matter_mass_kg,
         mineral_mass_kg,
         elemental_mass_kg,
         mass_conservation_error_kg,
@@ -333,6 +385,23 @@ mod tests {
         let result = resolve_planetary_material_composition(&input).unwrap();
         assert!(result.mineral_inventory.iter().any(|item| item.mineral == Mineral::WaterIce && item.mass_kg > 0.0));
         assert!(result.elemental_inventory.iter().any(|item| item.element == Element::Hydrogen && item.mass_kg > 0.0));
+    }
+
+    #[test]
+    fn carbonaceous_reservoir_contains_tracked_nitrogen_and_organic_matter() {
+        let result = resolve_planetary_material_composition(&sample()).unwrap();
+        assert!(result.organic_matter_mass_kg > 0.0);
+        assert!(result.elemental_inventory.iter().any(|item| item.element == Element::Nitrogen && item.mass_kg > 0.0));
+        assert!((result.mineral_mass_kg + result.iron_nickel_alloy_mass_kg + result.organic_matter_mass_kg
+            - result.solid_mass_kg).abs() / result.solid_mass_kg < 1.0e-10);
+    }
+
+    #[test]
+    fn outgassing_species_are_derived_from_available_elements() {
+        let result = derive_outgassed_volatile_fractions(&sample()).unwrap();
+        assert!((result.water_vapour + result.carbon_dioxide + result.nitrogen - 1.0).abs() < 1.0e-10);
+        assert!(result.carbon_dioxide > 0.0);
+        assert!(result.nitrogen > 0.0);
     }
 
     #[test]
