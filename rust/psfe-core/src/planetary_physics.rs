@@ -159,42 +159,233 @@ pub struct InteriorModelSnapshot {
     pub bulk_density_kg_m3:f64, pub central_pressure_pa:f64, pub central_temperature_k:f64, pub layers:Vec<InteriorLayerResult>,
     pub radial_profile:Vec<InteriorRadialSample>, pub mass_conservation_error_kg:f64, pub compression_iterations:usize, pub caveats:Vec<String>
 }
-#[derive(Clone)] struct LayerDef{kind:InteriorLayerKind,mass:f64,rho0:f64,k:f64}
-#[derive(Clone)] struct Shell{layer:usize,mass:f64,rho:f64,ri:f64,ro:f64,enclosed:f64,p:f64}
-fn build_shells(ls:&[LayerDef],rhos:&[f64],n:usize)->Vec<Shell>{
-    let mut s=Vec::new();
-    for (idx,l) in ls.iter().enumerate(){let sm=l.mass/n as f64;for j in 0..n{s.push(Shell{layer:idx,mass:if j+1==n{l.mass-sm*(n-1) as f64}else{sm},rho:rhos[idx],ri:0.0,ro:0.0,enclosed:0.0,p:0.0})}}
-    let(mut em,mut ev)=(0.0,0.0);for x in &mut s{let v=x.mass/x.rho;x.ri=(ev/PI4_3).cbrt();ev+=v;x.ro=(ev/PI4_3).cbrt();em+=x.mass;x.enclosed=em;}
-    let mut p=0.0;for x in s.iter_mut().rev(){let r=((x.ri+x.ro)/2.0).max(1.0);let m=x.enclosed-x.mass/2.0;let dp=G*m*x.mass/(4.0*std::f64::consts::PI*r.powi(4));x.p=p+dp/2.0;p+=dp;}s
+#[derive(Clone)]
+struct LayerDef {
+    kind: InteriorLayerKind,
+    mass: f64,
+    materials: Vec<crate::planetary_equation_of_state::EosMaterialFraction>,
 }
-pub fn model_planetary_interior(i:&InteriorModelInput)->Result<InteriorModelSnapshot,String>{
-    if i.id.trim().is_empty(){return Err("id must not be empty.".into())}
-    positive(i.total_mass_kg,"totalMassKg")?;positive(i.surface_temperature_k,"surfaceTemperatureK")?;
-    let f=i.gas_envelope_mass_fraction;if !f.is_finite()||!(0.0..=1.0).contains(&f){return Err("gasEnvelopeMassFraction must be between 0 and 1.".into())}
-    let c=&i.solid_composition;let fs=[c.iron,c.silicates,c.water_ice,c.carbonaceous];if fs.iter().any(|x|!x.is_finite()||*x<0.0||*x>1.0)||(fs.iter().sum::<f64>()-1.0).abs()>1e-6{return Err("Solid composition fractions must be between 0 and 1 and sum to 1.".into())}
-    let grad=i.mean_geothermal_gradient_k_per_m.unwrap_or(5e-4);positive(grad,"meanGeothermalGradientKPerM")?;
-    let n=i.radial_shell_count_per_layer.unwrap_or(32);if !(8..=128).contains(&n){return Err("radialShellCountPerLayer must be an integer from 8 to 128.".into())}
-    let maxit=i.maximum_compression_iterations.unwrap_or(12);if maxit==0||maxit>40{return Err("maximumCompressionIterations must be an integer from 1 to 40.".into())}
-    let solid=i.total_mass_kg*(1.0-f);if solid<=0.0{return Err("A solid interior requires a non-zero solid mass.".into())}
-    let im=solid*c.iron;let sm=solid*c.silicates;let wm=solid*c.water_ice;let cm=solid*c.carbonaceous;let vm=wm+cm;
-    let mut ls=Vec::new();if im>0.0{ls.push(LayerDef{kind:InteriorLayerKind::IronCore,mass:im,rho0:7800.0,k:160e9})}
-    if sm>0.0{ls.push(LayerDef{kind:InteriorLayerKind::SilicateMantle,mass:sm,rho0:3500.0,k:250e9})}
-    if vm>0.0{let v=wm/1200.0+cm/1600.0;ls.push(LayerDef{kind:InteriorLayerKind::VolatileRichLayer,mass:vm,rho0:vm/v,k:15e9})}
-    if ls.is_empty(){return Err("At least one solid material component is required.".into())}
-    let mut rho:Vec<f64>=ls.iter().map(|x|x.rho0).collect();let mut iterations=0;
-    for _ in 0..maxit{let shells=build_shells(&ls,&rho,n);let mut change:f64=0.0;for (idx,l) in ls.iter().enumerate(){let vals:Vec<&Shell>=shells.iter().filter(|s|s.layer==idx).collect();let mean=vals.iter().map(|s|s.p).sum::<f64>()/vals.len() as f64;let next=l.rho0*(1.0+(mean/l.k).min(2.0));change=change.max((next-rho[idx]).abs()/rho[idx]);rho[idx]=next;}iterations+=1;if change<1e-7{break}}
-    let shells=build_shells(&ls,&rho,n);let last=shells.last().unwrap();let radius=last.ro;
-    let central=shells[0].p+G*shells[0].enclosed*shells[0].mass/(8.0*std::f64::consts::PI*(shells[0].ri+shells[0].ro/2.0).max(1.0).powi(4));
-    let mut layers=Vec::new();for (idx,l) in ls.iter().enumerate(){let a=shells.iter().find(|s|s.layer==idx).unwrap();let b=shells.iter().rev().find(|s|s.layer==idx).unwrap();layers.push(InteriorLayerResult{kind:l.kind.clone(),mass_kg:l.mass,mass_fraction_of_solid:l.mass/solid,inner_radius_m:a.ri,outer_radius_m:b.ro,mean_density_kg_m3:rho[idx],reference_bulk_modulus_pa:l.k})}
-    let profile=shells.iter().map(|s|{let r=(s.ri+s.ro)/2.0;InteriorRadialSample{radius_m:r,enclosed_mass_kg:s.enclosed,density_kg_m3:s.rho,pressure_pa:s.p,temperature_k:i.surface_temperature_k+grad*(radius-r),layer:ls[s.layer].kind.clone()}}).collect();
-    let accounted=ls.iter().map(|l|l.mass).sum::<f64>();
-    Ok(InteriorModelSnapshot{id:i.id.clone(),total_mass_kg:i.total_mass_kg,solid_mass_kg:solid,gas_envelope_mass_kg:i.total_mass_kg-solid,physical_radius_m:radius,bulk_density_kg_m3:solid/(PI4_3*radius.powi(3)),central_pressure_pa:central.max(shells[0].p),central_temperature_k:i.surface_temperature_k+grad*radius,layers,radial_profile:profile,mass_conservation_error_kg:accounted-solid,compression_iterations:iterations,caveats:vec![
-        "Spherical hydrostatic structure; rotation, tides, nonsphericity and lateral mantle convection are omitted.".into(),
-        "Three bulk reservoirs are used: iron, silicates, and a combined water/carbonaceous volatile-rich layer.".into(),
-        "Pressure compression uses a capped linearized bulk-modulus closure; high-pressure phase transitions and mineral-specific equations of state are not resolved.".into(),
-        "Temperature is a prescribed mean radial geothermal gradient; this is not a time-dependent thermal-convection solver.".into(),
-        "The gas envelope is accounted for in the mass budget but its radial structure is modeled separately by Stage 7B.".into()
-    ]})
+#[derive(Clone)]
+struct Shell {
+    layer: usize,
+    mass: f64,
+    rho: f64,
+    ri: f64,
+    ro: f64,
+    enclosed: f64,
+    p: f64,
+}
+
+fn build_shells(ls: &[LayerDef], densities: &[f64], n: usize) -> Vec<Shell> {
+    let mut shells = Vec::new();
+    for (idx, layer) in ls.iter().enumerate() {
+        let shell_mass = layer.mass / n as f64;
+        for j in 0..n {
+            shells.push(Shell {
+                layer: idx,
+                mass: if j + 1 == n { layer.mass - shell_mass * (n - 1) as f64 } else { shell_mass },
+                rho: densities[idx],
+                ri: 0.0, ro: 0.0, enclosed: 0.0, p: 0.0,
+            });
+        }
+    }
+
+    // Fixed shell masses, EOS-dependent volumes, and concentric radii.
+    let mut enclosed_mass = 0.0;
+    let mut enclosed_volume = 0.0;
+    for shell in &mut shells {
+        let volume = shell.mass / shell.rho;
+        shell.ri = (enclosed_volume / PI4_3).cbrt();
+        enclosed_volume += volume;
+        shell.ro = (enclosed_volume / PI4_3).cbrt();
+        enclosed_mass += shell.mass;
+        shell.enclosed = enclosed_mass;
+    }
+
+    // Integrate dP = g dm / (4 pi r^2) inward from the surface.
+    let mut overlying_pressure = 0.0;
+    for shell in shells.iter_mut().rev() {
+        let radius_mid = ((shell.ri.powi(3) + shell.ro.powi(3)) * 0.5).cbrt().max(1.0);
+        let mass_mid = (shell.enclosed - 0.5 * shell.mass).max(0.0);
+        let gravity_mid = G * mass_mid / radius_mid.powi(2);
+        let pressure_increment = gravity_mid * shell.mass / (4.0 * std::f64::consts::PI * radius_mid.powi(2));
+        shell.p = overlying_pressure + 0.5 * pressure_increment;
+        overlying_pressure += pressure_increment;
+    }
+    shells
+}
+
+fn layer_eos(
+    layer: &LayerDef,
+    pressure_pa: f64,
+    temperature_k: f64,
+) -> Result<crate::planetary_equation_of_state::MixtureEosState, String> {
+    crate::planetary_equation_of_state::evaluate_condensed_mixture_eos(
+        &layer.materials, pressure_pa, temperature_k,
+    )
+}
+
+pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelSnapshot, String> {
+    if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    positive(i.total_mass_kg, "totalMassKg")?;
+    positive(i.surface_temperature_k, "surfaceTemperatureK")?;
+    let gas_fraction = i.gas_envelope_mass_fraction;
+    if !gas_fraction.is_finite() || !(0.0..=1.0).contains(&gas_fraction) {
+        return Err("gasEnvelopeMassFraction must be between 0 and 1.".into());
+    }
+    let composition = &i.solid_composition;
+    let fractions = [composition.iron, composition.silicates, composition.water_ice, composition.carbonaceous];
+    if fractions.iter().any(|value| !value.is_finite() || *value < 0.0 || *value > 1.0)
+        || (fractions.iter().sum::<f64>() - 1.0).abs() > 1.0e-6 {
+        return Err("Solid composition fractions must be between 0 and 1 and sum to 1.".into());
+    }
+    let gradient = i.mean_geothermal_gradient_k_per_m.unwrap_or(5.0e-4);
+    positive(gradient, "meanGeothermalGradientKPerM")?;
+    let shells_per_layer = i.radial_shell_count_per_layer.unwrap_or(32);
+    if !(8..=128).contains(&shells_per_layer) {
+        return Err("radialShellCountPerLayer must be an integer from 8 to 128.".into());
+    }
+    let maximum_iterations = i.maximum_compression_iterations.unwrap_or(24);
+    if maximum_iterations == 0 || maximum_iterations > 60 {
+        return Err("maximumCompressionIterations must be an integer from 1 to 60.".into());
+    }
+
+    let solid_mass = i.total_mass_kg * (1.0 - gas_fraction);
+    if solid_mass <= 0.0 { return Err("A solid interior requires a non-zero solid mass.".into()); }
+    let iron_mass = solid_mass * composition.iron;
+    let silicate_mass = solid_mass * composition.silicates;
+    let water_mass = solid_mass * composition.water_ice;
+    let carbonaceous_mass = solid_mass * composition.carbonaceous;
+    let volatile_mass = water_mass + carbonaceous_mass;
+
+    use crate::planetary_equation_of_state::{CondensedEosMaterial as EosMaterial, EosMaterialFraction};
+    let mut layers = Vec::new();
+    if iron_mass > 0.0 {
+        layers.push(LayerDef {
+            kind: InteriorLayerKind::IronCore, mass: iron_mass,
+            materials: vec![EosMaterialFraction { material: EosMaterial::IronNickelAlloy, mass_fraction: 1.0 }],
+        });
+    }
+    if silicate_mass > 0.0 {
+        layers.push(LayerDef {
+            kind: InteriorLayerKind::SilicateMantle, mass: silicate_mass,
+            materials: vec![EosMaterialFraction { material: EosMaterial::SilicateRock, mass_fraction: 1.0 }],
+        });
+    }
+    if volatile_mass > 0.0 {
+        let mut materials = Vec::new();
+        if water_mass > 0.0 {
+            materials.push(EosMaterialFraction { material: EosMaterial::WaterIce, mass_fraction: water_mass / volatile_mass });
+        }
+        if carbonaceous_mass > 0.0 {
+            materials.push(EosMaterialFraction { material: EosMaterial::CarbonaceousRock, mass_fraction: carbonaceous_mass / volatile_mass });
+        }
+        layers.push(LayerDef { kind: InteriorLayerKind::VolatileRichLayer, mass: volatile_mass, materials });
+    }
+    if layers.is_empty() { return Err("At least one solid material component is required.".into()); }
+
+    // Start at each material's reference density, then solve pressure and density together.
+    let mut densities = layers.iter().map(|layer| {
+        layer_eos(layer, 0.0, i.surface_temperature_k).map(|state| state.density_kg_m3)
+    }).collect::<Result<Vec<_>, _>>()?;
+    let mut iterations = 0usize;
+    let mut converged = false;
+    for _ in 0..maximum_iterations {
+        let shells = build_shells(&layers, &densities, shells_per_layer);
+        let surface_radius = shells.last().map(|shell| shell.ro).unwrap_or(0.0);
+        let mut next_densities = vec![0.0; layers.len()];
+        let mut mass_weights = vec![0.0; layers.len()];
+        let mut density_sums = vec![0.0; layers.len()];
+        for shell in &shells {
+            let radius = 0.5 * (shell.ri + shell.ro);
+            let temperature = (i.surface_temperature_k + gradient * (surface_radius - radius)).max(1.0);
+            let state = layer_eos(&layers[shell.layer], shell.p, temperature)?;
+            next_densities[shell.layer] += state.density_kg_m3 * shell.mass;
+            mass_weights[shell.layer] += shell.mass;
+            density_sums[shell.layer] += shell.mass;
+        }
+        for idx in 0..layers.len() {
+            next_densities[idx] /= mass_weights[idx].max(1.0);
+        }
+        let maximum_relative_change = densities.iter().zip(&next_densities)
+            .map(|(old, new)| (new - old).abs() / old.max(1.0))
+            .fold(0.0_f64, f64::max);
+        densities = next_densities;
+        iterations += 1;
+        if maximum_relative_change < 1.0e-8 {
+            converged = true;
+            break;
+        }
+    }
+
+    let shells = build_shells(&layers, &densities, shells_per_layer);
+    let physical_radius = shells.last().ok_or("Hydrostatic solver produced no shells.")?.ro;
+    let mut layer_results = Vec::with_capacity(layers.len());
+    for (idx, layer) in layers.iter().enumerate() {
+        let layer_shells: Vec<_> = shells.iter().filter(|shell| shell.layer == idx).collect();
+        let layer_volume: f64 = layer_shells.iter().map(|shell| {
+            PI4_3 * (shell.ro.powi(3) - shell.ri.powi(3))
+        }).sum();
+        let effective_density = layer.mass / layer_volume;
+        let mut effective_compliance = 0.0;
+        let mut mass_sum = 0.0;
+        for shell in &layer_shells {
+            let radius = 0.5 * (shell.ri + shell.ro);
+            let temperature = (i.surface_temperature_k + gradient * (physical_radius - radius)).max(1.0);
+            let state = layer_eos(layer, shell.p, temperature)?;
+            effective_compliance += (shell.mass / layer.mass) / state.isothermal_bulk_modulus_pa;
+            mass_sum += shell.mass;
+        }
+        let reference_state = layer_eos(layer, 0.0, i.surface_temperature_k)?;
+        layer_results.push(InteriorLayerResult {
+            kind: layer.kind.clone(), mass_kg: layer.mass,
+            mass_fraction_of_solid: layer.mass / solid_mass,
+            inner_radius_m: layer_shells.first().unwrap().ri,
+            outer_radius_m: layer_shells.last().unwrap().ro,
+            mean_density_kg_m3: effective_density,
+            reference_bulk_modulus_pa: reference_state.isothermal_bulk_modulus_pa,
+        });
+        let _ = (effective_compliance, mass_sum);
+    }
+
+    let radial_profile = shells.iter().map(|shell| {
+        let radius = 0.5 * (shell.ri + shell.ro);
+        InteriorRadialSample {
+            radius_m: radius,
+            enclosed_mass_kg: shell.enclosed,
+            density_kg_m3: shell.rho,
+            pressure_pa: shell.p,
+            temperature_k: (i.surface_temperature_k + gradient * (physical_radius - radius)).max(1.0),
+            layer: layers[shell.layer].kind.clone(),
+        }
+    }).collect::<Vec<_>>();
+    let accounted_solid_mass: f64 = layers.iter().map(|layer| layer.mass).sum();
+    let central_density = shells.first().map(|shell| shell.rho).unwrap_or(0.0);
+    let central_radius = shells.first().map(|shell| shell.ro).unwrap_or(1.0);
+    let central_pressure = shells.first().map(|shell| shell.p).unwrap_or(0.0)
+        + (2.0 * std::f64::consts::PI / 3.0) * G * central_density.powi(2) * central_radius.powi(2);
+
+    let mut caveats = vec![
+        "Hydrostatic balance is integrated in spherical mass shells with Newtonian gravity; rotation, tides and nonsphericity are omitted.".into(),
+        "Condensed-material density uses pressure-temperature Murnaghan EOS with representative reference parameters; mineral-specific thermodynamic tables are not solved.".into(),
+        "Mixture volumes use additive specific volumes and Reuss bulk-modulus mixing; pore collapse, chemical reactions and non-ideal excess volumes are omitted.".into(),
+        "The gas envelope remains a separate generation-time model and is not yet integrated through a non-ideal H/He hydrostatic EOS.".into(),
+        "Temperature follows a prescribed radial gradient; thermal transport, convection and phase latent heat are not coupled to the hydrostatic iteration.".into(),
+    ];
+    if !converged {
+        caveats.push("The pressure-density iteration reached its configured limit before the strict convergence threshold; the final profile is the last finite iterate.".into());
+    }
+    Ok(InteriorModelSnapshot {
+        id: i.id.clone(), total_mass_kg: i.total_mass_kg, solid_mass_kg: solid_mass,
+        gas_envelope_mass_kg: i.total_mass_kg - solid_mass,
+        physical_radius_m: physical_radius,
+        bulk_density_kg_m3: solid_mass / (PI4_3 * physical_radius.powi(3)),
+        central_pressure_pa: central_pressure,
+        central_temperature_k: i.surface_temperature_k + gradient * physical_radius,
+        layers: layer_results, radial_profile,
+        mass_conservation_error_kg: accounted_solid_mass - solid_mass,
+        compression_iterations: iterations, caveats,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
