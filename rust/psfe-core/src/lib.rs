@@ -44,6 +44,7 @@ pub mod planetary_crust;
 pub mod planetary_interior;
 pub mod planetary_core;
 pub mod planetary_structure;
+pub mod planetary_generation_export;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
 pub mod planetary_cloud_microphysics;
@@ -705,6 +706,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize geological hydrology pipeline result: {e}")))
+    }
+
+    /// Package final geology, atmosphere and representative thermal state for static game export.
+    #[wasm_bindgen]
+    pub fn build_planetary_generation_export_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_generation_export::PlanetaryGenerationExportInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary generation-export input: {e}")))?;
+        let result = crate::planetary_generation_export::build_planetary_generation_export(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary generation export: {e}")))
     }
 
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
