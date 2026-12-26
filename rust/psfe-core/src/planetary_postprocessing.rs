@@ -834,6 +834,8 @@ mod tests {
         assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() <= atmosphere_roundoff);
         assert_eq!(body.circumplanetary_gas_accreted_kg, added);
         assert!((body.material_inventory.mass_conservation_error_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!((body.atmospheric_elemental_inventory.total_atmospheric_mass_kg - body.atmosphere.atmospheric_mass_kg).abs()
+            / body.atmosphere.atmospheric_mass_kg.max(1.0) < 1e-10);
         assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
         assert!(body.physical_radius_m > 0.0);
         assert!(result.total_final_mass_kg > before_mass);
