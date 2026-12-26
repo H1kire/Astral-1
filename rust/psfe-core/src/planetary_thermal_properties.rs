@@ -11,7 +11,7 @@ use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_surface_materials::SurfaceMaterialKind;
 use crate::planetary_surface_phase_change::{
     surface_phase_specific_enthalpy_j_kg, surface_phase_state_from_enthalpy,
-    SurfacePhaseChangeParameters, SurfacePhaseState,
+    SurfacePhaseChangeParameters,
 };
 use crate::planetary_thermal_coupling::{
     PlanetaryThermalCouplingInput, PlanetaryThermalCouplingSnapshot,
@@ -54,6 +54,16 @@ pub struct TemperatureDependentThermalStep {
     pub next_input: PlanetaryThermalCouplingInput,
     /// Updated phase state; pass this list to the next phase-aware step.
     pub next_surface_phase_layers: Vec<TemperatureDependentSurfacePhaseLayer>,
+}
+
+/// Complete request for a phase-aware thermal step, suitable for the WASM boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryThermalPhaseStepInput {
+    pub thermal_input: PlanetaryThermalCouplingInput,
+    pub rock_layers: Vec<TemperatureDependentRockLayer>,
+    pub surface_layers: Vec<TemperatureDependentSurfaceLayer>,
+    pub phase_layers: Vec<TemperatureDependentSurfacePhaseLayer>,
 }
 
 /// Integrate the bounded game-scale heat-capacity law from 300 K to obtain
@@ -1295,4 +1305,68 @@ mod tests {
         request.structure.interior = None;
         assert!(build_planetary_thermal_column_from_structure(&request).is_err());
     }
+    #[test]
+    fn phase_aware_thermal_step_preserves_melting_fraction_across_calls_and_freezes_back() {
+        let input = PlanetaryThermalCouplingInput {
+            body_id: "ice-world".into(),
+            timestep_seconds: 10.0,
+            surface_net_heat_flux_w_m2: 10_000.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+            layers: vec![
+                PlanetaryThermalLayerInput {
+                    id: "ice".into(), domain: ThermalLayerDomain::Surface,
+                    thickness_m: 0.001, density_kg_m3: 900.0,
+                    specific_heat_j_kg_k: 2_100.0, thermal_conductivity_w_mk: 0.5,
+                    temperature_k: 273.15,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "crust".into(), domain: ThermalLayerDomain::Crust,
+                    thickness_m: 100.0, density_kg_m3: 3_000.0,
+                    specific_heat_j_kg_k: 1_000.0, thermal_conductivity_w_mk: 2.5,
+                    temperature_k: 300.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "mantle".into(), domain: ThermalLayerDomain::UpperMantle,
+                    thickness_m: 1_000.0, density_kg_m3: 3_300.0,
+                    specific_heat_j_kg_k: 1_200.0, thermal_conductivity_w_mk: 4.0,
+                    temperature_k: 500.0,
+                },
+            ],
+        };
+        let surface_models = vec![TemperatureDependentSurfaceLayer {
+            layer_id: "ice".into(), material: SurfaceMaterialKind::WaterIceDeposit,
+            bulk_density_kg_m3: 900.0, porosity: 0.0,
+        }];
+        let phase_models = vec![TemperatureDependentSurfacePhaseLayer {
+            parameters: SurfacePhaseChangeParameters::water_ice(
+                "ice", SurfaceMaterialKind::WaterIceDeposit,
+            ).unwrap(),
+            liquid_mass_fraction: 0.0,
+        }];
+
+        let first = evolve_planetary_thermal_coupling_with_surface_phase_change(
+            &input, &[], &surface_models, &phase_models,
+        ).unwrap();
+        assert!((first.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
+        assert!((first.next_surface_phase_layers[0].liquid_mass_fraction - 1.0 / 3.0).abs() < 1.0e-8);
+        assert!(first.coupling.energy_closure_relative_error < 1.0e-12);
+
+        let second = evolve_planetary_thermal_coupling_with_surface_phase_change(
+            &first.next_input, &[], &surface_models, &first.next_surface_phase_layers,
+        ).unwrap();
+        assert!((second.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
+        assert!((second.next_surface_phase_layers[0].liquid_mass_fraction - 2.0 / 3.0).abs() < 1.0e-8);
+        assert!(second.coupling.energy_closure_relative_error < 1.0e-12);
+
+        let mut freezing_input = second.next_input.clone();
+        freezing_input.surface_net_heat_flux_w_m2 = -10_000.0;
+        let frozen = evolve_planetary_thermal_coupling_with_surface_phase_change(
+            &freezing_input, &[], &surface_models, &second.next_surface_phase_layers,
+        ).unwrap();
+        assert!((frozen.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
+        assert!((frozen.next_surface_phase_layers[0].liquid_mass_fraction - 1.0 / 3.0).abs() < 1.0e-8);
+        assert!(frozen.coupling.energy_closure_relative_error < 1.0e-12);
+    }
+
+
 }
