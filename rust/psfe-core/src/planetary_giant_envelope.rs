@@ -358,7 +358,7 @@ mod tests {
         assert!(result.mass_conservation_error_kg.abs() / result.envelope_mass_kg < 1.0e-10);
         assert!(result.characteristic_interior_pressure_pa > 0.0);
         assert_eq!(result.interior_layers.len(), 3);
-        assert!(result.interior_mass_conservation_error_kg.abs() / result.solid_mass_kg < 1.0e-10);
+        assert!(result.interior_mass_conservation_error_kg.abs() / result.interior_layers.iter().map(|layer| layer.mass_kg).sum::<f64>() < 1.0e-10);
     }
 
     #[test]
