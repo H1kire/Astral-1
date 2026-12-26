@@ -345,9 +345,9 @@ mod tests {
 
         // Couple a one-layer hydrostatic atmosphere and water-cloud equilibrium
         // to the same body so the static export exercises crust + atmosphere together.
-        let body_mass_kg = 1.0e20;
-        let body_radius_m = 2.0e5;
-        let atmosphere_mass_kg = 1.0e15;
+        let body_mass_kg: f64 = 1.0e20;
+        let body_radius_m: f64 = 2.0e5;
+        let atmosphere_mass_kg: f64 = 1.0e15;
         let gravity = 6.67430e-11 * body_mass_kg / body_radius_m.powi(2);
         let area = 4.0 * std::f64::consts::PI * body_radius_m.powi(2);
         let surface_pressure_pa = atmosphere_mass_kg * gravity / area;
