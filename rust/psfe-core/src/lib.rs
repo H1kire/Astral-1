@@ -35,6 +35,8 @@ pub mod planetary_materials;
 pub mod planetary_surface_materials;
 pub mod planetary_surface_phase_change;
 pub mod planetary_surface_atmosphere_exchange;
+pub mod planetary_volatile_cycle;
+pub mod planetary_volatile_geology_coupling;
 pub mod planetary_surface_atmosphere_thermal_coupling;
 pub mod planetary_surface_water_cycle;
 pub mod planetary_hydrology;
@@ -706,6 +708,30 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize geological hydrology pipeline result: {e}")))
+    }
+
+    /// Exchange an explicitly identified volatile species between a surface frost reservoir and atmosphere.
+    #[wasm_bindgen]
+    pub fn exchange_planetary_volatile_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_volatile_cycle::PlanetaryVolatileExchangeInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-exchange input: {e}")))?;
+        let result = crate::planetary_volatile_cycle::exchange_planetary_volatile(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-exchange result: {e}")))
+    }
+
+    /// Couple mantle, crust, surface and atmospheric reservoirs for one volatile species.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_volatile_geology_coupling_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_volatile_geology_coupling::PlanetaryVolatileGeologyCouplingInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-geology input: {e}")))?;
+        let result = crate::planetary_volatile_geology_coupling::evolve_planetary_volatile_geology_coupling(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-geology result: {e}")))
     }
 
     /// Package final geology, atmosphere and representative thermal state for static game export.
