@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_surface_materials::SurfaceMaterialKind;
+use crate::planetary_thermal_coupling::{
+    evolve_planetary_thermal_coupling, PlanetaryThermalCouplingInput,
+    PlanetaryThermalCouplingSnapshot, ThermalLayerDomain,
+};
 use crate::planetary_volatile_cycle::{
     exchange_planetary_volatile, PlanetaryVolatileExchangeSnapshot,
     PlanetaryVolatileSpecies, PlanetaryVolatileExchangeInput,
@@ -34,6 +38,9 @@ pub struct PlanetaryVolatileGeologyCouplingInput {
     /// Fraction of the post-degassing crust reservoir transferred to surface deposits.
     pub crust_to_surface_fraction_per_step: f64,
     pub accommodation_coefficient: Option<f64>,
+    /// Optional geological thermal column. When supplied, volatile latent heat is
+    /// applied once alongside the caller's existing radiative/geothermal fluxes.
+    pub thermal_column: Option<PlanetaryThermalCouplingInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -52,6 +59,8 @@ pub struct PlanetaryVolatileGeologyCouplingSnapshot {
     pub total_volatile_mass_before_kg: f64,
     pub total_volatile_mass_after_kg: f64,
     pub mass_conservation_error_kg: f64,
+    pub latent_surface_heat_flux_w_m2: Option<f64>,
+    pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub caveats: Vec<String>,
 }
 
@@ -153,6 +162,34 @@ pub fn evolve_planetary_volatile_geology_coupling(
         latent_heat_sublimation_j_kg: None,
     };
     let exchange = exchange_planetary_volatile(&exchange_input)?;
+    let (latent_surface_heat_flux, thermal_snapshot) = if let Some(mut thermal) = input.thermal_column.clone() {
+        if thermal.body_id != structure.body_id {
+            return Err("Volatile and thermal-column body IDs must match.".into());
+        }
+        let timestep_scale = thermal.timestep_seconds.abs().max(input.timestep_seconds.abs()).max(1.0);
+        if (thermal.timestep_seconds - input.timestep_seconds).abs() > 1.0e-8 * timestep_scale {
+            return Err("Volatile and thermal-column timesteps must match.".into());
+        }
+        let surface = thermal.layers.first()
+            .ok_or_else(|| "A thermal surface layer is required when latent heat is coupled.".to_string())?;
+        if surface.domain != ThermalLayerDomain::Surface {
+            return Err("The first thermal layer must represent the planetary surface.".into());
+        }
+        let temperature_scale = surface.temperature_k.abs().max(input.surface_temperature_k.abs()).max(1.0);
+        if (surface.temperature_k - input.surface_temperature_k).abs() > 1.0e-6 * temperature_scale {
+            return Err("Volatile exchange and thermal-column surface temperatures must match.".into());
+        }
+        let latent_flux = exchange.surface_energy_change_j
+            / (input.surface_area_m2 * input.timestep_seconds);
+        if !latent_flux.is_finite() {
+            return Err("Volatile latent-heat flux is non-finite.".into());
+        }
+        thermal.surface_net_heat_flux_w_m2 += latent_flux;
+        let result = evolve_planetary_thermal_coupling(&thermal)?;
+        (Some(latent_flux), Some(result))
+    } else {
+        (None, None)
+    };
     let surface_after = exchange.surface_reservoir_mass_after_kg;
     let atmosphere_species_after = exchange.atmospheric_species_mass_after_kg;
     let atmosphere_after = exchange.atmospheric_mass_after_kg;
@@ -177,10 +214,13 @@ pub fn evolve_planetary_volatile_geology_coupling(
         total_volatile_mass_before_kg: total_before,
         total_volatile_mass_after_kg: total_after,
         mass_conservation_error_kg: mass_error,
+        latent_surface_heat_flux_w_m2: latent_surface_heat_flux,
+        thermal_column: thermal_snapshot,
         caveats: vec![
             "Mantle-to-crust and crust-to-surface transfers use caller-supplied per-step fractions; magma transport, tectonics, fracture networks and eruption physics are not explicitly solved.".into(),
             "The host structure constrains body identity and available crust/mantle mass, but volatile concentrations and mineral-specific solubilities are not yet derived from mineral chemistry.".into(),
             "Surface-to-atmosphere exchange uses a species-specific reduced-order kinetic flux. Atmospheric chemistry, photolysis, escape and atmospheric redox reactions are outside this coupling.".into(),
+            "When a thermal column is supplied, latent heat is applied once to its surface boundary flux together with any caller-supplied radiative flux; atmospheric temperature and enthalpy are not advanced by this adapter.".into(),
             "The module is a generation-time reservoir model. It does not add runtime geology or atmospheric evolution to Astral-1.".into(),
         ],
     })
@@ -260,6 +300,7 @@ mod tests {
             mantle_to_crust_fraction_per_step: 1.0e-4,
             crust_to_surface_fraction_per_step: 1.0e-3,
             accommodation_coefficient: Some(0.5),
+            thermal_column: None,
         }
     }
 
@@ -297,6 +338,59 @@ mod tests {
         assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
         let mut input = sample();
         input.mantle_volatile_mass_kg = input.structure.mantle_mass_kg + 1.0;
+        assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
+    }
+
+    #[test]
+    fn latent_heat_is_applied_once_to_the_surface_crust_mantle_column() {
+        use crate::planetary_thermal_coupling::PlanetaryThermalLayerInput;
+        let mut input = sample();
+        input.thermal_column = Some(PlanetaryThermalCouplingInput {
+            body_id: input.structure.body_id.clone(),
+            timestep_seconds: input.timestep_seconds,
+            surface_net_heat_flux_w_m2: 25.0,
+            basal_internal_heat_flux_w_m2: 0.02,
+            layers: vec![
+                PlanetaryThermalLayerInput {
+                    id: "surface".into(), domain: ThermalLayerDomain::Surface,
+                    thickness_m: 1.0, density_kg_m3: 1000.0,
+                    specific_heat_j_kg_k: 1000.0, thermal_conductivity_w_mk: 1.0,
+                    temperature_k: input.surface_temperature_k,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "crust".into(), domain: ThermalLayerDomain::Crust,
+                    thickness_m: 100.0, density_kg_m3: 2800.0,
+                    specific_heat_j_kg_k: 900.0, thermal_conductivity_w_mk: 2.5,
+                    temperature_k: 500.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "upper-mantle".into(), domain: ThermalLayerDomain::UpperMantle,
+                    thickness_m: 1000.0, density_kg_m3: 3300.0,
+                    specific_heat_j_kg_k: 1200.0, thermal_conductivity_w_mk: 4.0,
+                    temperature_k: 1200.0,
+                },
+            ],
+        });
+        let area = input.surface_area_m2;
+        let dt = input.timestep_seconds;
+        let result = evolve_planetary_volatile_geology_coupling(&input).unwrap();
+        let latent_flux = result.latent_surface_heat_flux_w_m2.unwrap();
+        let thermal = result.thermal_column.as_ref().unwrap();
+        assert!((thermal.surface_energy_input_j_m2 - (25.0 + latent_flux) * dt).abs() < 1.0e-5);
+        assert!((latent_flux - result.surface_atmosphere_exchange.surface_energy_change_j / (area * dt)).abs() < 1.0e-12);
+        assert!(thermal.energy_closure_error_j_m2.abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn rejects_thermal_column_for_another_body_or_timestep() {
+        let mut input = sample();
+        input.thermal_column = Some(PlanetaryThermalCouplingInput {
+            body_id: "other-world".into(),
+            timestep_seconds: input.timestep_seconds,
+            surface_net_heat_flux_w_m2: 0.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+            layers: vec![],
+        });
         assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
     }
 
