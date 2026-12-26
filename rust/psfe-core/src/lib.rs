@@ -45,6 +45,7 @@ pub mod planetary_radiative_transfer;
 pub mod planetary_atmospheric_opacity;
 pub mod planetary_convection;
 pub mod planetary_radiative_convective_column;
+pub mod planetary_thermal_coupling;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -582,6 +583,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-convective column result: {e}")))
+    }
+
+    /// Evolve a conservative surface-crust-upper-mantle thermal column.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_thermal_coupling_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_thermal_coupling::PlanetaryThermalCouplingInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary thermal-coupling input: {e}")))?;
+        let result = crate::planetary_thermal_coupling::evolve_planetary_thermal_coupling(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary thermal-coupling result: {e}")))
     }
 
     #[wasm_bindgen]
