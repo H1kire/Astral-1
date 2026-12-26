@@ -167,9 +167,7 @@ pub fn evaluate_hydrogen_helium_eos(input: &HydrogenHeliumEosInput) -> Result<Hy
     let density = (low * high).sqrt();
     let (_, thermal, degeneracy, bulk) =
         pressure_at_density(density, input.pressure_pa, input.temperature_k, &input.composition);
-    let (_, degeneracy_bulk) = electron_degeneracy_pressure_and_bulk(
-        density / M_U * ionization * (x + 0.5 * y + 0.5 * z),
-    );
+    let degeneracy_bulk = (bulk - thermal).max(0.0);
     let (dissociation, ionization) = transition_fractions(input.pressure_pa, input.temperature_k);
     let x = input.composition.hydrogen_mass_fraction;
     let y = input.composition.helium_mass_fraction;
