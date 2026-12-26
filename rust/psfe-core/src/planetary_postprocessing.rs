@@ -523,6 +523,18 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         let pre_accreted = input.pre_accreted_envelope_mass_kg_by_body.as_ref().and_then(|m| m.get(&body.id)).copied().unwrap_or(0.0);
         let (gas_rate, gap_reduction) = gas_supply_at(input, body, gas_available, disk_lifetime)?;
         let volatile_reservoir = body.mass_kg * (composition.water_ice + composition.carbonaceous);
+        let outgassed_species = crate::planetary_material_composition::derive_outgassed_volatile_fractions(
+            &crate::planetary_material_composition::PlanetaryMaterialCompositionInput {
+                body_id: body.id.clone(),
+                solid_mass_kg: body.mass_kg,
+                solid_composition: crate::planetary_material_composition::SolidMaterialMassFractions {
+                    iron: composition.iron,
+                    silicates: composition.silicates,
+                    water_ice: composition.water_ice,
+                    carbonaceous: composition.carbonaceous,
+                },
+            },
+        )?;
         let atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
             id: body.id.clone(), solid_mass_kg: body.mass_kg, solid_radius_m: core.physical_radius_m,
             semi_major_axis_m: body.semi_major_axis_m, stellar_luminosity_w: input.stellar_luminosity_w,
@@ -533,7 +545,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             gas_accretion_rate_limit_kg_per_second: Some(gas_rate), kelvin_helmholtz_timescale_seconds: None,
             maximum_envelope_to_core_mass_ratio: Some(MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO),
             solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction: 0.02,
-            outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: 0.7, carbon_dioxide: 0.2, nitrogen: 0.1 },
+            outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: outgassed_species.water_vapour, carbon_dioxide: outgassed_species.carbon_dioxide, nitrogen: outgassed_species.nitrogen },
             xuv_saturated_luminosity_w: input.stellar_luminosity_w * 1e-3,
             xuv_saturation_duration_seconds: None, xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
             impact_energy_j: None, impact_elapsed_time_seconds: None, impact_coupling_efficiency: None,
@@ -549,12 +561,24 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         })?;
         let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
         let mass_earth = final_mass / EARTH_MASS_KG;
-        let density = if envelope_fraction < 0.01 { interior.bulk_density_kg_m3 }
-            else if mass_earth >= 50.0 && envelope_fraction >= 0.1 { 700.0 + 626.0 * ((mass_earth - 95.0) / (318.0 - 95.0)).clamp(0.0, 1.0) }
-            else if mass_earth >= 10.0 && envelope_fraction >= 0.05 { 1500.0 }
-            else if mass_earth >= 2.0 && envelope_fraction >= 0.01 { 2200.0 }
-            else { 2600.0 };
-        let physical_radius = (3.0 * final_mass / (4.0 * std::f64::consts::PI * density)).cbrt();
+        // Treat the differentiated solid body and the H/He/volatile envelope as
+        // separate volume reservoirs. This is more coherent than assigning one
+        // arbitrary bulk density to an envelope-dominated low-mass planet.
+        let envelope_reference_density = if mass_earth >= 50.0 { 700.0 }
+            else if mass_earth >= 10.0 { 450.0 }
+            else if mass_earth >= 2.0 { 300.0 }
+            else { 180.0 };
+        let temperature_expansion = (atmosphere.equilibrium_temperature_k / 300.0)
+            .powf(0.15).clamp(0.75, 2.0);
+        let envelope_mean_density = envelope_reference_density / temperature_expansion;
+        let solid_volume = atmosphere.solid_mass_kg / interior.bulk_density_kg_m3;
+        let envelope_volume = if atmosphere.atmospheric_mass_kg > 0.0 {
+            atmosphere.atmospheric_mass_kg / envelope_mean_density
+        } else { 0.0 };
+        let total_volume = solid_volume + envelope_volume;
+        positive(total_volume, "planetaryTotalVolumeM3")?;
+        let density = final_mass / total_volume;
+        let physical_radius = (3.0 * total_volume / (4.0 * std::f64::consts::PI)).cbrt();
         let classification = classify_planet(&PlanetClassificationInput {
             id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
             semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
@@ -584,7 +608,8 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             caveats: vec![
                 "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
                 "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
-                "The envelope bulk radius uses a first-order mass-dependent density closure; a dedicated H/He hydrostatic equation-of-state solver is still required.".into(),
+                "The envelope radius uses a two-component solid-plus-envelope volume closure with a parameterized mean envelope density; a non-ideal H/He hydrostatic equation-of-state solver is still required.".into(),
+                "Outgassed H2O/CO2/N2 proportions are derived from the modelled H/C/O/N inventory with bounded accessible fractions; atmospheric chemical equilibrium and photochemistry are not solved.".into(),
                 "The universal structure ledger is mass-closed; atmospheric bodies retain unresolved geometry until a gas-envelope equation of state is available.".into(),
             ],
         });
