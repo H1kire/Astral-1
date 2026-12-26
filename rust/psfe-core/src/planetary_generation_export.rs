@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::planetary_atmosphere::{AtmosphericCondensationSnapshot, AtmosphericVerticalProfileSnapshot};
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
+use crate::planetary_giant_eos::UnifiedGiantStructureSnapshot;
 use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
 use crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
 use crate::planetary_volatile_geology_coupling::PlanetaryVolatileGeologyBatchSnapshot;
@@ -20,6 +21,12 @@ pub struct PlanetaryGenerationExportInput {
     pub body_radius_m: f64,
     /// At least one of structure or atmosphere_profile must be supplied.
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
+    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
+    #[serde(default)]
+    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
+    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
+    #[serde(default)]
+    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     /// Per-layer equilibrium cloud condensate phases and masses for static rendering.
     #[serde(default)]
@@ -68,7 +75,7 @@ fn positive(value: f64, name: &str) -> Result<(), String> {
 pub fn build_planetary_generation_export(
     input: &PlanetaryGenerationExportInput,
 ) -> Result<PlanetaryGenerationExportSnapshot, String> {
-    if input.structure.is_none() && input.atmosphere_profile.is_none() {
+    if input.structure.is_none() && input.giant_structure.is_none() && input.atmosphere_profile.is_none() {
         return Err("At least a solid structure or atmospheric profile is required.".into());
     }
 
@@ -102,6 +109,32 @@ pub fn build_planetary_generation_export(
             )
         {
             return Err("Structure mass ledger must close to its declared body mass.".into());
+        }
+    }
+
+    if input.structure.is_some() && input.giant_structure.is_some() {
+        return Err("A planetary export cannot contain both a terrestrial solid assembly and a unified giant structure.".into());
+    }
+
+    if let Some(giant) = &input.giant_structure {
+        if giant.body_id != body_id {
+            return Err("Unified giant structure body ID must match the planetary export.".into());
+        }
+        positive(giant.total_mass_kg, "giantStructure.totalMassKg")?;
+        positive(giant.physical_radius_m, "giantStructure.physicalRadiusM")?;
+        if !close(giant.total_mass_kg, body_mass_kg) || !close(giant.physical_radius_m, body_radius_m) {
+            return Err("Unified giant structure mass/radius must match the planetary export.".into());
+        }
+        if !giant.mass_conservation_error_kg.is_finite()
+            || giant.mass_conservation_error_kg.abs() > giant.total_mass_kg.max(1.0) * 1.0e-10
+            || !giant.maximum_relative_density_residual.is_finite()
+            || !giant.bulk_density_kg_m3.is_finite()
+            || giant.bulk_density_kg_m3 <= 0.0
+        {
+            return Err("Unified giant structure must have finite diagnostics and a closed mass ledger.".into());
+        }
+        if !giant.converged {
+            return Err("A non-converged giant hydrostatic structure cannot be exported as a final planetary passport.".into());
         }
     }
 
@@ -228,6 +261,9 @@ pub fn build_planetary_generation_export(
     if let Some(value) = &input.structure {
         caveats.extend(value.caveats.clone());
     }
+    if let Some(value) = &input.giant_structure {
+        caveats.extend(value.caveats.clone());
+    }
     if let Some(value) = &input.atmosphere_profile {
         caveats.extend(value.caveats.clone());
     }
@@ -250,6 +286,7 @@ pub fn build_planetary_generation_export(
         body_mass_kg,
         body_radius_m,
         structure: input.structure.clone(),
+        giant_structure: input.giant_structure.clone(),
         atmosphere_profile: input.atmosphere_profile.clone(),
         cloud_condensation: input.cloud_condensation.clone(),
         thermal_column: input.thermal_column.clone(),
@@ -332,6 +369,7 @@ mod tests {
             body_mass_kg: 1.0e20,
             body_radius_m: 1.0e6,
             structure: Some(structure()),
+            giant_structure: None,
             atmosphere_profile: Some(atmosphere()),
             cloud_condensation: None,
             thermal_column: Some(thermal()),
@@ -353,6 +391,7 @@ mod tests {
             body_mass_kg: 1.0e20,
             body_radius_m: 1.0e6,
             structure: None,
+            giant_structure: None,
             atmosphere_profile: Some(atmosphere()),
             cloud_condensation: None,
             thermal_column: None,
@@ -367,7 +406,8 @@ mod tests {
     fn rejects_missing_components_and_mismatched_body_ids() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
-            structure: None, atmosphere_profile: None, cloud_condensation: None, thermal_column: None, volatile_inventory: None, volatile_geology: None,
+            structure: None,
+            giant_structure: None, atmosphere_profile: None, cloud_condensation: None, thermal_column: None, volatile_inventory: None, volatile_geology: None,
         }).is_err());
 
         let mut profile = atmosphere();
@@ -375,6 +415,7 @@ mod tests {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(structure()),
+            giant_structure: None,
             atmosphere_profile: Some(profile),
             cloud_condensation: None,
             thermal_column: None,
@@ -390,6 +431,7 @@ mod tests {
             body_mass_kg: 1.0e20,
             body_radius_m: 2.0e6,
             structure: Some(structure()),
+            giant_structure: None,
             atmosphere_profile: None,
             cloud_condensation: None,
             thermal_column: None,
@@ -402,6 +444,7 @@ mod tests {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(solid),
+            giant_structure: None,
             atmosphere_profile: None,
             cloud_condensation: None,
             thermal_column: None,
@@ -417,6 +460,7 @@ mod tests {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(structure()),
+            giant_structure: None,
             atmosphere_profile: None,
             cloud_condensation: None,
             thermal_column: Some(column),

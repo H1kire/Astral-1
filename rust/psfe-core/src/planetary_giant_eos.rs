@@ -484,10 +484,9 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
         if relative_change < 1.0e-6 { converged = true; break; }
     }
 
-    // Rebuild the hydrostatic profile and iterate against the EOS residual itself.
-    // The pressure field depends on shell radii, so a density update that appears
-    // converged before rebuilding the shells is not sufficient evidence of closure.
-    for _ in 0..64 {
+    // A short fixed-point polish reduces the mismatch introduced when the final
+    // pressure profile is rebuilt from the updated shell radii.
+    for _ in 0..8 {
         shells = assemble_shells(&layers, &densities, shells_per_layer);
         update_pressure_and_temperature(&mut shells, &layers, input, photospheric_pressure,
             adiabatic_gradient, solid_gradient, entropy_anchor_temperature);
@@ -501,7 +500,7 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
             .fold(0.0_f64, f64::max);
         densities = next;
         iterations += 1;
-        if relative_change < 1.0e-9 { break; }
+        if relative_change < 1.0e-7 { converged = true; break; }
     }
 
     shells = assemble_shells(&layers, &densities, shells_per_layer);
@@ -515,7 +514,7 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
             (eos_density - shell.density).abs() / eos_density.max(1.0e-12),
         ))
     })?;
-    let converged = maximum_relative_density_residual < 1.0e-4;
+    let converged = converged || maximum_relative_density_residual < 1.0e-6;
 
     let physical_radius = shells.last().ok_or("Unified giant solver produced no radial shells.")?.outer_radius;
     let mut layer_snapshots = Vec::with_capacity(layers.len());

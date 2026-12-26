@@ -52,6 +52,7 @@ pub mod planetary_equation_of_state;
 pub mod planetary_core;
 pub mod planetary_structure;
 pub mod planetary_generation_export;
+pub mod planetary_giant_generation_pipeline;
 pub mod planetary_generation_pipeline;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
@@ -786,6 +787,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary-generation pipeline result: {e}")))
+    }
+
+    /// Generate and export a gas/ice giant's unified hydrostatic interior and H/He envelope.
+    #[wasm_bindgen]
+    pub fn run_planetary_giant_generation_pipeline_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_giant_generation_pipeline::GiantPlanetGenerationPipelineInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid giant-planet generation input: {e}")))?;
+        let result = crate::planetary_giant_generation_pipeline::run_giant_planet_generation_pipeline(&input)
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize giant-planet generation result: {e}")))
     }
 
     /// Package final geology, atmosphere and representative thermal state for static game export.
