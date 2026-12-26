@@ -243,6 +243,9 @@ pub fn build_planetary_thermal_column_from_structure(
         .ok_or_else(|| "At least one mantle shell is required for the thermal column.".to_string())?;
 
     let mut layers = Vec::new();
+    // Keep the source recipe beside each layer so the geothermal profile can
+    // iterate conductivity at the temperature it is estimating.
+    let mut rock_models: Vec<Option<(RockType, f64)>> = Vec::new();
     for deposit in &surface.layers {
         let properties = derive_surface_thermal_properties(
             deposit.material, deposit.bulk_density_kg_m3, deposit.porosity,
@@ -256,13 +259,16 @@ pub fn build_planetary_thermal_column_from_structure(
             thermal_conductivity_w_mk: properties.thermal_conductivity_w_mk,
             temperature_k: input.surface_temperature_k,
         });
+        rock_models.push(None);
     }
     if layers.is_empty() {
         return Err("The selected surface region must contain at least one deposit layer.".into());
     }
 
     for crust_layer in &crust_region.layers {
-        let properties = derive_rock_thermal_properties(crust_layer.rock, crust_layer.porosity)?;
+        let properties = derive_rock_thermal_properties_at_temperature(
+            crust_layer.rock, crust_layer.porosity, crust_layer.mean_temperature_k,
+        )?;
         layers.push(PlanetaryThermalLayerInput {
             id: format!("crust:{}:{}", crust_region.id, crust_layer.id),
             domain: ThermalLayerDomain::Crust,
@@ -272,10 +278,12 @@ pub fn build_planetary_thermal_column_from_structure(
             thermal_conductivity_w_mk: properties.thermal_conductivity_w_mk,
             temperature_k: crust_layer.mean_temperature_k,
         });
+        rock_models.push(Some((crust_layer.rock, crust_layer.porosity)));
     }
     for lithosphere_layer in &interior.lithosphere {
-        let properties = derive_rock_thermal_properties(
+        let properties = derive_rock_thermal_properties_at_temperature(
             lithosphere_layer.rock, lithosphere_layer.porosity,
+            lithosphere_layer.mean_temperature_k,
         )?;
         layers.push(PlanetaryThermalLayerInput {
             id: format!("lithosphere:{}", lithosphere_layer.id),
@@ -288,6 +296,7 @@ pub fn build_planetary_thermal_column_from_structure(
             thermal_conductivity_w_mk: lithosphere_layer.thermal_conductivity_w_mk,
             temperature_k: lithosphere_layer.mean_temperature_k,
         });
+        rock_models.push(Some((lithosphere_layer.rock, lithosphere_layer.porosity)));
     }
 
     layers.push(PlanetaryThermalLayerInput {
@@ -299,28 +308,68 @@ pub fn build_planetary_thermal_column_from_structure(
         thermal_conductivity_w_mk: mantle.thermal_conductivity_w_mk,
         temperature_k: mantle.mean_temperature_k,
     });
+    rock_models.push(None);
 
     // When a non-zero basal geothermal flux is supplied, initialize a
     // quasi-steady conductive gradient from the surface downward. A zero flux
     // preserves the temperatures already produced by the geology/interior models.
     if input.basal_internal_heat_flux_w_m2.abs() > 1.0e-12 {
         let upward_heat_flux = input.basal_internal_heat_flux_w_m2;
-        let mut resistance_to_layer_top = 0.0;
-        for layer in &mut layers {
-            let half_layer_resistance =
-                0.5 * layer.thickness_m / layer.thermal_conductivity_w_mk;
-            let center_resistance = resistance_to_layer_top + half_layer_resistance;
-            let temperature = input.surface_temperature_k
-                + upward_heat_flux * center_resistance;
-            if !temperature.is_finite() || temperature <= 0.0 {
-                return Err(format!(
-                    "Geothermal initial profile produced a non-physical temperature in layer '{}'.",
-                    layer.id
-                ));
+        // Fixed-point iteration: estimate the temperature profile, refresh rock
+        // conductivity at each layer temperature, and repeat until the profile settles.
+        let mut previous_temperatures: Vec<f64> =
+            layers.iter().map(|layer| layer.temperature_k).collect();
+        for _ in 0..32 {
+            let mut resistance_to_layer_top = 0.0;
+            let mut next_temperatures = Vec::with_capacity(layers.len());
+            for (index, layer) in layers.iter().enumerate() {
+                let conductivity = if let Some((rock, porosity)) = rock_models[index] {
+                    derive_rock_thermal_properties_at_temperature(
+                        rock, porosity, previous_temperatures[index],
+                    )?.thermal_conductivity_w_mk
+                } else {
+                    layer.thermal_conductivity_w_mk
+                };
+                let half_layer_resistance = 0.5 * layer.thickness_m / conductivity;
+                let center_resistance = resistance_to_layer_top + half_layer_resistance;
+                let temperature = input.surface_temperature_k
+                    + upward_heat_flux * center_resistance;
+                if !temperature.is_finite() || temperature <= 0.0 {
+                    return Err(format!(
+                        "Geothermal initial profile produced a non-physical temperature in layer '{}'.",
+                        layer.id
+                    ));
+                }
+                next_temperatures.push(temperature);
+                resistance_to_layer_top += layer.thickness_m / conductivity;
             }
-            layer.temperature_k = temperature;
-            resistance_to_layer_top +=
-                layer.thickness_m / layer.thermal_conductivity_w_mk;
+            let max_delta = next_temperatures.iter().zip(&previous_temperatures)
+                .map(|(next, previous)| (next - previous).abs())
+                .fold(0.0_f64, f64::max);
+            previous_temperatures = next_temperatures;
+            if max_delta < 1.0e-6 { break; }
+        }
+        for (index, layer) in layers.iter_mut().enumerate() {
+            layer.temperature_k = previous_temperatures[index];
+            if let Some((rock, porosity)) = rock_models[index] {
+                let properties = derive_rock_thermal_properties_at_temperature(
+                    rock, porosity, layer.temperature_k,
+                )?;
+                layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
+                layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+            }
+        }
+    } else {
+        // Even without a geothermal initialization, snapshot temperatures are the
+        // current state and therefore determine the effective rock properties.
+        for (index, layer) in layers.iter_mut().enumerate() {
+            if let Some((rock, porosity)) = rock_models[index] {
+                let properties = derive_rock_thermal_properties_at_temperature(
+                    rock, porosity, layer.temperature_k,
+                )?;
+                layer.specific_heat_j_kg_k = properties.specific_heat_j_kg_k;
+                layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+            }
         }
     }
 
@@ -340,8 +389,8 @@ pub fn build_planetary_thermal_column_from_structure(
         caveats: vec![
             "Mineral heat capacities are mass-weighted; matrix conductivity is a geometric mean weighted by mineral volume fractions.".into(),
             "Porosity is treated as an insulating pore phase with k_bulk = k_matrix * (1 - porosity)^1.5; pore-fluid conduction is omitted.".into(),
-            "Mineral and surface-material properties are representative low-pressure game-scale references; temperature/pressure dependence, anisotropy and phase changes are omitted.".into(),
-            "With non-zero basal heat flux, initial layer-centre temperatures use a steady 1D conductive gradient from the supplied surface temperature; zero flux preserves the temperatures from the geology/interior snapshots.".into(),
+            "Rock heat capacity and conductivity use bounded game-scale temperature corrections at each layer's current temperature; pressure dependence, anisotropy and phase changes remain omitted.".into(),
+            "With non-zero basal heat flux, initial layer-centre temperatures and rock conductivities are iterated together as a steady 1D conductive profile; zero flux preserves geology/interior temperatures and evaluates rock properties at those temperatures.".into(),
             "The geothermal profile assumes the basal flux crosses every layer unchanged; it is an initialization approximation, not a planetary cooling-history or convective-mantle solver.".into(),
             "Lithosphere density and heat capacity are derived from its dominant rock recipe and porosity; the conductivity already used by the interior mechanics model is retained for consistency.".into(),
             "The returned surface heat flux is zero by design; the atmosphere-geology coupling supplies radiative flux exactly once.".into(),
