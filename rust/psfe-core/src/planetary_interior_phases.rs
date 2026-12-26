@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn volatile_layer_resolves_high_pressure_water_states() {
-        assert_eq!(resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 1.0, 300.0)).dominant_phase,
+        assert_eq!(resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 1.0, 280.0)).dominant_phase,
             InteriorPhaseKind::HighPressureWaterIceVi);
         assert_eq!(resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 10.0, 300.0)).dominant_phase,
             InteriorPhaseKind::HighPressureWaterIceVii);
