@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn rejects_vapour_inventory_larger_than_atmosphere() {
         let mut input = sample();
-        input.atmospheric_water_vapour_mass_kg = input.atmospheric_mass_kg + 1.0;
+        input.atmospheric_water_vapour_mass_kg = input.atmospheric_mass_kg * 1.01;
         assert!(exchange_surface_water_with_atmosphere(&input).is_err());
     }
 }
