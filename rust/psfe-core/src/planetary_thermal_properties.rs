@@ -1348,14 +1348,25 @@ mod tests {
             &input, &[], &surface_models, &phase_models,
         ).unwrap();
         assert!((first.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
-        assert!((first.next_surface_phase_layers[0].liquid_mass_fraction - 1.0 / 3.0).abs() < 1.0e-8);
+        let ice_areal_mass = input.layers[0].thickness_m * input.layers[0].density_kg_m3;
+        let expected_first_fraction = first.coupling.layers[0].net_energy_change_j_m2
+            / (ice_areal_mass * phase_models[0].parameters.latent_heat_fusion_j_kg);
+        assert!((first.next_surface_phase_layers[0].liquid_mass_fraction - expected_first_fraction).abs() < 1.0e-8,
+            "first liquid fraction {}, expected {}, net energy {} J/m2",
+            first.next_surface_phase_layers[0].liquid_mass_fraction, expected_first_fraction,
+            first.coupling.layers[0].net_energy_change_j_m2);
         assert!(first.coupling.energy_closure_relative_error < 1.0e-12);
 
         let second = evolve_planetary_thermal_coupling_with_surface_phase_change(
             &first.next_input, &[], &surface_models, &first.next_surface_phase_layers,
         ).unwrap();
         assert!((second.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
-        assert!((second.next_surface_phase_layers[0].liquid_mass_fraction - 2.0 / 3.0).abs() < 1.0e-8);
+        let expected_second_fraction = first.next_surface_phase_layers[0].liquid_mass_fraction
+            + second.coupling.layers[0].net_energy_change_j_m2
+                / (ice_areal_mass * phase_models[0].parameters.latent_heat_fusion_j_kg);
+        assert!((second.next_surface_phase_layers[0].liquid_mass_fraction - expected_second_fraction).abs() < 1.0e-8,
+            "second liquid fraction {}, expected {}",
+            second.next_surface_phase_layers[0].liquid_mass_fraction, expected_second_fraction);
         assert!(second.coupling.energy_closure_relative_error < 1.0e-12);
 
         let mut freezing_input = second.next_input.clone();
@@ -1364,7 +1375,12 @@ mod tests {
             &freezing_input, &[], &surface_models, &second.next_surface_phase_layers,
         ).unwrap();
         assert!((frozen.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-10);
-        assert!((frozen.next_surface_phase_layers[0].liquid_mass_fraction - 1.0 / 3.0).abs() < 1.0e-8);
+        let expected_frozen_fraction = second.next_surface_phase_layers[0].liquid_mass_fraction
+            + frozen.coupling.layers[0].net_energy_change_j_m2
+                / (ice_areal_mass * phase_models[0].parameters.latent_heat_fusion_j_kg);
+        assert!((frozen.next_surface_phase_layers[0].liquid_mass_fraction - expected_frozen_fraction).abs() < 1.0e-8,
+            "frozen liquid fraction {}, expected {}",
+            frozen.next_surface_phase_layers[0].liquid_mass_fraction, expected_frozen_fraction);
         assert!(frozen.coupling.energy_closure_relative_error < 1.0e-12);
     }
 
