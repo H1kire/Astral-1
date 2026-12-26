@@ -894,6 +894,67 @@ mod tests {
         }
     }
     #[test]
+    fn gas_giant_postprocessing_builds_unified_hydrostatic_structure() {
+        let composition = PostProcessingComposition {
+            iron: 0.25, silicates: 0.45, water_ice: 0.22, carbonaceous: 0.08,
+        };
+        let total_mass = 40.0 * EARTH_MASS_KG;
+        let envelope_mass = 0.75 * total_mass;
+        let solid_mass = total_mass - envelope_mass;
+        let classification = classify_planet(&PlanetClassificationInput {
+            id: "giant-post-test".into(),
+            mass_kg: total_mass,
+            physical_radius_m: 7.0e7,
+            semi_major_axis_m: 5.0 * 1.495978707e11,
+            equilibrium_temperature_k: 150.0,
+            gas_envelope_mass_fraction: envelope_mass / total_mass,
+            solid_composition: ClassificationComposition::from(&composition),
+            hydrostatic_equilibrium_likely: None,
+        }).unwrap();
+        assert!(matches!(classification.classification, crate::planet_classification::PlanetClass::GasGiant));
+
+        let hhe_mass = 0.98 * envelope_mass;
+        let atmosphere = AtmosphereEvolutionSnapshot {
+            id: "giant-post-test".into(),
+            final_age_seconds: 1.0e9,
+            solid_mass_kg: solid_mass,
+            final_planet_mass_kg: total_mass,
+            atmospheric_mass_kg: envelope_mass,
+            gas_envelope_mass_kg: hhe_mass,
+            secondary_atmosphere_mass_kg: envelope_mass - hhe_mass,
+            species_mass_kg: crate::planetary_atmosphere::AtmosphericMassInventory {
+                hydrogen_helium_kg: hhe_mass,
+                water_vapour_kg: 0.01 * envelope_mass,
+                carbon_dioxide_kg: 0.005 * envelope_mass,
+                nitrogen_kg: 0.005 * envelope_mass,
+            },
+            gas_captured_kg: 0.0,
+            outgassed_volatile_mass_kg: 0.0,
+            mass_escaped_kg: 0.0,
+            mass_stripped_by_impact_kg: 0.0,
+            mass_conservation_error_kg: 0.0,
+            equilibrium_temperature_k: 150.0,
+            surface_pressure_pa: 1.0e5,
+            atmospheric_scale_height_m: 1.0e6,
+            mean_molecular_mass_kg: 2.3e-3,
+            jeans_parameter: AtmosphericSpeciesFractions {
+                hydrogen_helium: 0.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0,
+            },
+            history: Vec::new(),
+            integration_step_count: 1,
+            caveats: Vec::new(),
+        };
+        let giant = build_unified_giant_structure_snapshot(
+            "giant-post-test", &classification, total_mass, solid_mass, &composition, &atmosphere,
+        ).unwrap().unwrap();
+        assert!(giant.converged);
+        assert!(giant.physical_radius_m.is_finite() && giant.physical_radius_m > 0.0);
+        assert!(giant.mass_conservation_error_kg.abs() / giant.total_mass_kg < 1.0e-10);
+        assert_eq!(giant.layers.last().unwrap().kind,
+            crate::planetary_giant_eos::UnifiedLayerKind::HydrogenHeliumEnvelope);
+    }
+
+    #[test]
     fn integrates_all_physical_stages_and_closes_mass_ledgers() {
         let result = post_process_planetary_system(&sample()).unwrap();
         assert_eq!(result.bodies.len(), 1);
