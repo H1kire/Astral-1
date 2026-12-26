@@ -46,6 +46,7 @@ pub mod planetary_atmospheric_opacity;
 pub mod planetary_convection;
 pub mod planetary_radiative_convective_column;
 pub mod planetary_thermal_coupling;
+pub mod planetary_thermal_properties;
 pub mod planetary_atmosphere_geology_coupling;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
@@ -608,6 +609,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary thermal-coupling result: {e}")))
+    }
+
+    /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
+    #[wasm_bindgen]
+    pub fn build_planetary_thermal_column_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_thermal_properties::PlanetaryThermalColumnBuildInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid thermal-column build input: {e}")))?;
+        let result = crate::planetary_thermal_properties::build_planetary_thermal_column_from_structure(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize derived thermal column: {e}")))
     }
 
     #[wasm_bindgen]
