@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn relativistic_electron_degeneracy_softens_toward_four_thirds_index() {
-        let (non_rel_pressure, non_rel_bulk) = electron_degeneracy_pressure_and_bulk(1.0e30);
+        let (non_rel_pressure, non_rel_bulk) = electron_degeneracy_pressure_and_bulk(1.0e24);
         let (rel_pressure, rel_bulk) = electron_degeneracy_pressure_and_bulk(1.0e38);
         assert!(non_rel_pressure > 0.0 && non_rel_bulk > 0.0);
         assert!(rel_pressure > non_rel_pressure);
@@ -653,7 +653,7 @@ mod tests {
         assert!(result.physical_radius_m > result.layers.last().unwrap().inner_radius_m);
         assert!(result.central_pressure_pa > result.photospheric_pressure_pa);
         assert!(result.maximum_relative_density_residual.is_finite());
-        assert!(result.maximum_relative_density_residual < 1.0e-4);
+        assert!(result.maximum_relative_density_residual < 1.0e-4, "density residual = {}", result.maximum_relative_density_residual);
         assert!(result.converged);
     }
 
