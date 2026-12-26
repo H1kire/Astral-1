@@ -23,6 +23,16 @@ pub struct TemperatureDependentRockLayer {
     pub porosity: f64,
 }
 
+/// Material law assigned to a surface deposit for repeated thermal steps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TemperatureDependentSurfaceLayer {
+    pub layer_id: String,
+    pub material: SurfaceMaterialKind,
+    pub bulk_density_kg_m3: f64,
+    pub porosity: f64,
+}
+
 /// Result of one conservative thermal step plus the updated state for the next step.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -69,12 +79,20 @@ fn rock_temperature_from_enthalpy(reference_cp_j_kg_k: f64, target_enthalpy_j_kg
     else { Err("Enthalpy inversion produced a non-physical rock temperature.".into()) }
 }
 
-/// Advance a conservative thermal step with temperature-dependent rock conductivity
-/// and heat capacity. Rock heat capacity is integrated into specific enthalpy and
-/// inverted after finite-volume energy transfer, preserving actual enthalpy.
+/// Preserve the original rock-only entry point for existing callers.
 pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
     input: &PlanetaryThermalCouplingInput,
     rock_layers: &[TemperatureDependentRockLayer],
+) -> Result<TemperatureDependentThermalStep, String> {
+    evolve_planetary_thermal_coupling_with_material_temperature(input, rock_layers, &[])
+}
+
+/// Advance a conservative thermal step with temperature-dependent rock and surface
+/// material laws. Both classes use enthalpy-conservative temperature inversion.
+pub fn evolve_planetary_thermal_coupling_with_material_temperature(
+    input: &PlanetaryThermalCouplingInput,
+    rock_layers: &[TemperatureDependentRockLayer],
+    surface_layers: &[TemperatureDependentSurfaceLayer],
 ) -> Result<TemperatureDependentThermalStep, String> {
     use std::collections::{BTreeMap, BTreeSet};
     if input.body_id.trim().is_empty() || !input.timestep_seconds.is_finite()
@@ -111,8 +129,20 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
             return Err("Temperature-dependent rock layer IDs must be non-empty and unique.".into());
         }
     }
+    let mut surface_models = BTreeMap::new();
+    for model in surface_layers {
+        if model.layer_id.trim().is_empty()
+            || surface_models.insert(model.layer_id.clone(), model).is_some() {
+            return Err("Temperature-dependent surface layer IDs must be non-empty and unique.".into());
+        }
+        if !model.bulk_density_kg_m3.is_finite() || model.bulk_density_kg_m3 <= 0.0
+            || !model.porosity.is_finite() || !(0.0..=0.95).contains(&model.porosity) {
+            return Err(format!("Surface material model '{}' has invalid density or porosity.", model.layer_id));
+        }
+    }
     let mut ids = BTreeSet::new();
     let mut reference_cps = Vec::with_capacity(input.layers.len());
+    let mut surface_kinds = Vec::with_capacity(input.layers.len());
     let mut conductivities = Vec::with_capacity(input.layers.len());
     let mut areal_masses = Vec::with_capacity(input.layers.len());
     let mut capacities = Vec::with_capacity(input.layers.len());
@@ -134,18 +164,39 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
         let mass = layer.thickness_m * layer.density_kg_m3;
         if !mass.is_finite() || mass <= 0.0 { return Err(format!("Areal mass for '{}' is invalid.", layer.id)); }
         areal_masses.push(mass);
-        if let Some(model) = models.get(&layer.id) {
+        if let Some(model) = surface_models.get(&layer.id) {
+            if layer.domain != ThermalLayerDomain::Surface {
+                return Err(format!("Surface material model '{}' must target the surface layer.", layer.id));
+            }
+            if (layer.density_kg_m3 - model.bulk_density_kg_m3).abs()
+                > 1.0e-6 * layer.density_kg_m3.max(model.bulk_density_kg_m3) {
+                return Err(format!("Surface material model '{}' density must match its thermal layer.", layer.id));
+            }
+            let reference = derive_surface_thermal_properties_at_temperature(
+                model.material, model.bulk_density_kg_m3, model.porosity, 300.0,
+            )?;
+            let adjusted = derive_surface_thermal_properties_at_temperature(
+                model.material, model.bulk_density_kg_m3, model.porosity, layer.temperature_k,
+            )?;
+            reference_cps.push(Some(reference.specific_heat_j_kg_k));
+            surface_kinds.push(Some(model.material));
+            conductivities.push(adjusted.thermal_conductivity_w_mk);
+            initial_energy += mass * surface_material_specific_enthalpy_j_kg(model.material, layer.temperature_k)?;
+            capacities.push(mass * adjusted.specific_heat_j_kg_k);
+        } else if let Some(model) = models.get(&layer.id) {
             if !matches!(layer.domain, ThermalLayerDomain::Crust | ThermalLayerDomain::Lithosphere) {
                 return Err(format!("Rock model '{}' must target crust or lithosphere.", layer.id));
             }
             let reference = derive_rock_thermal_properties(model.rock, model.porosity)?;
             let adjusted = derive_rock_thermal_properties_at_temperature(model.rock, model.porosity, layer.temperature_k)?;
             reference_cps.push(Some(reference.specific_heat_j_kg_k));
+            surface_kinds.push(None);
             conductivities.push(adjusted.thermal_conductivity_w_mk);
             initial_energy += mass * rock_specific_enthalpy_j_kg(reference.specific_heat_j_kg_k, layer.temperature_k)?;
             capacities.push(mass * adjusted.specific_heat_j_kg_k);
         } else {
             reference_cps.push(None);
+            surface_kinds.push(None);
             conductivities.push(layer.thermal_conductivity_w_mk);
             initial_energy += mass * layer.specific_heat_j_kg_k * (layer.temperature_k - 300.0);
             capacities.push(mass * layer.specific_heat_j_kg_k);
@@ -153,6 +204,9 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
     }
     if models.keys().any(|id| !ids.contains(id)) {
         return Err("A temperature-dependent rock model references a missing thermal layer.".into());
+    }
+    if surface_models.keys().any(|id| !ids.contains(id)) {
+        return Err("A temperature-dependent surface model references a missing thermal layer.".into());
     }
 
     let mut conductances = Vec::with_capacity(input.layers.len().saturating_sub(1));
@@ -193,7 +247,10 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
     let mut final_energy = 0.0;
     for (i, layer) in input.layers.iter().enumerate() {
         let net = conductive[i] + external[i];
-        let after = if let Some(cp_ref) = reference_cps[i] {
+        let after = if let Some(kind) = surface_kinds[i] {
+            let before_h = surface_material_specific_enthalpy_j_kg(kind, layer.temperature_k)?;
+            surface_material_temperature_from_enthalpy(kind, before_h + net / areal_masses[i])?
+        } else if let Some(cp_ref) = reference_cps[i] {
             let before_h = rock_specific_enthalpy_j_kg(cp_ref, layer.temperature_k)?;
             rock_temperature_from_enthalpy(cp_ref, before_h + net / areal_masses[i])?
         } else {
@@ -202,12 +259,20 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
         if !after.is_finite() || after <= 0.0 {
             return Err(format!("Thermal update produced a non-physical temperature in '{}'.", layer.id));
         }
-        let h_after = if let Some(cp_ref) = reference_cps[i] {
+        let h_after = if let Some(kind) = surface_kinds[i] {
+            surface_material_specific_enthalpy_j_kg(kind, after)?
+        } else if let Some(cp_ref) = reference_cps[i] {
             rock_specific_enthalpy_j_kg(cp_ref, after)?
         } else { layer.specific_heat_j_kg_k * (after - 300.0) };
         final_energy += areal_masses[i] * h_after;
         next_input.layers[i].temperature_k = after;
-        if let Some(model) = models.get(&layer.id) {
+        if let Some(model) = surface_models.get(&layer.id) {
+            let props = derive_surface_thermal_properties_at_temperature(
+                model.material, model.bulk_density_kg_m3, model.porosity, after,
+            )?;
+            next_input.layers[i].specific_heat_j_kg_k = props.specific_heat_j_kg_k;
+            next_input.layers[i].thermal_conductivity_w_mk = props.thermal_conductivity_w_mk;
+        } else if let Some(model) = models.get(&layer.id) {
             let props = derive_rock_thermal_properties_at_temperature(model.rock, model.porosity, after)?;
             next_input.layers[i].specific_heat_j_kg_k = props.specific_heat_j_kg_k;
             next_input.layers[i].thermal_conductivity_w_mk = props.thermal_conductivity_w_mk;
@@ -234,7 +299,7 @@ pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
         caveats: vec![
             "Rock heat capacity is integrated into specific enthalpy relative to 300 K and inverted after each conservative energy update.".into(),
             "The bounded cp(T) and conductivity(T) laws are game-scale approximations, not mineral-specific laboratory fits.".into(),
-            "Non-rock layers retain constant heat capacity; phase changes, latent heat, pressure dependence, anisotropy and lateral transport are omitted.".into(),
+            "Unmodelled layers retain constant heat capacity; surface and rock material laws are bounded game-scale approximations without phase changes, latent heat, pressure dependence, anisotropy or lateral transport.".into(),
         ],
     };
     Ok(TemperatureDependentThermalStep { coupling, next_input })
@@ -792,6 +857,41 @@ mod tests {
             mantle_mass_kg: 1.0e23, accounted_solid_mass_kg: 1.11e23,
             unassigned_mass_kg: 5.97e24 - 1.11e23, caveats: vec![],
         }
+    }
+
+    #[test]
+    fn surface_material_enthalpy_is_used_by_repeated_thermal_steps() {
+        let mut input = PlanetaryThermalCouplingInput {
+            body_id: "surface-test".into(), timestep_seconds: 10.0,
+            surface_net_heat_flux_w_m2: 50.0, basal_internal_heat_flux_w_m2: 0.0,
+            layers: vec![
+                PlanetaryThermalLayerInput { id:"surface".into(), domain:ThermalLayerDomain::Surface,
+                    thickness_m:2.0, density_kg_m3:1450.0, specific_heat_j_kg_k:800.0,
+                    thermal_conductivity_w_mk:0.3, temperature_k:280.0 },
+                PlanetaryThermalLayerInput { id:"crust".into(), domain:ThermalLayerDomain::Crust,
+                    thickness_m:1000.0, density_kg_m3:2800.0, specific_heat_j_kg_k:900.0,
+                    thermal_conductivity_w_mk:2.5, temperature_k:500.0 },
+                PlanetaryThermalLayerInput { id:"mantle".into(), domain:ThermalLayerDomain::UpperMantle,
+                    thickness_m:10000.0, density_kg_m3:3300.0, specific_heat_j_kg_k:1000.0,
+                    thermal_conductivity_w_mk:4.0, temperature_k:900.0 },
+            ],
+        };
+        let surface_model = TemperatureDependentSurfaceLayer {
+            layer_id:"surface".into(), material:SurfaceMaterialKind::Regolith,
+            bulk_density_kg_m3:1450.0, porosity:0.4,
+        };
+        let first = evolve_planetary_thermal_coupling_with_material_temperature(
+            &input, &[], &[surface_model.clone()],
+        ).unwrap();
+        assert!(first.coupling.energy_closure_relative_error < 1.0e-12);
+        assert!(first.next_input.layers[0].temperature_k > input.layers[0].temperature_k);
+        assert_ne!(first.next_input.layers[0].specific_heat_j_kg_k, input.layers[0].specific_heat_j_kg_k);
+        input = first.next_input;
+        let second = evolve_planetary_thermal_coupling_with_material_temperature(
+            &input, &[], &[surface_model],
+        ).unwrap();
+        assert!(second.coupling.energy_closure_relative_error < 1.0e-12);
+        assert!(second.next_input.layers[0].temperature_k > input.layers[0].temperature_k);
     }
 
     #[test]
