@@ -95,11 +95,22 @@ pub fn evolve_planetary_thermal_coupling(
     if input.layers[0].domain != ThermalLayerDomain::Surface {
         return Err("The first thermal layer must represent the surface.".into());
     }
-    if !input.layers.iter().any(|layer| layer.domain == ThermalLayerDomain::Crust) {
-        return Err("At least one crust layer is required for surface-to-interior coupling.".into());
+    // Enforce a physically ordered column: one surface layer, crust, then upper mantle.
+    let mut stage = 0_u8;
+    for (index, layer) in input.layers.iter().enumerate() {
+        let next_stage = match layer.domain {
+            ThermalLayerDomain::Surface if index == 0 && stage == 0 => 0,
+            ThermalLayerDomain::Crust if stage <= 1 => 1,
+            ThermalLayerDomain::UpperMantle if stage >= 1 => 2,
+            _ => return Err("Thermal layers must be ordered as one surface layer, one or more crust layers, then one or more upper-mantle layers.".into()),
+        };
+        if index > 0 && layer.domain == ThermalLayerDomain::Surface {
+            return Err("Only the first thermal layer may represent the surface.".into());
+        }
+        stage = next_stage;
     }
-    if !input.layers.iter().any(|layer| layer.domain == ThermalLayerDomain::UpperMantle) {
-        return Err("At least one upper-mantle layer is required.".into());
+    if stage != 2 {
+        return Err("At least one crust layer followed by an upper-mantle layer is required.".into());
     }
 
     let mut ids = BTreeSet::new();
@@ -257,12 +268,12 @@ mod tests {
     }
 
     #[test]
-    fn conduction_moves_heat_downward_and_conserves_energy() {
+    fn conduction_moves_heat_from_hot_mantle_toward_cool_surface_and_conserves_energy() {
         let result = evolve_planetary_thermal_coupling(&sample()).unwrap();
-        assert!(result.layers[0].conductive_energy_change_j_m2 < 0.0);
+        assert!(result.layers[0].conductive_energy_change_j_m2 > 0.0);
         assert!(result.layers[1].conductive_energy_change_j_m2 > 0.0);
-        assert!(result.layers[2].conductive_energy_change_j_m2 > 0.0);
-        assert!(result.energy_closure_error_j_m2.abs() < 1e-5);
+        assert!(result.layers[2].conductive_energy_change_j_m2 < 0.0);
+        assert!(result.energy_closure_relative_error < 1e-12);
     }
 
     #[test]
@@ -273,7 +284,7 @@ mod tests {
         let result = evolve_planetary_thermal_coupling(&input).unwrap();
         let expected = (120.0 + 0.08) * input.timestep_seconds;
         assert!((result.total_external_energy_input_j_m2 - expected).abs() < 1e-9);
-        assert!(result.energy_closure_error_j_m2.abs() < 1e-5);
+        assert!(result.energy_closure_relative_error < 1e-12);
     }
 
     #[test]
@@ -287,6 +298,15 @@ mod tests {
     fn rejects_missing_domains_and_duplicate_ids() {
         let mut input = sample();
         input.layers[1].domain = ThermalLayerDomain::UpperMantle;
+        assert!(evolve_planetary_thermal_coupling(&input).is_err());
+
+        let mut input = sample();
+        input.layers.push(PlanetaryThermalLayerInput {
+            id: "late-crust".into(), domain: ThermalLayerDomain::Crust,
+            thickness_m: 10.0, density_kg_m3: 2800.0,
+            specific_heat_j_kg_k: 900.0, thermal_conductivity_w_mk: 2.5,
+            temperature_k: 600.0,
+        });
         assert!(evolve_planetary_thermal_coupling(&input).is_err());
 
         let mut input = sample();
