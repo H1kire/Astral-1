@@ -14,6 +14,10 @@ use crate::planetary_atmosphere::{
 use crate::planetary_generation_export::{
     build_planetary_generation_export, PlanetaryGenerationExportSnapshot,
 };
+use crate::planetary_radiative_convective_column::{
+    evolve_radiative_convective_column, RadiativeConvectiveColumnInput,
+    RadiativeConvectiveColumnSnapshot,
+};
 use crate::planetary_structure::{
     assemble_planetary_structure, PlanetaryStructureAssemblyInput,
     PlanetaryStructureAssemblySnapshot,
@@ -40,8 +44,12 @@ pub struct PlanetaryGenerationPipelineInput {
     pub volatile_geology: Option<PlanetaryVolatileGeologyBatchInput>,
     /// Optional hydrostatic atmosphere profile plus equilibrium cloud condensates.
     pub atmosphere_clouds: Option<AtmosphericCloudProfileCouplingInput>,
-    /// Optional standalone thermal column. If volatile geology is enabled, this is
-    /// forwarded into that coupling; supplying it twice is rejected.
+    /// Optional radiative-transfer plus dry-convection atmospheric column.
+    /// Its net surface flux is combined with geological/cloud latent heat before
+    /// the single final solid thermal-column step.
+    pub atmosphere_radiative: Option<RadiativeConvectiveColumnInput>,
+    /// Optional standalone thermal column. If volatile geology is enabled, its
+    /// thermal input may be supplied here or inside volatileGeology, but not both.
     pub thermal_column: Option<PlanetaryThermalCouplingInput>,
 }
 
@@ -53,6 +61,7 @@ pub struct PlanetaryGenerationPipelineSnapshot {
     pub structure: PlanetaryStructureAssemblySnapshot,
     pub volatile_geology: Option<PlanetaryVolatileGeologyBatchSnapshot>,
     pub atmosphere_clouds: Option<AtmosphericCloudProfileCouplingSnapshot>,
+    pub atmosphere_radiative: Option<RadiativeConvectiveColumnSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub export: PlanetaryGenerationExportSnapshot,
     pub caveats: Vec<String>,
@@ -139,9 +148,43 @@ pub fn run_planetary_generation_pipeline(
         atmosphere_clouds = Some(result);
     }
 
+    let atmosphere_radiative = if let Some(radiative_input) = &input.atmosphere_radiative {
+        if radiative_input.radiative.body_id != body_id
+            || radiative_input.convection.body_id != body_id
+        {
+            return Err("Radiative and convective atmospheric column body IDs must match the assembled body.".into());
+        }
+        if let Some(clouds) = &input.atmosphere_clouds {
+            if !close(radiative_input.radiative.surface_temperature_k, clouds.profile.surface_temperature_k, 1.0e-5) {
+                return Err("Radiative-column surface temperature must match the hydrostatic atmosphere profile.".into());
+            }
+        }
+        let result = evolve_radiative_convective_column(radiative_input)?;
+        completed_stages.push("atmospheric-radiative-transfer-and-convection".into());
+        Some(result)
+    } else {
+        None
+    };
+
     let thermal_column = if let Some(mut thermal_input) = thermal_request {
         if thermal_input.body_id != body_id {
             return Err("Thermal-column body ID must match the assembled body.".into());
+        }
+        if let Some(radiative) = &atmosphere_radiative {
+            let radiative_input = input.atmosphere_radiative.as_ref()
+                .ok_or_else(|| "Atmospheric radiative input disappeared during pipeline assembly.".to_string())?;
+            if !close(thermal_input.timestep_seconds, radiative_input.radiative.timestep_seconds, REL_TOL) {
+                return Err("Atmospheric radiative and solid thermal timesteps must match.".into());
+            }
+            let surface = thermal_input.layers.first()
+                .ok_or_else(|| "Thermal column requires a surface layer for atmospheric radiative coupling.".to_string())?;
+            let surface_capacity = surface.thickness_m * surface.density_kg_m3 * surface.specific_heat_j_kg_k;
+            if !close(surface_capacity, radiative_input.radiative.surface_heat_capacity_j_m2_k, 1.0e-6)
+                || !close(surface.temperature_k, radiative_input.radiative.surface_temperature_k, 1.0e-6)
+            {
+                return Err("Atmospheric radiative and solid thermal surface temperature/heat capacity must match.".into());
+            }
+            thermal_input.surface_net_heat_flux_w_m2 += radiative.atmosphere.radiative.surface_net_radiative_flux_w_m2;
         }
         if let Some(geology_input) = &input.volatile_geology {
             if !close(thermal_input.timestep_seconds, geology_input.timestep_seconds, REL_TOL) {
@@ -202,6 +245,7 @@ pub fn run_planetary_generation_pipeline(
     let mut caveats = structure.caveats.clone();
     if let Some(value) = &volatile_geology { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &atmosphere_clouds { caveats.extend(value.caveats.clone()); }
+    if let Some(value) = &atmosphere_radiative { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &thermal_column { caveats.extend(value.caveats.clone()); }
     caveats.extend(export.caveats.clone());
     caveats.push(
@@ -214,6 +258,7 @@ pub fn run_planetary_generation_pipeline(
         structure,
         volatile_geology,
         atmosphere_clouds,
+        atmosphere_radiative,
         thermal_column,
         export,
         caveats,
@@ -253,6 +298,7 @@ mod tests {
             },
             volatile_geology: None,
             atmosphere_clouds: None,
+            atmosphere_radiative: None,
             thermal_column: None,
         }
     }
