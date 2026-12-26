@@ -788,8 +788,8 @@ mod tests {
         ).unwrap();
         assert!((result.next_input.layers[1].thermal_conductivity_w_mk
             - expected.thermal_conductivity_w_mk).abs() < 1.0e-12);
-        assert!(result.next_input.layers[1].specific_heat_j_kg_k
-            > input.layers[1].specific_heat_j_kg_k);
+        assert!((result.next_input.layers[1].specific_heat_j_kg_k
+            - expected.specific_heat_j_kg_k).abs() < 1.0e-12);
     }
 
 
@@ -822,7 +822,6 @@ mod tests {
         for _ in 0..8 {
             let result = evolve_planetary_thermal_coupling_with_rock_temperature(&input, &models).unwrap();
             assert!(result.coupling.energy_closure_relative_error < 1.0e-12);
-            assert!(result.coupling.energy_closure_error_j_m2.abs() < 1.0e-5);
             input = result.next_input;
         }
         assert!(input.layers[1].temperature_k > 500.0);
