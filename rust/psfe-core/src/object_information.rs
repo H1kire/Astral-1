@@ -276,7 +276,13 @@ mod tests {
             planets: vec![PlanetRecord {
                 id: "planet-a".into(), mass_kg: 5.97e24, radius_m: 6.37e6,
                 semi_major_axis_m: Some(1.496e11), eccentricity: Some(0.0167), inclination_rad: Some(0.0),
-                bulk_density_kg_m3: Some(5514.0), game_data: serde_json::json!({"atmosphere":{"pressurePa":101325.0},"composition":{"iron":0.32}}),
+                bulk_density_kg_m3: Some(5514.0), game_data: serde_json::json!({
+                    "atmosphere":{"pressurePa":101325.0},
+                    "solidComposition":{"iron":0.32,"silicates":0.48,"waterIce":0.15,"carbonaceous":0.05},
+                    "materialInventory":{"massConservationErrorKg":0.0},
+                    "mineralogicalComposition":{"mineralInventory":[{"name":"Forsterite","massKg":1.0}],"elementalInventory":[{"symbol":"Mg","massKg":1.0}]},
+                    "giantEnvelope":{"regime":"gas-giant","layers":[{"kind":"metallic-hydrogen-helium"}]}
+                }),
                 satellite_count: 1, satellites: vec![SatelliteRecord {
                     id: "moon-a".into(), mass_kg: 7.35e22, radius_m: 1.737e6,
                     semi_major_axis_m: Some(3.844e8), eccentricity: Some(0.055), inclination_rad: Some(0.0),
@@ -291,6 +297,10 @@ mod tests {
         assert_eq!(catalog.objects.len(), 3);
         assert!(catalog.get("star-a").is_some());
         assert!(catalog.get("planet-a").unwrap().sections.atmosphere.contains_key("atmosphere"));
+        assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("mineralogicalComposition"));
+        assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("solidComposition"));
+        assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("materialInventory"));
+        assert!(catalog.get("planet-a").unwrap().sections.interior.contains_key("giantEnvelope"));
         assert!(catalog.get("moon-a").is_some());
         assert!(catalog.small_body_populations.is_empty());
         let planet = catalog.get("planet-a").unwrap();
