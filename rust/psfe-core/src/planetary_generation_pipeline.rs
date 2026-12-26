@@ -269,6 +269,8 @@ pub fn run_planetary_generation_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planetary_crust::{CrustLayerInput, CrustRegionInput, PlanetaryCrustInput};
+    use crate::planetary_materials::RockType;
     use crate::planetary_structure::{
         PlanetaryBodyArchetype, SurfaceDepositLayerInput, SurfaceDepositRegionInput,
     };
@@ -317,6 +319,42 @@ mod tests {
         assert!(result.export.atmosphere_profile.is_none());
         assert!(result.export.thermal_column.is_none());
         assert!(result.caveats.iter().any(|item| item.contains("static planetary passport")));
+    }
+
+    #[test]
+    fn assembles_explicit_regional_crust_into_static_planet_passport() {
+        let mut request = sample();
+        request.structure.surface_regions.clear();
+        request.structure.crust = Some(PlanetaryCrustInput {
+            body_id: "pipeline-world".into(),
+            body_mass_kg: 1.0e20,
+            body_radius_m: 2.0e5,
+            regions: vec![CrustRegionInput {
+                id: "global-basaltic-crust".into(),
+                surface_coverage_fraction: 1.0,
+                layers: vec![CrustLayerInput {
+                    id: "basaltic-crust".into(),
+                    rock: RockType::Basalt,
+                    thickness_m: 1_000.0,
+                    porosity: 0.02,
+                    top_temperature_k: 200.0,
+                    bottom_temperature_k: 400.0,
+                }],
+            }],
+        });
+
+        let result = run_planetary_generation_pipeline(&request).unwrap();
+        let crust = result.structure.crust.as_ref().expect("explicit crust must be assembled");
+        assert_eq!(crust.body_id, result.body_id);
+        assert_eq!(crust.regions.len(), 1);
+        assert_eq!(crust.regions[0].layers.len(), 1);
+        assert!(crust.crust_mass_kg > 0.0);
+        assert!(crust.crust_mass_kg < result.structure.body_mass_kg);
+        assert!(result.structure.unassigned_mass_kg > 0.0);
+        let exported = result.export.structure.as_ref().expect("static export must include the assembled structure");
+        assert_eq!(exported.crust.as_ref(), Some(crust));
+        assert!((exported.accounted_solid_mass_kg + exported.unassigned_mass_kg
+            - exported.body_mass_kg).abs() <= exported.body_mass_kg * 1.0e-10);
     }
 
     #[test]
