@@ -309,7 +309,7 @@ mod tests {
     use crate::stellar_population::{PlanetRecord, PopulationSystemRecord, SatelliteRecord};
     #[test]
     fn object_information_indexes_star_planets_and_satellites_without_individual_small_body_objects() {
-        let system = PopulationSystemRecord {
+        let mut system = PopulationSystemRecord {
             ordinal: 1, star_id: "star-a".into(), seed: "seed".into(), status: "complete".into(),
             error: None, spectral_class: "G2V".into(), stellar_mass_solar: 1.0,
             stellar_radius_solar: 1.0, stellar_luminosity_solar: 1.0, effective_temperature_k: 5772.0,
