@@ -44,6 +44,13 @@ pub struct RegionalHydrologyParameters {
     pub caveats: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionalHydrologyDerivationRequest {
+    pub structure: PlanetaryStructureAssemblySnapshot,
+    pub parameters: RegionalHydrologyDerivationInput,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct HydraulicLayer {
     thickness_m: f64,
