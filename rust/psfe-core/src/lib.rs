@@ -34,6 +34,7 @@ pub mod stellar_birth;
 pub mod planetary_materials;
 pub mod planetary_surface_materials;
 pub mod planetary_surface_phase_change;
+pub mod planetary_surface_atmosphere_exchange;
 pub mod planetary_crust;
 pub mod planetary_interior;
 pub mod planetary_core;
