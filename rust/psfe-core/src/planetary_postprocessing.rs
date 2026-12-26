@@ -142,6 +142,39 @@ fn non_negative(v: f64, name: &str) -> Result<(), String> {
 fn equilibrium_temperature_k(luminosity_w: f64, semi_major_axis_m: f64) -> f64 {
     (luminosity_w * 0.7 / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * semi_major_axis_m.powi(2))).powf(0.25)
 }
+
+/// Estimate a static bulk radius from separately accounted solid and envelope volumes.
+/// The envelope mean density is a game-scale closure, not a resolved H/He EOS.
+fn estimate_bulk_density_and_radius(
+    total_mass_kg: f64,
+    solid_mass_kg: f64,
+    envelope_mass_kg: f64,
+    solid_density_kg_m3: f64,
+    equilibrium_temperature_k: f64,
+) -> Result<(f64, f64), String> {
+    positive(total_mass_kg, "totalMassKg")?;
+    positive(solid_mass_kg, "solidMassKg")?;
+    non_negative(envelope_mass_kg, "envelopeMassKg")?;
+    positive(solid_density_kg_m3, "solidDensityKgM3")?;
+    positive(equilibrium_temperature_k, "equilibriumTemperatureK")?;
+    if (solid_mass_kg + envelope_mass_kg - total_mass_kg).abs() > total_mass_kg.max(1.0) * 1.0e-8 {
+        return Err("Solid and envelope masses must close before radius estimation.".into());
+    }
+    let mass_earth = total_mass_kg / EARTH_MASS_KG;
+    let envelope_reference_density = if mass_earth >= 50.0 { 700.0 }
+        else if mass_earth >= 10.0 { 450.0 }
+        else if mass_earth >= 2.0 { 300.0 }
+        else { 180.0 };
+    let temperature_expansion = (equilibrium_temperature_k / 300.0).powf(0.15).clamp(0.75, 2.0);
+    let envelope_mean_density = envelope_reference_density / temperature_expansion;
+    let solid_volume = solid_mass_kg / solid_density_kg_m3;
+    let envelope_volume = if envelope_mass_kg > 0.0 { envelope_mass_kg / envelope_mean_density } else { 0.0 };
+    let total_volume = solid_volume + envelope_volume;
+    positive(total_volume, "planetaryTotalVolumeM3")?;
+    let density = total_mass_kg / total_volume;
+    let radius = (3.0 * total_volume / (4.0 * std::f64::consts::PI)).cbrt();
+    Ok((density, radius))
+}
 fn validate_composition(c: &PostProcessingComposition, id: &str) -> Result<(), String> {
     let v = [c.iron, c.silicates, c.water_ice, c.carbonaceous];
     if v.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0) || (v.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
@@ -434,18 +467,15 @@ pub fn apply_circumplanetary_gas_accretion(
             maximum_compression_iterations: None,
         })?;
         body.structure = build_structure(&body.id, &body.interior, atmosphere, &body.solid_composition)?;
-        let mass_earth = total_mass / EARTH_MASS_KG;
-        body.bulk_density_kg_m3 = if body.gas_envelope_mass_fraction < 0.01 {
-            body.interior.bulk_density_kg_m3
-        } else if mass_earth >= 50.0 && body.gas_envelope_mass_fraction >= 0.1 {
-            700.0 + 626.0 * ((mass_earth - 95.0) / (318.0 - 95.0)).clamp(0.0, 1.0)
-        } else if mass_earth >= 10.0 && body.gas_envelope_mass_fraction >= 0.05 {
-            1500.0
-        } else if mass_earth >= 2.0 && body.gas_envelope_mass_fraction >= 0.01 {
-            2200.0
-        } else { 2600.0 };
-        body.physical_radius_m = (3.0 * total_mass
-            / (4.0 * std::f64::consts::PI * body.bulk_density_kg_m3)).cbrt();
+        let (density, radius) = estimate_bulk_density_and_radius(
+            total_mass,
+            atmosphere.solid_mass_kg,
+            atmosphere.atmospheric_mass_kg,
+            body.interior.bulk_density_kg_m3,
+            atmosphere.equilibrium_temperature_k,
+        )?;
+        body.bulk_density_kg_m3 = density;
+        body.physical_radius_m = radius;
         body.classification = classify_planet(&PlanetClassificationInput {
             id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
             semi_major_axis_m: body.semi_major_axis_m,
@@ -560,25 +590,15 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
         })?;
         let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
-        let mass_earth = final_mass / EARTH_MASS_KG;
-        // Treat the differentiated solid body and the H/He/volatile envelope as
-        // separate volume reservoirs. This is more coherent than assigning one
-        // arbitrary bulk density to an envelope-dominated low-mass planet.
-        let envelope_reference_density = if mass_earth >= 50.0 { 700.0 }
-            else if mass_earth >= 10.0 { 450.0 }
-            else if mass_earth >= 2.0 { 300.0 }
-            else { 180.0 };
-        let temperature_expansion = (atmosphere.equilibrium_temperature_k / 300.0)
-            .powf(0.15).clamp(0.75, 2.0);
-        let envelope_mean_density = envelope_reference_density / temperature_expansion;
-        let solid_volume = atmosphere.solid_mass_kg / interior.bulk_density_kg_m3;
-        let envelope_volume = if atmosphere.atmospheric_mass_kg > 0.0 {
-            atmosphere.atmospheric_mass_kg / envelope_mean_density
-        } else { 0.0 };
-        let total_volume = solid_volume + envelope_volume;
-        positive(total_volume, "planetaryTotalVolumeM3")?;
-        let density = final_mass / total_volume;
-        let physical_radius = (3.0 * total_volume / (4.0 * std::f64::consts::PI)).cbrt();
+        // Treat the differentiated solid body and H/He/volatile envelope as
+        // separate volume reservoirs; this same closure is reused after CPD gas capture.
+        let (density, physical_radius) = estimate_bulk_density_and_radius(
+            final_mass,
+            atmosphere.solid_mass_kg,
+            atmosphere.atmospheric_mass_kg,
+            interior.bulk_density_kg_m3,
+            atmosphere.equilibrium_temperature_k,
+        )?;
         let classification = classify_planet(&PlanetClassificationInput {
             id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
             semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
