@@ -41,6 +41,106 @@ pub struct MineralMassInventory {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct AtmosphericElementalInventoryInput {
+    pub body_id: String,
+    pub hydrogen_helium_mass_kg: f64,
+    pub water_vapour_mass_kg: f64,
+    pub carbon_dioxide_mass_kg: f64,
+    pub nitrogen_mass_kg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericElementMassInventory {
+    pub element: Element,
+    pub symbol: String,
+    pub mass_kg: f64,
+    pub mass_fraction_of_atmosphere: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericElementalInventorySnapshot {
+    pub body_id: String,
+    pub total_atmospheric_mass_kg: f64,
+    pub elements: Vec<AtmosphericElementMassInventory>,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+/// Convert the modelled bulk atmospheric species into a conserved elemental ledger.
+/// The unresolved H/He bucket uses a 75/25 hydrogen/helium mass split.
+pub fn resolve_atmospheric_elemental_inventory(
+    input: &AtmosphericElementalInventoryInput,
+) -> Result<AtmosphericElementalInventorySnapshot, String> {
+    if input.body_id.trim().is_empty() {
+        return Err("bodyId must not be empty.".into());
+    }
+    let species = [
+        input.hydrogen_helium_mass_kg,
+        input.water_vapour_mass_kg,
+        input.carbon_dioxide_mass_kg,
+        input.nitrogen_mass_kg,
+    ];
+    if species.iter().any(|mass| !mass.is_finite() || *mass < 0.0) {
+        return Err("Atmospheric species masses must be finite and non-negative.".into());
+    }
+    let total = species.iter().sum::<f64>();
+    if total <= 0.0 {
+        return Ok(AtmosphericElementalInventorySnapshot {
+            body_id: input.body_id.clone(),
+            total_atmospheric_mass_kg: 0.0,
+            elements: Vec::new(),
+            mass_conservation_error_kg: 0.0,
+            caveats: vec!["The atmosphere is absent; no elemental atmospheric inventory is emitted.".into()],
+        });
+    }
+
+    let mut masses = BTreeMap::<Element, f64>::new();
+    let hhe = input.hydrogen_helium_mass_kg;
+    *masses.entry(Element::Hydrogen).or_insert(0.0) += hhe * 0.75;
+    *masses.entry(Element::Helium).or_insert(0.0) += hhe * 0.25;
+
+    let water_hydrogen_fraction = (2.0 * 1.008) / 18.01528;
+    *masses.entry(Element::Hydrogen).or_insert(0.0) += input.water_vapour_mass_kg * water_hydrogen_fraction;
+    *masses.entry(Element::Oxygen).or_insert(0.0) += input.water_vapour_mass_kg * (1.0 - water_hydrogen_fraction);
+
+    let co2_carbon_fraction = 12.011 / 44.0095;
+    *masses.entry(Element::Carbon).or_insert(0.0) += input.carbon_dioxide_mass_kg * co2_carbon_fraction;
+    *masses.entry(Element::Oxygen).or_insert(0.0) += input.carbon_dioxide_mass_kg * (1.0 - co2_carbon_fraction);
+    *masses.entry(Element::Nitrogen).or_insert(0.0) += input.nitrogen_mass_kg;
+
+    let elemental_total = masses.values().sum::<f64>();
+    let error = elemental_total - total;
+    if error.abs() > total.max(1.0) * 1.0e-10 {
+        return Err("Atmospheric elemental inventory failed mass closure.".into());
+    }
+    let catalogue = element_catalog();
+    let elements = masses.into_iter().map(|(element, mass_kg)| {
+        let definition = catalogue.iter().find(|item| item.element == element)
+            .expect("element catalogue contains every atmospheric element");
+        AtmosphericElementMassInventory {
+            element,
+            symbol: definition.symbol.clone(),
+            mass_kg,
+            mass_fraction_of_atmosphere: mass_kg / total,
+        }
+    }).collect();
+
+    Ok(AtmosphericElementalInventorySnapshot {
+        body_id: input.body_id.clone(),
+        total_atmospheric_mass_kg: total,
+        elements,
+        mass_conservation_error_kg: error,
+        caveats: vec![
+            "The H/He reservoir is split into 75% hydrogen and 25% helium by mass because the upstream atmosphere model does not yet carry separate H2 and He inventories.".into(),
+            "Water vapour, carbon dioxide and molecular nitrogen are converted by molecular stoichiometry; photochemistry, ionization, isotopes and trace species are not included.".into(),
+        ],
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanetaryMaterialCompositionInput {
     pub body_id: String,
     pub solid_mass_kg: f64,
@@ -233,6 +333,34 @@ mod tests {
         let result = resolve_planetary_material_composition(&input).unwrap();
         assert!(result.mineral_inventory.iter().any(|item| item.mineral == Mineral::WaterIce && item.mass_kg > 0.0));
         assert!(result.elemental_inventory.iter().any(|item| item.element == Element::Hydrogen && item.mass_kg > 0.0));
+    }
+
+    #[test]
+    fn atmospheric_species_resolve_to_a_closed_elemental_inventory() {
+        let result = resolve_atmospheric_elemental_inventory(&AtmosphericElementalInventoryInput {
+            body_id: "air-world".into(),
+            hydrogen_helium_mass_kg: 7.5e20,
+            water_vapour_mass_kg: 1.0e20,
+            carbon_dioxide_mass_kg: 1.0e19,
+            nitrogen_mass_kg: 2.0e19,
+        }).unwrap();
+        assert!(result.elements.iter().any(|item| item.element == Element::Helium));
+        assert!(result.elements.iter().any(|item| item.element == Element::Nitrogen));
+        assert!((result.elements.iter().map(|item| item.mass_kg).sum::<f64>()
+            - result.total_atmospheric_mass_kg).abs() / result.total_atmospheric_mass_kg < 1.0e-10);
+    }
+
+    #[test]
+    fn airless_body_has_an_explicit_empty_atmospheric_inventory() {
+        let result = resolve_atmospheric_elemental_inventory(&AtmosphericElementalInventoryInput {
+            body_id: "airless-world".into(),
+            hydrogen_helium_mass_kg: 0.0,
+            water_vapour_mass_kg: 0.0,
+            carbon_dioxide_mass_kg: 0.0,
+            nitrogen_mass_kg: 0.0,
+        }).unwrap();
+        assert!(result.elements.is_empty());
+        assert_eq!(result.total_atmospheric_mass_kg, 0.0);
     }
 
     #[test]
