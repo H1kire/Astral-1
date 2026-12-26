@@ -5,6 +5,7 @@ export interface RustPlanetaryGenerationPipelineInput {
   structure: Record<string, unknown>;
   volatileGeology?: Record<string, unknown> | null;
   atmosphereClouds?: Record<string, unknown> | null;
+  atmosphereRadiative?: Record<string, unknown> | null;
   thermalColumn?: Record<string, unknown> | null;
 }
 
