@@ -170,7 +170,7 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         number(&mut p.sections.orbit, "inclinationRad", planet.inclination_rad, "rad", "orbital solution");
         copy_fields(&mut p.sections.composition, &planet.game_data, &["solidComposition","mineralogicalComposition","composition","bulkComposition","elementalAbundances","volatileInventory","elementMassFractions","moleFractions"], "planetary material-composition pipeline");
         copy_fields(&mut p.sections.composition, &planet.game_data, &["materialInventory"], "conserved planetary material ledger");
-        copy_fields(&mut p.sections.interior, &planet.game_data, &["structure","interior","interiorLayers","core","mantle","crust","layerMasses","layerRadii"], "planetary interior and structure pipeline");
+        copy_fields(&mut p.sections.interior, &planet.game_data, &["structure","interior","interiorLayers","core","mantle","crust","layerMasses","layerRadii","giantEnvelope"], "planetary interior and giant-envelope pipeline");
         copy_fields(&mut p.sections.atmosphere, &planet.game_data, &["atmosphere","atmosphericComposition","surfacePressurePa","meanMolecularWeight","atmosphereMassKg","scaleHeightM"], "planet physics output");
         copy_fields(&mut p.sections.thermal, &planet.game_data, &["temperatureK","equilibriumTemperatureK","surfaceTemperatureK","greenhouseEffect","internalHeatFluxWm2","albedo"], "planet physics output");
         copy_fields(&mut p.sections.rotation, &planet.game_data, &["rotationPeriodSeconds","obliquityRad","axialTiltRad","angularVelocityRadS"], "planet physics output");
