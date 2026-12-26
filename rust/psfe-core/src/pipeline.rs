@@ -1961,7 +1961,9 @@ pub fn run_formation_pipeline(
                     "parentId": satellite.parent_id,
                     "origin": satellite.origin,
                     "sourceAnnulusIndex": satellite_source_annulus.get(&satellite.id),
-                    "massKg": satellite.mass_kg,
+                    "massKg": model.final_mass_kg,
+                    "solidMassKg": model.solid_mass_kg,
+                    "atmosphereMassKg": model.atmosphere.atmospheric_mass_kg,
                     "physicalRadiusM": model.physical_radius_m,
                     "formationPhysicalRadiusM": satellite.physical_radius_m,
                     "bulkDensityKgM3": model.bulk_density_kg_m3,
@@ -2017,13 +2019,17 @@ pub fn run_formation_pipeline(
                     let orbital_period_seconds = 2.0 * std::f64::consts::PI
                         * (semi_major_axis_m.powi(3)
                             / (6.67430e-11 * body.final_mass_kg)).sqrt();
+                    let passport_mass_kg = satellite_passports.get(&satellite.id)
+                        .and_then(|passport| passport.get("massKg"))
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(satellite.mass_kg);
                     let passport_radius_m = satellite_passports.get(&satellite.id)
                         .and_then(|passport| passport.get("physicalRadiusM"))
                         .and_then(serde_json::Value::as_f64)
                         .unwrap_or(satellite.physical_radius_m);
                     serde_json::json!({
                         "id": satellite.id,
-                        "massKg": satellite.mass_kg,
+                        "massKg": passport_mass_kg,
                         "physicalRadiusM": passport_radius_m,
                         "formationPhysicalRadiusM": satellite.physical_radius_m,
                         "semiMajorAxisM": semi_major_axis_m,
