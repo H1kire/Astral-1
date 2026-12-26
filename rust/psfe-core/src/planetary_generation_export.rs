@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot;
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
-use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
+use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;\nuse crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +117,30 @@ pub fn build_planetary_generation_export(
         }
     }
 
+    if let Some(volatile) = &input.volatile_inventory {
+        if volatile.body_id != body_id {
+            return Err("Volatile inventory body ID must match the planetary export.".into());
+        }
+        if !volatile.atmospheric_mass_after_kg.is_finite()
+            || volatile.atmospheric_mass_after_kg < 0.0
+            || !volatile.total_volatile_mass_before_kg.is_finite()
+            || !volatile.total_volatile_mass_after_kg.is_finite()
+            || !volatile.mass_conservation_error_kg.is_finite()
+        {
+            return Err("Volatile inventory masses and conservation diagnostics must be finite and non-negative where applicable.".into());
+        }
+        let scale = volatile.total_volatile_mass_before_kg.abs()
+            .max(volatile.total_volatile_mass_after_kg.abs()).max(1.0);
+        if volatile.mass_conservation_error_kg.abs() > 1.0e-10 * scale {
+            return Err("Volatile inventory mass ledger must close before export.".into());
+        }
+        let atmosphere = input.atmosphere_profile.as_ref()
+            .ok_or_else(|| "A volatile inventory requires an atmospheric profile in the final export.".to_string())?;
+        if !close(atmosphere.atmospheric_mass_kg, volatile.atmospheric_mass_after_kg) {
+            return Err("Atmospheric profile mass must match the final volatile-batch atmospheric mass.".into());
+        }
+    }
+
     let mut caveats = vec![
         "This is a static generation/export artifact. Astral-1 may render the supplied state but does not evolve geology, atmosphere or thermal layers at runtime.".into(),
         "Only supplied component snapshots are exported; absent structure, atmosphere or thermal data are not inferred.".into(),
@@ -132,6 +156,9 @@ pub fn build_planetary_generation_export(
     if let Some(value) = &input.thermal_column {
         caveats.extend(value.caveats.clone());
     }
+    if let Some(value) = &input.volatile_inventory {
+        caveats.extend(value.caveats.clone());
+    }
 
     Ok(PlanetaryGenerationExportSnapshot {
         schema_version: 1,
@@ -141,6 +168,7 @@ pub fn build_planetary_generation_export(
         structure: input.structure.clone(),
         atmosphere_profile: input.atmosphere_profile.clone(),
         thermal_column: input.thermal_column.clone(),
+        volatile_inventory: input.volatile_inventory.clone(),
         caveats,
     })
 }
@@ -225,7 +253,7 @@ mod tests {
         assert_eq!(result.body_id, "world-a");
         assert!(result.structure.is_some());
         assert!(result.atmosphere_profile.is_some());
-        assert!(result.thermal_column.is_some());
+        assert!(result.thermal_column.is_some());\n        assert!(result.volatile_inventory.is_none());
     }
 
     #[test]
