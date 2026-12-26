@@ -1136,6 +1136,53 @@ mod tests {
     }
 
     #[test]
+    fn every_surface_deposit_gets_its_own_temperature_dependent_material_model() {
+        let mut structure = sample_structure();
+        let region = &mut structure.surface_regions[0];
+        region.layers[0].thickness_m = 1.0;
+        region.layers[0].outer_radius_m = structure.body_radius_m;
+        region.layers[0].inner_radius_m = structure.body_radius_m - 1.0;
+        region.layers.push(SurfaceDepositLayerSnapshot {
+            id: "buried-ice".into(),
+            material: SurfaceMaterialKind::WaterIceDeposit,
+            thickness_m: 1.0,
+            outer_radius_m: structure.body_radius_m - 1.0,
+            inner_radius_m: structure.body_radius_m - 2.0,
+            bulk_density_kg_m3: 917.0,
+            porosity: 0.1,
+            characteristic_grain_size_m: 1.0e-3,
+            mass_kg: 1.0e12,
+            reference_volatile_mass_fraction: 1.0,
+            composition_basis: "water ice".into(),
+        });
+        region.total_thickness_m = 2.0;
+
+        let built = build_planetary_thermal_column_from_structure(
+            &PlanetaryThermalColumnBuildInput {
+                structure,
+                region_id: "equatorial".into(),
+                surface_temperature_k: 180.0,
+                timestep_seconds: 1.0,
+                basal_internal_heat_flux_w_m2: 0.0,
+            },
+        ).unwrap();
+
+        assert_eq!(built.surface_layer_count, 2);
+        assert_eq!(built.surface_material_models.len(), 2);
+        assert_eq!(built.surface_material_models[0].material, SurfaceMaterialKind::Regolith);
+        assert_eq!(built.surface_material_models[1].material, SurfaceMaterialKind::WaterIceDeposit);
+        assert_eq!(built.thermal_input.layers[0].domain, ThermalLayerDomain::Surface);
+        assert_eq!(built.thermal_input.layers[1].domain, ThermalLayerDomain::Surface);
+
+        let evolved = evolve_planetary_thermal_coupling_with_material_temperature(
+            &built.thermal_input, &[], &built.surface_material_models,
+        ).unwrap();
+        assert!(evolved.coupling.energy_closure_relative_error < 1.0e-12);
+        assert_eq!(evolved.coupling.layers.len(), built.thermal_input.layers.len());
+        assert!(evolved.next_input.layers.iter().all(|layer| layer.temperature_k.is_finite()));
+    }
+
+    #[test]
     fn zero_geothermal_flux_preserves_snapshot_temperatures() {
         let result = build_planetary_thermal_column_from_structure(&PlanetaryThermalColumnBuildInput {
             structure: sample_structure(), region_id: "equatorial".into(),
