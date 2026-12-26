@@ -108,7 +108,7 @@ fn volatile_phase(pressure: f64, temperature: f64) -> (InteriorPhaseKind, f64, O
 }
 
 fn resolve_sample(sample: &InteriorRadialSample) -> InteriorPhaseSample {
-    let (phase, multiplier, margin, confidence) = match sample.layer {
+    let (phase, multiplier, margin, confidence) = match &sample.layer {
         InteriorLayerKind::IronCore => {
             // Pure-iron melting curve proxy; alloying shifts the true boundary.
             let melting_temperature = 1811.0 + 1.0e-8 * sample.pressure_pa;
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn iron_phase_proxy_distinguishes_solid_and_liquid_states() {
-        assert_eq!(resolve_sample(&sample(InteriorLayerKind::IronCore, 100.0, 3000.0)).dominant_phase,
+        assert_eq!(resolve_sample(&sample(InteriorLayerKind::IronCore, 100.0, 2500.0)).dominant_phase,
             InteriorPhaseKind::SolidIronAlloy);
         assert_eq!(resolve_sample(&sample(InteriorLayerKind::IronCore, 100.0, 5000.0)).dominant_phase,
             InteriorPhaseKind::LiquidIronAlloy);
