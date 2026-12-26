@@ -10,6 +10,7 @@ use crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot;
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
 use crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
+use crate::planetary_volatile_geology_coupling::PlanetaryVolatileGeologyBatchSnapshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +26,9 @@ pub struct PlanetaryGenerationExportInput {
     /// Final generation-time volatile inventory; never advanced during gameplay.
     #[serde(default)]
     pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
+    /// Final multi-reservoir volatile ledger across mantle, crust, surface and atmosphere.
+    #[serde(default)]
+    pub volatile_geology: Option<PlanetaryVolatileGeologyBatchSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -38,6 +42,7 @@ pub struct PlanetaryGenerationExportSnapshot {
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
+    pub volatile_geology: Option<PlanetaryVolatileGeologyBatchSnapshot>,
     pub caveats: Vec<String>,
 }
 
@@ -146,6 +151,41 @@ pub fn build_planetary_generation_export(
         }
     }
 
+    if let Some(geology) = &input.volatile_geology {
+        if geology.body_id != body_id {
+            return Err("Geological volatile inventory body ID must match the planetary export.".into());
+        }
+        if !geology.total_volatile_mass_before_kg.is_finite()
+            || !geology.total_volatile_mass_after_kg.is_finite()
+            || !geology.mass_conservation_error_kg.is_finite()
+            || !geology.mantle_to_crust_total_kg.is_finite()
+            || geology.mantle_to_crust_total_kg < 0.0
+            || !geology.crust_to_surface_total_kg.is_finite()
+            || geology.crust_to_surface_total_kg < 0.0
+        {
+            return Err("Geological volatile inventory contains invalid mass or transfer diagnostics.".into());
+        }
+        let scale = geology.total_volatile_mass_before_kg.abs()
+            .max(geology.total_volatile_mass_after_kg.abs()).max(1.0);
+        if geology.mass_conservation_error_kg.abs() > 1.0e-10 * scale {
+            return Err("Geological volatile mass ledger must close before export.".into());
+        }
+        let atmosphere = input.atmosphere_profile.as_ref()
+            .ok_or_else(|| "A geological volatile inventory requires an atmospheric profile in the final export.".to_string())?;
+        if !close(atmosphere.atmospheric_mass_kg, geology.surface_atmosphere_exchange.atmospheric_mass_after_kg) {
+            return Err("Atmospheric profile mass must match the final geological volatile-batch atmosphere.".into());
+        }
+        if let (Some(exported_thermal), Some(geology_thermal)) =
+            (&input.thermal_column, &geology.thermal_column)
+        {
+            if exported_thermal.body_id != geology_thermal.body_id
+                || !close(exported_thermal.final_column_energy_j_m2, geology_thermal.final_column_energy_j_m2)
+            {
+                return Err("Exported thermal column must match the final geological volatile-coupled thermal state.".into());
+            }
+        }
+    }
+
     let mut caveats = vec![
         "This is a static generation/export artifact. Astral-1 may render the supplied state but does not evolve geology, atmosphere or thermal layers at runtime.".into(),
         "Only supplied component snapshots are exported; absent structure, atmosphere or thermal data are not inferred.".into(),
@@ -164,6 +204,9 @@ pub fn build_planetary_generation_export(
     if let Some(value) = &input.volatile_inventory {
         caveats.extend(value.caveats.clone());
     }
+    if let Some(value) = &input.volatile_geology {
+        caveats.extend(value.caveats.clone());
+    }
 
     Ok(PlanetaryGenerationExportSnapshot {
         schema_version: 1,
@@ -174,6 +217,7 @@ pub fn build_planetary_generation_export(
         atmosphere_profile: input.atmosphere_profile.clone(),
         thermal_column: input.thermal_column.clone(),
         volatile_inventory: input.volatile_inventory.clone(),
+        volatile_geology: input.volatile_geology.clone(),
         caveats,
     })
 }
@@ -254,6 +298,7 @@ mod tests {
             atmosphere_profile: Some(atmosphere()),
             thermal_column: Some(thermal()),
             volatile_inventory: None,
+            volatile_geology: None,
         }).unwrap();
         assert_eq!(result.schema_version, 1);
         assert_eq!(result.body_id, "world-a");
