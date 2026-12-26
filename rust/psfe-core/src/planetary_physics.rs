@@ -148,7 +148,7 @@ pub struct InteriorModelInput {
 pub enum InteriorLayerKind { IronCore, SilicateMantle, VolatileRichLayer }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
-pub struct InteriorLayerResult { pub kind:InteriorLayerKind, pub mass_kg:f64, pub mass_fraction_of_solid:f64, pub inner_radius_m:f64, pub outer_radius_m:f64, pub mean_density_kg_m3:f64, pub reference_bulk_modulus_pa:f64 }
+pub struct InteriorLayerResult { pub kind:InteriorLayerKind, pub mass_kg:f64, pub mass_fraction_of_solid:f64, pub inner_radius_m:f64, pub outer_radius_m:f64, pub mean_density_kg_m3:f64, pub reference_bulk_modulus_pa:f64, pub effective_bulk_modulus_pa:f64, pub eos_materials:Vec<crate::planetary_equation_of_state::EosMaterialFraction> }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct InteriorRadialSample { pub radius_m:f64, pub enclosed_mass_kg:f64, pub density_kg_m3:f64, pub pressure_pa:f64, pub temperature_k:f64, pub layer:InteriorLayerKind }
@@ -295,14 +295,12 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
         let surface_radius = shells.last().map(|shell| shell.ro).unwrap_or(0.0);
         let mut next_densities = vec![0.0; layers.len()];
         let mut mass_weights = vec![0.0; layers.len()];
-        let mut density_sums = vec![0.0; layers.len()];
         for shell in &shells {
             let radius = 0.5 * (shell.ri + shell.ro);
             let temperature = (i.surface_temperature_k + gradient * (surface_radius - radius)).max(1.0);
             let state = layer_eos(&layers[shell.layer], shell.p, temperature)?;
             next_densities[shell.layer] += state.density_kg_m3 * shell.mass;
             mass_weights[shell.layer] += shell.mass;
-            density_sums[shell.layer] += shell.mass;
         }
         for idx in 0..layers.len() {
             next_densities[idx] /= mass_weights[idx].max(1.0);
@@ -328,13 +326,11 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
         }).sum();
         let effective_density = layer.mass / layer_volume;
         let mut effective_compliance = 0.0;
-        let mut mass_sum = 0.0;
         for shell in &layer_shells {
             let radius = 0.5 * (shell.ri + shell.ro);
             let temperature = (i.surface_temperature_k + gradient * (physical_radius - radius)).max(1.0);
             let state = layer_eos(layer, shell.p, temperature)?;
             effective_compliance += (shell.mass / layer.mass) / state.isothermal_bulk_modulus_pa;
-            mass_sum += shell.mass;
         }
         let reference_state = layer_eos(layer, 0.0, i.surface_temperature_k)?;
         layer_results.push(InteriorLayerResult {
@@ -344,8 +340,9 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
             outer_radius_m: layer_shells.last().unwrap().ro,
             mean_density_kg_m3: effective_density,
             reference_bulk_modulus_pa: reference_state.isothermal_bulk_modulus_pa,
+            effective_bulk_modulus_pa: if effective_compliance > 0.0 { 1.0 / effective_compliance } else { reference_state.isothermal_bulk_modulus_pa },
+            eos_materials: layer.materials.clone(),
         });
-        let _ = (effective_compliance, mass_sum);
     }
 
     let radial_profile = shells.iter().map(|shell| {
@@ -450,6 +447,38 @@ mod tests {
         let i=InteriorModelInput{id:"earthlike".into(),total_mass_kg:5.9722e24,gas_envelope_mass_fraction:0.0,solid_composition:SolidCompositionFractions{iron:0.32,silicates:0.48,water_ice:0.15,carbonaceous:0.05},surface_temperature_k:288.0,mean_geothermal_gradient_k_per_m:None,radial_shell_count_per_layer:Some(8),maximum_compression_iterations:None};
         let x=model_planetary_interior(&i).unwrap();assert!((x.solid_mass_kg-i.total_mass_kg).abs()/i.total_mass_kg<1e-12);assert!(x.radial_profile.windows(2).all(|w|w[0].radius_m<w[1].radius_m));assert!(x.physical_radius_m>0.0);
     }
+    #[test]
+    fn hydrostatic_eos_profile_is_ordered_and_mass_closed() {
+        let input = InteriorModelInput {
+            id: "hydrostatic-eos".into(), total_mass_kg: 5.9722e24,
+            gas_envelope_mass_fraction: 0.0,
+            solid_composition: SolidCompositionFractions { iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05 },
+            surface_temperature_k: 288.0, mean_geothermal_gradient_k_per_m: None,
+            radial_shell_count_per_layer: Some(16), maximum_compression_iterations: Some(40),
+        };
+        let result = model_planetary_interior(&input).unwrap();
+        assert!((result.mass_conservation_error_kg / result.solid_mass_kg).abs() < 1.0e-12);
+        assert!(result.radial_profile.windows(2).all(|pair| pair[0].radius_m < pair[1].radius_m));
+        assert!(result.radial_profile.windows(2).all(|pair| pair[0].pressure_pa >= pair[1].pressure_pa));
+        assert!(result.radial_profile.iter().all(|sample| sample.density_kg_m3.is_finite() && sample.density_kg_m3 > 0.0));
+        assert!(result.layers.iter().all(|layer| layer.effective_bulk_modulus_pa > 0.0 && !layer.eos_materials.is_empty()));
+        assert!(result.central_pressure_pa > result.radial_profile.first().unwrap().pressure_pa);
+    }
+
+    #[test]
+    fn stronger_gravity_compresses_the_same_condensed_composition() {
+        let make = |mass| InteriorModelInput {
+            id: "compression-test".into(), total_mass_kg: mass, gas_envelope_mass_fraction: 0.0,
+            solid_composition: SolidCompositionFractions { iron: 0.32, silicates: 0.58, water_ice: 0.08, carbonaceous: 0.02 },
+            surface_temperature_k: 300.0, mean_geothermal_gradient_k_per_m: None,
+            radial_shell_count_per_layer: Some(12), maximum_compression_iterations: Some(40),
+        };
+        let small = model_planetary_interior(&make(5.9722e24)).unwrap();
+        let large = model_planetary_interior(&make(2.0 * 5.9722e24)).unwrap();
+        assert!(large.bulk_density_kg_m3 > small.bulk_density_kg_m3);
+        assert!(large.central_pressure_pa > small.central_pressure_pa);
+    }
+
     #[test] fn thermal_energy_ledger_closes(){
         let i=PlanetaryThermalEvolutionInput{id:"p".into(),solid_mass_kg:5e24,physical_radius_m:6e6,initial_interior_temperature_k:2000.0,equilibrium_temperature_k:300.0,initial_radiogenic_power_w:1e13,radiogenic_half_life_seconds:1e17,thermal_relaxation_time_seconds:1e16,evolution_duration_seconds:1e15,specific_heat_capacity_j_per_kg_k:None,integration_steps:Some(64)};
         let x=evolve_planetary_thermal_state(&i).unwrap();assert!(x.energy_conservation_error_j.abs()<1e-8*x.radiogenic_energy_added_j.max(1.0));assert_eq!(x.history.len(),65);
