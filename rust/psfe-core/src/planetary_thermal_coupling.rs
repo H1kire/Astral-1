@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 pub enum ThermalLayerDomain {
     Surface,
     Crust,
+    Lithosphere,
     UpperMantle,
 }
 
@@ -95,22 +96,25 @@ pub fn evolve_planetary_thermal_coupling(
     if input.layers[0].domain != ThermalLayerDomain::Surface {
         return Err("The first thermal layer must represent the surface.".into());
     }
-    // Enforce a physically ordered column: one surface layer, crust, then upper mantle.
+    // Enforce surface -> crust -> optional lithosphere -> upper mantle.
     let mut stage = 0_u8;
+    let mut crust_count = 0_usize;
+    let mut mantle_count = 0_usize;
     for (index, layer) in input.layers.iter().enumerate() {
         let next_stage = match layer.domain {
             ThermalLayerDomain::Surface if index == 0 && stage == 0 => 0,
-            ThermalLayerDomain::Crust if stage <= 1 => 1,
-            ThermalLayerDomain::UpperMantle if stage >= 1 => 2,
-            _ => return Err("Thermal layers must be ordered as one surface layer, one or more crust layers, then one or more upper-mantle layers.".into()),
+            ThermalLayerDomain::Crust if stage <= 1 => { crust_count += 1; 1 },
+            ThermalLayerDomain::Lithosphere if stage >= 1 && stage <= 2 => 2,
+            ThermalLayerDomain::UpperMantle if stage >= 1 => { mantle_count += 1; 3 },
+            _ => return Err("Thermal layers must be ordered as one surface layer, one or more crust layers, optional lithosphere layers, then one or more upper-mantle layers.".into()),
         };
         if index > 0 && layer.domain == ThermalLayerDomain::Surface {
             return Err("Only the first thermal layer may represent the surface.".into());
         }
         stage = next_stage;
     }
-    if stage != 2 {
-        return Err("At least one crust layer followed by an upper-mantle layer is required.".into());
+    if crust_count == 0 || mantle_count == 0 || stage != 3 {
+        return Err("At least one crust layer followed by one or more upper-mantle layers is required; lithosphere layers are optional.".into());
     }
 
     let mut ids = BTreeSet::new();
