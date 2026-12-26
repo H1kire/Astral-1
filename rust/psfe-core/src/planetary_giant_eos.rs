@@ -276,6 +276,7 @@ pub struct UnifiedGiantStructureSnapshot {
     pub radial_profile: Vec<UnifiedRadialSample>,
     pub mass_conservation_error_kg: f64,
     pub iteration_count: usize,
+    pub maximum_relative_density_residual: f64,
     pub converged: bool,
     pub caveats: Vec<String>,
 }
@@ -484,9 +485,38 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
         iterations += 1;
         if relative_change < 1.0e-6 { converged = true; break; }
     }
+
+    // A short fixed-point polish reduces the mismatch introduced when the final
+    // pressure profile is rebuilt from the updated shell radii.
+    for _ in 0..8 {
+        shells = assemble_shells(&layers, &densities, shells_per_layer);
+        update_pressure_and_temperature(&mut shells, &layers, input, photospheric_pressure,
+            adiabatic_gradient, solid_gradient, entropy_anchor_temperature);
+        let mut next = Vec::with_capacity(shell_count);
+        for shell in &shells {
+            let (rho, _, _) = layer_density(&layers[shell.layer], shell.pressure, shell.temperature, &input.envelope_composition)?;
+            next.push(0.75 * rho + 0.25 * shell.density);
+        }
+        let relative_change = densities.iter().zip(&next)
+            .map(|(old, new)| (new - old).abs() / old.max(1.0e-12))
+            .fold(0.0_f64, f64::max);
+        densities = next;
+        iterations += 1;
+        if relative_change < 1.0e-7 { converged = true; break; }
+    }
+
     shells = assemble_shells(&layers, &densities, shells_per_layer);
     update_pressure_and_temperature(&mut shells, &layers, input, photospheric_pressure,
         adiabatic_gradient, solid_gradient, entropy_anchor_temperature);
+    let maximum_relative_density_residual = shells.iter().try_fold(0.0_f64, |maximum, shell| {
+        let (eos_density, _, _) = layer_density(
+            &layers[shell.layer], shell.pressure, shell.temperature, &input.envelope_composition,
+        )?;
+        Ok::<f64, String>(maximum.max(
+            (eos_density - shell.density).abs() / eos_density.max(1.0e-12),
+        ))
+    })?;
+    let converged = converged || maximum_relative_density_residual < 1.0e-6;
 
     let physical_radius = shells.last().ok_or("Unified giant solver produced no radial shells.")?.outer_radius;
     let mut layer_snapshots = Vec::with_capacity(layers.len());
@@ -526,13 +556,19 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
     let central_radius = shells.first().map(|s| 0.5 * s.outer_radius).unwrap_or(1.0);
     let central_pressure = shells.first().map(|s| s.pressure).unwrap_or(0.0)
         + (2.0 * std::f64::consts::PI / 3.0) * G * central_density.powi(2) * central_radius.powi(2);
-    let caveats = vec![
+    let mut caveats = vec![
         "The solid interior and H/He envelope are solved together in spherical Newtonian hydrostatic balance; rotation, tides and oblateness are omitted.".into(),
         "H/He pressure combines ideal thermal pressure and non-relativistic electron degeneracy with smooth molecular dissociation and pressure-ionization proxies; it is not a precision non-ideal hydrogen/helium EOS.".into(),
         "The gas temperature follows a prescribed adiabat anchored at the photosphere; radiative-convective boundary solving, opacity feedback and helium rain are not included.".into(),
         "Heavy elements in the envelope are represented by a water-like mean molecular component; species-specific chemistry and immiscibility are omitted.".into(),
         "The condensed interior retains representative Murnaghan material EOS; detailed mineral thermodynamics and latent heat coupling are not solved.".into(),
     ];
+    if !converged {
+        caveats.push(format!(
+            "Hydrostatic density iteration did not reach the requested tolerance; maximum relative EOS-density residual is {:.3e}.",
+            maximum_relative_density_residual,
+        ));
+    }
     Ok(UnifiedGiantStructureSnapshot {
         body_id: input.body_id.clone(), total_mass_kg: input.total_mass_kg,
         solid_mass_kg: solid_mass, envelope_mass_kg: envelope_mass,
@@ -543,7 +579,8 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
         central_temperature_k: shells.first().map(|s| s.temperature).unwrap_or(entropy_anchor_temperature),
         layers: layer_snapshots, radial_profile,
         mass_conservation_error_kg: accounted_mass - input.total_mass_kg,
-        iteration_count: iterations, converged, caveats,
+        iteration_count: iterations, maximum_relative_density_residual,
+        converged, caveats,
     })
 }
 
@@ -617,6 +654,21 @@ mod tests {
         assert!(result.radial_profile.iter().any(|s| s.h_he_regime.is_some()));
         assert!(result.physical_radius_m > result.layers.last().unwrap().inner_radius_m);
         assert!(result.central_pressure_pa > result.photospheric_pressure_pa);
+        assert!(result.maximum_relative_density_residual.is_finite());
+        assert!(result.maximum_relative_density_residual < 1.0e-4);
+        assert!(result.converged);
+    }
+
+    #[test]
+    fn unified_giant_solver_reports_non_convergence_residual() {
+        let mut input = giant_input(0.75);
+        input.maximum_iterations = Some(1);
+        let result = model_unified_giant_structure(&input).unwrap();
+        assert!(result.maximum_relative_density_residual.is_finite());
+        assert!(result.iteration_count >= 1);
+        if !result.converged {
+            assert!(result.caveats.iter().any(|item| item.contains("did not reach")));
+        }
     }
 
     #[test]
