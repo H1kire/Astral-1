@@ -46,6 +46,7 @@ pub enum PlanetaryMaterialLayerKind {
     Mantle,
     Crust,
     VolatileRichSurface,
+    VolatileRichMantle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -270,12 +271,24 @@ fn add_recipe(
     Ok(())
 }
 
-/// Resolve iron alloy, silicate rock recipes, water ice and carbonaceous phases
-/// into explicit mineral and elemental masses. Every output mass closes to the
-/// supplied solid-body mass; no untracked mass is silently discarded.
-/// Split the closed bulk inventory into core, mantle, crust and volatile-rich surface reservoirs.
+/// Resolve differentiated solid-planet mineral reservoirs.
 pub fn resolve_planetary_layered_material_composition(
     input: &PlanetaryMaterialCompositionInput,
+) -> Result<PlanetaryLayeredMaterialCompositionSnapshot, String> {
+    resolve_layered_material_composition(input, false)
+}
+
+/// Resolve giant-planet core, silicate mantle and volatile-rich deep mantle.
+/// Gas/ice giants intentionally receive no basaltic or continental crust layer.
+pub fn resolve_giant_planet_layered_material_composition(
+    input: &PlanetaryMaterialCompositionInput,
+) -> Result<PlanetaryLayeredMaterialCompositionSnapshot, String> {
+    resolve_layered_material_composition(input, true)
+}
+
+fn resolve_layered_material_composition(
+    input: &PlanetaryMaterialCompositionInput,
+    giant_architecture: bool,
 ) -> Result<PlanetaryLayeredMaterialCompositionSnapshot, String> {
     validate(input)?;
     let c = &input.solid_composition;
@@ -284,34 +297,58 @@ pub fn resolve_planetary_layered_material_composition(
     let silicates = mass * c.silicates;
     let water_ice = mass * c.water_ice;
     let carbonaceous = mass * c.carbonaceous;
+    let volatile_layer = if giant_architecture {
+        PlanetaryMaterialLayerKind::VolatileRichMantle
+    } else {
+        PlanetaryMaterialLayerKind::VolatileRichSurface
+    };
     let mut mineral_maps = BTreeMap::<PlanetaryMaterialLayerKind, BTreeMap<Mineral, f64>>::new();
     let mut alloy = BTreeMap::<PlanetaryMaterialLayerKind, f64>::new();
     let mut organics = BTreeMap::<PlanetaryMaterialLayerKind, f64>::new();
     alloy.insert(PlanetaryMaterialLayerKind::Core, iron);
     add_recipe(mineral_maps.entry(PlanetaryMaterialLayerKind::Mantle).or_default(),
-        RockType::Peridotite, silicates * 0.85)?;
-    add_recipe(mineral_maps.entry(PlanetaryMaterialLayerKind::Crust).or_default(),
-        RockType::Basalt, silicates * 0.15)?;
-    for (layer, mineral, fraction) in [
-        (PlanetaryMaterialLayerKind::Mantle, Mineral::Graphite, 0.30),
-        (PlanetaryMaterialLayerKind::Crust, Mineral::Calcite, 0.15),
-        (PlanetaryMaterialLayerKind::Crust, Mineral::Dolomite, 0.10),
-        (PlanetaryMaterialLayerKind::Mantle, Mineral::Troilite, 0.15),
-        (PlanetaryMaterialLayerKind::Mantle, Mineral::Serpentine, 0.10),
-    ] {
+        RockType::Peridotite, silicates * if giant_architecture { 1.0 } else { 0.85 })?;
+    if !giant_architecture {
+        add_recipe(mineral_maps.entry(PlanetaryMaterialLayerKind::Crust).or_default(),
+            RockType::Basalt, silicates * 0.15)?;
+    }
+    let carbon_parts = if giant_architecture {
+        vec![
+            (volatile_layer, Mineral::Graphite, 0.30),
+            (volatile_layer, Mineral::Calcite, 0.15),
+            (volatile_layer, Mineral::Dolomite, 0.10),
+            (volatile_layer, Mineral::Troilite, 0.15),
+            (volatile_layer, Mineral::Serpentine, 0.10),
+        ]
+    } else {
+        vec![
+            (PlanetaryMaterialLayerKind::Mantle, Mineral::Graphite, 0.30),
+            (PlanetaryMaterialLayerKind::Crust, Mineral::Calcite, 0.15),
+            (PlanetaryMaterialLayerKind::Crust, Mineral::Dolomite, 0.10),
+            (PlanetaryMaterialLayerKind::Mantle, Mineral::Troilite, 0.15),
+            (PlanetaryMaterialLayerKind::Mantle, Mineral::Serpentine, 0.10),
+        ]
+    };
+    for (layer, mineral, fraction) in carbon_parts {
         *mineral_maps.entry(layer).or_default().entry(mineral).or_insert(0.0)
             += carbonaceous * fraction;
     }
     let organic_mass = carbonaceous * 0.20;
-    organics.insert(PlanetaryMaterialLayerKind::Crust, organic_mass);
-    *mineral_maps.entry(PlanetaryMaterialLayerKind::VolatileRichSurface).or_default()
+    organics.insert(if giant_architecture { volatile_layer } else { PlanetaryMaterialLayerKind::Crust }, organic_mass);
+    *mineral_maps.entry(volatile_layer).or_default()
         .entry(Mineral::WaterIce).or_insert(0.0) += water_ice;
 
     let mineral_catalogue = mineral_catalog();
     let element_catalogue = element_catalog();
+    let layer_order = if giant_architecture {
+        vec![PlanetaryMaterialLayerKind::Core, PlanetaryMaterialLayerKind::Mantle,
+            PlanetaryMaterialLayerKind::VolatileRichMantle]
+    } else {
+        vec![PlanetaryMaterialLayerKind::Core, PlanetaryMaterialLayerKind::Mantle,
+            PlanetaryMaterialLayerKind::Crust, PlanetaryMaterialLayerKind::VolatileRichSurface]
+    };
     let mut layers = Vec::new();
-    for layer in [PlanetaryMaterialLayerKind::Core, PlanetaryMaterialLayerKind::Mantle,
-        PlanetaryMaterialLayerKind::Crust, PlanetaryMaterialLayerKind::VolatileRichSurface] {
+    for layer in layer_order {
         let minerals = mineral_maps.remove(&layer).unwrap_or_default();
         let alloy_mass = alloy.get(&layer).copied().unwrap_or(0.0);
         let organic_mass = organics.get(&layer).copied().unwrap_or(0.0);
@@ -366,11 +403,19 @@ pub fn resolve_planetary_layered_material_composition(
     Ok(PlanetaryLayeredMaterialCompositionSnapshot {
         body_id: input.body_id.clone(), solid_mass_kg: mass, layers,
         mass_conservation_error_kg: error,
-        partition_basis: "Iron-nickel alloy is assigned to the core; silicates use an 85% peridotite mantle and 15% basaltic crust split; carbonaceous phases follow explicit graphite/sulfide/serpentine mantle and carbonate/organic crust recipes; water ice is retained in a volatile-rich surface reservoir.".into(),
+        partition_basis: if giant_architecture {
+            "Giant architecture: iron-nickel alloy core, a peridotite-dominated silicate mantle, and a deep volatile-rich mantle containing water ice, carbonaceous mineral phases and CHON-bearing organics; no crust is assigned.".into()
+        } else {
+            "Solid-planet architecture: iron-nickel core; silicates use an 85% peridotite mantle and 15% basaltic crust split; carbonaceous phases follow explicit graphite/sulfide/serpentine mantle and carbonate/organic crust recipes; water ice is retained in a volatile-rich surface reservoir.".into()
+        },
         caveats: vec![
-            "The 85/15 silicate mantle/crust split and carbonaceous layer partition are reduced-order differentiation priors, not a solved magma-ocean crystallization or fractional-crystallization history.".into(),
+            "Layer mass partition is a reduced-order differentiation prior, not a solved magma-ocean crystallization, fractional-crystallization or giant-planet heavy-element gradient model.".into(),
             "Mineral identities and elemental abundances use ideal end-member stoichiometry; pressure-dependent polymorphs, solid solutions, trace elements and isotopes are not resolved.".into(),
-            "The volatile-rich surface reservoir is a material inventory, not a claim that all water ice remains exposed at the final surface; burial, ocean formation and atmospheric exchange are separate coupled processes.".into(),
+            if giant_architecture {
+                "The volatile-rich mantle is a deep heavy-element reservoir proxy; water/ammonia/methane mixtures, dissolution in metallic hydrogen and detailed high-pressure phase diagrams are not solved.".into()
+            } else {
+                "The volatile-rich surface reservoir is a material inventory, not a claim that all water ice remains exposed at the final surface; burial, ocean formation and atmospheric exchange are separate coupled processes.".into()
+            },
         ],
     })
 }
