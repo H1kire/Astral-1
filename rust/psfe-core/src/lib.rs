@@ -38,6 +38,7 @@ pub mod planetary_surface_atmosphere_exchange;
 pub mod planetary_surface_atmosphere_thermal_coupling;
 pub mod planetary_surface_water_cycle;
 pub mod planetary_hydrology;
+pub mod planetary_hydrology_geology;
 pub mod planetary_crust;
 pub mod planetary_interior;
 pub mod planetary_core;
@@ -678,6 +679,19 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary hydrology result: {e}")))
+    }
+
+    /// Derive regional pore capacity and vertical hydraulic conductivity from assembled geology.
+    #[wasm_bindgen]
+    pub fn derive_regional_hydrology_parameters_json(input_json: &str) -> Result<String, JsValue> {
+        let request: crate::planetary_hydrology_geology::RegionalHydrologyDerivationRequest =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid regional hydrology derivation request: {e}")))?;
+        let result = crate::planetary_hydrology_geology::derive_regional_hydrology_parameters(
+            &request.structure, &request.parameters,
+        ).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize regional hydrology parameters: {e}")))
     }
 
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
