@@ -565,8 +565,11 @@ pub fn evaluate_atmospheric_condensation(
             };
 
             let initial_vapour_moles = inventory.initial_vapour_mass_kg / molar_mass;
-            let initial_partial_pressure = layer.pressure_pa * initial_vapour_moles
-                / (dry_moles + initial_vapour_moles);
+            let initial_partial_pressure = if initial_vapour_moles > 0.0 {
+                layer.pressure_pa * initial_vapour_moles / (dry_moles + initial_vapour_moles)
+            } else {
+                0.0
+            };
             let saturation_ratio = if saturation_pressure > 0.0 {
                 initial_partial_pressure / saturation_pressure
             } else {
