@@ -44,6 +44,7 @@ pub mod planetary_atmosphere_column;
 pub mod planetary_radiative_transfer;
 pub mod planetary_atmospheric_opacity;
 pub mod planetary_convection;
+pub mod planetary_radiative_convective_column;
 pub mod planet_classification;
 pub mod planetary_postprocessing;
 pub mod satellite_formation;
@@ -569,6 +570,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize convective-adjustment result: {e}")))
+    }
+
+    /// Advance an atmospheric column through a radiative step followed by dry convective adjustment.
+    #[wasm_bindgen]
+    pub fn evolve_radiative_convective_column_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_radiative_convective_column::RadiativeConvectiveColumnInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid radiative-convective column input: {e}")))?;
+        let result = crate::planetary_radiative_convective_column::evolve_radiative_convective_column(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-convective column result: {e}")))
     }
 
     #[wasm_bindgen]
