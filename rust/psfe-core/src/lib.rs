@@ -481,25 +481,25 @@ mod wasm_api {
     #[wasm_bindgen]
     pub fn create_body_material_inventory_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planetary_physics::BodyMaterialInventoryInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid material inventory input: {e}")))?;
-        let result = crate::planetary_physics::create_body_material_inventory(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::planetary_physics::create_body_material_inventory(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize material inventory: {e}")))
     }
     #[wasm_bindgen]
     pub fn build_celestial_body_structure_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planetary_physics::CelestialBodyStructureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid body-structure input: {e}")))?;
-        let result = crate::planetary_physics::build_celestial_body_structure(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::planetary_physics::build_celestial_body_structure(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize body structure: {e}")))
     }
     #[wasm_bindgen]
     pub fn model_planetary_interior_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planetary_physics::InteriorModelInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid interior-model input: {e}")))?;
-        let result = crate::planetary_physics::model_planetary_interior(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::planetary_physics::model_planetary_interior(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize interior model: {e}")))
     }
     #[wasm_bindgen]
     pub fn evolve_planetary_thermal_state_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::planetary_physics::PlanetaryThermalEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid thermal-evolution input: {e}")))?;
-        let result = crate::planetary_physics::evolve_planetary_thermal_state(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::planetary_physics::evolve_planetary_thermal_state(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize thermal evolution: {e}")))
     }
 
@@ -508,7 +508,7 @@ mod wasm_api {
         let input: crate::planetary_atmosphere::AtmosphereEvolutionInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid atmosphere input: {e}")))?;
         let result = crate::planetary_atmosphere::evolve_planetary_atmosphere(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmosphere snapshot: {e}")))
     }
@@ -520,7 +520,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-condensation input: {e}")))?;
         let result = crate::planetary_atmosphere::evaluate_atmospheric_condensation(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-condensation result: {e}")))
     }
@@ -532,7 +532,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid cloud-microphysics input: {e}")))?;
         let result = crate::planetary_cloud_microphysics::evolve_cloud_microphysics(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize cloud-microphysics result: {e}")))
     }
@@ -544,7 +544,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-column input: {e}")))?;
         let result = crate::planetary_atmosphere_column::evolve_atmospheric_column(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-column result: {e}")))
     }
@@ -556,7 +556,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid radiative-transfer input: {e}")))?;
         let result = crate::planetary_radiative_transfer::evolve_atmospheric_radiative_transfer(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-transfer result: {e}")))
     }
@@ -568,7 +568,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric-opacity input: {e}")))?;
         let result = crate::planetary_atmospheric_opacity::derive_atmospheric_composition_opacity(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-opacity result: {e}")))
     }
@@ -580,7 +580,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid convective-adjustment input: {e}")))?;
         let result = crate::planetary_convection::adjust_atmospheric_convection(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize convective-adjustment result: {e}")))
     }
@@ -592,7 +592,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid radiative-convective column input: {e}")))?;
         let result = crate::planetary_radiative_convective_column::evolve_radiative_convective_column(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize radiative-convective column result: {e}")))
     }
@@ -604,7 +604,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid atmosphere-geology coupling input: {e}")))?;
         let result = crate::planetary_atmosphere_geology_coupling::evolve_planetary_atmosphere_geology_coupling(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmosphere-geology coupling result: {e}")))
     }
@@ -616,7 +616,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary thermal-coupling input: {e}")))?;
         let result = crate::planetary_thermal_coupling::evolve_planetary_thermal_coupling(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary thermal-coupling result: {e}")))
     }
@@ -632,7 +632,7 @@ mod wasm_api {
             &request.rock_layers,
             &request.surface_layers,
             &request.phase_layers,
-        ).map_err(|e| JsValue::from_str(&e))?;
+        ).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize phase-aware thermal step: {e}")))
     }
@@ -644,7 +644,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid surface-atmosphere water-exchange input: {e}")))?;
         let result = crate::planetary_surface_atmosphere_exchange::exchange_surface_water_with_atmosphere(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize surface-atmosphere water-exchange result: {e}")))
     }
@@ -656,7 +656,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid surface-atmosphere thermal-coupling input: {e}")))?;
         let result = crate::planetary_surface_atmosphere_thermal_coupling::evolve_surface_atmosphere_water_thermal_coupling(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize surface-atmosphere thermal-coupling result: {e}")))
     }
@@ -668,7 +668,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary surface-water-cycle input: {e}")))?;
         let result = crate::planetary_surface_water_cycle::evolve_planetary_surface_water_cycle(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary surface-water-cycle result: {e}")))
     }
@@ -680,7 +680,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary hydrology input: {e}")))?;
         let result = crate::planetary_hydrology::evolve_planetary_hydrology(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary hydrology result: {e}")))
     }
@@ -693,7 +693,7 @@ mod wasm_api {
                 .map_err(|e| JsValue::from_str(&format!("Invalid regional hydrology derivation request: {e}")))?;
         let result = crate::planetary_hydrology_geology::derive_regional_hydrology_parameters(
             &request.structure, &request.parameters,
-        ).map_err(|e| JsValue::from_str(&e))?;
+        ).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize regional hydrology parameters: {e}")))
     }
@@ -705,7 +705,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid geological hydrology pipeline input: {e}")))?;
         let result = crate::planetary_geological_hydrology_pipeline::evolve_geological_hydrology(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize geological hydrology pipeline result: {e}")))
     }
@@ -717,7 +717,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-exchange input: {e}")))?;
         let result = crate::planetary_volatile_cycle::exchange_planetary_volatile(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-exchange result: {e}")))
     }
@@ -729,7 +729,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-batch input: {e}")))?;
         let result = crate::planetary_volatile_cycle::exchange_planetary_volatile_batch(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-batch result: {e}")))
     }
@@ -741,7 +741,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-geology input: {e}")))?;
         let result = crate::planetary_volatile_geology_coupling::evolve_planetary_volatile_geology_coupling(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-geology result: {e}")))
     }
@@ -753,7 +753,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid planetary generation-export input: {e}")))?;
         let result = crate::planetary_generation_export::build_planetary_generation_export(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary generation export: {e}")))
     }
@@ -765,7 +765,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid thermal-column build input: {e}")))?;
         let result = crate::planetary_thermal_properties::build_planetary_thermal_column_from_structure(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize derived thermal column: {e}")))
     }
@@ -775,7 +775,7 @@ mod wasm_api {
         let input: crate::planet_classification::PlanetClassificationInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid classification input: {e}")))?;
         let result = crate::planet_classification::classify_planet(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize classification: {e}")))
     }
@@ -788,7 +788,7 @@ mod wasm_api {
         let input: crate::satellite_formation::CircumplanetaryAccretionInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary accretion input: {e}")))?;
         let result = crate::satellite_formation::accrete_circumplanetary_disk(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize circumplanetary accretion result: {e}")))
     }
 
@@ -798,7 +798,7 @@ mod wasm_api {
         let input: crate::satellite_formation::CircumplanetaryDiskEvolutionInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary disk evolution input: {e}")))?;
         let result = crate::satellite_formation::evolve_circumplanetary_disk(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize circumplanetary disk evolution result: {e}")))
     }
 
@@ -808,7 +808,7 @@ mod wasm_api {
         let input: crate::satellite_formation::SatelliteDiskInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid satellite formation input: {e}")))?;
         let result = crate::satellite_formation::form_satellites_from_circumplanetary_disk(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite formation result: {e}")))
     }
 
@@ -828,28 +828,28 @@ mod wasm_api {
     #[wasm_bindgen]
     pub fn capture_satellite_with_dissipation_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::satellite_interactions::SatelliteCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid satellite capture input: {e}")))?;
-        let result = crate::satellite_interactions::capture_satellite_with_dissipation(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::satellite_interactions::capture_satellite_with_dissipation(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite capture result: {e}")))
     }
     /// Evaluate gravitational capture of an incoming body using an explicit dissipation closure.
     #[wasm_bindgen]
     pub fn evaluate_gravitational_capture_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::satellite_interactions::EncounterCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid gravitational capture input: {e}")))?;
-        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, false).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, false).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize gravitational capture result: {e}")))
     }
     /// Evaluate capture of a star-orbiting planet by a massive planetary host.
     #[wasm_bindgen]
     pub fn evaluate_planetary_capture_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::satellite_interactions::EncounterCaptureInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid planetary capture input: {e}")))?;
-        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, true).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::satellite_interactions::evaluate_encounter_capture(&input, true).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize planetary capture result: {e}")))
     }
     /// Evolve a particulate ring with conservative transfer into a representative moon/debris reservoir.
     #[wasm_bindgen]
     pub fn evolve_planetary_ring_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::satellite_interactions::RingEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid ring evolution input: {e}")))?;
-        let result = crate::satellite_interactions::evolve_planetary_ring(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::satellite_interactions::evolve_planetary_ring(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize ring evolution result: {e}")))
     }
 
@@ -858,7 +858,7 @@ mod wasm_api {
     #[wasm_bindgen]
     pub fn evolve_satellite_tides_json(input_json: &str) -> Result<String, JsValue> {
         let input: crate::satellite_tides::SatelliteTidalEvolutionInput = serde_json::from_str(input_json).map_err(|e| JsValue::from_str(&format!("Invalid satellite tidal input: {e}")))?;
-        let result = crate::satellite_tides::evolve_satellite_tides(&input).map_err(|e| JsValue::from_str(&e))?;
+        let result = crate::satellite_tides::evolve_satellite_tides(&input).map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite tidal snapshot: {e}")))
     }
 
@@ -869,7 +869,7 @@ mod wasm_api {
         let input: crate::circumplanetary_formation::CircumplanetaryFormationInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid CPD formation input: {e}")))?;
         let result = crate::circumplanetary_formation::form_circumplanetary_satellite_systems(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize CPD formation result: {e}")))
     }
 
@@ -879,7 +879,7 @@ mod wasm_api {
         let input: crate::circumplanetary_formation::SatelliteCapacityInput = serde_json::from_str(input_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid satellite-capacity input: {e}")))?;
         let result = crate::circumplanetary_formation::estimate_satellite_system_capacity(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-capacity result: {e}")))
     }
 
@@ -915,7 +915,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid satellite-system pipeline input: {e}")))?;
         let result = crate::satellite_system_pipeline::run_satellite_system_pipeline(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize satellite-system pipeline result: {e}")))
     }
@@ -927,7 +927,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid circumplanetary solid-accretion input: {e}")))?;
         let result = crate::circumplanetary_solid_accretion::accrete_circumplanetary_solids(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize solid-accretion result: {e}")))
     }
@@ -950,7 +950,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid 2D CPD hydro input: {e}")))?;
         let result = crate::circumplanetary_hydrodynamics_2d::evolve_circumplanetary_hydrodynamics_2d(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize 2D CPD hydro result: {e}")))
     }
@@ -962,7 +962,7 @@ mod wasm_api {
             serde_json::from_str(input_json)
                 .map_err(|e| JsValue::from_str(&format!("Invalid CPD hydro input: {e}")))?;
         let result = crate::circumplanetary_hydrodynamics::evolve_circumplanetary_hydrodynamics(&input)
-            .map_err(|e| JsValue::from_str(&e))?;
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize CPD hydro result: {e}")))
     }
