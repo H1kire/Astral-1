@@ -348,7 +348,26 @@ mod tests {
             interior: Some(PlanetaryInteriorSnapshot {
                 body_id: "thermal-test".into(), surface_gravity_m_s2: 9.8,
                 crust_thickness_m: 10_000.0, lithosphere_thickness_m: 50_000.0,
-                mantle_thickness_m: 100_000.0, lithosphere: vec![], mantle: vec![mantle],
+                mantle_thickness_m: 100_000.0, lithosphere: vec![
+                    crate::planetary_interior::LithosphereLayerSnapshot {
+                        id: "crustal-lithosphere".into(), rock: RockType::Basalt, porosity: 0.08,
+                        thickness_m: 30_000.0, top_depth_below_surface_m: 12_000.0,
+                        bottom_depth_below_surface_m: 42_000.0, top_temperature_k: 500.0,
+                        bottom_temperature_k: 900.0, mean_temperature_k: 700.0,
+                        young_modulus_pa: 7.0e10, yield_strength_pa: 1.0e8,
+                        thermal_conductivity_w_mk: 2.5, conductive_heat_flux_w_m2: 0.03,
+                        elastic_stiffness_per_area_n_m3: 2.3e6, approximate_yield_strain: 1.4e-3,
+                    },
+                    crate::planetary_interior::LithosphereLayerSnapshot {
+                        id: "mantle-lithosphere".into(), rock: RockType::Peridotite, porosity: 0.01,
+                        thickness_m: 20_000.0, top_depth_below_surface_m: 42_000.0,
+                        bottom_depth_below_surface_m: 62_000.0, top_temperature_k: 900.0,
+                        bottom_temperature_k: 1200.0, mean_temperature_k: 1050.0,
+                        young_modulus_pa: 1.5e11, yield_strength_pa: 2.0e8,
+                        thermal_conductivity_w_mk: 3.0, conductive_heat_flux_w_m2: 0.045,
+                        elastic_stiffness_per_area_n_m3: 7.5e6, approximate_yield_strain: 1.3e-3,
+                    },
+                ], mantle: vec![mantle],
                 mantle_mass_kg: 1.0e23, mantle_mass_fraction_of_body: 1.0e23 / 5.97e24,
                 basal_mantle_pressure_pa: 2.0e9, caveats: vec![],
             }),
@@ -380,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_column_uses_surface_crust_and_upper_mantle_properties() {
+    fn derived_column_uses_surface_crust_lithosphere_and_upper_mantle_properties() {
         let result = build_planetary_thermal_column_from_structure(&PlanetaryThermalColumnBuildInput {
             structure: sample_structure(), region_id: "equatorial".into(),
             surface_temperature_k: 290.0, timestep_seconds: 1.0,
@@ -388,10 +407,15 @@ mod tests {
         }).unwrap();
         assert_eq!(result.surface_layer_count, 1);
         assert_eq!(result.crust_layer_count, 1);
-        assert_eq!(result.thermal_input.layers.len(), 3);
+        assert_eq!(result.thermal_input.layers.len(), 5);
         assert_eq!(result.thermal_input.layers[0].domain, ThermalLayerDomain::Surface);
         assert_eq!(result.thermal_input.layers[1].domain, ThermalLayerDomain::Crust);
-        assert_eq!(result.thermal_input.layers[2].domain, ThermalLayerDomain::UpperMantle);
+        assert_eq!(result.thermal_input.layers[2].domain, ThermalLayerDomain::Lithosphere);
+        assert_eq!(result.thermal_input.layers[3].domain, ThermalLayerDomain::Lithosphere);
+        assert_eq!(result.thermal_input.layers[4].domain, ThermalLayerDomain::UpperMantle);
+        assert!(result.thermal_input.layers[2].density_kg_m3 > 0.0);
+        assert!(result.thermal_input.layers[2].specific_heat_j_kg_k > 0.0);
+        assert_eq!(result.thermal_input.layers[2].thermal_conductivity_w_mk, 2.5);
         assert_eq!(result.thermal_input.surface_net_heat_flux_w_m2, 0.0);
         assert_eq!(result.thermal_input.layers[0].temperature_k, 290.0);
         assert_eq!(result.thermal_input.layers[2].specific_heat_j_kg_k, 1200.0);
