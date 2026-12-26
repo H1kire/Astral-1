@@ -33,6 +33,9 @@ use crate::planetary_volatile_geology_coupling::{
 
 const G: f64 = 6.67430e-11;
 const REL_TOL: f64 = 1.0e-8;
+const SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT: usize = 16;
+const SATELLITE_CRUST_SILICATE_MASS_FRACTION: f64 = 0.01;
+const SATELLITE_CRUST_REFERENCE_DENSITY_KG_M3: f64 = 2_900.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -268,8 +271,8 @@ pub fn run_planetary_generation_pipeline(
 
 /// Run the shared static planetary-generation pipeline for one fully post-processed satellite.
 /// The solid interior comes from the same EOS/interior model used for planets; this
-/// adapter adds a radius-scaled rocky crust or an explicit icy surface deposit and
-/// couples the satellite's own atmosphere to the hydrostatic cloud-condensation model.
+/// adapter adds a silicate-inventory-scaled rocky crust or an explicit icy surface
+/// deposit and couples the moon's atmosphere to a hydrostatic cloud-condensation model.
 pub fn run_satellite_planetary_generation_pipeline(
     body: &crate::planetary_postprocessing::PlanetaryPostProcessedBody,
 ) -> Result<PlanetaryGenerationPipelineSnapshot, String> {
@@ -299,10 +302,19 @@ pub fn run_satellite_planetary_generation_pipeline(
     let icy = body.solid_composition.water_ice >= 0.05;
     let equilibrium_temperature_k = body.atmosphere.equilibrium_temperature_k.max(10.0);
     let region_id = if icy { "global-ice-surface" } else { "global-rocky-crust" };
-    let crust = if icy {
+    let silicate_inventory_mass_kg = body.solid_mass_kg * body.solid_composition.silicates;
+    let target_crust_mass_kg = silicate_inventory_mass_kg * SATELLITE_CRUST_SILICATE_MASS_FRACTION;
+    let available_crust_radius_m = (body_radius_m - 2.0).max(body_radius_m * 0.95);
+    let maximum_crust_volume_m3 = (4.0 * PI / 3.0)
+        * available_crust_radius_m.powi(3) * 0.05;
+    let target_crust_volume_m3 = (target_crust_mass_kg
+        / SATELLITE_CRUST_REFERENCE_DENSITY_KG_M3).min(maximum_crust_volume_m3);
+    let crust_inner_radius_m = (available_crust_radius_m.powi(3)
+        - 3.0 * target_crust_volume_m3 / (4.0 * PI)).max(0.0).cbrt();
+    let crust_thickness_m = available_crust_radius_m - crust_inner_radius_m;
+    let crust = if icy || target_crust_mass_kg <= 0.0 {
         None
     } else {
-        let thickness_m = (body_radius_m * 0.01).min(body_radius_m * 0.05);
         Some(PlanetaryCrustInput {
             body_id: body_id.clone(),
             body_mass_kg,
@@ -311,12 +323,12 @@ pub fn run_satellite_planetary_generation_pipeline(
                 id: region_id.into(),
                 surface_coverage_fraction: 1.0,
                 layers: vec![CrustLayerInput {
-                    id: "radius-scaled-basaltic-crust".into(),
+                    id: "silicate-inventory-basaltic-crust".into(),
                     rock: RockType::Basalt,
-                    thickness_m,
+                    thickness_m: crust_thickness_m,
                     porosity: 0.02,
                     top_temperature_k: equilibrium_temperature_k,
-                    bottom_temperature_k: equilibrium_temperature_k + (5.0e-4 * thickness_m).max(1.0),
+                    bottom_temperature_k: equilibrium_temperature_k + (5.0e-4 * crust_thickness_m).max(1.0),
                 }],
             }],
         })
@@ -365,9 +377,30 @@ pub fn run_satellite_planetary_generation_pipeline(
         let area = 4.0 * PI * body_radius_m.powi(2);
         let surface_pressure_pa = atmosphere_mass_kg * gravity / area;
         let inventory_scale = atmosphere_mass_kg / species_total;
-        let pressure_fractions = [(0.10, 1.0), (0.01, 0.10)];
+        // Sixteen logarithmic pressure layers span the lower atmosphere through
+        // a thin upper-atmosphere tail while preserving hydrostatic column mass.
+        let pressure_fractions = (0..SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT)
+            .map(|index| {
+                let bottom_fraction = 10.0_f64.powf(
+                    -6.0 * index as f64 / SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT as f64,
+                );
+                let top_fraction = 10.0_f64.powf(
+                    -6.0 * (index + 1) as f64 / SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT as f64,
+                );
+                (top_fraction, bottom_fraction)
+            })
+            .collect::<Vec<_>>();
         let mut profile_layers = Vec::with_capacity(pressure_fractions.len());
         let mut condensation_layers = Vec::with_capacity(pressure_fractions.len());
+        let temperature_at_pressure_fraction = |fraction: f64| {
+            let temperature = if fraction >= 0.1 {
+                equilibrium_temperature_k * fraction.powf(0.20)
+            } else {
+                equilibrium_temperature_k * 0.1_f64.powf(0.20)
+                    * (fraction / 0.1).powf(0.03)
+            };
+            temperature.max(10.0)
+        };
 
         for (index, (top_fraction, bottom_fraction)) in pressure_fractions.into_iter().enumerate() {
             let top_pressure_pa = surface_pressure_pa * top_fraction;
@@ -422,13 +455,8 @@ pub fn run_satellite_planetary_generation_pipeline(
                     mass_fraction: nitrogen_mass / hydrostatic_mass_kg,
                 });
             }
-            let temperature_factor = if index == 0 { 0.90 } else { 0.75 };
-            let top_temperature_k = (equilibrium_temperature_k * temperature_factor).max(10.0);
-            let bottom_temperature_k = if index == 0 {
-                equilibrium_temperature_k
-            } else {
-                (equilibrium_temperature_k * 0.90).max(10.0)
-            };
+            let top_temperature_k = temperature_at_pressure_fraction(top_fraction);
+            let bottom_temperature_k = temperature_at_pressure_fraction(bottom_fraction);
             let layer_id = format!("satellite-atmosphere-layer-{index}");
             profile_layers.push(AtmosphericVerticalLayerInput {
                 id: layer_id.clone(),
@@ -485,13 +513,13 @@ pub fn run_satellite_planetary_generation_pipeline(
         thermal_column: None,
     })?;
     result.caveats.push(
-        "Satellite crust thickness uses an explicit 1%-of-radius basaltic closure for rocky bodies; tectonic resurfacing, crustal differentiation and local impact gardening are not inferred.".into()
+        "Rocky satellite crust mass is closed to 1% of the modeled silicate inventory and converted to shell thickness with a basaltic reference density; melt extraction, tectonics and local impact gardening are not resolved.".into()
     );
     result.caveats.push(
-        "For icy bodies, the volatile-rich outer layer from the EOS interior model is the ice-shell candidate; a liquid subsurface ocean is not inferred without a coupled pressure-temperature phase and tidal-heating solution.".into()
+        "For icy bodies, the volatile-rich outer EOS layer is the ice-shell candidate. A subsurface ocean is flagged only as a static pressure-temperature phase-screening candidate; detailed water phase curves and satellite-specific tidal heating are not coupled.".into()
     );
     result.caveats.push(
-        "The atmospheric profile and cloud condensates are static generation products. Condensation uses equilibrium inventories and does not model cloud microphysics, precipitation or runtime evolution.".into()
+        "Satellite atmospheres use 16 logarithmic hydrostatic pressure layers with a parameterized lower-atmosphere adiabat and weakly varying upper atmosphere. Full radiative-convective equilibrium, atmospheric chemistry, cloud microphysics, precipitation and runtime evolution are not solved.".into()
     );
     Ok(result)
 }
@@ -584,8 +612,8 @@ mod tests {
         if body.atmosphere.atmospheric_mass_kg > 0.0 {
             let clouds = result.atmosphere_clouds.as_ref().expect("a retained satellite atmosphere must receive a static cloud profile");
             assert_eq!(clouds.profile.body_id, body.id);
-            assert_eq!(clouds.profile.layers.len(), 2);
-            assert_eq!(clouds.condensation.layers.len(), 2);
+            assert_eq!(clouds.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
+            assert_eq!(clouds.condensation.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
             assert!(result.export.atmosphere_profile.is_some());
             assert!(result.export.cloud_condensation.is_some());
         }
@@ -608,7 +636,7 @@ mod tests {
             .expect("a retained satellite atmosphere must be converted into a vertical profile");
         assert_eq!(atmosphere.profile.body_id, body.id);
         assert_eq!(atmosphere.profile.atmospheric_mass_kg, body.atmosphere.atmospheric_mass_kg);
-        assert_eq!(atmosphere.profile.layers.len(), 2);
+        assert_eq!(atmosphere.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
         assert_eq!(atmosphere.condensation.layers.len(), atmosphere.profile.layers.len());
         assert!(result.export.atmosphere_profile.is_some());
         assert!(result.export.cloud_condensation.is_some());
@@ -624,6 +652,10 @@ mod tests {
         assert_eq!(crust.body_id, body.id);
         assert_eq!(crust.regions.len(), 1);
         assert!(crust.crust_mass_kg > 0.0);
+        let silicate_inventory_mass_kg = body.solid_mass_kg * body.solid_composition.silicates;
+        let crust_inventory_fraction = crust.crust_mass_kg / silicate_inventory_mass_kg;
+        assert!((0.008..=0.012).contains(&crust_inventory_fraction),
+            "crust mass must close near the configured 1% silicate-inventory fraction");
         assert!(result.export.structure.as_ref().unwrap().crust.is_some());
     }
 
