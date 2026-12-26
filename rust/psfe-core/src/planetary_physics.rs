@@ -178,15 +178,17 @@ struct Shell {
 
 fn build_shells(ls: &[LayerDef], densities: &[f64], n: usize) -> Vec<Shell> {
     let mut shells = Vec::new();
+    let mut density_index = 0usize;
     for (idx, layer) in ls.iter().enumerate() {
         let shell_mass = layer.mass / n as f64;
         for j in 0..n {
             shells.push(Shell {
                 layer: idx,
                 mass: if j + 1 == n { layer.mass - shell_mass * (n - 1) as f64 } else { shell_mass },
-                rho: densities[idx],
+                rho: densities[density_index],
                 ri: 0.0, ro: 0.0, enclosed: 0.0, p: 0.0,
             });
+            density_index += 1;
         }
     }
 
@@ -285,25 +287,20 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
     if layers.is_empty() { return Err("At least one solid material component is required.".into()); }
 
     // Start at each material's reference density, then solve pressure and density together.
-    let mut densities = layers.iter().map(|layer| {
-        layer_eos(layer, 0.0, i.surface_temperature_k).map(|state| state.density_kg_m3)
-    }).collect::<Result<Vec<_>, _>>()?;
+    let mut densities = layers.iter().flat_map(|layer| {
+        (0..shells_per_layer).map(move |_| layer_eos(layer, 0.0, i.surface_temperature_k))
+    }).map(|state| state.map(|value| value.density_kg_m3)).collect::<Result<Vec<_>, _>>()?;
     let mut iterations = 0usize;
     let mut converged = false;
     for _ in 0..maximum_iterations {
         let shells = build_shells(&layers, &densities, shells_per_layer);
         let surface_radius = shells.last().map(|shell| shell.ro).unwrap_or(0.0);
-        let mut next_densities = vec![0.0; layers.len()];
-        let mut mass_weights = vec![0.0; layers.len()];
+        let mut next_densities = Vec::with_capacity(shells.len());
         for shell in &shells {
             let radius = 0.5 * (shell.ri + shell.ro);
             let temperature = (i.surface_temperature_k + gradient * (surface_radius - radius)).max(1.0);
             let state = layer_eos(&layers[shell.layer], shell.p, temperature)?;
-            next_densities[shell.layer] += state.density_kg_m3 * shell.mass;
-            mass_weights[shell.layer] += shell.mass;
-        }
-        for idx in 0..layers.len() {
-            next_densities[idx] /= mass_weights[idx].max(1.0);
+            next_densities.push(state.density_kg_m3);
         }
         let maximum_relative_change = densities.iter().zip(&next_densities)
             .map(|(old, new)| (new - old).abs() / old.max(1.0))
