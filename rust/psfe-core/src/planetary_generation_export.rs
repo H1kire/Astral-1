@@ -231,6 +231,9 @@ mod tests {
     #[test]
     fn supports_atmosphere_only_giant_body_export() {
         let result = build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(),
+            body_mass_kg: 1.0e20,
+            body_radius_m: 1.0e6,
             structure: None,
             atmosphere_profile: Some(atmosphere()),
             thermal_column: None,
@@ -257,12 +260,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_geometry_mismatch_and_open_structure_mass_ledger() {
-        let mut profile = atmosphere();
-        profile.body_radius_m = 2.0e6;
+    fn rejects_export_geometry_mismatch_and_open_structure_mass_ledger() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(),
+            body_mass_kg: 1.0e20,
+            body_radius_m: 2.0e6,
             structure: Some(structure()),
-            atmosphere_profile: Some(profile),
+            atmosphere_profile: None,
             thermal_column: None,
         }).is_err());
 
