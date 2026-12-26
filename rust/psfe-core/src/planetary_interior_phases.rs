@@ -18,6 +18,7 @@ pub enum InteriorPhaseKind {
     BridgmaniteFerropericlaseAssemblage,
     PostPerovskiteBearingAssemblage,
     LowPressureWaterIce,
+    LiquidWater,
     HighPressureWaterIceVi,
     HighPressureWaterIceVii,
     SuperionicWater,
@@ -101,14 +102,33 @@ pub fn evaluate_silicate_mantle_phase(
 }
 
 fn volatile_phase(pressure: f64, temperature: f64) -> (InteriorPhaseKind, f64, Option<f64>) {
+    const WATER_TRIPLE_POINT_PRESSURE_PA: f64 = 611.657;
+    const WATER_TRIPLE_POINT_TEMPERATURE_K: f64 = 273.16;
+    const WATER_CRITICAL_TEMPERATURE_K: f64 = 647.096;
     let p_gpa = pressure / GIGAPASCAL;
+    let melting_temperature_k = if p_gpa < 0.6 {
+        WATER_TRIPLE_POINT_TEMPERATURE_K
+    } else if p_gpa < 2.1 {
+        WATER_TRIPLE_POINT_TEMPERATURE_K
+            + (p_gpa - 0.6) * (355.0 - WATER_TRIPLE_POINT_TEMPERATURE_K) / 1.5
+    } else {
+        355.0 + (p_gpa - 2.1) * 18.0
+    };
+
     if p_gpa >= 50.0 && temperature >= 1500.0 {
         (InteriorPhaseKind::SuperionicWater, 1.30, Some(pressure - 50.0 * GIGAPASCAL))
+    } else if pressure >= WATER_TRIPLE_POINT_PRESSURE_PA
+        && temperature >= melting_temperature_k
+        && temperature < WATER_CRITICAL_TEMPERATURE_K
+    {
+        // Reduced-order liquid-water screening; detailed water free-energy surfaces
+        // and tidal heating are intentionally not inferred by this phase classifier.
+        (InteriorPhaseKind::LiquidWater, 0.97, Some(pressure - WATER_TRIPLE_POINT_PRESSURE_PA))
     } else if p_gpa >= 2.1 && temperature < 1500.0 {
         (InteriorPhaseKind::HighPressureWaterIceVii, 1.25, Some(pressure - 2.1 * GIGAPASCAL))
     } else if p_gpa >= 0.6 && temperature < 1000.0 {
         (InteriorPhaseKind::HighPressureWaterIceVi, 1.15, Some(pressure - 0.6 * GIGAPASCAL))
-    } else if temperature >= 1000.0 || (p_gpa >= 2.1 && temperature >= 1500.0) {
+    } else if temperature >= 1000.0 {
         (InteriorPhaseKind::DenseVolatileFluid, 0.95, None)
     } else {
         (InteriorPhaseKind::LowPressureWaterIce, 1.0, Some(0.6 * GIGAPASCAL - pressure))
@@ -228,6 +248,26 @@ mod tests {
             InteriorPhaseKind::SuperionicWater);
         assert_eq!(resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 3.0, 2000.0)).dominant_phase,
             InteriorPhaseKind::DenseVolatileFluid);
+    }
+
+    #[test]
+    fn volatile_phase_screen_distinguishes_ice_and_liquid_water() {
+        assert_eq!(
+            resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 0.01, 300.0)).dominant_phase,
+            InteriorPhaseKind::LiquidWater,
+        );
+        assert_eq!(
+            resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 0.01, 200.0)).dominant_phase,
+            InteriorPhaseKind::LowPressureWaterIce,
+        );
+        assert_eq!(
+            resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 1.0, 280.0)).dominant_phase,
+            InteriorPhaseKind::HighPressureWaterIceVi,
+        );
+        assert_eq!(
+            resolve_sample(&sample(InteriorLayerKind::VolatileRichLayer, 1.0, 310.0)).dominant_phase,
+            InteriorPhaseKind::LiquidWater,
+        );
     }
 
     #[test]

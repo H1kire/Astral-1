@@ -1926,6 +1926,7 @@ pub fn run_formation_pipeline(
                 }
                 caveats.push("Isotopic chemistry, radial volatile fractionation and species-specific grain sorting in the circumplanetary disk are not yet resolved.".into());
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
+                caveats.push("Subsurface-ocean status is a reduced-order static pressure-temperature screening candidate; detailed water phase curves and satellite-specific tidal heating are not yet coupled.".into());
                 let stellar_equilibrium_temperature_k = model.atmosphere.equilibrium_temperature_k;
                 let stellar_flux_wm2 = request.star.luminosity_w
                     / (4.0 * std::f64::consts::PI * parent.semi_major_axis_m.powi(2));
@@ -1936,6 +1937,42 @@ pub fn run_formation_pipeline(
                     .map(|result| result.profile.clone());
                 let cloud_condensation = generation.atmosphere_clouds.as_ref()
                     .map(|result| result.condensation.clone());
+                let volatile_samples = model.interior_phase_profile.samples.iter()
+                    .filter(|sample| sample.layer == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
+                    .collect::<Vec<_>>();
+                let liquid_water_samples = volatile_samples.iter().copied()
+                    .filter(|sample| sample.dominant_phase == crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater)
+                    .collect::<Vec<_>>();
+                let outer_liquid_radius_m = liquid_water_samples.iter()
+                    .map(|sample| sample.radius_m).fold(0.0_f64, f64::max);
+                let overlying_ice_samples = volatile_samples.iter().copied()
+                    .filter(|sample| sample.radius_m > outer_liquid_radius_m
+                        && matches!(sample.dominant_phase,
+                            crate::planetary_interior_phases::InteriorPhaseKind::LowPressureWaterIce
+                            | crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVi
+                            | crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVii))
+                    .collect::<Vec<_>>();
+                let subsurface_ocean = if !liquid_water_samples.is_empty() && !overlying_ice_samples.is_empty() {
+                    let inner_radius_m = liquid_water_samples.iter()
+                        .map(|sample| sample.radius_m).fold(f64::INFINITY, f64::min);
+                    serde_json::json!({
+                        "status": "candidate",
+                        "innerRadiusM": inner_radius_m,
+                        "outerRadiusM": outer_liquid_radius_m,
+                        "estimatedThicknessM": (outer_liquid_radius_m - inner_radius_m).max(0.0),
+                        "depthBelowSurfaceM": (model.physical_radius_m - outer_liquid_radius_m).max(0.0),
+                        "liquidWaterSampleCount": liquid_water_samples.len(),
+                        "overlyingIceSampleCount": overlying_ice_samples.len(),
+                        "basis": "static-pressure-temperature-phase-screening"
+                    })
+                } else {
+                    serde_json::json!({
+                        "status": "not-indicated",
+                        "liquidWaterSampleCount": liquid_water_samples.len(),
+                        "overlyingIceSampleCount": overlying_ice_samples.len(),
+                        "basis": "static-pressure-temperature-phase-screening"
+                    })
+                };
                 let ice_shell = if model.solid_composition.water_ice >= 0.05 {
                     model.interior.layers.iter()
                         .find(|layer| layer.kind == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
@@ -1946,7 +1983,7 @@ pub fn run_formation_pipeline(
                             "massKg": layer.mass_kg,
                             "meanDensityKgM3": layer.mean_density_kg_m3,
                             "eosMaterials": layer.eos_materials,
-                            "subsurfaceOcean": "not-resolved"
+                            "subsurfaceOcean": subsurface_ocean
                         }))
                 } else {
                     None
