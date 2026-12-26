@@ -1829,6 +1829,37 @@ pub fn run_formation_pipeline(
                 },
             },
         )?;
+        let giant_envelope = if matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        ) {
+            let regime = match &body.classification.classification {
+                crate::planet_classification::PlanetClass::GasGiant => crate::planetary_giant_envelope::GiantEnvelopeRegime::GasGiant,
+                crate::planet_classification::PlanetClass::IceGiant => crate::planetary_giant_envelope::GiantEnvelopeRegime::IceGiant,
+                _ => crate::planetary_giant_envelope::GiantEnvelopeRegime::MiniNeptune,
+            };
+            let species = &body.atmosphere.species_mass_kg;
+            Some(crate::planetary_giant_envelope::build_giant_planet_envelope(
+                &crate::planetary_giant_envelope::GiantEnvelopeInput {
+                    body_id: body.id.clone(),
+                    regime,
+                    total_mass_kg: body.final_mass_kg,
+                    radius_m: body.physical_radius_m,
+                    solid_mass_kg: body.solid_mass_kg,
+                    envelope_mass_kg: body.atmosphere.atmospheric_mass_kg,
+                    equilibrium_temperature_k: body.atmosphere.equilibrium_temperature_k,
+                    intrinsic_temperature_k: Some(body.atmosphere.equilibrium_temperature_k.max(100.0)),
+                    hydrogen_helium_mass_kg: species.hydrogen_helium_kg,
+                    water_vapour_mass_kg: species.water_vapour_kg,
+                    carbon_dioxide_mass_kg: species.carbon_dioxide_kg,
+                    nitrogen_mass_kg: species.nitrogen_kg,
+                },
+            )?)
+        } else {
+            None
+        };
         Ok(serde_json::json!({
             "id": body.id,
             "name": body.id,
@@ -1848,6 +1879,7 @@ pub fn run_formation_pipeline(
             },
             "solidComposition": body.solid_composition,
             "mineralogicalComposition": mineralogical_composition,
+            "giantEnvelope": giant_envelope,
             "materialInventory": body.material_inventory,
             "structure": body.structure,
             "interior": body.interior,
