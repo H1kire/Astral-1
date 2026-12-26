@@ -111,6 +111,60 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
 
     assert!(result.cluster_information.is_some(), "PSFE must prepare cluster-level object information");
 
+    // Audit the complete generated population, not only the twelve largest systems.
+    // Every planet must carry its resolved static atmosphere and interior snapshot.
+    let mut planet_class_counts = std::collections::BTreeMap::<String, usize>::new();
+    let mut representative_planet_passports = std::collections::BTreeMap::<String, Vec<serde_json::Value>>::new();
+    let mut planets_with_atmosphere = 0usize;
+    let mut planets_with_interior = 0usize;
+    let mut planets_with_unified_giant_structure = 0usize;
+    for system in &result.systems {
+        for planet in &system.planets {
+            let class = planet.game_data.get("classification")
+                .and_then(|value| value.get("classification"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unclassified")
+                .to_owned();
+            *planet_class_counts.entry(class.clone()).or_default() += 1;
+
+            let atmosphere = planet.game_data.get("atmosphere").filter(|value| !value.is_null());
+            assert!(atmosphere.is_some(),
+                "planet {} in system {} must export its final atmosphere snapshot", planet.id, system.star_id);
+            planets_with_atmosphere += 1;
+
+            let interior = planet.game_data.get("interior").filter(|value| !value.is_null());
+            assert!(interior.is_some(),
+                "planet {} in system {} must export its resolved interior snapshot", planet.id, system.star_id);
+            planets_with_interior += 1;
+
+            let giant_structure = planet.game_data.get("giantStructure").filter(|value| !value.is_null());
+            if matches!(class.as_str(), "gas-giant" | "ice-giant") {
+                let giant = giant_structure.expect("gas/ice giant passports must expose the unified hydrostatic structure");
+                assert_eq!(giant.get("converged").and_then(serde_json::Value::as_bool), Some(true),
+                    "giant hydrostatic solution must be converged for {}", planet.id);
+                let mass_error = giant.get("massConservationErrorKg")
+                    .and_then(serde_json::Value::as_f64)
+                    .expect("unified giant structure must report its mass-conservation residual");
+                assert!(mass_error.is_finite() && mass_error.abs() <= planet.mass_kg.max(1.0) * 1.0e-10,
+                    "unified giant structure mass must close for {}", planet.id);
+            }
+            if giant_structure.is_some() { planets_with_unified_giant_structure += 1; }
+
+            let samples = representative_planet_passports.entry(class).or_default();
+            if samples.len() < 3 {
+                samples.push(serde_json::json!({
+                    "systemId": system.star_id,
+                    "planetId": planet.id,
+                    "passport": planet.game_data
+                }));
+            }
+        }
+    }
+    assert_eq!(planets_with_atmosphere, result.total_planet_count,
+        "all generated planets must expose atmosphere data in their passports");
+    assert_eq!(planets_with_interior, result.total_planet_count,
+        "all generated planets must expose interior data in their passports");
+
     let mut interesting = result.systems.clone();
     interesting.sort_by(|a, b| {
         (b.planet_count, b.satellite_count)
@@ -136,6 +190,13 @@ fn generate_large_molecular_cloud_stellar_cluster_and_system_object_information(
         },
         "diskPopulationAudit": result.disk_population_audit,
         "preparedObjectInformation": { "cluster": result.cluster_information, "systemCatalogCount": result.systems.iter().filter(|system| system.object_information.is_some()).count(), "resolvedObjectCount": result.systems.iter().filter_map(|system| system.object_information.as_ref()).map(|catalog| catalog.objects.len()).sum::<usize>() },
+        "planetaryPassportAudit": {
+            "planetClassCounts": planet_class_counts,
+            "planetCountWithAtmosphere": planets_with_atmosphere,
+            "planetCountWithInterior": planets_with_interior,
+            "planetCountWithUnifiedGiantStructure": planets_with_unified_giant_structure,
+            "representativePlanetPassportsByClass": representative_planet_passports
+        },
         "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({
             "ordinal": system.ordinal,
             "starId": system.star_id,
