@@ -568,7 +568,10 @@ pub fn apply_circumplanetary_gas_accretion(
             hydrostatic_equilibrium_likely: None,
         })?;
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
-        body.giant_envelope = build_giant_envelope_snapshot(\n            &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,\n        )?;\n        body.layered_material_composition = if matches!(
+        body.giant_envelope = build_giant_envelope_snapshot(
+            &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,
+        )?;
+        body.layered_material_composition = if matches!(
             &body.classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
                 | crate::planet_classification::PlanetClass::IceGiant
@@ -713,7 +716,10 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         } else {
             resolve_planetary_layered_material_composition(&material_input)?
         };
-        let giant_envelope = build_giant_envelope_snapshot(\n            &body.id, &classification, final_mass, physical_radius, atmosphere.solid_mass_kg, composition, &atmosphere,\n        )?;\n        let thermal = crate::planetary_physics::evolve_planetary_thermal_state(&PlanetaryThermalEvolutionInput {
+        let giant_envelope = build_giant_envelope_snapshot(
+            &body.id, &classification, final_mass, physical_radius, atmosphere.solid_mass_kg, composition, &atmosphere,
+        )?;
+        let thermal = crate::planetary_physics::evolve_planetary_thermal_state(&PlanetaryThermalEvolutionInput {
             id: body.id.clone(), solid_mass_kg: atmosphere.solid_mass_kg, physical_radius_m: interior.physical_radius_m,
             initial_interior_temperature_k: 1500.0_f64.max(atmosphere.equilibrium_temperature_k + 100.0),
             equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
