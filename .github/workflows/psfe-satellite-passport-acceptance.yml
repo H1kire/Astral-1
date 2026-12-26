@@ -1,0 +1,23 @@
+name: PSFE ordinary molecular-cloud satellite passport acceptance
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-satellite-passport-acceptance.yml"
+      - "rust/psfe-core/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-satellite-passport-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  ordinary-cloud-satellite-passports:
+    name: Ordinary molecular cloud and complete satellite passports
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate an ordinary molecular cloud with a fresh seed and audit every moon passport
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
