@@ -131,7 +131,7 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
           "giantStructure", "surfaceRegions"],
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.atmosphere, passport,
-        &["atmosphere", "atmosphereProfile", "atmosphericComposition",
+        &["atmosphere", "atmosphereRegime", "atmosphereProfile", "atmosphericComposition",
           "atmosphericElementalComposition", "atmosphericElementalInventory",
           "surfacePressurePa", "meanMolecularWeight",
           "atmosphereMassKg", "scaleHeightM", "cloudCondensation", "cloudLayers"],
@@ -370,6 +370,7 @@ mod tests {
                 "structure": {"crust": {"iceShellThicknessM": 12000.0}},
                 "interior": {"subsurfaceOcean": {"present": true, "depthM": 25000.0}},
                 "atmosphere": {"surfacePressurePa": 1.0e5, "atmosphereMassKg": 1.0e16},
+                "atmosphereRegime": "profiled",
                 "surfacePressurePa": 1.0e5,
                 "thermal": {"surfaceTemperatureK": 110.0},
                 "cloudCondensation": {"totalCondensateMassKg": 1.0e9},
@@ -384,6 +385,7 @@ mod tests {
         assert!(moon.sections.interior.contains_key("structure"));
         assert!(moon.sections.interior.contains_key("planetaryGenerationExport"));
         assert!(moon.sections.atmosphere.contains_key("atmosphere"));
+        assert!(moon.sections.atmosphere.contains_key("atmosphereRegime"));
         assert!(moon.sections.atmosphere.contains_key("cloudCondensation"));
         assert!(moon.sections.thermal.contains_key("thermal"));
         assert!(moon.caveats.iter().any(|item| item == "Synthetic test passport."));

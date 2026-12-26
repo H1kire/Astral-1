@@ -173,6 +173,8 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
     let mut satellites_with_ice_surface = 0usize;
     let mut satellites_with_atmosphere_profile = 0usize;
     let mut satellites_with_cloud_export = 0usize;
+    let mut satellites_with_ocean_screen = 0usize;
+    let mut satellites_with_ocean_candidates = 0usize;
     for system in &result.systems {
         for planet in &system.planets {
             let passports = planet.game_data.get("satellitePassports")
@@ -192,6 +194,10 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
                     .expect("moon passport must expose physical radius");
                 assert!(mass.is_finite() && mass > 0.0);
                 assert!(radius.is_finite() && radius > 0.0);
+                assert!((mass - moon.mass_kg).abs() / mass <= 1.0e-12,
+                    "moon record and passport must expose the same final mass");
+                assert!((radius - moon.radius_m).abs() / radius <= 1.0e-12,
+                    "moon record and passport must expose the same final physical radius");
                 assert!(passport.get("solidComposition").is_some_and(|value| value.is_object()));
                 let interior = passport.get("interior")
                     .expect("every moon must export its own EOS interior");
@@ -212,6 +218,22 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
                     let regions = structure.get("surfaceRegions").and_then(serde_json::Value::as_array)
                         .expect("icy moon must expose surface ice regions");
                     assert!(!regions.is_empty());
+                    let ice_shell = passport.get("iceShell").and_then(serde_json::Value::as_object)
+                        .expect("icy moon must export its volatile-rich ice-shell model");
+                    let ocean = ice_shell.get("subsurfaceOcean").and_then(serde_json::Value::as_object)
+                        .expect("icy moon must export a static subsurface-ocean phase screen");
+                    let ocean_status = ocean.get("status").and_then(serde_json::Value::as_str)
+                        .expect("subsurface-ocean screen must declare its status");
+                    assert!(ocean_status == "candidate" || ocean_status == "not-indicated");
+                    if ocean_status == "candidate" {
+                        let inner = ocean.get("innerRadiusM").and_then(serde_json::Value::as_f64)
+                            .expect("ocean candidate must expose inner radius");
+                        let outer = ocean.get("outerRadiusM").and_then(serde_json::Value::as_f64)
+                            .expect("ocean candidate must expose outer radius");
+                        assert!(inner.is_finite() && outer.is_finite() && outer >= inner);
+                        satellites_with_ocean_candidates += 1;
+                    }
+                    satellites_with_ocean_screen += 1;
                     satellites_with_ice_surface += 1;
                 } else {
                     assert!(structure.get("crust").is_some_and(|value| !value.is_null()),
@@ -296,6 +318,8 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
             "satelliteCountWithIceSurface": satellites_with_ice_surface,
             "satelliteCountWithAtmosphereProfile": satellites_with_atmosphere_profile,
             "satelliteCountWithCloudExport": satellites_with_cloud_export,
+            "satelliteCountWithOceanScreen": satellites_with_ocean_screen,
+            "satelliteCountWithOceanCandidates": satellites_with_ocean_candidates,
             "representativePlanetPassportsByClass": representative_planet_passports
         },
         "smallBodyPopulationBySystem": result.systems.iter().map(|system| serde_json::json!({
