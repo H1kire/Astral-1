@@ -274,7 +274,7 @@ fn generate_25x_volume_molecular_cloud_stellar_cluster_and_satellite_passports()
         }
     }
     assert!(result.total_satellite_count > 0,
-        "the ordinary molecular-cloud seed must exercise real satellite generation");
+        "the 25x-volume molecular-cloud seed must exercise real satellite generation");
     assert_eq!(satellites_with_passports, result.total_satellite_count,
         "every generated satellite must receive a full passport");
     assert_eq!(satellites_with_interior, result.total_satellite_count,
@@ -290,8 +290,22 @@ fn generate_25x_volume_molecular_cloud_stellar_cluster_and_satellite_passports()
     });
     interesting.truncate(12);
 
+    let volume_ratio = (config.molecular_cloud_radius_pc / 10.0).powi(3);
+    let mass_ratio = config.cloud_mass_solar / 10_000.0;
+    assert!((volume_ratio - 25.0).abs() <= 1.0e-9);
+    assert!((mass_ratio - 25.0).abs() <= 1.0e-9);
+
     let report = serde_json::json!({
-        "reportType": "ordinary-molecular-cloud-satellite-passport-acceptance",
+        "reportType": "25x-volume-molecular-cloud-satellite-passport-acceptance",
+        "cloudScale": {
+            "baselineRadiusPc": 10.0,
+            "baselineMassSolar": 10_000.0,
+            "radiusPc": config.molecular_cloud_radius_pc,
+            "massSolar": config.cloud_mass_solar,
+            "volumeRatio": volume_ratio,
+            "massRatio": mass_ratio,
+            "temperatureK": config.molecular_cloud_temperature_k
+        },
         "seed": result.seed,
         "scenario": result.scenario,
         "cloudAudit": result.cloud_audit,
