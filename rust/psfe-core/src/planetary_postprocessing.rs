@@ -281,6 +281,46 @@ fn build_structure(
         total_mass_kg: atmosphere.final_planet_mass_kg, layers, relative_mass_tolerance: None,
     })
 }
+fn build_giant_envelope_snapshot(
+    body_id: &str,
+    classification: &PlanetClassificationResult,
+    total_mass_kg: f64,
+    physical_radius_m: f64,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<Option<crate::planetary_giant_envelope::GiantEnvelopeSnapshot>, String> {
+    use crate::planet_classification::PlanetClass;
+    use crate::planetary_giant_envelope::{build_giant_planet_envelope, GiantEnvelopeInput, GiantEnvelopeRegime};
+
+    let regime = match &classification.classification {
+        PlanetClass::GasGiant => GiantEnvelopeRegime::GasGiant,
+        PlanetClass::IceGiant => GiantEnvelopeRegime::IceGiant,
+        PlanetClass::MiniNeptune => GiantEnvelopeRegime::MiniNeptune,
+        _ => return Ok(None),
+    };
+    let species = &atmosphere.species_mass_kg;
+    let snapshot = build_giant_planet_envelope(&GiantEnvelopeInput {
+        body_id: body_id.into(),
+        regime,
+        total_mass_kg,
+        radius_m: physical_radius_m,
+        solid_mass_kg,
+        iron_mass_kg: solid_mass_kg * composition.iron,
+        silicate_mass_kg: solid_mass_kg * composition.silicates,
+        water_ice_mass_kg: solid_mass_kg * composition.water_ice,
+        carbonaceous_mass_kg: solid_mass_kg * composition.carbonaceous,
+        envelope_mass_kg: atmosphere.atmospheric_mass_kg,
+        equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        intrinsic_temperature_k: None,
+        hydrogen_helium_mass_kg: species.hydrogen_helium_kg,
+        water_vapour_mass_kg: species.water_vapour_kg,
+        carbon_dioxide_mass_kg: species.carbon_dioxide_kg,
+        nitrogen_mass_kg: species.nitrogen_kg,
+    })?;
+    Ok(Some(snapshot))
+}
+
 fn material_composition_input(
     body_id: &str,
     solid_mass_kg: f64,
