@@ -523,6 +523,17 @@ pub fn apply_circumplanetary_gas_accretion(
             solid_composition: ClassificationComposition::from(&body.solid_composition),
             hydrostatic_equilibrium_likely: None,
         })?;
+        let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
+        body.layered_material_composition = if matches!(
+            body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        ) {
+            crate::planetary_material_composition::resolve_giant_planet_layered_material_composition(&material_input)?
+        } else {
+            resolve_planetary_layered_material_composition(&material_input)?
+        };
         body.caveats.push("CPD H/He mass is added to the envelope at finalization; the inflow time series and gravitational accretion luminosity are retained, but atmospheric cooling/escape is not re-integrated along that history.".into());
     }
     snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
@@ -623,7 +634,6 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         let final_mass = atmosphere.final_planet_mass_kg;
         let inventory = material_inventory(&body.id, &atmosphere, composition)?;
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
-        let layered_material_composition = resolve_planetary_layered_material_composition(&material_input)?;
         let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
         let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
         let interior = model_planetary_interior(&InteriorModelInput {
@@ -647,6 +657,17 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             gas_envelope_mass_fraction: envelope_fraction, solid_composition: ClassificationComposition::from(composition),
             hydrostatic_equilibrium_likely: None,
         })?;
+        let giant_architecture = matches!(
+            classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        );
+        let layered_material_composition = if giant_architecture {
+            crate::planetary_material_composition::resolve_giant_planet_layered_material_composition(&material_input)?
+        } else {
+            resolve_planetary_layered_material_composition(&material_input)?
+        };
         let thermal = crate::planetary_physics::evolve_planetary_thermal_state(&PlanetaryThermalEvolutionInput {
             id: body.id.clone(), solid_mass_kg: atmosphere.solid_mass_kg, physical_radius_m: interior.physical_radius_m,
             initial_interior_temperature_k: 1500.0_f64.max(atmosphere.equilibrium_temperature_k + 100.0),
