@@ -22,6 +22,12 @@ use crate::planetary_physics::{
     InteriorModelInput, InteriorModelSnapshot, PlanetaryThermalEvolutionInput,
     PlanetaryThermalEvolutionSnapshot, SolidCompositionFractions,
 };
+use crate::planetary_material_composition::{
+    resolve_planetary_layered_material_composition, resolve_atmospheric_elemental_inventory,
+    AtmosphericElementalInventoryInput, AtmosphericElementalInventorySnapshot,
+    PlanetaryLayeredMaterialCompositionSnapshot, PlanetaryMaterialCompositionInput,
+    SolidMaterialMassFractions,
+};
 use crate::planet_classification::{
     classify_planet, PlanetClassificationInput, PlanetClassificationResult,
     SolidCompositionFractions as ClassificationComposition,
@@ -110,6 +116,8 @@ pub struct PlanetaryPostProcessedBody {
     pub gap_supply_reduction_factor: f64,
     pub solid_composition: PostProcessingComposition,
     pub material_inventory: BodyMaterialInventory,
+    pub layered_material_composition: PlanetaryLayeredMaterialCompositionSnapshot,
+    pub atmospheric_elemental_inventory: AtmosphericElementalInventorySnapshot,
     pub structure: CelestialBodyStructureSnapshot,
     pub classification: PlanetClassificationResult,
     pub interior: InteriorModelSnapshot,
@@ -270,6 +278,36 @@ fn build_structure(
         total_mass_kg: atmosphere.final_planet_mass_kg, layers, relative_mass_tolerance: None,
     })
 }
+fn material_composition_input(
+    body_id: &str,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+) -> PlanetaryMaterialCompositionInput {
+    PlanetaryMaterialCompositionInput {
+        body_id: body_id.into(),
+        solid_mass_kg,
+        solid_composition: SolidMaterialMassFractions {
+            iron: composition.iron,
+            silicates: composition.silicates,
+            water_ice: composition.water_ice,
+            carbonaceous: composition.carbonaceous,
+        },
+    }
+}
+
+fn atmospheric_elemental_inventory(
+    body_id: &str,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<AtmosphericElementalInventorySnapshot, String> {
+    resolve_atmospheric_elemental_inventory(&AtmosphericElementalInventoryInput {
+        body_id: body_id.into(),
+        hydrogen_helium_mass_kg: atmosphere.species_mass_kg.hydrogen_helium_kg,
+        water_vapour_mass_kg: atmosphere.species_mass_kg.water_vapour_kg,
+        carbon_dioxide_mass_kg: atmosphere.species_mass_kg.carbon_dioxide_kg,
+        nitrogen_mass_kg: atmosphere.species_mass_kg.nitrogen_kg,
+    })
+}
+
 fn material_inventory(
     body_id: &str,
     atmosphere: &AtmosphereEvolutionSnapshot,
@@ -458,6 +496,7 @@ pub fn apply_circumplanetary_gas_accretion(
         body.gas_envelope_mass_fraction = total_atmosphere / total_mass;
         body.circumplanetary_gas_accreted_kg += added;
         body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
+        body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
         body.interior = model_planetary_interior(&InteriorModelInput {
             id: body.id.clone(), total_mass_kg: total_mass,
             gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
@@ -583,6 +622,9 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         })?;
         let final_mass = atmosphere.final_planet_mass_kg;
         let inventory = material_inventory(&body.id, &atmosphere, composition)?;
+        let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
+        let layered_material_composition = resolve_planetary_layered_material_composition(&material_input)?;
+        let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
         let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
         let interior = model_planetary_interior(&InteriorModelInput {
             id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
@@ -623,8 +665,9 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             circumplanetary_accretion_energy_j: 0.0,
             circumplanetary_gas_accretion_history: Vec::new(),
             gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
-            solid_composition: composition.clone(), material_inventory: inventory, structure, classification,
-            interior, atmosphere, thermal,
+            solid_composition: composition.clone(), material_inventory: inventory,
+            layered_material_composition, atmospheric_elemental_inventory: atmospheric_elements,
+            structure, classification, interior, atmosphere, thermal,
             caveats: vec![
                 "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
                 "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
@@ -685,6 +728,12 @@ mod tests {
         assert!(body.final_mass_kg > 0.0 && body.physical_radius_m > 0.0);
         assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
         assert!(body.material_inventory.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
+        assert!(body.layered_material_composition.mass_conservation_error_kg.abs() / body.solid_mass_kg < 1e-10);
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Core));
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Mantle));
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Crust));
+        assert!((body.atmospheric_elemental_inventory.total_atmospheric_mass_kg - body.atmosphere.atmospheric_mass_kg).abs()
+            / body.atmosphere.atmospheric_mass_kg.max(1.0) < 1e-10);
         assert!(body.atmosphere.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
         assert_eq!(body.thermal.integration_step_count, 256);
         assert_eq!(body.atmosphere.integration_step_count, 1024);
