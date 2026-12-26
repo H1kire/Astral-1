@@ -1906,6 +1906,7 @@ pub fn run_formation_pipeline(
                     "interior": model.interior,
                     "interiorPhaseProfile": model.interior_phase_profile,
                     "generationPipeline": generation,
+                    "export": generation.export,
                     "giantStructure": model.giant_structure,
                     "giantEnvelope": model.giant_envelope,
                     "atmosphere": model.atmosphere,
