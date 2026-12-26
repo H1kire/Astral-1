@@ -536,6 +536,72 @@ mod tests {
         }
     }
 
+    fn post_processed_satellite(icy: bool) -> crate::planetary_postprocessing::PlanetaryPostProcessedBody {
+        let au = 1.495978707e11;
+        let composition = if icy {
+            crate::planetary_postprocessing::PostProcessingComposition {
+                iron: 0.20, silicates: 0.45, water_ice: 0.20, carbonaceous: 0.15,
+            }
+        } else {
+            crate::planetary_postprocessing::PostProcessingComposition {
+                iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
+            }
+        };
+        let input = crate::planetary_postprocessing::PlanetaryPostProcessingInput {
+            stellar_mass_kg: 1.98847e30,
+            stellar_luminosity_w: 3.828e26,
+            stellar_age_at_start_seconds: 1.0e9 * 31_557_600.0,
+            endpoint_age_seconds: 2.0e9 * 31_557_600.0,
+            remaining_disk_lifetime_seconds: 1.0e6 * 31_557_600.0,
+            disk_alpha_viscosity: 1.0e-3,
+            radial_edges_m: (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect(),
+            gas_surface_density_kg_m2: vec![0.0; 128],
+            temperature_k: vec![200.0; 128],
+            embryos: vec![crate::planetary_postprocessing::PostProcessingEmbryo {
+                id: if icy { "icy-satellite-test" } else { "rocky-satellite-test" }.into(),
+                mass_kg: 1.0e24,
+                semi_major_axis_m: au,
+                eccentricity: 0.0,
+                inclination_rad: 0.0,
+                solid_composition: composition,
+            }],
+            pre_accreted_envelope_mass_kg_by_body: Some(std::collections::BTreeMap::new()),
+        };
+        crate::planetary_postprocessing::post_process_planetary_system(&input)
+            .unwrap().bodies.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn satellite_pipeline_builds_icy_surface_and_static_cloud_profile() {
+        let body = post_processed_satellite(true);
+        let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
+        assert_eq!(result.body_id, body.id);
+        assert_eq!(result.structure.archetype, crate::planetary_structure::PlanetaryBodyArchetype::Icy);
+        assert!(result.structure.crust.is_none());
+        assert!(result.structure.surface_deposit_mass_kg > 0.0);
+        assert!(body.interior.layers.iter().any(|layer|
+            layer.kind == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer));
+        if body.atmosphere.atmospheric_mass_kg > 0.0 {
+            let clouds = result.atmosphere_clouds.as_ref().expect("a retained satellite atmosphere must receive a static cloud profile");
+            assert_eq!(clouds.profile.body_id, body.id);
+            assert_eq!(clouds.profile.layers.len(), 2);
+            assert_eq!(clouds.condensation.layers.len(), 2);
+            assert!(result.export.atmosphere_profile.is_some());
+            assert!(result.export.cloud_condensation.is_some());
+        }
+    }
+
+    #[test]
+    fn satellite_pipeline_builds_rocky_crust_and_static_export() {
+        let body = post_processed_satellite(false);
+        let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
+        let crust = result.structure.crust.as_ref().expect("rocky satellites must receive an explicit crust column");
+        assert_eq!(crust.body_id, body.id);
+        assert_eq!(crust.regions.len(), 1);
+        assert!(crust.crust_mass_kg > 0.0);
+        assert!(result.export.structure.as_ref().unwrap().crust.is_some());
+    }
+
     #[test]
     fn assembles_structure_and_emits_one_static_export_in_dependency_order() {
         let result = run_planetary_generation_pipeline(&sample()).unwrap();
