@@ -243,6 +243,23 @@ pub fn build_planetary_thermal_column_from_structure(
             temperature_k: crust_layer.mean_temperature_k,
         });
     }
+    for lithosphere_layer in &interior.lithosphere {
+        let properties = derive_rock_thermal_properties(
+            lithosphere_layer.rock, lithosphere_layer.porosity,
+        )?;
+        layers.push(PlanetaryThermalLayerInput {
+            id: format!("lithosphere:{}", lithosphere_layer.id),
+            domain: ThermalLayerDomain::Lithosphere,
+            thickness_m: lithosphere_layer.thickness_m,
+            density_kg_m3: properties.bulk_density_kg_m3,
+            specific_heat_j_kg_k: properties.specific_heat_j_kg_k,
+            // Keep the conductivity used by the interior mechanics/heat-flux model
+            // so the same lithosphere does not silently acquire two conductivities.
+            thermal_conductivity_w_mk: lithosphere_layer.thermal_conductivity_w_mk,
+            temperature_k: lithosphere_layer.mean_temperature_k,
+        });
+    }
+
     layers.push(PlanetaryThermalLayerInput {
         id: format!("upper-mantle:{}", mantle.id),
         domain: ThermalLayerDomain::UpperMantle,
@@ -271,7 +288,7 @@ pub fn build_planetary_thermal_column_from_structure(
             "Porosity is treated as an insulating pore phase with k_bulk = k_matrix * (1 - porosity)^1.5; pore-fluid conduction is omitted.".into(),
             "Mineral and surface-material properties are representative low-pressure game-scale references; temperature/pressure dependence, anisotropy and phase changes are omitted.".into(),
             "All surface deposits start at the supplied surface temperature; no initial vertical temperature gradient inside the deposit stack is inferred.".into(),
-            "Current lithosphere snapshots do not expose both density and heat capacity, so mechanical lithosphere layers are not inserted into this thermal column. The first mantle shell is used as the upper-mantle boundary layer.".into(),
+            "Lithosphere density and heat capacity are derived from its dominant rock recipe and porosity; the conductivity already used by the interior mechanics model is retained for consistency.".into(),
             "The returned surface heat flux is zero by design; the atmosphere-geology coupling supplies radiative flux exactly once.".into(),
         ],
     })
