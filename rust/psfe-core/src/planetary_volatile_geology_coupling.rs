@@ -490,7 +490,7 @@ mod tests {
         assemble_planetary_structure, PlanetaryBodyArchetype, PlanetaryStructureAssemblyInput,
     };
 
-    fn structure() -> PlanetaryStructureAssemblySnapshot {
+    pub(super) fn structure() -> PlanetaryStructureAssemblySnapshot {
         let body_id = "volatile-geology-world".to_string();
         let body_mass = 5.0e24;
         let radius = 6.0e6;
@@ -727,9 +727,10 @@ mod batch_tests {
 
     #[test]
     fn geology_batch_checks_aggregate_host_capacity_and_duplicate_species() {
+        let mantle_host_mass = super::tests::structure().mantle_mass_kg;
         let too_much = batch(vec![
-            inventory(PlanetaryVolatileSpecies::CO2, 0.6 * 3.0e23, 0.0),
-            inventory(PlanetaryVolatileSpecies::SO2, 0.6 * 3.0e23, 0.0),
+            inventory(PlanetaryVolatileSpecies::CO2, 0.6 * mantle_host_mass, 0.0),
+            inventory(PlanetaryVolatileSpecies::SO2, 0.6 * mantle_host_mass, 0.0),
         ]);
         assert!(evolve_planetary_volatile_geology_batch(&too_much).is_err());
 
