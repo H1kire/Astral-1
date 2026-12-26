@@ -413,6 +413,79 @@ fn derive_surface_thermal_properties(
     })
 }
 
+/// Re-evaluate effective surface-deposit properties at the current temperature.
+/// The bounded law is a bulk game-scale approximation; it does not represent
+/// sublimation, melting, sintering or species-specific phase transitions.
+pub fn derive_surface_thermal_properties_at_temperature(
+    kind: SurfaceMaterialKind,
+    bulk_density_kg_m3: f64,
+    porosity: f64,
+    temperature_k: f64,
+) -> Result<EffectiveThermalProperties, String> {
+    if !temperature_k.is_finite() || temperature_k <= 0.0 {
+        return Err("Surface-material temperature must be finite and positive.".into());
+    }
+    let mut properties = derive_surface_thermal_properties(kind, bulk_density_kg_m3, porosity)?;
+    let delta = temperature_k - 300.0;
+    let cp_factor = (1.0 + 1.5e-4 * delta).clamp(0.70, 1.8);
+    let conductivity_factor = (1.0 / (1.0 + 1.2e-3 * delta)).clamp(0.30, 2.5);
+    properties.specific_heat_j_kg_k *= cp_factor;
+    properties.thermal_conductivity_w_mk *= conductivity_factor;
+    if !properties.specific_heat_j_kg_k.is_finite()
+        || properties.specific_heat_j_kg_k <= 0.0
+        || !properties.thermal_conductivity_w_mk.is_finite()
+        || properties.thermal_conductivity_w_mk <= 0.0 {
+        return Err("Temperature-adjusted surface thermal properties are non-physical.".into());
+    }
+    Ok(properties)
+}
+
+/// Specific enthalpy of a bulk surface deposit relative to 300 K.
+/// The linear cp(T) law is integrated exactly within its bounded interval.
+pub fn surface_material_specific_enthalpy_j_kg(
+    kind: SurfaceMaterialKind,
+    temperature_k: f64,
+) -> Result<f64, String> {
+    if !temperature_k.is_finite() || temperature_k <= 0.0 {
+        return Err("Surface enthalpy requires a finite positive temperature.".into());
+    }
+    let cp = surface_reference(kind).specific_heat_j_kg_k;
+    let delta = temperature_k - 300.0;
+    let enthalpy = if delta <= 5_000.0 {
+        cp * (delta + 0.5 * 1.5e-4 * delta * delta)
+    } else {
+        cp * (5_000.0 + 0.5 * 1.5e-4 * 5_000.0_f64.powi(2))
+            + cp * 1.75 * (delta - 5_000.0)
+    };
+    if enthalpy.is_finite() { Ok(enthalpy) }
+    else { Err("Surface-material enthalpy calculation overflowed.".into()) }
+}
+
+/// Recover temperature from specific enthalpy using a bounded bisection solve.
+pub fn surface_material_temperature_from_enthalpy(
+    kind: SurfaceMaterialKind,
+    target_enthalpy_j_kg: f64,
+) -> Result<f64, String> {
+    if !target_enthalpy_j_kg.is_finite() {
+        return Err("Target surface enthalpy must be finite.".into());
+    }
+    let mut low = 1.0e-9_f64;
+    let mut high = 600.0_f64;
+    while surface_material_specific_enthalpy_j_kg(kind, high)? < target_enthalpy_j_kg {
+        high *= 2.0;
+        if !high.is_finite() || high > 1.0e9 {
+            return Err("Could not bracket surface temperature for requested enthalpy.".into());
+        }
+    }
+    for _ in 0..96 {
+        let middle = 0.5 * (low + high);
+        if surface_material_specific_enthalpy_j_kg(kind, middle)? < target_enthalpy_j_kg {
+            low = middle;
+        } else { high = middle; }
+    }
+    Ok(0.5 * (low + high))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanetaryThermalColumnBuildInput {
@@ -474,8 +547,9 @@ pub fn build_planetary_thermal_column_from_structure(
     // iterate conductivity at the temperature it is estimating.
     let mut rock_models: Vec<Option<(RockType, f64)>> = Vec::new();
     for deposit in &surface.layers {
-        let properties = derive_surface_thermal_properties(
+        let properties = derive_surface_thermal_properties_at_temperature(
             deposit.material, deposit.bulk_density_kg_m3, deposit.porosity,
+            input.surface_temperature_k,
         )?;
         layers.push(PlanetaryThermalLayerInput {
             id: format!("surface:{}:{}", surface.id, deposit.id),
@@ -718,6 +792,28 @@ mod tests {
             mantle_mass_kg: 1.0e23, accounted_solid_mass_kg: 1.11e23,
             unassigned_mass_kg: 5.97e24 - 1.11e23, caveats: vec![],
         }
+    }
+
+    #[test]
+    fn surface_deposit_thermal_properties_and_enthalpy_respond_to_temperature() {
+        for kind in [
+            SurfaceMaterialKind::Regolith,
+            SurfaceMaterialKind::WaterIceDeposit,
+            SurfaceMaterialKind::SnowOrFrost,
+            SurfaceMaterialKind::OrganicRichDeposit,
+        ] {
+            let reference = derive_surface_thermal_properties_at_temperature(kind, 1200.0, 0.4, 300.0).unwrap();
+            let hot = derive_surface_thermal_properties_at_temperature(kind, 1200.0, 0.4, 900.0).unwrap();
+            assert!(hot.specific_heat_j_kg_k > reference.specific_heat_j_kg_k);
+            assert!(hot.thermal_conductivity_w_mk < reference.thermal_conductivity_w_mk);
+            assert_eq!(hot.bulk_density_kg_m3, reference.bulk_density_kg_m3);
+            for temperature in [50.0, 300.0, 900.0, 5300.0, 9000.0] {
+                let h = surface_material_specific_enthalpy_j_kg(kind, temperature).unwrap();
+                let recovered = surface_material_temperature_from_enthalpy(kind, h).unwrap();
+                assert!((recovered - temperature).abs() < 1.0e-8 * temperature.max(1.0));
+            }
+        }
+        assert!(surface_material_specific_enthalpy_j_kg(SurfaceMaterialKind::Regolith, f64::NAN).is_err());
     }
 
     #[test]
