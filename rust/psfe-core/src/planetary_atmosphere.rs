@@ -494,8 +494,8 @@ impl CondensableSpecies {
         // (molar mass kg/mol, triple-point T K, triple-point P Pa,
         //  effective latent heat J/kg, critical T K, lower validity T K).
         match self {
-            Self::Water => (18.01528e-3, 273.16, 611.657, 2.50e6, 647.096, 150.0),
-            Self::CarbonDioxide => (44.0095e-3, 216.592, 517950.0, 5.90e5, 304.13, 70.0),
+            Self::Water => (18.01528e-3, 273.16, 611.657, 2.83e6, 647.096, 30.0),
+            Self::CarbonDioxide => (44.0095e-3, 216.592, 517950.0, 5.90e5, 304.13, 10.0),
             Self::Methane => (16.043e-3, 90.694, 11696.0, 5.10e5, 190.56, 35.0),
             Self::Ammonia => (17.031e-3, 195.40, 6060.0, 1.37e6, 405.5, 80.0),
             Self::SulfurDioxide => (64.066e-3, 197.7, 1.67e5, 3.50e5, 430.7, 100.0),
@@ -526,7 +526,7 @@ pub fn evaluate_atmospheric_condensation(
         }
         positive(layer.pressure_pa, "pressurePa")?;
         positive(layer.temperature_k, "temperatureK")?;
-        positive(layer.dry_gas_mass_kg, "dryGasMassKg")?;
+        nonneg(layer.dry_gas_mass_kg, "dryGasMassKg")?;
         positive(layer.dry_gas_mean_molecular_mass_kg_per_mol, "dryGasMeanMolecularMassKgPerMol")?;
         if layer.condensables.is_empty() {
             return Err("Each layer must explicitly list its condensable inventories.".into());
