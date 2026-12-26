@@ -77,7 +77,7 @@ pub struct HydrogenHeliumEosState {
     pub temperature_k: f64,
     pub density_kg_m3: f64,
     pub isothermal_bulk_modulus_pa: f64,
-    pub mean_molecular_weight_kg_per_mol: f64,
+    pub mean_particle_mass_kg: f64,
     pub molecular_hydrogen_fraction: f64,
     pub dissociated_hydrogen_fraction: f64,
     pub ionization_fraction: f64,
@@ -346,7 +346,7 @@ fn update_pressure_and_temperature(
     let outer_radius = shells.last().map(|s| s.outer_radius).unwrap_or(0.0);
     for shell in shells.iter_mut() {
         let r_mid = 0.5 * (shell.inner_radius + shell.outer_radius);
-        if matches!(layers[shell.layer].material, LayerMaterial::HydrogenHelium) {
+        if matches!(&layers[shell.layer].material, LayerMaterial::HydrogenHelium) {
             let pressure_ratio = (shell.pressure / photospheric_pressure).max(1.0);
             shell.temperature = (entropy_anchor_temperature * pressure_ratio.powf(adiabatic_gradient)).clamp(
                 input.equilibrium_temperature_k, 2.0e7,
@@ -460,23 +460,23 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
     for (layer_index, layer) in layers.iter().enumerate() {
         let layer_shells: Vec<_> = shells.iter().filter(|s| s.layer == layer_index).collect();
         let volume: f64 = layer_shells.iter().map(|s| PI4_3 * (s.outer_radius.powi(3) - s.inner_radius.powi(3))).sum();
-        let compliance: f64 = layer_shells.iter().map(|s| {
-            let (_, bulk, _) = layer_density(layer, s.pressure, s.temperature, &input.envelope_composition)
-                .unwrap_or((s.density, s.density * 1.0e6, None));
-            (s.mass / layer.mass) / bulk.max(1.0)
-        }).sum();
+        let mut compliance = 0.0;
+        for shell in &layer_shells {
+            let (_, bulk, _) = layer_density(layer, shell.pressure, shell.temperature, &input.envelope_composition)?;
+            compliance += (shell.mass / layer.mass) / bulk.max(1.0);
+        }
         layer_snapshots.push(UnifiedStructureLayer {
             kind: layer.kind, mass_kg: layer.mass, mass_fraction_of_planet: layer.mass / input.total_mass_kg,
-            inner_radius_m: layer_shells.first().unwrap().inner_radius,
-            outer_radius_m: layer_shells.last().unwrap().outer_radius,
+            inner_radius_m: layer_shells.first().ok_or("A structure layer has no radial shells.")?.inner_radius,
+            outer_radius_m: layer_shells.last().ok_or("A structure layer has no radial shells.")?.outer_radius,
             mean_density_kg_m3: layer.mass / volume,
             effective_bulk_modulus_pa: if compliance > 0.0 { 1.0 / compliance } else { 0.0 },
         });
     }
-    let radial_profile = shells.iter().map(|shell| {
-        let (_, _, state) = layer_density(&layers[shell.layer], shell.pressure, shell.temperature, &input.envelope_composition)
-            .unwrap_or((shell.density, 0.0, None));
-        UnifiedRadialSample {
+    let mut radial_profile = Vec::with_capacity(shells.len());
+    for shell in &shells {
+        let (_, _, state) = layer_density(&layers[shell.layer], shell.pressure, shell.temperature, &input.envelope_composition)?;
+        radial_profile.push(UnifiedRadialSample {
             radius_m: 0.5 * (shell.inner_radius + shell.outer_radius),
             enclosed_mass_kg: shell.enclosed_mass,
             density_kg_m3: shell.density, pressure_pa: shell.pressure, temperature_k: shell.temperature,
@@ -484,8 +484,8 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
             h_he_regime: state.as_ref().map(|s| s.regime),
             molecular_hydrogen_fraction: state.as_ref().map(|s| s.molecular_hydrogen_fraction),
             ionization_fraction: state.as_ref().map(|s| s.ionization_fraction),
-        }
-    }).collect::<Vec<_>>();
+        });
+    }
     let solid_mass = input.total_mass_kg * (1.0 - input.envelope_mass_fraction);
     let envelope_mass = input.total_mass_kg * input.envelope_mass_fraction;
     let accounted_mass: f64 = layers.iter().map(|l| l.mass).sum();
