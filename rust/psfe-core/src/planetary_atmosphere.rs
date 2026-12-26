@@ -855,7 +855,7 @@ mod cloud_profile_coupling_tests {
         let mut input = sample_coupling();
         input.condensation.layers[0].dry_gas_mass_kg *= 0.5;
         assert!(build_atmospheric_cloud_profile_coupling(&input).is_err());
-
+    }
 
     #[test]
     fn coupled_cloud_profile_and_condensate_are_exportable_as_static_planet_data() {
@@ -876,6 +876,5 @@ mod cloud_profile_coupling_tests {
         assert!(export.cloud_condensation.is_some());
         assert_eq!(export.atmosphere_profile.unwrap().layers[0].cloud_condensate_mass_fraction,
             result.profile.layers[0].cloud_condensate_mass_fraction);
-    }
     }
 }
