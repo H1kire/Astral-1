@@ -80,8 +80,8 @@ fn material_factor(kind: SurfaceMaterialKind) -> f64 {
         SurfaceMaterialKind::UnconsolidatedSediment => 1.0,
         SurfaceMaterialKind::MineralDust => 0.12,
         SurfaceMaterialKind::VolcanicAsh => 0.45,
-        SurfaceMaterialKind::WaterIceDeposit => 0.002,
-        SurfaceMaterialKind::SnowOrFrost => 0.0005,
+        SurfaceMaterialKind::WaterIceDeposit => 1.0e-7,
+        SurfaceMaterialKind::SnowOrFrost => 1.0e-8,
         SurfaceMaterialKind::EvaporiteDeposit => 0.04,
         SurfaceMaterialKind::OrganicRichDeposit => 0.25,
     }
