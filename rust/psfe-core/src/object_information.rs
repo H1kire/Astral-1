@@ -115,6 +115,41 @@ fn ring_count(source: &Value) -> Option<usize> {
     Some(1)
 }
 
+/// Transfer an independently generated satellite passport into the queryable object index.
+fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Value) {
+    info.classification = classification_name(passport);
+    copy_fields(&mut info.sections.composition, passport,
+        &["solidComposition", "mineralogicalComposition", "layeredMaterialComposition",
+          "composition", "bulkComposition", "elementalAbundances", "volatileInventory",
+          "elementMassFractions", "moleFractions", "materialInventory"],
+        "satellite planetary-generation passport");
+    copy_fields(&mut info.sections.interior, passport,
+        &["planetaryPassport", "structure", "interior", "interiorPhaseProfile",
+          "interiorLayers", "core", "mantle", "crust", "layerMasses", "layerRadii",
+          "giantEnvelope", "giantStructure", "surfaceRegions"],
+        "satellite planetary-generation passport");
+    copy_fields(&mut info.sections.atmosphere, passport,
+        &["atmosphere", "atmosphereProfile", "atmosphericComposition",
+          "atmosphericElementalComposition", "surfacePressurePa", "meanMolecularWeight",
+          "atmosphereMassKg", "scaleHeightM", "cloudCondensation", "cloudLayers"],
+        "satellite planetary-generation passport");
+    copy_fields(&mut info.sections.thermal, passport,
+        &["thermal", "thermalColumn", "temperatureK", "equilibriumTemperatureK",
+          "surfaceTemperatureK", "internalHeatFluxWm2", "albedo"],
+        "satellite planetary-generation passport");
+    copy_fields(&mut info.sections.environment, passport,
+        &["surfaceGravityMPerS2", "escapeVelocityMS", "stellarFluxWm2",
+          "parentTidalHeatingWm2", "radiationEnvironment"],
+        "satellite planetary-generation passport");
+    if let Some(caveats) = passport.get("caveats").and_then(Value::as_array) {
+        info.caveats.extend(caveats.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    if let Some(export) = passport.get("export").filter(|value| !value.is_null()) {
+        put(&mut info.sections.interior, "planetaryGenerationExport", export.clone(),
+            "modelled", "satellite planetary-generation export", None);
+    }
+}
+
 /// Build the complete object-information index once, after a stellar system has formed.
 /// This function indexes existing physics outputs; it does not invent missing physical values.
 pub fn build_system_object_information(system: &crate::stellar_population::PopulationSystemRecord) -> ObjectInformationCatalog {
@@ -219,8 +254,15 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
             number(&mut m.sections.orbit, "eccentricity", moon.eccentricity, "1", "satellite orbit solution");
             number(&mut m.sections.orbit, "inclinationRad", moon.inclination_rad, "rad", "satellite orbit solution");
             number(&mut m.sections.orbit, "orbitalPeriodSeconds", moon.orbital_period_seconds, "s", "satellite orbit solution");
-            m.caveats.push("A physical class is not assigned until satellite composition or a dedicated satellite-classification result is available; mass and radius alone are insufficient to distinguish rocky, icy and volatile-rich bodies.".into());
-            m.caveats.push("Composition, interior, atmosphere and thermal state are only populated when a dedicated satellite model supplies them.".into());
+            let satellite_passport = planet.game_data.get("satellitePassports")
+                .and_then(|passports| passports.get(&moon.id))
+                .filter(|value| value.is_object());
+            if let Some(passport) = satellite_passport {
+                apply_satellite_passport(&mut m, passport);
+            } else {
+                m.caveats.push("A physical class is not assigned until satellite composition or a dedicated satellite-classification result is available; mass and radius alone are insufficient to distinguish rocky, icy and volatile-rich bodies.".into());
+                m.caveats.push("Composition, interior, atmosphere and thermal state are only populated when a dedicated satellite model supplies them.".into());
+            }
             objects.push(m);
         }
     }
@@ -315,5 +357,32 @@ mod tests {
         assert!(moon.sections.physical.contains_key("surfaceGravityMPerS2"));
         assert!(moon.classification.is_none());
         assert_eq!(catalog.by_kind(ObjectInformationKind::Planet).count(), 1);
+
+        // A generated moon passport must populate the same queryable sections as a planet.
+        system.planets[0].game_data["satellitePassports"] = serde_json::json!({
+            "moon-a": {
+                "classification": {"classification": "icy-moon"},
+                "solidComposition": {"waterIce": 0.62, "silicates": 0.30, "iron": 0.08},
+                "structure": {"crust": {"iceShellThicknessM": 12000.0}},
+                "interior": {"subsurfaceOcean": {"present": true, "depthM": 25000.0}},
+                "atmosphere": {"surfacePressurePa": 1.0e5, "atmosphereMassKg": 1.0e16},
+                "surfacePressurePa": 1.0e5,
+                "thermal": {"surfaceTemperatureK": 110.0},
+                "cloudCondensation": {"totalCondensateMassKg": 1.0e9},
+                "export": {"schemaVersion": 1, "bodyId": "moon-a"},
+                "caveats": ["Synthetic test passport."]
+            }
+        });
+        let with_passport = build_system_object_information(&system);
+        let moon = with_passport.get("moon-a").unwrap();
+        assert_eq!(moon.classification.as_deref(), Some("icy-moon"));
+        assert!(moon.sections.composition.contains_key("solidComposition"));
+        assert!(moon.sections.interior.contains_key("structure"));
+        assert!(moon.sections.interior.contains_key("planetaryGenerationExport"));
+        assert!(moon.sections.atmosphere.contains_key("atmosphere"));
+        assert!(moon.sections.atmosphere.contains_key("cloudCondensation"));
+        assert!(moon.sections.thermal.contains_key("thermal"));
+        assert!(moon.caveats.iter().any(|item| item == "Synthetic test passport."));
+        assert!(!moon.caveats.iter().any(|item| item.contains("only populated when a dedicated satellite model")));
     }
 }
