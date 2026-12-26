@@ -36,42 +36,37 @@ fn fraction(value: f64, name: &str) -> Result<(), String> {
     }
 }
 
-/// Approximate mineral crystal densities at low pressure, in kg/m^3.
-/// These are reference values, not pressure- and temperature-dependent EOS data.
-fn mineral_density_kg_m3(rock: RockType) -> Result<f64, String> {
+/// Map a detailed rock recipe onto the available condensed-material EOS families.
+/// Water ice and graphite retain dedicated families; the remaining mineral assemblage
+/// is represented by the silicate-rock family until mineral-specific EOS tables exist.
+fn rock_eos_materials(rock: RockType) -> Result<Vec<crate::planetary_equation_of_state::EosMaterialFraction>, String> {
+    use crate::planetary_equation_of_state::{CondensedEosMaterial as Material, EosMaterialFraction};
+    use crate::planetary_materials::Mineral;
     let (recipe, _) = resolve_rock_recipe(rock)?;
-    let density = |id| match id {
-        crate::planetary_materials::Mineral::Forsterite => 3270.0,
-        crate::planetary_materials::Mineral::Fayalite => 4390.0,
-        crate::planetary_materials::Mineral::Enstatite => 3200.0,
-        crate::planetary_materials::Mineral::Ferrosilite => 3950.0,
-        crate::planetary_materials::Mineral::Diopside => 3280.0,
-        crate::planetary_materials::Mineral::Anorthite => 2760.0,
-        crate::planetary_materials::Mineral::Albite => 2620.0,
-        crate::planetary_materials::Mineral::Orthoclase => 2560.0,
-        crate::planetary_materials::Mineral::Quartz => 2650.0,
-        crate::planetary_materials::Mineral::Magnetite => 5170.0,
-        crate::planetary_materials::Mineral::Hematite => 5260.0,
-        crate::planetary_materials::Mineral::Troilite => 4610.0,
-        crate::planetary_materials::Mineral::Graphite => 2260.0,
-        crate::planetary_materials::Mineral::WaterIce => 917.0,
-        crate::planetary_materials::Mineral::Serpentine => 2550.0,
-        crate::planetary_materials::Mineral::Spinel => 4600.0,
-        crate::planetary_materials::Mineral::Muscovite => 2830.0,
-        crate::planetary_materials::Mineral::Biotite => 3000.0,
-        crate::planetary_materials::Mineral::Tremolite => 2980.0,
-        crate::planetary_materials::Mineral::Calcite => 2710.0,
-        crate::planetary_materials::Mineral::Dolomite => 2850.0,
-        crate::planetary_materials::Mineral::Gypsum => 2320.0,
-        crate::planetary_materials::Mineral::Kaolinite => 2600.0,
-    };
-    let specific_volume: f64 = recipe.mineral_fractions.iter()
-        .map(|part| part.mass_fraction / density(part.mineral))
-        .sum();
-    if !specific_volume.is_finite() || specific_volume <= 0.0 {
-        return Err("Rock recipe produced an invalid mineral-mixture volume.".into());
+    let mut silicate = 0.0;
+    let mut water = 0.0;
+    let mut carbonaceous = 0.0;
+    for part in recipe.mineral_fractions {
+        match part.mineral {
+            Mineral::WaterIce => water += part.mass_fraction,
+            Mineral::Graphite => carbonaceous += part.mass_fraction,
+            _ => silicate += part.mass_fraction,
+        }
     }
-    Ok(1.0 / specific_volume)
+    let materials = [
+        (Material::SilicateRock, silicate),
+        (Material::WaterIce, water),
+        (Material::CarbonaceousRock, carbonaceous),
+    ];
+    let result: Vec<_> = materials.into_iter()
+        .filter(|(_, fraction)| *fraction > 0.0)
+        .map(|(material, mass_fraction)| EosMaterialFraction { material, mass_fraction })
+        .collect();
+    let sum: f64 = result.iter().map(|item| item.mass_fraction).sum();
+    if !sum.is_finite() || (sum - 1.0).abs() > 1.0e-8 {
+        return Err("Rock recipe could not be mapped to a closed condensed-EOS mixture.".into());
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -225,12 +220,33 @@ pub fn build_planetary_crust_with_surface_offsets(
         for layer in &region.layers {
             let inner_radius = outer_radius - layer.thickness_m;
             let (rock_recipe, mixture) = resolve_rock_recipe(layer.rock)?;
-            let solid_density = mineral_density_kg_m3(layer.rock)?;
-            let bulk_density = solid_density * (1.0 - layer.porosity);
-            let shell_volume = FOUR_PI_OVER_THREE * (outer_radius.powi(3) - inner_radius.powi(3));
-            let layer_mass = shell_volume * bulk_density * region.surface_coverage_fraction;
+            let eos_materials = rock_eos_materials(layer.rock)?;
             let midpoint_radius = (outer_radius + inner_radius) * 0.5;
             let local_gravity = G * input.body_mass_kg / midpoint_radius.powi(2);
+            let mean_temperature = (layer.top_temperature_k + layer.bottom_temperature_k) * 0.5;
+            let mut bulk_density = crate::planetary_equation_of_state::evaluate_condensed_mixture_eos(
+                &eos_materials, pressure, mean_temperature.max(1.0),
+            )?.density_kg_m3 * (1.0 - layer.porosity);
+            // Density controls lithostatic pressure, while pressure and temperature
+            // control density. Close this local hydrostatic/EOS feedback iteratively.
+            for _ in 0..24 {
+                let midpoint_pressure = pressure
+                    + 0.5 * bulk_density * local_gravity * layer.thickness_m;
+                let solid_state = crate::planetary_equation_of_state::evaluate_condensed_mixture_eos(
+                    &eos_materials, midpoint_pressure, mean_temperature.max(1.0),
+                )?;
+                let next_density = solid_state.density_kg_m3 * (1.0 - layer.porosity);
+                let relative_change = (next_density - bulk_density).abs()
+                    / bulk_density.max(1.0e-12);
+                bulk_density = 0.5 * bulk_density + 0.5 * next_density;
+                if relative_change < 1.0e-10 {
+                    bulk_density = next_density;
+                    break;
+                }
+            }
+            let solid_density = bulk_density / (1.0 - layer.porosity);
+            let shell_volume = FOUR_PI_OVER_THREE * (outer_radius.powi(3) - inner_radius.powi(3));
+            let layer_mass = shell_volume * bulk_density * region.surface_coverage_fraction;
             let bottom_pressure = pressure + bulk_density * local_gravity * layer.thickness_m;
             let elemental = mixture.elemental_mass_fractions.clone();
 
@@ -286,11 +302,11 @@ pub fn build_planetary_crust_with_surface_offsets(
         regional_coverage_error: coverage_sum - 1.0,
         regions,
         caveats: vec![
-            "Mineral densities are approximate low-pressure reference values; pressure-dependent equations of state and thermal expansion are not yet applied.".into(),
+            "Crust grain density uses a pressure- and temperature-dependent condensed-material EOS; detailed mineral-specific EOS and phase transitions remain represented by broad rock-family proxies.".into(),
             "Layer pressure uses a local constant-gravity hydrostatic approximation; lateral stress, tectonics, flexure and isostatic compensation are not resolved.".into(),
             "Regional coverage fractions weight spherical-shell masses; region boundaries and lateral material transport are not modeled.".into(),
             "Porosity reduces bulk density but pore-fluid composition and pressure-dependent pore collapse are not represented.".into(),
-            "Layer temperatures are explicit boundary inputs; heat transport and geothermal evolution are handled by a separate future coupling.".into(),
+            "Layer temperatures are explicit boundary inputs to the EOS; heat transport and geothermal evolution are handled by separate generation-time thermal coupling.".into(),
         ],
     })
 }
@@ -364,6 +380,25 @@ mod tests {
         let result = build_planetary_crust_with_surface_offsets(&input, &offsets).unwrap();
         assert!((result.regions[0].layers[0].outer_radius_m - (input.body_radius_m - 120.0)).abs() < 1e-8);
         assert!((result.regions[1].layers[0].outer_radius_m - (input.body_radius_m - 35.0)).abs() < 1e-8);
+    }
+
+    #[test]
+    fn crust_eos_density_responds_to_pressure_and_temperature() {
+        let baseline = build_planetary_crust(&sample()).unwrap();
+        let baseline_layer = &baseline.regions[0].layers[2];
+
+        let mut hotter_input = sample();
+        hotter_input.regions[0].layers[2].top_temperature_k += 700.0;
+        hotter_input.regions[0].layers[2].bottom_temperature_k += 700.0;
+        let hotter = build_planetary_crust(&hotter_input).unwrap();
+        assert!(hotter.regions[0].layers[2].solid_grain_density_kg_m3
+            < baseline_layer.solid_grain_density_kg_m3);
+
+        let mut higher_pressure_input = sample();
+        higher_pressure_input.body_mass_kg *= 1.5;
+        let higher_pressure = build_planetary_crust(&higher_pressure_input).unwrap();
+        assert!(higher_pressure.regions[0].layers[2].solid_grain_density_kg_m3
+            > baseline_layer.solid_grain_density_kg_m3);
     }
 
     #[test]
