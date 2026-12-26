@@ -343,7 +343,11 @@ fn update_pressure_and_temperature(
         shell.pressure = overlying_pressure + 0.5 * dp;
         overlying_pressure += dp;
     }
-    let outer_radius = shells.last().map(|s| s.outer_radius).unwrap_or(0.0);
+    let solid_outer_radius = shells.iter()
+        .filter(|shell| !matches!(&layers[shell.layer].material, LayerMaterial::HydrogenHelium))
+        .map(|shell| shell.outer_radius)
+        .last()
+        .unwrap_or(0.0);
     for shell in shells.iter_mut() {
         let r_mid = 0.5 * (shell.inner_radius + shell.outer_radius);
         if matches!(&layers[shell.layer].material, LayerMaterial::HydrogenHelium) {
@@ -352,7 +356,8 @@ fn update_pressure_and_temperature(
                 input.equilibrium_temperature_k, 2.0e7,
             );
         } else {
-            shell.temperature = (input.equilibrium_temperature_k + solid_gradient * (outer_radius - r_mid)).max(1.0);
+            // The solid geothermal gradient spans only the solid interior, not the extended gas radius.
+            shell.temperature = (input.equilibrium_temperature_k + solid_gradient * (solid_outer_radius - r_mid).max(0.0)).max(1.0);
         }
     }
 }
