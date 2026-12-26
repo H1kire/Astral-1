@@ -281,6 +281,7 @@ mod tests {
                     "solidComposition":{"iron":0.32,"silicates":0.48,"waterIce":0.15,"carbonaceous":0.05},
                     "materialInventory":{"massConservationErrorKg":0.0},
                     "mineralogicalComposition":{"mineralInventory":[{"name":"Forsterite","massKg":1.0}],"elementalInventory":[{"symbol":"Mg","massKg":1.0}]},
+                    "layeredMaterialComposition":{"layers":[{"layer":"mantle","massKg":1.0}]},
                     "giantEnvelope":{"regime":"gas-giant","layers":[{"kind":"metallic-hydrogen-helium"}]}
                 }),
                 satellite_count: 1, satellites: vec![SatelliteRecord {
