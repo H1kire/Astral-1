@@ -629,6 +629,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize phase-aware thermal step: {e}")))
     }
 
+    /// Exchange explicitly identified surface H2O with atmospheric water vapour.
+    #[wasm_bindgen]
+    pub fn exchange_surface_atmosphere_water_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_surface_atmosphere_exchange::SurfaceAtmosphereWaterExchangeInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid surface-atmosphere water-exchange input: {e}")))?;
+        let result = crate::planetary_surface_atmosphere_exchange::exchange_surface_water_with_atmosphere(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize surface-atmosphere water-exchange result: {e}")))
+    }
+
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
     #[wasm_bindgen]
     pub fn build_planetary_thermal_column_json(input_json: &str) -> Result<String, JsValue> {
