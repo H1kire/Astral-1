@@ -10,8 +10,70 @@ use crate::planetary_materials::{rock_catalog, Mineral, RockType};
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_surface_materials::SurfaceMaterialKind;
 use crate::planetary_thermal_coupling::{
-    PlanetaryThermalCouplingInput, PlanetaryThermalLayerInput, ThermalLayerDomain,
+    evolve_planetary_thermal_coupling, PlanetaryThermalCouplingInput,
+    PlanetaryThermalCouplingSnapshot, PlanetaryThermalLayerInput, ThermalLayerDomain,
 };
+
+/// Material law assigned to a crust or lithosphere layer for repeated thermal steps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TemperatureDependentRockLayer {
+    pub layer_id: String,
+    pub rock: RockType,
+    pub porosity: f64,
+}
+
+/// Result of one conservative thermal step plus the updated state for the next step.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TemperatureDependentThermalStep {
+    pub coupling: PlanetaryThermalCouplingSnapshot,
+    pub next_input: PlanetaryThermalCouplingInput,
+}
+
+/// Advance one thermal step using conductivity evaluated at each rock layer's
+/// current temperature. The returned input carries the new temperatures and
+/// refreshed conductivities for the next call. Heat capacity is held fixed
+/// during and between these steps so the underlying finite-volume energy
+/// accounting remains conservative with a consistent areal-capacity basis.
+pub fn evolve_planetary_thermal_coupling_with_rock_temperature(
+    input: &PlanetaryThermalCouplingInput,
+    rock_layers: &[TemperatureDependentRockLayer],
+) -> Result<TemperatureDependentThermalStep, String> {
+    let mut step_input = input.clone();
+    let mut seen = std::collections::BTreeSet::new();
+    for model in rock_layers {
+        if model.layer_id.trim().is_empty() || !seen.insert(model.layer_id.clone()) {
+            return Err("Temperature-dependent rock layer IDs must be non-empty and unique.".into());
+        }
+        let layer = step_input.layers.iter_mut()
+            .find(|layer| layer.id == model.layer_id)
+            .ok_or_else(|| format!("Temperature-dependent rock layer '{}' was not found.", model.layer_id))?;
+        if !matches!(layer.domain, ThermalLayerDomain::Crust | ThermalLayerDomain::Lithosphere) {
+            return Err(format!("Temperature-dependent rock model '{}' must target a crust or lithosphere layer.", model.layer_id));
+        }
+        let properties = derive_rock_thermal_properties_at_temperature(
+            model.rock, model.porosity, layer.temperature_k,
+        )?;
+        layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+    }
+
+    let coupling = evolve_planetary_thermal_coupling(&step_input)?;
+    let mut next_input = step_input;
+    for (layer, snapshot) in next_input.layers.iter_mut().zip(&coupling.layers) {
+        layer.temperature_k = snapshot.temperature_after_k;
+    }
+    for model in rock_layers {
+        let layer = next_input.layers.iter_mut()
+            .find(|layer| layer.id == model.layer_id)
+            .expect("rock layer IDs were validated before evolving");
+        let properties = derive_rock_thermal_properties_at_temperature(
+            model.rock, model.porosity, layer.temperature_k,
+        )?;
+        layer.thermal_conductivity_w_mk = properties.thermal_conductivity_w_mk;
+    }
+    Ok(TemperatureDependentThermalStep { coupling, next_input })
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -517,6 +579,91 @@ mod tests {
         assert!(derive_rock_thermal_properties_at_temperature(
             RockType::Basalt, 0.1, f64::NAN,
         ).is_err());
+    }
+
+    #[test]
+    fn temperature_dependent_step_refreshes_conductivity_for_next_timestep() {
+        let mut input = crate::planetary_thermal_coupling::PlanetaryThermalCouplingInput {
+            body_id: "dynamic-rock-world".into(),
+            timestep_seconds: 1.0,
+            surface_net_heat_flux_w_m2: 0.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+            layers: vec![
+                PlanetaryThermalLayerInput {
+                    id: "surface".into(), domain: ThermalLayerDomain::Surface,
+                    thickness_m: 1.0, density_kg_m3: 1500.0,
+                    specific_heat_j_kg_k: 800.0, thermal_conductivity_w_mk: 0.5,
+                    temperature_k: 300.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "crust-rock".into(), domain: ThermalLayerDomain::Crust,
+                    thickness_m: 1000.0, density_kg_m3: 2800.0,
+                    specific_heat_j_kg_k: 900.0, thermal_conductivity_w_mk: 2.5,
+                    temperature_k: 500.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "mantle".into(), domain: ThermalLayerDomain::UpperMantle,
+                    thickness_m: 10000.0, density_kg_m3: 3300.0,
+                    specific_heat_j_kg_k: 1200.0, thermal_conductivity_w_mk: 4.0,
+                    temperature_k: 1200.0,
+                },
+            ],
+        };
+        let models = vec![TemperatureDependentRockLayer {
+            layer_id: "crust-rock".into(), rock: RockType::Basalt, porosity: 0.1,
+        }];
+        let result = evolve_planetary_thermal_coupling_with_rock_temperature(
+            &input, &models,
+        ).unwrap();
+        assert!(result.coupling.energy_closure_relative_error < 1.0e-12);
+        assert_eq!(result.next_input.layers[1].temperature_k,
+            result.coupling.layers[1].temperature_after_k);
+        let expected = derive_rock_thermal_properties_at_temperature(
+            RockType::Basalt, 0.1, result.next_input.layers[1].temperature_k,
+        ).unwrap();
+        assert!((result.next_input.layers[1].thermal_conductivity_w_mk
+            - expected.thermal_conductivity_w_mk).abs() < 1.0e-12);
+        assert_eq!(result.next_input.layers[1].specific_heat_j_kg_k,
+            input.layers[1].specific_heat_j_kg_k);
+    }
+
+    #[test]
+    fn temperature_dependent_step_rejects_duplicate_and_non_rock_targets() {
+        let input = crate::planetary_thermal_coupling::PlanetaryThermalCouplingInput {
+            body_id: "dynamic-rock-world".into(),
+            timestep_seconds: 1.0,
+            surface_net_heat_flux_w_m2: 0.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+            layers: vec![
+                PlanetaryThermalLayerInput {
+                    id: "surface".into(), domain: ThermalLayerDomain::Surface,
+                    thickness_m: 1.0, density_kg_m3: 1500.0,
+                    specific_heat_j_kg_k: 800.0, thermal_conductivity_w_mk: 0.5,
+                    temperature_k: 300.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "crust".into(), domain: ThermalLayerDomain::Crust,
+                    thickness_m: 1000.0, density_kg_m3: 2800.0,
+                    specific_heat_j_kg_k: 900.0, thermal_conductivity_w_mk: 2.5,
+                    temperature_k: 500.0,
+                },
+                PlanetaryThermalLayerInput {
+                    id: "mantle".into(), domain: ThermalLayerDomain::UpperMantle,
+                    thickness_m: 10000.0, density_kg_m3: 3300.0,
+                    specific_heat_j_kg_k: 1200.0, thermal_conductivity_w_mk: 4.0,
+                    temperature_k: 1200.0,
+                },
+            ],
+        };
+        let duplicate = vec![
+            TemperatureDependentRockLayer { layer_id: "crust".into(), rock: RockType::Basalt, porosity: 0.1 },
+            TemperatureDependentRockLayer { layer_id: "crust".into(), rock: RockType::Basalt, porosity: 0.1 },
+        ];
+        assert!(evolve_planetary_thermal_coupling_with_rock_temperature(&input, &duplicate).is_err());
+        let surface = vec![TemperatureDependentRockLayer {
+            layer_id: "surface".into(), rock: RockType::Basalt, porosity: 0.1,
+        }];
+        assert!(evolve_planetary_thermal_coupling_with_rock_temperature(&input, &surface).is_err());
     }
 
     #[test]
