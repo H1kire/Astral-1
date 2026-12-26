@@ -1791,7 +1791,7 @@ pub fn run_formation_pipeline(
         encounter_stage_snapshot.clone()
     };
 
-    let final_planets = planetary_post_processing.bodies.iter().map(|body| {
+    let final_planets = planetary_post_processing.bodies.iter().map(|body| -> Result<serde_json::Value, String> {
         let mut moons = satellite_systems.planets.iter()
             .find(|system| system.parent_id == body.id)
             .map(|system| system.satellites.clone())
@@ -1817,7 +1817,19 @@ pub fn run_formation_pipeline(
             .unwrap_or(body.eccentricity);
         let final_inclination_rad = final_orbit.map(|orbit| orbit.inclination_rad)
             .unwrap_or(body.inclination_rad);
-        serde_json::json!({
+        let mineralogical_composition = crate::planetary_material_composition::resolve_planetary_material_composition(
+            &crate::planetary_material_composition::PlanetaryMaterialCompositionInput {
+                body_id: body.id.clone(),
+                solid_mass_kg: body.solid_mass_kg,
+                solid_composition: crate::planetary_material_composition::SolidMaterialMassFractions {
+                    iron: body.solid_composition.iron,
+                    silicates: body.solid_composition.silicates,
+                    water_ice: body.solid_composition.water_ice,
+                    carbonaceous: body.solid_composition.carbonaceous,
+                },
+            },
+        )?;
+        Ok(serde_json::json!({
             "id": body.id,
             "name": body.id,
             "massKg": body.final_mass_kg,
@@ -1835,6 +1847,7 @@ pub fn run_formation_pipeline(
                 "inclinationRad": final_inclination_rad
             },
             "solidComposition": body.solid_composition,
+            "mineralogicalComposition": mineralogical_composition,
             "materialInventory": body.material_inventory,
             "structure": body.structure,
             "interior": body.interior,
@@ -1843,7 +1856,7 @@ pub fn run_formation_pipeline(
             "satellites": moons,
             "circumplanetarySmallBodyPopulation": circumplanetary_small_body_by_parent.get(&body.id)
         })
-    }).collect::<Vec<_>>();
+    }).collect::<Result<Vec<_>, String>>()?;
     // A star without planets is still a complete stellar-system result.
     // The planet inventory may legitimately be empty after disk evolution.
     let final_system = Some(serde_json::json!({
