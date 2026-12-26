@@ -855,5 +855,27 @@ mod cloud_profile_coupling_tests {
         let mut input = sample_coupling();
         input.condensation.layers[0].dry_gas_mass_kg *= 0.5;
         assert!(build_atmospheric_cloud_profile_coupling(&input).is_err());
+
+
+    #[test]
+    fn coupled_cloud_profile_and_condensate_are_exportable_as_static_planet_data() {
+        let result = build_atmospheric_cloud_profile_coupling(&sample_coupling()).unwrap();
+        let export = crate::planetary_generation_export::build_planetary_generation_export(
+            &crate::planetary_generation_export::PlanetaryGenerationExportInput {
+                body_id: result.profile.body_id.clone(),
+                body_mass_kg: super::vertical_profile_tests::sample().body_mass_kg,
+                body_radius_m: super::vertical_profile_tests::sample().body_radius_m,
+                structure: None,
+                atmosphere_profile: Some(result.profile.clone()),
+                cloud_condensation: Some(result.condensation.clone()),
+                thermal_column: None,
+                volatile_inventory: None,
+                volatile_geology: None,
+            },
+        ).unwrap();
+        assert!(export.cloud_condensation.is_some());
+        assert_eq!(export.atmosphere_profile.unwrap().layers[0].cloud_condensate_mass_fraction,
+            result.profile.layers[0].cloud_condensate_mass_fraction);
+    }
     }
 }
