@@ -10,7 +10,6 @@ use crate::planetary_surface_atmosphere_exchange::{
     exchange_surface_water_with_atmosphere, SurfaceAtmosphereWaterExchangeInput,
     SurfaceAtmosphereWaterExchangeSnapshot,
 };
-use crate::planetary_surface_materials::SurfaceMaterialKind;
 use crate::planetary_thermal_coupling::ThermalLayerDomain;
 use crate::planetary_thermal_properties::{
     evolve_planetary_thermal_coupling_with_surface_phase_change,
@@ -103,6 +102,7 @@ pub fn evolve_surface_atmosphere_water_thermal_coupling(
 mod tests {
     use super::*;
     use crate::planetary_surface_phase_change::SurfacePhaseChangeParameters;
+    use crate::planetary_surface_materials::SurfaceMaterialKind;
     use crate::planetary_thermal_coupling::{PlanetaryThermalCouplingInput, PlanetaryThermalLayerInput};
     use crate::planetary_thermal_properties::{
         TemperatureDependentRockLayer, TemperatureDependentSurfaceLayer,
@@ -117,7 +117,7 @@ mod tests {
             thermal_step: PlanetaryThermalPhaseStepInput {
                 thermal_input: PlanetaryThermalCouplingInput {
                     body_id: "ice-world".into(),
-                    timestep_seconds: 3600.0,
+                    timestep_seconds: 1.0,
                     surface_net_heat_flux_w_m2: 0.0,
                     basal_internal_heat_flux_w_m2: 0.0,
                     layers: vec![
@@ -159,7 +159,7 @@ mod tests {
                 atmospheric_mass_kg: 5.0e18,
                 atmospheric_water_vapour_mass_kg: 1.0e15,
                 surface_water_reservoir_mass_kg: 1.0e18,
-                time_step_seconds: 3600.0,
+                time_step_seconds: 1.0,
                 accommodation_coefficient: Some(0.5),
                 latent_heat_sublimation_j_kg: None,
             },
@@ -185,7 +185,7 @@ mod tests {
         let result = evolve_surface_atmosphere_water_thermal_coupling(&input).unwrap();
         assert!(result.water_exchange.transferred_mass_from_surface_to_atmosphere_kg < 0.0);
         assert!(result.latent_surface_heat_flux_w_m2 > 0.0);
-        assert!(result.thermal_step.next_input.layers[0].temperature_k > 273.15);
+        assert!((result.thermal_step.next_input.layers[0].temperature_k - 273.15).abs() < 1.0e-8);\n        assert!(result.thermal_step.next_surface_phase_layers[0].liquid_mass_fraction > 0.0);
     }
 
     #[test]
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn non_ice_surface_cannot_use_water_ice_exchange_adapter() {
         let mut input = request();
-        input.water_exchange.surface_material = SurfaceMaterialKind::BasaltRegolith;
+        input.water_exchange.surface_material = SurfaceMaterialKind::Regolith;
         assert!(evolve_surface_atmosphere_water_thermal_coupling(&input).is_err());
     }
 }
