@@ -525,6 +525,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric-condensation result: {e}")))
     }
 
+    /// Build a hydrostatic atmosphere profile with cloud condensate fractions derived from equilibrium layer inventories.
+    #[wasm_bindgen]
+    pub fn build_atmospheric_cloud_profile_coupling_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_atmosphere::AtmosphericCloudProfileCouplingInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid atmospheric cloud-profile coupling input: {e}")))?;
+        let result = crate::planetary_atmosphere::build_atmospheric_cloud_profile_coupling(&input)
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize atmospheric cloud-profile coupling result: {e}")))
+    }
+
     /// Advance one atmospheric layer through cloud phase adjustment and sedimentation.
     #[wasm_bindgen]
     pub fn evolve_cloud_microphysics_json(input_json: &str) -> Result<String, JsValue> {
