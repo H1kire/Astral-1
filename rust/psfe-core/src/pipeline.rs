@@ -1809,10 +1809,12 @@ pub fn run_formation_pipeline(
     let satellite_passports = if let Some(lifecycle) = satellite_lifecycle_result.as_ref() {
         let mut embryos = Vec::with_capacity(lifecycle.satellites.len());
         for satellite in &lifecycle.satellites {
-            let parent = planetary_post_processing.bodies.iter()
-                .find(|body| body.id == satellite.parent_id)
-                .ok_or_else(|| format!("Missing parent '{}' while generating satellite passport '{}'.",
-                    satellite.parent_id, satellite.id))?;
+            // A lifecycle may also contain caller-supplied satellites orbiting an
+            // external parent that is not part of this generated stellar system.
+            // Keep those records in the lifecycle ledger, but do not invent a parent
+            // planet or attach a passport to a missing object.
+            let Some(parent) = planetary_post_processing.bodies.iter()
+                .find(|body| body.id == satellite.parent_id) else { continue; };
             let composition = if parent.semi_major_axis_m < snow_line_m {
                 PostProcessingComposition {
                     iron: 0.25, silicates: 0.5625, water_ice: 0.0, carbonaceous: 0.1875,
@@ -1847,12 +1849,11 @@ pub fn run_formation_pipeline(
             let snapshot = post_process_planetary_system(&input)?;
             let mut passports = std::collections::BTreeMap::new();
             for satellite in &lifecycle.satellites {
-                let model = snapshot.bodies.iter().find(|body| body.id == satellite.id)
-                    .ok_or_else(|| format!("Satellite post-processing omitted '{}'.", satellite.id))?;
-                let parent = planetary_post_processing.bodies.iter()
-                    .find(|body| body.id == satellite.parent_id)
-                    .ok_or_else(|| format!("Missing parent '{}' for satellite '{}'.",
-                        satellite.parent_id, satellite.id))?;
+                let (Some(model), Some(parent)) = (
+                    snapshot.bodies.iter().find(|body| body.id == satellite.id),
+                    planetary_post_processing.bodies.iter()
+                        .find(|body| body.id == satellite.parent_id),
+                ) else { continue; };
                 let mut caveats = model.caveats.clone();
                 caveats.push("Satellite solid composition currently uses the parent system's two-zone water-snowline closure; local circumplanetary chemical gradients and isotopic chemistry are not yet resolved.".into());
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
