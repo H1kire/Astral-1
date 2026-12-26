@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::planetary_materials::{
-    element_catalog, mineral_catalog, rock_catalog, Element, Mineral, MineralFraction, RockType,
-    resolve_mineral_mixture,
+    element_catalog, mineral_catalog, rock_catalog, Element, Mineral, RockType,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
