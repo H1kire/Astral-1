@@ -46,6 +46,7 @@ pub mod planetary_hydrology_geology;
 pub mod planetary_geological_hydrology_pipeline;
 pub mod planetary_crust;
 pub mod planetary_interior;
+pub mod planetary_interior_phases;
 pub mod planetary_core;
 pub mod planetary_structure;
 pub mod planetary_generation_export;
