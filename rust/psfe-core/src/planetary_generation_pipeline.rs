@@ -35,7 +35,7 @@ const G: f64 = 6.67430e-11;
 const REL_TOL: f64 = 1.0e-8;
 const SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT: usize = 16;
 const SATELLITE_CRUST_SILICATE_MASS_FRACTION: f64 = 0.01;
-const SATELLITE_CRUST_REFERENCE_DENSITY_KG_M3: f64 = 2_900.0;
+const SATELLITE_CRUST_REFERENCE_DENSITY_KG_M3: f64 = 3_600.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
