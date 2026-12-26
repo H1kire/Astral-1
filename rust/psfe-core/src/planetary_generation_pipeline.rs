@@ -602,6 +602,9 @@ mod tests {
     #[test]
     fn satellite_pipeline_builds_icy_surface_and_static_cloud_profile() {
         let body = post_processed_satellite(true);
+        assert!(body.atmosphere.atmospheric_mass_kg > 0.0,
+            "a massive volatile-rich moon must be able to retain its own secondary atmosphere");
+        assert!(body.atmosphere.surface_pressure_pa > 0.0);
         let result = run_satellite_planetary_generation_pipeline(&body).unwrap();
         assert_eq!(result.body_id, body.id);
         assert_eq!(result.structure.archetype, crate::planetary_structure::PlanetaryBodyArchetype::Icy);
@@ -609,14 +612,13 @@ mod tests {
         assert!(result.structure.surface_deposit_mass_kg > 0.0);
         assert!(body.interior.layers.iter().any(|layer|
             layer.kind == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer));
-        if body.atmosphere.atmospheric_mass_kg > 0.0 {
-            let clouds = result.atmosphere_clouds.as_ref().expect("a retained satellite atmosphere must receive a static cloud profile");
-            assert_eq!(clouds.profile.body_id, body.id);
-            assert_eq!(clouds.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
-            assert_eq!(clouds.condensation.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
-            assert!(result.export.atmosphere_profile.is_some());
-            assert!(result.export.cloud_condensation.is_some());
-        }
+        let clouds = result.atmosphere_clouds.as_ref()
+            .expect("a retained satellite atmosphere must receive a static cloud profile");
+        assert_eq!(clouds.profile.body_id, body.id);
+        assert_eq!(clouds.profile.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
+        assert_eq!(clouds.condensation.layers.len(), SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT);
+        assert!(result.export.atmosphere_profile.is_some());
+        assert!(result.export.cloud_condensation.is_some());
     }
 
     #[test]
