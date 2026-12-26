@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::planetary_materials::{rock_catalog, Mineral, RockType};
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_surface_materials::SurfaceMaterialKind;
+use crate::planetary_surface_phase_change::{
+    surface_phase_specific_enthalpy_j_kg, surface_phase_state_from_enthalpy,
+    SurfacePhaseChangeParameters, SurfacePhaseState,
+};
 use crate::planetary_thermal_coupling::{
     PlanetaryThermalCouplingInput, PlanetaryThermalCouplingSnapshot,
     PlanetaryThermalLayerInput, PlanetaryThermalLayerSnapshot, ThermalLayerDomain,
@@ -33,12 +37,23 @@ pub struct TemperatureDependentSurfaceLayer {
     pub porosity: f64,
 }
 
+/// Optional explicit phase model for a surface deposit. The liquid fraction is carried
+/// between calls so latent heat is not lost when the simulation advances in steps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TemperatureDependentSurfacePhaseLayer {
+    pub parameters: SurfacePhaseChangeParameters,
+    pub liquid_mass_fraction: f64,
+}
+
 /// Result of one conservative thermal step plus the updated state for the next step.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TemperatureDependentThermalStep {
     pub coupling: PlanetaryThermalCouplingSnapshot,
     pub next_input: PlanetaryThermalCouplingInput,
+    /// Updated phase state; pass this list to the next phase-aware step.
+    pub next_surface_phase_layers: Vec<TemperatureDependentSurfacePhaseLayer>,
 }
 
 /// Integrate the bounded game-scale heat-capacity law from 300 K to obtain
@@ -94,6 +109,17 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
     rock_layers: &[TemperatureDependentRockLayer],
     surface_layers: &[TemperatureDependentSurfaceLayer],
 ) -> Result<TemperatureDependentThermalStep, String> {
+    evolve_planetary_thermal_coupling_with_surface_phase_change(input, rock_layers, surface_layers, &[])
+}
+
+/// Phase-aware variant. Phase models are opt-in and only explicitly identified H2O ice
+/// or snow/frost layers are currently supported.
+pub fn evolve_planetary_thermal_coupling_with_surface_phase_change(
+    input: &PlanetaryThermalCouplingInput,
+    rock_layers: &[TemperatureDependentRockLayer],
+    surface_layers: &[TemperatureDependentSurfaceLayer],
+    phase_layers: &[TemperatureDependentSurfacePhaseLayer],
+) -> Result<TemperatureDependentThermalStep, String> {
     use std::collections::{BTreeMap, BTreeSet};
     if input.body_id.trim().is_empty() || !input.timestep_seconds.is_finite()
         || input.timestep_seconds <= 0.0 || !input.surface_net_heat_flux_w_m2.is_finite()
@@ -141,6 +167,19 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
             return Err(format!("Surface material model '{}' has invalid density or porosity.", model.layer_id));
         }
     }
+    let mut phase_models = BTreeMap::new();
+    for (index, model) in phase_layers.iter().enumerate() {
+        model.parameters.validate()?;
+        if !model.liquid_mass_fraction.is_finite() || !(0.0..=1.0).contains(&model.liquid_mass_fraction)
+            || phase_models.insert(model.parameters.layer_id.clone(), (index, model)).is_some() {
+            return Err("Surface phase models require unique layer IDs and liquid fractions in [0, 1].".into());
+        }
+        let surface_model = surface_models.get(&model.parameters.layer_id)
+            .ok_or_else(|| format!("Phase model '{}' requires a matching surface material model.", model.parameters.layer_id))?;
+        if surface_model.material != model.parameters.material {
+            return Err(format!("Phase model '{}' material must match its surface material model.", model.parameters.layer_id));
+        }
+    }
     let mut ids = BTreeSet::new();
     let mut reference_cps = Vec::with_capacity(input.layers.len());
     let mut surface_kinds = Vec::with_capacity(input.layers.len());
@@ -182,7 +221,14 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
             reference_cps.push(Some(reference.specific_heat_j_kg_k));
             surface_kinds.push(Some(model.material));
             conductivities.push(adjusted.thermal_conductivity_w_mk);
-            initial_energy += mass * surface_material_specific_enthalpy_j_kg(model.material, layer.temperature_k)?;
+            let surface_enthalpy = if let Some((_, phase)) = phase_models.get(&layer.id) {
+                surface_phase_specific_enthalpy_j_kg(
+                    &phase.parameters, layer.temperature_k, phase.liquid_mass_fraction,
+                )?
+            } else {
+                surface_material_specific_enthalpy_j_kg(model.material, layer.temperature_k)?
+            };
+            initial_energy += mass * surface_enthalpy;
             capacities.push(mass * adjusted.specific_heat_j_kg_k);
         } else if let Some(model) = models.get(&layer.id) {
             if !matches!(layer.domain, ThermalLayerDomain::Crust | ThermalLayerDomain::Lithosphere) {
@@ -208,6 +254,9 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
     }
     if surface_models.keys().any(|id| !ids.contains(id)) {
         return Err("A temperature-dependent surface model references a missing thermal layer.".into());
+    }
+    if phase_models.keys().any(|id| !ids.contains(id)) {
+        return Err("A surface phase model references a missing thermal layer.".into());
     }
 
     let mut conductances = Vec::with_capacity(input.layers.len().saturating_sub(1));
@@ -245,10 +294,16 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
 
     let mut snapshots = Vec::with_capacity(input.layers.len());
     let mut next_input = input.clone();
+    let mut next_surface_phase_layers = phase_layers.to_vec();
     let mut final_energy = 0.0;
     for (i, layer) in input.layers.iter().enumerate() {
         let net = conductive[i] + external[i];
-        let after = if let Some(kind) = surface_kinds[i] {
+        let after = if let Some((_, phase)) = phase_models.get(&layer.id) {
+            let before_h = surface_phase_specific_enthalpy_j_kg(
+                &phase.parameters, layer.temperature_k, phase.liquid_mass_fraction,
+            )?;
+            surface_phase_state_from_enthalpy(&phase.parameters, before_h + net / areal_masses[i])?.temperature_k
+        } else if let Some(kind) = surface_kinds[i] {
             let before_h = surface_material_specific_enthalpy_j_kg(kind, layer.temperature_k)?;
             surface_material_temperature_from_enthalpy(kind, before_h + net / areal_masses[i])?
         } else if let Some(cp_ref) = reference_cps[i] {
@@ -260,7 +315,18 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
         if !after.is_finite() || after <= 0.0 {
             return Err(format!("Thermal update produced a non-physical temperature in '{}'.", layer.id));
         }
-        let h_after = if let Some(kind) = surface_kinds[i] {
+        let h_after = if let Some((_, phase)) = phase_models.get(&layer.id) {
+            let before_h = surface_phase_specific_enthalpy_j_kg(
+                &phase.parameters, layer.temperature_k, phase.liquid_mass_fraction,
+            )?;
+            let phase_state = surface_phase_state_from_enthalpy(
+                &phase.parameters, before_h + net / areal_masses[i],
+            )?;
+            if let Some((phase_index, _)) = phase_models.get(&layer.id) {
+                next_surface_phase_layers[*phase_index].liquid_mass_fraction = phase_state.liquid_mass_fraction;
+            }
+            phase_state.specific_enthalpy_j_kg
+        } else if let Some(kind) = surface_kinds[i] {
             surface_material_specific_enthalpy_j_kg(kind, after)?
         } else if let Some(cp_ref) = reference_cps[i] {
             rock_specific_enthalpy_j_kg(cp_ref, after)?
@@ -303,7 +369,7 @@ pub fn evolve_planetary_thermal_coupling_with_material_temperature(
             "Unmodelled layers retain constant heat capacity; surface and rock material laws are bounded game-scale approximations without phase changes, latent heat, pressure dependence, anisotropy or lateral transport.".into(),
         ],
     };
-    Ok(TemperatureDependentThermalStep { coupling, next_input })
+    Ok(TemperatureDependentThermalStep { coupling, next_input, next_surface_phase_layers })
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
