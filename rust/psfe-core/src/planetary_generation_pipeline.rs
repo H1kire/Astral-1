@@ -343,6 +343,60 @@ mod tests {
             }],
         });
 
+        // Couple a one-layer hydrostatic atmosphere and water-cloud equilibrium
+        // to the same body so the static export exercises crust + atmosphere together.
+        let body_mass_kg = 1.0e20;
+        let body_radius_m = 2.0e5;
+        let atmosphere_mass_kg = 1.0e15;
+        let gravity = 6.67430e-11 * body_mass_kg / body_radius_m.powi(2);
+        let area = 4.0 * std::f64::consts::PI * body_radius_m.powi(2);
+        let surface_pressure_pa = atmosphere_mass_kg * gravity / area;
+        let top_pressure_pa = surface_pressure_pa * 0.3;
+        let hydrostatic_layer_mass = area * (surface_pressure_pa - top_pressure_pa) / gravity;
+        let condensable_mass = hydrostatic_layer_mass * 0.1;
+        request.atmosphere_clouds = Some(AtmosphericCloudProfileCouplingInput {
+            profile: crate::planetary_atmosphere::AtmosphericVerticalProfileInput {
+                body_id: "pipeline-world".into(),
+                body_mass_kg,
+                body_radius_m,
+                atmosphere_mass_kg,
+                surface_temperature_k: 200.0,
+                layers: vec![crate::planetary_atmosphere::AtmosphericVerticalLayerInput {
+                    id: "lower-atmosphere".into(),
+                    top_pressure_pa,
+                    bottom_pressure_pa: surface_pressure_pa,
+                    top_temperature_k: 180.0,
+                    bottom_temperature_k: 200.0,
+                    composition: vec![
+                        crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                            constituent: crate::planetary_atmosphere::AtmosphericConstituent::Nitrogen,
+                            mass_fraction: 0.8,
+                        },
+                        crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                            constituent: crate::planetary_atmosphere::AtmosphericConstituent::WaterVapour,
+                            mass_fraction: 0.2,
+                        },
+                    ],
+                    cloud_condensate_mass_fraction: 0.0,
+                }],
+            },
+            condensation: crate::planetary_atmosphere::AtmosphericCondensationInput {
+                body_id: "pipeline-world".into(),
+                layers: vec![crate::planetary_atmosphere::AtmosphericCondensationLayerInput {
+                    id: "lower-atmosphere".into(),
+                    pressure_pa: (top_pressure_pa * surface_pressure_pa).sqrt(),
+                    temperature_k: 190.0,
+                    dry_gas_mass_kg: hydrostatic_layer_mass - condensable_mass,
+                    dry_gas_mean_molecular_mass_kg_per_mol: 0.029,
+                    condensables: vec![crate::planetary_atmosphere::CondensableInventoryInput {
+                        species: crate::planetary_atmosphere::CondensableSpecies::Water,
+                        total_mass_kg: condensable_mass,
+                        initial_vapour_mass_kg: condensable_mass * 0.5,
+                    }],
+                }],
+            },
+        });
+
         let result = run_planetary_generation_pipeline(&request).unwrap();
         let crust = result.structure.crust.as_ref().expect("explicit crust must be assembled");
         assert_eq!(crust.body_id, result.body_id);
@@ -355,6 +409,13 @@ mod tests {
         assert_eq!(exported.crust.as_ref(), Some(crust));
         assert!((exported.accounted_solid_mass_kg + exported.unassigned_mass_kg
             - exported.body_mass_kg).abs() <= exported.body_mass_kg * 1.0e-10);
+        let atmosphere = result.atmosphere_clouds.as_ref().expect("atmosphere/cloud coupling must be resolved");
+        assert_eq!(atmosphere.profile.body_id, result.body_id);
+        assert_eq!(atmosphere.profile.layers.len(), 1);
+        assert_eq!(atmosphere.condensation.layers.len(), 1);
+        assert!(atmosphere.profile.surface_pressure_pa > 0.0);
+        assert!(result.export.atmosphere_profile.is_some());
+        assert!(result.export.cloud_condensation.is_some());
     }
 
     #[test]
