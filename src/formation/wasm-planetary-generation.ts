@@ -20,6 +20,8 @@ export function runRustPlanetaryGenerationPipeline(
 export interface RustGiantPlanetGenerationPipelineInput {
   archetype: "gas-giant" | "ice-giant";
   structure: Record<string, unknown>;
+  atmosphereClouds?: Record<string, unknown> | null;
+  atmosphereRadiative?: Record<string, unknown> | null;
 }
 
 /** Generate a gas/ice giant and return its shared static planetary passport. */
