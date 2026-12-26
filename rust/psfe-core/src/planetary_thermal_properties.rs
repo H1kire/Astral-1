@@ -115,6 +115,36 @@ pub fn derive_rock_thermal_properties(
     })
 }
 
+/// Re-evaluate effective rock heat capacity and conductivity at a layer temperature.
+///
+/// The correction is a deliberately bounded game-scale approximation around 300 K:
+/// cp grows weakly with temperature while conductivity decreases. It is not a
+/// mineral-specific laboratory fit and does not model phase transitions or pressure.
+pub fn derive_rock_thermal_properties_at_temperature(
+    rock: RockType,
+    porosity: f64,
+    temperature_k: f64,
+) -> Result<EffectiveThermalProperties, String> {
+    if !temperature_k.is_finite() || temperature_k <= 0.0 {
+        return Err("Rock temperature must be finite and positive.".into());
+    }
+    let mut properties = derive_rock_thermal_properties(rock, porosity)?;
+    let delta_temperature = temperature_k - 300.0;
+    let heat_capacity_factor = (1.0 + 1.0e-4 * delta_temperature).clamp(0.75, 1.5);
+    let conductivity_factor =
+        (1.0 / (1.0 + 1.5e-3 * delta_temperature)).clamp(0.35, 2.0);
+    properties.specific_heat_j_kg_k *= heat_capacity_factor;
+    properties.thermal_conductivity_w_mk *= conductivity_factor;
+    if !properties.specific_heat_j_kg_k.is_finite()
+        || properties.specific_heat_j_kg_k <= 0.0
+        || !properties.thermal_conductivity_w_mk.is_finite()
+        || properties.thermal_conductivity_w_mk <= 0.0
+    {
+        return Err("Temperature-adjusted rock thermal properties are non-physical.".into());
+    }
+    Ok(properties)
+}
+
 #[derive(Debug, Clone, Copy)]
 struct SurfaceThermalReference {
     specific_heat_j_kg_k: f64,
@@ -421,6 +451,23 @@ mod tests {
         assert!(compact.specific_heat_j_kg_k > 0.0);
         assert!(compact.thermal_conductivity_w_mk > porous.thermal_conductivity_w_mk);
         assert!(compact.bulk_density_kg_m3 > porous.bulk_density_kg_m3);
+    }
+
+    #[test]
+    fn rock_thermal_properties_respond_to_temperature_with_bounded_values() {
+        let reference = derive_rock_thermal_properties_at_temperature(
+            RockType::Basalt, 0.1, 300.0,
+        ).unwrap();
+        let hot = derive_rock_thermal_properties_at_temperature(
+            RockType::Basalt, 0.1, 1200.0,
+        ).unwrap();
+        assert_eq!(reference, derive_rock_thermal_properties(RockType::Basalt, 0.1).unwrap());
+        assert!(hot.specific_heat_j_kg_k > reference.specific_heat_j_kg_k);
+        assert!(hot.thermal_conductivity_w_mk < reference.thermal_conductivity_w_mk);
+        assert!(hot.bulk_density_kg_m3 == reference.bulk_density_kg_m3);
+        assert!(derive_rock_thermal_properties_at_temperature(
+            RockType::Basalt, 0.1, f64::NAN,
+        ).is_err());
     }
 
     #[test]
