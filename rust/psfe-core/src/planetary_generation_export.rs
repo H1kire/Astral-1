@@ -318,6 +318,7 @@ mod tests {
             atmosphere_profile: Some(atmosphere()),
             thermal_column: None,
             volatile_inventory: None,
+            volatile_geology: None,
         }).unwrap();
         assert!(result.structure.is_none());
         assert_eq!(result.body_mass_kg, 1.0e20);
@@ -327,7 +328,7 @@ mod tests {
     fn rejects_missing_components_and_mismatched_body_ids() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
-            structure: None, atmosphere_profile: None, thermal_column: None, volatile_inventory: None,
+            structure: None, atmosphere_profile: None, thermal_column: None, volatile_inventory: None, volatile_geology: None,
         }).is_err());
 
         let mut profile = atmosphere();
@@ -338,6 +339,7 @@ mod tests {
             atmosphere_profile: Some(profile),
             thermal_column: None,
             volatile_inventory: None,
+            volatile_geology: None,
         }).is_err());
     }
 
@@ -351,6 +353,7 @@ mod tests {
             atmosphere_profile: None,
             thermal_column: None,
             volatile_inventory: None,
+            volatile_geology: None,
         }).is_err());
 
         let mut solid = structure();
@@ -361,6 +364,7 @@ mod tests {
             atmosphere_profile: None,
             thermal_column: None,
             volatile_inventory: None,
+            volatile_geology: None,
         }).is_err());
     }
 
@@ -374,6 +378,7 @@ mod tests {
             atmosphere_profile: None,
             thermal_column: Some(column),
             volatile_inventory: None,
+            volatile_geology: None,
         }).is_err());
     }
 }
