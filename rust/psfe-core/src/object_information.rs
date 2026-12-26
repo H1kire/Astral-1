@@ -141,7 +141,8 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.environment, passport,
         &["surfaceGravityMPerS2", "escapeVelocityMS", "stellarFluxWm2",
-          "parentTidalHeatingWm2", "radiationEnvironment"],
+          "parentTidalHeatingWm2", "radiationEnvironment", "orbitalEnvironment",
+          "sourceAnnulusIndex", "origin"],
         "satellite planetary-generation passport");
     if let Some(caveats) = passport.get("caveats").and_then(Value::as_array) {
         info.caveats.extend(caveats.iter().filter_map(Value::as_str).map(str::to_owned));
