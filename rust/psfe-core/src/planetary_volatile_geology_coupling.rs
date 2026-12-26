@@ -736,7 +736,7 @@ mod batch_tests {
 
         let duplicate = inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16);
         assert!(evolve_planetary_volatile_geology_batch(&batch(vec![duplicate.clone(), duplicate])).is_err());
-
+    }
 
     #[test]
     fn geology_batch_can_be_packaged_as_static_planet_generation_export() {
@@ -763,6 +763,7 @@ mod batch_tests {
                 body_radius_m: structure.body_radius_m,
                 structure: Some(structure),
                 atmosphere_profile: Some(atmosphere),
+                cloud_condensation: None,
                 thermal_column: None,
                 volatile_inventory: None,
                 volatile_geology: Some(result),
@@ -770,6 +771,5 @@ mod batch_tests {
         ).unwrap();
         assert!(export.volatile_geology.is_some());
         assert_eq!(export.schema_version, 1);
-    }
     }
 }
