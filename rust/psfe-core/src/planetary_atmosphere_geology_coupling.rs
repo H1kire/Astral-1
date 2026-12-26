@@ -34,6 +34,7 @@ pub struct PlanetaryAtmosphereGeologyCouplingSnapshot {
     pub atmosphere_radiative_closure_error_j_m2: f64,
     pub geology_energy_closure_error_j_m2: f64,
     pub combined_energy_closure_error_j_m2: f64,
+    pub combined_energy_closure_relative_error: f64,
     pub caveats: Vec<String>,
 }
 
@@ -91,6 +92,11 @@ pub fn evolve_planetary_atmosphere_geology_coupling(
         -atmosphere.radiative_energy_closure_error_w_m2 * radiative_input.timestep_seconds;
     let geology_closure_j_m2 = geology.energy_closure_error_j_m2;
     let combined_closure = atmosphere_closure_j_m2 + geology_closure_j_m2;
+    let closure_scale = geology.initial_column_energy_j_m2.abs()
+        .max(geology.final_column_energy_j_m2.abs())
+        .max(geology.total_external_energy_input_j_m2.abs())
+        .max(1.0);
+    let combined_closure_relative = combined_closure.abs() / closure_scale;
 
     Ok(PlanetaryAtmosphereGeologyCouplingSnapshot {
         body_id: geology.body_id.clone(),
@@ -100,6 +106,7 @@ pub fn evolve_planetary_atmosphere_geology_coupling(
         atmosphere_radiative_closure_error_j_m2: atmosphere_closure_j_m2,
         geology_energy_closure_error_j_m2: geology_closure_j_m2,
         combined_energy_closure_error_j_m2: combined_closure,
+        combined_energy_closure_relative_error: combined_closure_relative,
         caveats: vec![
             "One split step is used: atmospheric grey radiation and dry convection, followed by conductive exchange through a representative surface-crust-upper-mantle column.".into(),
             "The surface radiative flux is transferred exactly once. The atmosphere solver's isolated surface-temperature estimate is diagnostic and is not applied as a second surface update.".into(),
@@ -194,7 +201,7 @@ mod tests {
         let expected_flux = result.atmosphere.radiative.surface_net_radiative_flux_w_m2;
         assert!((result.transferred_surface_radiative_flux_w_m2 - expected_flux).abs() < 1.0e-12);
         assert!((result.geology.surface_energy_input_j_m2 - expected_flux).abs() < 1.0e-9);
-        assert!(result.combined_energy_closure_error_j_m2.abs() < 1.0e-6);
+        assert!(result.combined_energy_closure_relative_error < 1.0e-12);
         assert_ne!(
             result.geology.layers[0].temperature_after_k,
             result.atmosphere.radiative.surface_temperature_after_k
