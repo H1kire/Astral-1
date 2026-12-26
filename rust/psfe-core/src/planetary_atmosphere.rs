@@ -700,3 +700,161 @@ mod atmospheric_condensation_tests {
         assert!(evaluate_atmospheric_condensation(&invalid).is_err());
     }
 }
+
+
+// -----------------------------------------------------------------------------
+// Static coupling of equilibrium cloud condensates into the vertical profile.
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCloudProfileCouplingInput {
+    pub profile: AtmosphericVerticalProfileInput,
+    pub condensation: AtmosphericCondensationInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AtmosphericCloudProfileCouplingSnapshot {
+    pub profile: AtmosphericVerticalProfileSnapshot,
+    pub condensation: AtmosphericCondensationSnapshot,
+    pub caveats: Vec<String>,
+}
+
+/// Derive cloud mass fractions from the equilibrium condensate calculation and
+/// place them into the static hydrostatic atmosphere profile exported to the game.
+pub fn build_atmospheric_cloud_profile_coupling(
+    input: &AtmosphericCloudProfileCouplingInput,
+) -> Result<AtmosphericCloudProfileCouplingSnapshot, String> {
+    if input.profile.body_id != input.condensation.body_id {
+        return Err("Atmosphere profile and condensation body IDs must match.".into());
+    }
+    if input.profile.layers.len() != input.condensation.layers.len() {
+        return Err("Atmosphere profile and condensation layer counts must match.".into());
+    }
+    let gravity = G * input.profile.body_mass_kg / input.profile.body_radius_m.powi(2);
+    let area = 4.0 * PI * input.profile.body_radius_m.powi(2);
+    if !gravity.is_finite() || gravity <= 0.0 || !area.is_finite() || area <= 0.0 {
+        return Err("Atmospheric cloud coupling requires valid planetary gravity and surface area.".into());
+    }
+
+    let mut profile_input = input.profile.clone();
+    for (profile_layer, condensation_layer) in profile_input.layers.iter_mut()
+        .zip(input.condensation.layers.iter())
+    {
+        if profile_layer.id != condensation_layer.id {
+            return Err("Atmosphere and condensation layer IDs/order must match.".into());
+        }
+        let expected_pressure = (profile_layer.top_pressure_pa * profile_layer.bottom_pressure_pa).sqrt();
+        let pressure_scale = expected_pressure.abs().max(condensation_layer.pressure_pa.abs()).max(1.0);
+        if (expected_pressure - condensation_layer.pressure_pa).abs() > 1.0e-5 * pressure_scale {
+            return Err("Condensation pressure must match the geometric-mean pressure of its profile layer.".into());
+        }
+        let expected_temperature = 0.5 * (profile_layer.top_temperature_k + profile_layer.bottom_temperature_k);
+        let temperature_scale = expected_temperature.abs().max(condensation_layer.temperature_k.abs()).max(1.0);
+        if (expected_temperature - condensation_layer.temperature_k).abs() > 1.0e-5 * temperature_scale {
+            return Err("Condensation temperature must match the mean temperature of its profile layer.".into());
+        }
+        let hydrostatic_layer_mass = area
+            * (profile_layer.bottom_pressure_pa - profile_layer.top_pressure_pa) / gravity;
+        let supplied_layer_mass = condensation_layer.dry_gas_mass_kg
+            + condensation_layer.condensables.iter().map(|x| x.total_mass_kg).sum::<f64>();
+        let mass_scale = hydrostatic_layer_mass.abs().max(supplied_layer_mass.abs()).max(1.0);
+        if !hydrostatic_layer_mass.is_finite()
+            || !supplied_layer_mass.is_finite()
+            || (hydrostatic_layer_mass - supplied_layer_mass).abs() > 5.0e-3 * mass_scale
+        {
+            return Err("Condensation-layer gas and volatile inventory must close to its hydrostatic pressure-column mass.".into());
+        }
+    }
+
+    let condensation = evaluate_atmospheric_condensation(&input.condensation)?;
+    for (profile_layer, condensation_layer) in profile_input.layers.iter_mut()
+        .zip(condensation.layers.iter())
+    {
+        let layer_mass = profile_layer.bottom_pressure_pa
+            .sub(profile_layer.top_pressure_pa) * area / gravity;
+        if layer_mass <= 0.0 || !layer_mass.is_finite() {
+            return Err("Atmospheric profile layer has invalid hydrostatic mass.".into());
+        }
+        profile_layer.cloud_condensate_mass_fraction =
+            condensation_layer.total_condensate_mass_kg / layer_mass;
+        if !profile_layer.cloud_condensate_mass_fraction.is_finite()
+            || !(0.0..=1.0).contains(&profile_layer.cloud_condensate_mass_fraction)
+        {
+            return Err("Derived cloud condensate mass fraction must be in [0, 1].".into());
+        }
+    }
+    let profile = build_atmospheric_vertical_profile(&profile_input)?;
+    Ok(AtmosphericCloudProfileCouplingSnapshot {
+        profile,
+        condensation,
+        caveats: vec![
+            "Cloud condensate fractions are derived from the supplied equilibrium layer inventories and embedded in the static vertical profile.".into(),
+            "Gas composition fractions remain caller-supplied; the coupling does not perform atmospheric chemistry or vertical resupply after condensation.".into(),
+            "Condensation remains a reduced-order equilibrium closure, not time-dependent cloud microphysics, precipitation or radiative feedback.".into(),
+            "The resulting profile is generation data for rendering. Astral-1 does not evolve clouds or atmospheric layers at runtime.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod cloud_profile_coupling_tests {
+    use super::*;
+
+    fn sample_coupling() -> AtmosphericCloudProfileCouplingInput {
+        let profile = super::vertical_profile_tests::sample();
+        let gravity = G * profile.body_mass_kg / profile.body_radius_m.powi(2);
+        let area = 4.0 * PI * profile.body_radius_m.powi(2);
+        let layers = profile.layers.iter().map(|layer| {
+            let layer_mass = area * (layer.bottom_pressure_pa - layer.top_pressure_pa) / gravity;
+            let volatile_mass = layer_mass * 1.0e-8;
+            AtmosphericCondensationLayerInput {
+                id: layer.id.clone(),
+                pressure_pa: (layer.top_pressure_pa * layer.bottom_pressure_pa).sqrt(),
+                temperature_k: 0.5 * (layer.top_temperature_k + layer.bottom_temperature_k),
+                dry_gas_mass_kg: layer_mass - volatile_mass,
+                dry_gas_mean_molecular_mass_kg_per_mol: 0.029,
+                condensables: vec![CondensableInventoryInput {
+                    species: CondensableSpecies::Water,
+                    total_mass_kg: volatile_mass,
+                    initial_vapour_mass_kg: volatile_mass,
+                }],
+            }
+        }).collect();
+        AtmosphericCloudProfileCouplingInput {
+            profile,
+            condensation: AtmosphericCondensationInput {
+                body_id: "profile-world".into(),
+                layers,
+            },
+        }
+    }
+
+    #[test]
+    fn equilibrium_condensates_are_embedded_in_static_vertical_cloud_profile() {
+        let result = build_atmospheric_cloud_profile_coupling(&sample_coupling()).unwrap();
+        assert_eq!(result.profile.layers.len(), 2);
+        assert_eq!(result.condensation.layers.len(), 2);
+        for (profile_layer, condensation_layer) in result.profile.layers.iter()
+            .zip(result.condensation.layers.iter())
+        {
+            let expected = condensation_layer.total_condensate_mass_kg
+                / (profile_layer.bottom_pressure_pa - profile_layer.top_pressure_pa)
+                * result.profile.surface_gravity_m_per_s2
+                / (4.0 * PI * super::vertical_profile_tests::sample().body_radius_m.powi(2));
+            assert!((profile_layer.cloud_condensate_mass_fraction - expected).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn rejects_cloud_layers_that_do_not_match_hydrostatic_profile() {
+        let mut input = sample_coupling();
+        input.condensation.layers[0].pressure_pa *= 1.1;
+        assert!(build_atmospheric_cloud_profile_coupling(&input).is_err());
+
+        let mut input = sample_coupling();
+        input.condensation.layers[0].dry_gas_mass_kg *= 0.5;
+        assert!(build_atmospheric_cloud_profile_coupling(&input).is_err());
+    }
+}
