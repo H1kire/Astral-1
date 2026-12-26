@@ -525,7 +525,7 @@ pub fn apply_circumplanetary_gas_accretion(
         })?;
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
         body.layered_material_composition = if matches!(
-            body.classification.classification,
+            &body.classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
                 | crate::planet_classification::PlanetClass::IceGiant
                 | crate::planet_classification::PlanetClass::MiniNeptune
@@ -658,7 +658,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             hydrostatic_equilibrium_likely: None,
         })?;
         let giant_architecture = matches!(
-            classification.classification,
+            &classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
                 | crate::planet_classification::PlanetClass::IceGiant
                 | crate::planet_classification::PlanetClass::MiniNeptune
