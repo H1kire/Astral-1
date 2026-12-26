@@ -275,17 +275,17 @@ mod tests {
 
     #[test]
     fn superadiabatic_pair_is_adjusted() {
-        let input = sample(220.0, 420.0);
+        let input = sample(220.0, 500.0);
         let result = adjust_atmospheric_convection(&input).unwrap();
         assert!(result.adjusted_pair_count > 0);
-        assert!(result.layers[1].temperature_after_k < 420.0);
+        assert!(result.layers[1].temperature_after_k < 500.0);
         assert!(result.layers[0].temperature_after_k > 220.0);
         assert!(result.convectively_stable);
     }
 
     #[test]
     fn pairwise_adjustment_conserves_column_enthalpy() {
-        let input = sample(220.0, 420.0);
+        let input = sample(220.0, 500.0);
         let result = adjust_atmospheric_convection(&input).unwrap();
         assert!(result.enthalpy_closure_error_j_m2.abs() / result.initial_column_enthalpy_j_m2 < 1.0e-12);
     }
@@ -303,10 +303,10 @@ mod tests {
 
     #[test]
     fn rejects_noncontiguous_or_invalid_layers() {
-        let mut input = sample(220.0, 420.0);
+        let mut input = sample(220.0, 500.0);
         input.layers[1].top_pressure_pa = 900.0;
         assert!(adjust_atmospheric_convection(&input).is_err());
-        let mut input = sample(220.0, 420.0);
+        let mut input = sample(220.0, 500.0);
         input.layers[0].specific_heat_j_kg_k = 0.0;
         assert!(adjust_atmospheric_convection(&input).is_err());
     }
