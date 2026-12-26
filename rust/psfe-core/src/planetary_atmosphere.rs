@@ -519,6 +519,7 @@ pub fn evaluate_atmospheric_condensation(
     let mut output_layers = Vec::with_capacity(input.layers.len());
     let mut total_condensate = 0.0;
     let mut total_latent = 0.0;
+    let mut used_low_temperature_limit = false;
 
     for layer in &input.layers {
         if layer.id.trim().is_empty() || !layer_ids.insert(layer.id.clone()) {
@@ -549,14 +550,16 @@ pub fn evaluate_atmospheric_condensation(
 
             let (molar_mass, triple_t, triple_p, latent_heat, critical_t, minimum_t) =
                 inventory.species.thermodynamic_data();
-            if layer.temperature_k < minimum_t {
-                return Err(format!(
-                    "Temperature is outside the supported saturation approximation for {:?}.",
-                    inventory.species
-                ));
+            let below_saturation_validity = layer.temperature_k < minimum_t;
+            if below_saturation_validity {
+                used_low_temperature_limit = true;
             }
             let gas_constant_specific = 8.314462618 / molar_mass;
-            let saturation_pressure = if layer.temperature_k >= critical_t {
+            let saturation_pressure = if below_saturation_validity {
+                // Below the validated fit range, use the cold-limit closure:
+                // negligible vapour pressure and the local inventory condenses as ice.
+                0.0
+            } else if layer.temperature_k >= critical_t {
                 layer.pressure_pa
             } else {
                 let exponent = latent_heat / gas_constant_specific
@@ -624,13 +627,19 @@ pub fn evaluate_atmospheric_condensation(
         layers: output_layers,
         total_condensate_mass_kg: total_condensate,
         total_latent_energy_change_j: total_latent,
-        caveats: vec![
-            "This is a local equilibrium closure, not a time-dependent cloud microphysics or nucleation model.".into(),
-            "Saturation pressure uses a constant-latent-heat Clausius-Clapeyron approximation anchored at the triple point; validity is limited to the documented temperature interval for each species.".into(),
-            "The caller supplies dry-gas mass and the total local volatile inventory per layer; no vertical transport, precipitation, sedimentation, droplet growth or resupply is inferred.".into(),
-            "Liquid/solid selection uses the triple-point temperature as a simplified phase boundary; pressure-dependent phase diagrams and supercritical mixtures are not resolved.".into(),
-            "Latent energy is reported as a diagnostic and is not fed back into the temperature profile in this stage.".into(),
-        ],
+        caveats: {
+            let mut caveats = vec![
+                "This is a local equilibrium closure, not a time-dependent cloud microphysics or nucleation model.".into(),
+                "Saturation pressure uses a constant-latent-heat Clausius-Clapeyron approximation anchored at the triple point; validity is limited to the documented temperature interval for each species.".into(),
+                "The caller supplies dry-gas mass and the total local volatile inventory per layer; no vertical transport, precipitation, sedimentation, droplet growth or resupply is inferred.".into(),
+                "Liquid/solid selection uses the triple-point temperature as a simplified phase boundary; pressure-dependent phase diagrams and supercritical mixtures are not resolved.".into(),
+                "Latent energy is reported as a diagnostic and is not fed back into the temperature profile in this stage.".into(),
+            ];
+            if used_low_temperature_limit {
+                caveats.push("Below a species' lower saturation-fit validity bound, saturation pressure is set to zero and its local volatile inventory is placed in solid condensate; this is a conservative cold-limit closure, not an extrapolated saturation curve.".into());
+            }
+            caveats
+        },
     })
 }
 
@@ -677,6 +686,17 @@ mod atmospheric_condensation_tests {
         let result = evaluate_atmospheric_condensation(&water_layer(90.0, 1.0e5, 1.0e5)).unwrap();
         assert_eq!(result.layers[0].species[0].condensate_phase, CondensatePhase::Solid);
         assert!(result.total_condensate_mass_kg > 0.0);
+    }
+
+    #[test]
+    fn water_below_saturation_fit_range_uses_solid_cold_limit() {
+        let result = evaluate_atmospheric_condensation(&water_layer(20.0, 1.0e5, 1.0e5)).unwrap();
+        let water = &result.layers[0].species[0];
+        assert_eq!(water.saturation_vapour_pressure_pa, 0.0);
+        assert_eq!(water.final_vapour_mass_kg, 0.0);
+        assert_eq!(water.condensate_mass_kg, 1.0e5);
+        assert_eq!(water.condensate_phase, CondensatePhase::Solid);
+        assert!(result.caveats.iter().any(|item| item.contains("conservative cold-limit closure")));
     }
 
     #[test]
