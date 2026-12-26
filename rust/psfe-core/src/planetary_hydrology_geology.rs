@@ -74,6 +74,24 @@ fn validate_fraction(value: f64, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_layer_geometry(
+    thickness_m: f64,
+    porosity: f64,
+    grain_size_m: Option<f64>,
+    label: &str,
+) -> Result<(), String> {
+    if !thickness_m.is_finite() || thickness_m <= 0.0 {
+        return Err(format!("{label} thickness must be finite and positive."));
+    }
+    if !porosity.is_finite() || !(0.0..=0.85).contains(&porosity) {
+        return Err(format!("{label} porosity must be in [0, 0.85]."));
+    }
+    if let Some(grain_size) = grain_size_m {
+        validate_positive(grain_size, &format!("{label} characteristic grain size"))?;
+    }
+    Ok(())
+}
+
 fn material_factor(kind: SurfaceMaterialKind) -> f64 {
     match kind {
         SurfaceMaterialKind::Regolith => 0.35,
@@ -127,12 +145,22 @@ pub fn derive_regional_hydrology_parameters(
             return Err("Surface-deposit and crust coverage must agree for hydrology derivation.".into());
         }
     }
+    validate_fraction(coverage, "surfaceCoverageFraction")?;
+    if coverage <= 0.0 {
+        return Err("The selected region must have positive surface coverage.".into());
+    }
     let regional_area = input.represented_surface_area_m2 * coverage;
     validate_positive(regional_area, "regionalSurfaceAreaM2")?;
 
     let mut layers = Vec::<HydraulicLayer>::new();
     if let Some(region) = surface {
         for layer in &region.layers {
+            validate_layer_geometry(
+                layer.thickness_m,
+                layer.porosity,
+                Some(layer.characteristic_grain_size_m),
+                "Surface deposit layer",
+            )?;
             layers.push(HydraulicLayer {
                 thickness_m: layer.thickness_m,
                 porosity: layer.porosity,
@@ -144,6 +172,12 @@ pub fn derive_regional_hydrology_parameters(
     }
     if let Some(region) = crust {
         if let Some(layer) = region.layers.first() {
+            validate_layer_geometry(
+                layer.thickness_m,
+                layer.porosity,
+                None,
+                "Crust layer",
+            )?;
             // Crust recipes do not resolve grain size or fracture connectivity.
             // A 1 mm effective grain proxy and a strong connectivity penalty are explicit
             // game-scale assumptions, not a claim about the actual rock permeability.
@@ -281,6 +315,28 @@ mod tests {
             SurfaceMaterialKind::UnconsolidatedSediment, 0.55, 2.0), &req).unwrap();
         assert!(result.infiltration_conductivity_m_s <= MAX_CONDUCTIVITY_M_S);
         assert!(result.infiltration_conductivity_m_s >= MIN_CONDUCTIVITY_M_S);
+    }
+
+    #[test]
+    fn rejects_invalid_surface_layer_geometry() {
+        let mut invalid = structure(SurfaceMaterialKind::Regolith, 0.4, 1.0e-3);
+        invalid.surface_regions[0].layers[0].thickness_m = f64::NAN;
+        assert!(derive_regional_hydrology_parameters(&invalid, &request()).is_err());
+
+        let mut invalid = structure(SurfaceMaterialKind::Regolith, 0.4, 1.0e-3);
+        invalid.surface_regions[0].layers[0].porosity = 0.9;
+        assert!(derive_regional_hydrology_parameters(&invalid, &request()).is_err());
+
+        let mut invalid = structure(SurfaceMaterialKind::Regolith, 0.4, 1.0e-3);
+        invalid.surface_regions[0].layers[0].characteristic_grain_size_m = 0.0;
+        assert!(derive_regional_hydrology_parameters(&invalid, &request()).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_region_coverage() {
+        let mut invalid = structure(SurfaceMaterialKind::Regolith, 0.4, 1.0e-3);
+        invalid.surface_regions[0].surface_coverage_fraction = 1.1;
+        assert!(derive_regional_hydrology_parameters(&invalid, &request()).is_err());
     }
 
     #[test]
