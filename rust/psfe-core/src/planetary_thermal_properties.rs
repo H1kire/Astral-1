@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::planetary_materials::{rock_catalog, Mineral, RockType};
-use crate::planetary_structure::{PlanetaryStructureAssemblySnapshot, SurfaceMaterialKind};
+use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
+use crate::planetary_surface_materials::SurfaceMaterialKind;
 use crate::planetary_thermal_coupling::{
     PlanetaryThermalCouplingInput, PlanetaryThermalLayerInput, ThermalLayerDomain,
 };
