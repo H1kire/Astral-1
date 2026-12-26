@@ -124,9 +124,10 @@ fn apply_satellite_passport(info: &mut CelestialObjectInformation, passport: &Va
           "elementMassFractions", "moleFractions", "materialInventory"],
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.interior, passport,
-        &["planetaryPassport", "structure", "interior", "interiorPhaseProfile",
-          "interiorLayers", "core", "mantle", "crust", "layerMasses", "layerRadii",
-          "giantEnvelope", "giantStructure", "surfaceRegions"],
+        &["planetaryPassport", "structure", "planetaryStructure", "generationPipeline",
+          "interior", "interiorPhaseProfile", "interiorLayers", "core", "mantle",
+          "crust", "iceShell", "layerMasses", "layerRadii", "giantEnvelope",
+          "giantStructure", "surfaceRegions"],
         "satellite planetary-generation passport");
     copy_fields(&mut info.sections.atmosphere, passport,
         &["atmosphere", "atmosphereProfile", "atmosphericComposition",
