@@ -1854,10 +1854,37 @@ pub fn run_formation_pipeline(
                     planetary_post_processing.bodies.iter()
                         .find(|body| body.id == satellite.parent_id),
                 ) else { continue; };
+                let generation = crate::planetary_generation_pipeline::run_satellite_planetary_generation_pipeline(model)?;
                 let mut caveats = model.caveats.clone();
+                caveats.extend(generation.caveats.clone());
                 caveats.push("Satellite solid composition currently uses the parent system's two-zone water-snowline closure; local circumplanetary chemical gradients and isotopic chemistry are not yet resolved.".into());
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
                 let stellar_equilibrium_temperature_k = model.atmosphere.equilibrium_temperature_k;
+                let crust = generation.structure.crust.clone();
+                let atmosphere_profile = generation.atmosphere_clouds.as_ref()
+                    .map(|result| result.profile.clone());
+                let cloud_condensation = generation.atmosphere_clouds.as_ref()
+                    .map(|result| result.condensation.clone());
+                let ice_shell = if model.solid_composition.water_ice >= 0.05 {
+                    model.interior.layers.iter()
+                        .find(|layer| layer.kind == crate::planetary_physics::InteriorLayerKind::VolatileRichLayer)
+                        .map(|layer| serde_json::json!({
+                            "innerRadiusM": layer.inner_radius_m,
+                            "outerRadiusM": layer.outer_radius_m,
+                            "thicknessM": layer.outer_radius_m - layer.inner_radius_m,
+                            "massKg": layer.mass_kg,
+                            "meanDensityKgM3": layer.mean_density_kg_m3,
+                            "eosMaterials": layer.eos_materials,
+                            "subsurfaceOcean": "not-resolved"
+                        }))
+                } else {
+                    None
+                };
+                let atmosphere_regime = if model.atmosphere.atmospheric_mass_kg > 0.0 {
+                    "profiled"
+                } else {
+                    "airless"
+                };
                 let passport = serde_json::json!({
                     "id": model.id,
                     "parentId": satellite.parent_id,
@@ -1873,11 +1900,18 @@ pub fn run_formation_pipeline(
                     "atmosphericElementalInventory": model.atmospheric_elemental_inventory,
                     "materialInventory": model.material_inventory,
                     "structure": model.structure,
+                    "planetaryStructure": generation.structure,
+                    "crust": crust,
+                    "iceShell": ice_shell,
                     "interior": model.interior,
                     "interiorPhaseProfile": model.interior_phase_profile,
+                    "generationPipeline": generation,
                     "giantStructure": model.giant_structure,
                     "giantEnvelope": model.giant_envelope,
                     "atmosphere": model.atmosphere,
+                    "atmosphereRegime": atmosphere_regime,
+                    "atmosphereProfile": atmosphere_profile,
+                    "cloudCondensation": cloud_condensation,
                     "thermal": model.thermal,
                     "orbitalEnvironment": {
                         "parentSemiMajorAxisM": parent.semi_major_axis_m,
