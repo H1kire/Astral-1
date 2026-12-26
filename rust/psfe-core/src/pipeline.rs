@@ -1854,6 +1854,7 @@ pub fn run_formation_pipeline(
             "layeredMaterialComposition": layered_material_composition,
             "atmosphericElementalComposition": atmospheric_elemental_composition,
             "giantEnvelope": giant_envelope,
+            "giantStructure": body.giant_structure,
             "interiorPhaseProfile": body.interior_phase_profile,
             "materialInventory": body.material_inventory,
             "structure": body.structure,
