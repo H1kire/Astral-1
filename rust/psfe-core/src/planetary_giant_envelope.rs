@@ -5,6 +5,8 @@
 //! inventory. It is not a non-ideal H/He equation-of-state or radius solver.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use crate::planetary_materials::{element_catalog, Element};
 
 const G: f64 = 6.67430e-11;
 const H2_METALLIZATION_PRESSURE_PA: f64 = 1.4e11;
@@ -77,6 +79,14 @@ pub struct GiantEnvelopeInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct GiantEnvelopeElementMassFraction {
+    pub element: Element,
+    pub symbol: String,
+    pub mass_fraction_of_layer: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct GiantEnvelopeLayerSnapshot {
     pub kind: GiantEnvelopeLayerKind,
     pub mass_kg: f64,
@@ -89,6 +99,8 @@ pub struct GiantEnvelopeLayerSnapshot {
     pub water_vapour_mass_fraction: f64,
     pub carbon_dioxide_mass_fraction: f64,
     pub nitrogen_mass_fraction: f64,
+    #[serde(default)]
+    pub elemental_mass_fractions: Vec<GiantEnvelopeElementMassFraction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -117,6 +129,41 @@ fn positive(value: f64, name: &str) -> Result<(), String> {
 fn non_negative(value: f64, name: &str) -> Result<(), String> {
     if value.is_finite() && value >= 0.0 { Ok(()) }
     else { Err(format!("{name} must be finite and non-negative.")) }
+}
+
+fn resolve_giant_envelope_layer_elements(
+    layer: &GiantEnvelopeLayerSnapshot,
+) -> Result<Vec<GiantEnvelopeElementMassFraction>, String> {
+    let species_sum = layer.hydrogen_mass_fraction + layer.helium_mass_fraction
+        + layer.water_vapour_mass_fraction + layer.carbon_dioxide_mass_fraction
+        + layer.nitrogen_mass_fraction;
+    if !species_sum.is_finite() || (species_sum - 1.0).abs() > 1.0e-8 {
+        return Err(format!("Giant envelope layer {:?} species fractions must sum to one.", layer.kind));
+    }
+    let mut masses = BTreeMap::<Element, f64>::new();
+    *masses.entry(Element::Hydrogen).or_insert(0.0) += layer.hydrogen_mass_fraction;
+    *masses.entry(Element::Helium).or_insert(0.0) += layer.helium_mass_fraction;
+    let water_hydrogen_fraction = (2.0 * 1.008) / 18.01528;
+    *masses.entry(Element::Hydrogen).or_insert(0.0) += layer.water_vapour_mass_fraction * water_hydrogen_fraction;
+    *masses.entry(Element::Oxygen).or_insert(0.0) += layer.water_vapour_mass_fraction * (1.0 - water_hydrogen_fraction);
+    let co2_carbon_fraction = 12.011 / 44.0095;
+    *masses.entry(Element::Carbon).or_insert(0.0) += layer.carbon_dioxide_mass_fraction * co2_carbon_fraction;
+    *masses.entry(Element::Oxygen).or_insert(0.0) += layer.carbon_dioxide_mass_fraction * (1.0 - co2_carbon_fraction);
+    *masses.entry(Element::Nitrogen).or_insert(0.0) += layer.nitrogen_mass_fraction;
+    let total = masses.values().sum::<f64>();
+    if !total.is_finite() || (total - 1.0).abs() > 1.0e-10 {
+        return Err(format!("Giant envelope layer {:?} elemental fractions do not close.", layer.kind));
+    }
+    let catalogue = element_catalog();
+    Ok(masses.into_iter().map(|(element, mass_fraction_of_layer)| {
+        let definition = catalogue.iter().find(|item| item.element == element)
+            .expect("element catalogue contains all giant envelope species");
+        GiantEnvelopeElementMassFraction {
+            element,
+            symbol: definition.symbol.clone(),
+            mass_fraction_of_layer,
+        }
+    }).collect())
 }
 
 /// Build a generation-time envelope passport for gas giants, ice giants and mini-Neptunes.
@@ -253,6 +300,7 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
             water_vapour_mass_fraction: 0.0,
             carbon_dioxide_mass_fraction: 0.0,
             nitrogen_mass_fraction: 0.0,
+            elemental_mass_fractions: Vec::new(),
         });
     }
     if metallic_fraction > 1.0e-12 {
@@ -283,7 +331,12 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
             water_vapour_mass_fraction: input.water_vapour_mass_kg / volatile_mass,
             carbon_dioxide_mass_fraction: input.carbon_dioxide_mass_kg / volatile_mass,
             nitrogen_mass_fraction: input.nitrogen_mass_kg / volatile_mass,
+            elemental_mass_fractions: Vec::new(),
         });
+    }
+
+    for layer in &mut layers {
+        layer.elemental_mass_fractions = resolve_giant_envelope_layer_elements(layer)?;
     }
 
     let layer_mass: f64 = layers.iter().map(|layer| layer.mass_kg).sum();
@@ -313,6 +366,7 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
             "Molecular-to-metallic hydrogen partition is a smooth pressure-threshold parameterization; the phase boundary depends on temperature and composition in real H/He mixtures.".into(),
             "Temperature profiles use idealized adiabatic indices. Non-ideal H/He equations of state, helium rain, demixing, electron degeneracy and detailed heavy-element gradients are not solved.".into(),
             "The model partitions envelope mass and composition for a static game passport; it does not independently solve the planet radius or time-dependent atmospheric evolution.".into(),
+            "Elemental fractions are derived from the layer's H/He/H2O/CO2/N2 mass fractions by molecular stoichiometry; photochemistry, ionization, trace species and non-ideal chemical reactions are not resolved.".into(),
             "Solid giant interiors separate metal-rich, silicate and volatile-rich reservoirs; high-pressure water phase labels are threshold diagnostics, not a full water/ammonia/methane phase diagram.".into(),
             "Volatile gases are retained as an explicit deep enriched inventory. Their chemical reactions, dissolution in metallic hydrogen and detailed high-pressure ice mixtures require a later thermochemical extension.".into(),
         ],
@@ -358,6 +412,11 @@ mod tests {
         assert!(result.mass_conservation_error_kg.abs() / result.envelope_mass_kg < 1.0e-10);
         assert!(result.characteristic_interior_pressure_pa > 0.0);
         assert_eq!(result.interior_layers.len(), 3);
+        for layer in &result.layers {
+            assert!((layer.elemental_mass_fractions.iter().map(|item| item.mass_fraction_of_layer).sum::<f64>() - 1.0).abs() < 1.0e-10);
+        }
+        assert!(result.layers.iter().find(|layer| layer.kind == GiantEnvelopeLayerKind::MolecularHydrogenHelium)
+            .unwrap().elemental_mass_fractions.iter().any(|item| item.element == Element::Helium));
         assert!(result.interior_mass_conservation_error_kg.abs() / result.interior_layers.iter().map(|layer| layer.mass_kg).sum::<f64>() < 1.0e-10);
     }
 
@@ -368,6 +427,9 @@ mod tests {
         assert!(volatile.water_vapour_mass_fraction > 0.0);
         assert!(volatile.carbon_dioxide_mass_fraction > 0.0);
         assert!((volatile.water_vapour_mass_fraction + volatile.carbon_dioxide_mass_fraction + volatile.nitrogen_mass_fraction - 1.0).abs() < 1.0e-10);
+        for symbol in ["H", "C", "N", "O"] {
+            assert!(volatile.elemental_mass_fractions.iter().any(|item| item.symbol == symbol && item.mass_fraction_of_layer > 0.0));
+        }
     }
 
     #[test]
