@@ -722,6 +722,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-exchange result: {e}")))
     }
 
+    /// Exchange multiple volatile species simultaneously against one shared atmospheric column.
+    #[wasm_bindgen]
+    pub fn exchange_planetary_volatile_batch_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_volatile_cycle::PlanetaryVolatileBatchInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-batch input: {e}")))?;
+        let result = crate::planetary_volatile_cycle::exchange_planetary_volatile_batch(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-batch result: {e}")))
+    }
+
     /// Couple mantle, crust, surface and atmospheric reservoirs for one volatile species.
     #[wasm_bindgen]
     pub fn evolve_planetary_volatile_geology_coupling_json(input_json: &str) -> Result<String, JsValue> {
