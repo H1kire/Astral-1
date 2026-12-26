@@ -168,7 +168,7 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         number(&mut p.sections.orbit, "semiMajorAxisM", planet.semi_major_axis_m, "m", "orbital solution");
         number(&mut p.sections.orbit, "eccentricity", planet.eccentricity, "1", "orbital solution");
         number(&mut p.sections.orbit, "inclinationRad", planet.inclination_rad, "rad", "orbital solution");
-        copy_fields(&mut p.sections.composition, &planet.game_data, &["solidComposition","mineralogicalComposition","composition","bulkComposition","elementalAbundances","volatileInventory","elementMassFractions","moleFractions"], "planetary material-composition pipeline");
+        copy_fields(&mut p.sections.composition, &planet.game_data, &["solidComposition","mineralogicalComposition","layeredMaterialComposition","composition","bulkComposition","elementalAbundances","volatileInventory","elementMassFractions","moleFractions"], "planetary material-composition pipeline");
         copy_fields(&mut p.sections.composition, &planet.game_data, &["materialInventory"], "conserved planetary material ledger");
         copy_fields(&mut p.sections.interior, &planet.game_data, &["structure","interior","interiorLayers","core","mantle","crust","layerMasses","layerRadii","giantEnvelope"], "planetary interior and giant-envelope pipeline");
         copy_fields(&mut p.sections.atmosphere, &planet.game_data, &["atmosphere","atmosphericComposition","atmosphericElementalComposition","surfacePressurePa","meanMolecularWeight","atmosphereMassKg","scaleHeightM"], "planetary atmosphere and elemental-inventory pipeline");
@@ -298,6 +298,7 @@ mod tests {
         assert!(catalog.get("star-a").is_some());
         assert!(catalog.get("planet-a").unwrap().sections.atmosphere.contains_key("atmosphere"));
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("mineralogicalComposition"));
+        assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("layeredMaterialComposition"));
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("solidComposition"));
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("materialInventory"));
         assert!(catalog.get("planet-a").unwrap().sections.interior.contains_key("giantEnvelope"));
