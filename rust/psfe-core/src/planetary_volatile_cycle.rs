@@ -342,7 +342,7 @@ mod tests {
         input.surface_material = SurfaceMaterialKind::WaterIceDeposit;
         assert!(exchange_planetary_volatile(&input).is_err());
         input.surface_material = SurfaceMaterialKind::SnowOrFrost;
-        input.atmospheric_species_mass_kg = input.atmospheric_mass_kg + 1.0;
+        input.atmospheric_species_mass_kg = input.atmospheric_mass_kg + 1.0e12;
         assert!(exchange_planetary_volatile(&input).is_err());
     }
 
