@@ -92,6 +92,14 @@ fn silicate_phase(pressure: f64, temperature: f64) -> (InteriorPhaseKind, f64, f
     }
 }
 
+/// Resolve the reduced-order silicate phase and its first-order density correction.
+pub fn evaluate_silicate_mantle_phase(
+    pressure_pa: f64,
+    temperature_k: f64,
+) -> (InteriorPhaseKind, f64, f64) {
+    silicate_phase(pressure_pa, temperature_k)
+}
+
 fn volatile_phase(pressure: f64, temperature: f64) -> (InteriorPhaseKind, f64, Option<f64>) {
     let p_gpa = pressure / GIGAPASCAL;
     if p_gpa >= 50.0 && temperature >= 1500.0 {
@@ -175,7 +183,7 @@ pub fn resolve_planetary_interior_phase_profile(
             "Silicate boundaries are approximate Earth-like pressure-temperature envelopes; composition, water content and iron fraction shift real phase curves.".into(),
             "Iron solid/liquid assignment uses a pure-iron melting proxy; alloy composition and latent-heat equilibrium are not solved.".into(),
             "Water-ice VI/VII and superionic thresholds are broad screening criteria, not a water phase diagram.".into(),
-            "Phase density multipliers are first-order diagnostic corrections and do not feed back into hydrostatic structure, total radius or mass.".into(),
+            "Phase density multipliers are first-order corrections applied by the generation-time silicate-mantle solver; they are not calibrated mineral free-energy jumps.".into(),
             "This is a static generation-time profile; no interior phase evolution is run during gameplay.".into(),
         ],
     })

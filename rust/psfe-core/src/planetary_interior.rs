@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
 use crate::planetary_materials::{resolve_rock_recipe, RockType};
+use crate::planetary_interior_phases::{evaluate_silicate_mantle_phase, InteriorPhaseKind};
 
 const G: f64 = 6.67430e-11;
 const FOUR_PI_OVER_THREE: f64 = 4.0 * PI / 3.0;
@@ -117,6 +118,9 @@ pub struct MantleShellSnapshot {
     pub thermal_conductivity_w_mk: f64,
     pub mineral_mixture: crate::planetary_materials::MineralMixtureSnapshot,
     pub elemental_mass_fractions: Vec<crate::planetary_materials::ElementalMassFraction>,
+    pub dominant_phase: InteriorPhaseKind,
+    pub phase_density_multiplier: f64,
+    pub phase_transition_margin_pa: f64,
     pub estimated_thermal_diffusivity_m2_s: f64,
     pub rayleigh_number: f64,
     pub convective_tendency: String,
@@ -236,15 +240,45 @@ pub fn build_planetary_interior_with_surface_offset(
         }
         let midpoint_radius = 0.5 * (top_radius + bottom_radius);
         let midpoint_gravity = G * input.body_mass_kg / midpoint_radius.powi(2);
-        let pressure_mid = pressure + 0.5 * shell.reference_density_kg_m3 * midpoint_gravity * shell.thickness_m;
-        let compression = pressure_mid / shell.bulk_modulus_pa;
-        let thermal_expansion = shell.thermal_expansivity_per_k
-            * (shell.mean_temperature_k - shell.reference_temperature_k);
-        let density_factor = 1.0 + compression - thermal_expansion;
-        if !density_factor.is_finite() || density_factor <= 0.1 {
-            return Err(format!("Mantle shell {} produced a non-physical density correction.", shell.id));
+        const PRESSURE_DERIVATIVE: f64 = 4.2;
+        let mut effective_density = shell.reference_density_kg_m3;
+        let mut dominant_phase = InteriorPhaseKind::OlivinePyroxeneAssemblage;
+        let mut phase_density_multiplier = 1.0;
+        let mut phase_transition_margin_pa = 0.0;
+
+        // Close the pressure-density feedback with a Murnaghan compression law,
+        // pressure-softened thermal expansion and a first-order mantle phase jump.
+        for _ in 0..64 {
+            let pressure_mid = pressure
+                + 0.5 * effective_density * midpoint_gravity * shell.thickness_m;
+            let pressure_ratio = PRESSURE_DERIVATIVE * pressure_mid / shell.bulk_modulus_pa;
+            let compression_factor = (1.0 + pressure_ratio)
+                .powf(1.0 / PRESSURE_DERIVATIVE);
+            let alpha_effective = shell.thermal_expansivity_per_k
+                / (1.0 + pressure_ratio).sqrt();
+            let thermal_density_factor = (-alpha_effective
+                * (shell.mean_temperature_k - shell.reference_temperature_k)).exp();
+            let (phase, phase_multiplier, margin) =
+                evaluate_silicate_mantle_phase(pressure_mid, shell.mean_temperature_k);
+            let next_density = shell.reference_density_kg_m3
+                * compression_factor * thermal_density_factor * phase_multiplier;
+            if !next_density.is_finite() || next_density <= 0.0 {
+                return Err(format!("Mantle shell {} produced a non-physical EOS density.", shell.id));
+            }
+            let relative_change = (next_density - effective_density).abs()
+                / effective_density.max(1.0e-12);
+            effective_density = 0.5 * effective_density + 0.5 * next_density;
+            dominant_phase = phase;
+            phase_density_multiplier = phase_multiplier;
+            phase_transition_margin_pa = margin;
+            if relative_change < 1.0e-10 {
+                effective_density = next_density;
+                break;
+            }
         }
-        let effective_density = shell.reference_density_kg_m3 * density_factor;
+        if !effective_density.is_finite() || effective_density <= 0.0 {
+            return Err(format!("Mantle shell {} failed EOS closure.", shell.id));
+        }
         let shell_volume = FOUR_PI_OVER_THREE * (top_radius.powi(3) - bottom_radius.powi(3));
         let shell_mass = shell_volume * effective_density;
         let bottom_pressure = pressure + effective_density * midpoint_gravity * shell.thickness_m;
@@ -281,6 +315,9 @@ pub fn build_planetary_interior_with_surface_offset(
             thermal_conductivity_w_mk: shell.thermal_conductivity_w_mk,
             mineral_mixture: minerals.clone(),
             elemental_mass_fractions: minerals.elemental_mass_fractions.clone(),
+            dominant_phase,
+            phase_density_multiplier,
+            phase_transition_margin_pa,
             estimated_thermal_diffusivity_m2_s: diffusivity,
             rayleigh_number: rayleigh,
             convective_tendency: convective_tendency.into(),
@@ -307,10 +344,10 @@ pub fn build_planetary_interior_with_surface_offset(
         basal_mantle_pressure_pa: pressure,
         caveats: vec![
             "Lithosphere mechanical properties are effective game-scale inputs, not a plate-fracture solver.".into(),
-            "Mantle density uses a first-order linear compression/thermal-expansion correction, not a high-pressure equation of state.".into(),
+            "Mantle density uses a reduced-order Murnaghan pressure-temperature EOS with a first-order silicate phase-density correction; it is not a mineral-specific free-energy model.".into(),
             "Lithostatic pressure uses local constant-gravity shell estimates based on total body mass; deep-interior gravity is therefore approximate.".into(),
             "Rayleigh number is a convection-tendency indicator; no fluid velocity field or time-dependent mantle convection is solved.".into(),
-            "Mantle rock recipes provide reference mineral and elemental composition; phase transitions and partial melting are not yet modelled.".into(),
+            "Mantle phase boundaries are broad Earth-like pressure-temperature proxies; partial melting, latent heat and composition-specific phase diagrams are not solved.".into(),
         ],
     })
 }
@@ -387,6 +424,25 @@ mod tests {
         let expected = input.body_radius_m - input.crust_thickness_m - 120.0
             - input.lithosphere.iter().map(|layer| layer.thickness_m).sum::<f64>();
         assert!((result.mantle[0].top_radius_m - expected).abs() < 1e-8);
+    }
+
+    #[test]
+    fn mantle_eos_and_phase_state_respond_to_pressure_and_temperature() {
+        let baseline = build_planetary_interior(&sample()).unwrap();
+        assert!(baseline.mantle.iter().all(|shell| shell.phase_density_multiplier >= 1.0));
+        assert_ne!(baseline.mantle[0].dominant_phase, baseline.mantle[1].dominant_phase);
+
+        let mut hotter_input = sample();
+        hotter_input.mantle[0].mean_temperature_k += 500.0;
+        let hotter = build_planetary_interior(&hotter_input).unwrap();
+        assert!(hotter.mantle[0].effective_density_kg_m3
+            < baseline.mantle[0].effective_density_kg_m3);
+
+        let mut higher_pressure_input = sample();
+        higher_pressure_input.body_mass_kg *= 1.25;
+        let higher_pressure = build_planetary_interior(&higher_pressure_input).unwrap();
+        assert!(higher_pressure.mantle[1].effective_density_kg_m3
+            > baseline.mantle[1].effective_density_kg_m3);
     }
 
     #[test]
