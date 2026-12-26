@@ -601,6 +601,21 @@ mod tests {
     }
 
     #[test]
+    fn giant_material_architecture_has_deep_volatile_mantle_and_no_crust() {
+        let result = resolve_giant_planet_layered_material_composition(&sample()).unwrap();
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Core));
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Mantle));
+        assert!(result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::VolatileRichMantle));
+        assert!(!result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::Crust));
+        assert!(!result.layers.iter().any(|layer| layer.layer == PlanetaryMaterialLayerKind::VolatileRichSurface));
+        let volatile = result.layers.iter().find(|layer| layer.layer == PlanetaryMaterialLayerKind::VolatileRichMantle).unwrap();
+        assert!(volatile.mineral_inventory.iter().any(|item| item.mineral == Mineral::WaterIce));
+        assert!(volatile.organic_matter_mass_kg > 0.0);
+        assert!((result.layers.iter().map(|layer| layer.mass_kg).sum::<f64>()
+            - result.solid_mass_kg).abs() / result.solid_mass_kg < 1.0e-10);
+    }
+
+    #[test]
     fn atmospheric_species_resolve_to_a_closed_elemental_inventory() {
         let result = resolve_atmospheric_elemental_inventory(&AtmosphericElementalInventoryInput {
             body_id: "air-world".into(),
