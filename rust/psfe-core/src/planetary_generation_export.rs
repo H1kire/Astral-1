@@ -24,9 +24,6 @@ pub struct PlanetaryGenerationExportInput {
     /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
     #[serde(default)]
     pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
-    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
-    #[serde(default)]
-    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     /// Per-layer equilibrium cloud condensate phases and masses for static rendering.
     #[serde(default)]
@@ -49,6 +46,9 @@ pub struct PlanetaryGenerationExportSnapshot {
     pub body_mass_kg: f64,
     pub body_radius_m: f64,
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
+    /// Unified hydrostatic solid-interior plus H/He-envelope structure for gas/ice giants.
+    #[serde(default)]
+    pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
     pub cloud_condensation: Option<AtmosphericCondensationSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
