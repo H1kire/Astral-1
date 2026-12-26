@@ -64,8 +64,8 @@ fn close(a: f64, b: f64, tolerance: f64) -> bool {
 
 /// Run all supplied planetary generation components in a deterministic dependency order.
 ///
-/// Optional components remain optional for valid airless, atmosphere-only or reduced
-/// test configurations. When a component is supplied, all shared IDs, geometry,
+/// The solid-structure assembly is required; atmosphere, volatile geology and thermal
+/// coupling are optional. When a component is supplied, shared IDs, geometry,
 /// atmospheric mass and thermal hand-offs are checked before the final export is built.
 pub fn run_planetary_generation_pipeline(
     input: &PlanetaryGenerationPipelineInput,
