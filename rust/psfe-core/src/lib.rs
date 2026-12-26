@@ -33,6 +33,7 @@ pub mod stellar_evolution;
 pub mod stellar_birth;
 pub mod planetary_materials;
 pub mod planetary_material_composition;
+pub mod planetary_giant_envelope;
 pub mod planetary_surface_materials;
 pub mod planetary_surface_phase_change;
 pub mod planetary_surface_atmosphere_exchange;
