@@ -291,9 +291,9 @@ pub fn build_planetary_thermal_column_from_structure(
             thickness_m: lithosphere_layer.thickness_m,
             density_kg_m3: properties.bulk_density_kg_m3,
             specific_heat_j_kg_k: properties.specific_heat_j_kg_k,
-            // Keep the conductivity used by the interior mechanics/heat-flux model
-            // so the same lithosphere does not silently acquire two conductivities.
-            thermal_conductivity_w_mk: lithosphere_layer.thermal_conductivity_w_mk,
+            // The thermal column uses its temperature-adjusted effective conductivity;
+            // the interior mechanics snapshot remains unchanged and retains its own value.
+            thermal_conductivity_w_mk: properties.thermal_conductivity_w_mk,
             temperature_k: lithosphere_layer.mean_temperature_k,
         });
         rock_models.push(Some((lithosphere_layer.rock, lithosphere_layer.porosity)));
@@ -392,7 +392,7 @@ pub fn build_planetary_thermal_column_from_structure(
             "Rock heat capacity and conductivity use bounded game-scale temperature corrections at each layer's current temperature; pressure dependence, anisotropy and phase changes remain omitted.".into(),
             "With non-zero basal heat flux, initial layer-centre temperatures and rock conductivities are iterated together as a steady 1D conductive profile; zero flux preserves geology/interior temperatures and evaluates rock properties at those temperatures.".into(),
             "The geothermal profile assumes the basal flux crosses every layer unchanged; it is an initialization approximation, not a planetary cooling-history or convective-mantle solver.".into(),
-            "Lithosphere density and heat capacity are derived from its dominant rock recipe and porosity; the conductivity already used by the interior mechanics model is retained for consistency.".into(),
+            "The thermal column derives lithosphere heat capacity and conductivity from its dominant rock recipe, porosity and current temperature; the separate interior mechanics snapshot is not modified.".into(),
             "The returned surface heat flux is zero by design; the atmosphere-geology coupling supplies radiative flux exactly once.".into(),
         ],
     })
@@ -536,11 +536,15 @@ mod tests {
         assert_eq!(result.thermal_input.layers[4].domain, ThermalLayerDomain::UpperMantle);
         assert!(result.thermal_input.layers[2].density_kg_m3 > 0.0);
         assert!(result.thermal_input.layers[2].specific_heat_j_kg_k > 0.0);
-        assert_eq!(result.thermal_input.layers[2].thermal_conductivity_w_mk, 2.5);
+        let expected_lithosphere = derive_rock_thermal_properties_at_temperature(
+            RockType::Basalt, 0.08, result.thermal_input.layers[2].temperature_k,
+        ).unwrap();
+        assert!((result.thermal_input.layers[2].thermal_conductivity_w_mk
+            - expected_lithosphere.thermal_conductivity_w_mk).abs() < 1.0e-10);
         assert_eq!(result.thermal_input.surface_net_heat_flux_w_m2, 0.0);
         assert!(result.thermal_input.layers[0].temperature_k > 290.0);
         assert!(result.thermal_input.layers.windows(2).all(|pair| pair[1].temperature_k > pair[0].temperature_k));
-        let expected_lithosphere_cp = derive_rock_thermal_properties(RockType::Basalt, 0.08).unwrap().specific_heat_j_kg_k;
+        let expected_lithosphere_cp = expected_lithosphere.specific_heat_j_kg_k;
         assert!((result.thermal_input.layers[2].specific_heat_j_kg_k - expected_lithosphere_cp).abs() < 1.0e-10);
         assert!(result.thermal_input.layers.iter().all(|layer| layer.thermal_conductivity_w_mk > 0.0));
     }
