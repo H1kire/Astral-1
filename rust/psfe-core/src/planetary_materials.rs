@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum Element {
-    Hydrogen, Carbon, Oxygen, Sodium, Magnesium, Aluminium, Silicon, Sulfur,
+    Hydrogen, Helium, Carbon, Nitrogen, Oxygen, Sodium, Magnesium, Aluminium, Silicon, Sulfur,
     Potassium, Calcium, Titanium, Chromium, Manganese, Iron, Nickel,
 }
 
@@ -28,6 +28,8 @@ pub fn element_catalog() -> Vec<ElementDefinition> {
     use Element::*;
     vec![
         ElementDefinition { element: Hydrogen, symbol: "H".into(), atomic_weight_g_mol: 1.008 },
+        ElementDefinition { element: Helium, symbol: "He".into(), atomic_weight_g_mol: 4.002602 },
+        ElementDefinition { element: Nitrogen, symbol: "N".into(), atomic_weight_g_mol: 14.007 },
         ElementDefinition { element: Carbon, symbol: "C".into(), atomic_weight_g_mol: 12.011 },
         ElementDefinition { element: Oxygen, symbol: "O".into(), atomic_weight_g_mol: 15.999 },
         ElementDefinition { element: Sodium, symbol: "Na".into(), atomic_weight_g_mol: 22.989769 },
