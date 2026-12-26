@@ -13,6 +13,9 @@ use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanetaryGenerationExportInput {
+    pub body_id: String,
+    pub body_mass_kg: f64,
+    pub body_radius_m: f64,
     /// At least one of structure or atmosphere_profile must be supplied.
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
@@ -55,12 +58,26 @@ pub fn build_planetary_generation_export(
         return Err("At least a solid structure or atmospheric profile is required.".into());
     }
 
-    let (body_id, body_mass_kg, body_radius_m) = if let Some(structure) = &input.structure {
-        if structure.body_id.trim().is_empty() {
-            return Err("Structure body ID must not be empty.".into());
+    if input.body_id.trim().is_empty() {
+        return Err("Export body ID must not be empty.".into());
+    }
+    positive(input.body_mass_kg, "bodyMassKg")?;
+    positive(input.body_radius_m, "bodyRadiusM")?;
+    let body_id = input.body_id.clone();
+    let body_mass_kg = input.body_mass_kg;
+    let body_radius_m = input.body_radius_m;
+
+    if let Some(structure) = &input.structure {
+        if structure.body_id != body_id {
+            return Err("Structure body ID must match the planetary export.".into());
         }
         positive(structure.body_mass_kg, "structure.bodyMassKg")?;
         positive(structure.body_radius_m, "structure.bodyRadiusM")?;
+        if !close(structure.body_mass_kg, body_mass_kg)
+            || !close(structure.body_radius_m, body_radius_m)
+        {
+            return Err("Structure mass/radius must match the planetary export.".into());
+        }
         if !structure.accounted_solid_mass_kg.is_finite()
             || structure.accounted_solid_mass_kg < 0.0
             || !structure.unassigned_mass_kg.is_finite()
@@ -72,33 +89,11 @@ pub fn build_planetary_generation_export(
         {
             return Err("Structure mass ledger must close to its declared body mass.".into());
         }
-        (
-            structure.body_id.clone(),
-            structure.body_mass_kg,
-            structure.body_radius_m,
-        )
-    } else {
-        let atmosphere = input.atmosphere_profile.as_ref().unwrap();
-        if atmosphere.body_id.trim().is_empty() {
-            return Err("Atmospheric profile body ID must not be empty.".into());
-        }
-        positive(atmosphere.body_mass_kg, "atmosphereProfile.bodyMassKg")?;
-        positive(atmosphere.body_radius_m, "atmosphereProfile.bodyRadiusM")?;
-        (
-            atmosphere.body_id.clone(),
-            atmosphere.body_mass_kg,
-            atmosphere.body_radius_m,
-        )
-    };
+    }
 
     if let Some(atmosphere) = &input.atmosphere_profile {
         if atmosphere.body_id != body_id {
             return Err("Structure and atmosphere profile body IDs must match.".into());
-        }
-        if !close(atmosphere.body_mass_kg, body_mass_kg)
-            || !close(atmosphere.body_radius_m, body_radius_m)
-        {
-            return Err("Structure and atmosphere profile mass/radius must describe the same body.".into());
         }
         if !atmosphere.atmospheric_mass_kg.is_finite()
             || atmosphere.atmospheric_mass_kg < 0.0
@@ -154,7 +149,7 @@ pub fn build_planetary_generation_export(
 mod tests {
     use super::*;
     use crate::planetary_structure::PlanetaryBodyArchetype;
-    use crate::planetary_thermal_coupling::PlanetaryThermalLayerDomain;
+    use crate::planetary_thermal_coupling::ThermalLayerDomain;
 
     fn structure() -> PlanetaryStructureAssemblySnapshot {
         PlanetaryStructureAssemblySnapshot {
@@ -196,7 +191,7 @@ mod tests {
             timestep_seconds: 1.0e6,
             layers: vec![crate::planetary_thermal_coupling::PlanetaryThermalLayerSnapshot {
                 id: "surface".into(),
-                domain: PlanetaryThermalLayerDomain::Surface,
+                domain: ThermalLayerDomain::Surface,
                 areal_heat_capacity_j_m2_k: 1.0e6,
                 temperature_before_k: 280.0,
                 temperature_after_k: 281.0,
@@ -219,6 +214,9 @@ mod tests {
     #[test]
     fn packages_solid_structure_and_atmosphere_under_one_body_identity() {
         let result = build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(),
+            body_mass_kg: 1.0e20,
+            body_radius_m: 1.0e6,
             structure: Some(structure()),
             atmosphere_profile: Some(atmosphere()),
             thermal_column: Some(thermal()),
@@ -244,12 +242,14 @@ mod tests {
     #[test]
     fn rejects_missing_components_and_mismatched_body_ids() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: None, atmosphere_profile: None, thermal_column: None,
         }).is_err());
 
         let mut profile = atmosphere();
         profile.body_id = "other".into();
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(structure()),
             atmosphere_profile: Some(profile),
             thermal_column: None,
@@ -269,6 +269,7 @@ mod tests {
         let mut solid = structure();
         solid.unassigned_mass_kg = 1.0;
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(solid),
             atmosphere_profile: None,
             thermal_column: None,
@@ -280,6 +281,7 @@ mod tests {
         let mut column = thermal();
         column.body_id = "other".into();
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
+            body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
             structure: Some(structure()),
             atmosphere_profile: None,
             thermal_column: Some(column),
