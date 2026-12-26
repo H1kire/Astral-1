@@ -765,6 +765,18 @@ mod tests {
         assert_eq!(body.interior_phase_profile.body_id, body.id);
         assert_eq!(body.interior_phase_profile.samples.len(), body.interior.radial_profile.len());
         assert!(body.interior_phase_profile.samples.iter().all(|sample| sample.phase_adjusted_density_kg_m3 > 0.0));
+        let is_giant = matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        );
+        assert_eq!(body.giant_envelope.is_some(), is_giant);
+        if let Some(envelope) = &body.giant_envelope {
+            assert!((envelope.mass_conservation_error_kg / envelope.envelope_mass_kg.max(1.0)).abs() < 1e-8);
+            assert!(!envelope.interior_layers.is_empty());
+            assert!(!envelope.layers.is_empty());
+        }
         assert_eq!(body.atmosphere.integration_step_count, 1024);
         assert_eq!(body.classification.id, "embryo-test");
         assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
