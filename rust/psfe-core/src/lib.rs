@@ -36,6 +36,7 @@ pub mod planetary_surface_materials;
 pub mod planetary_surface_phase_change;
 pub mod planetary_surface_atmosphere_exchange;
 pub mod planetary_surface_atmosphere_thermal_coupling;
+pub mod planetary_surface_water_cycle;
 pub mod planetary_crust;
 pub mod planetary_interior;
 pub mod planetary_core;
@@ -652,6 +653,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result)
             .map_err(|e| JsValue::from_str(&format!("Could not serialize surface-atmosphere thermal-coupling result: {e}")))
+    }
+
+    /// Evolve surface ice, liquid water and atmospheric H2O vapour with a closed mass budget.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_surface_water_cycle_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_surface_water_cycle::PlanetarySurfaceWaterCycleInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary surface-water-cycle input: {e}")))?;
+        let result = crate::planetary_surface_water_cycle::evolve_planetary_surface_water_cycle(&input)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary surface-water-cycle result: {e}")))
     }
 
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
