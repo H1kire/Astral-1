@@ -612,6 +612,22 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary thermal-coupling result: {e}")))
     }
 
+    /// Advance a conservative thermal column with explicit surface phase-change state.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_thermal_phase_step_json(input_json: &str) -> Result<String, JsValue> {
+        let request: crate::planetary_thermal_properties::PlanetaryThermalPhaseStepInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid phase-aware thermal-step input: {e}")))?;
+        let result = crate::planetary_thermal_properties::evolve_planetary_thermal_coupling_with_surface_phase_change(
+            &request.thermal_input,
+            &request.rock_layers,
+            &request.surface_layers,
+            &request.phase_layers,
+        ).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize phase-aware thermal step: {e}")))
+    }
+
     /// Derive a regional surface-crust-upper-mantle thermal column from an assembled planetary structure.
     #[wasm_bindgen]
     pub fn build_planetary_thermal_column_json(input_json: &str) -> Result<String, JsValue> {
