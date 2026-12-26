@@ -25,6 +25,35 @@ pub enum GiantEnvelopeLayerKind {
     VolatileEnrichedGas,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum GiantInteriorLayerKind {
+    MetalRichCore,
+    SilicateMantle,
+    VolatileRichMantle,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum GiantVolatilePhase {
+    WaterIceIh,
+    HighPressureWaterIce,
+    SuperionicWater,
+    DenseVolatileFluid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GiantInteriorLayerSnapshot {
+    pub kind: GiantInteriorLayerKind,
+    pub mass_kg: f64,
+    pub pressure_pa: f64,
+    pub temperature_k: f64,
+    pub water_ice_mass_fraction: f64,
+    pub carbonaceous_mass_fraction: f64,
+    pub volatile_phase: Option<GiantVolatilePhase>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GiantEnvelopeInput {
@@ -33,6 +62,10 @@ pub struct GiantEnvelopeInput {
     pub total_mass_kg: f64,
     pub radius_m: f64,
     pub solid_mass_kg: f64,
+    pub iron_mass_kg: f64,
+    pub silicate_mass_kg: f64,
+    pub water_ice_mass_kg: f64,
+    pub carbonaceous_mass_kg: f64,
     pub envelope_mass_kg: f64,
     pub equilibrium_temperature_k: f64,
     pub intrinsic_temperature_k: Option<f64>,
@@ -69,6 +102,8 @@ pub struct GiantEnvelopeSnapshot {
     pub characteristic_interior_pressure_pa: f64,
     pub hydrogen_metallization_pressure_pa: f64,
     pub estimated_metallic_hydrogen_mass_fraction: f64,
+    pub interior_layers: Vec<GiantInteriorLayerSnapshot>,
+    pub interior_mass_conservation_error_kg: f64,
     pub layers: Vec<GiantEnvelopeLayerSnapshot>,
     pub mass_conservation_error_kg: f64,
     pub caveats: Vec<String>,
@@ -91,6 +126,12 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
     positive(input.radius_m, "radiusM")?;
     positive(input.solid_mass_kg, "solidMassKg")?;
     positive(input.envelope_mass_kg, "envelopeMassKg")?;
+    for (value, name) in [
+        (input.iron_mass_kg, "ironMassKg"),
+        (input.silicate_mass_kg, "silicateMassKg"),
+        (input.water_ice_mass_kg, "waterIceMassKg"),
+        (input.carbonaceous_mass_kg, "carbonaceousMassKg"),
+    ] { non_negative(value, name)?; }
     positive(input.equilibrium_temperature_k, "equilibriumTemperatureK")?;
     if let Some(value) = input.intrinsic_temperature_k { positive(value, "intrinsicTemperatureK")?; }
     for (value, name) in [
@@ -104,10 +145,15 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
         + input.carbon_dioxide_mass_kg + input.nitrogen_mass_kg;
     let envelope_species_mass = input.hydrogen_helium_mass_kg + volatile_mass;
     let total_error = input.solid_mass_kg + input.envelope_mass_kg - input.total_mass_kg;
+    let interior_error = input.iron_mass_kg + input.silicate_mass_kg
+        + input.water_ice_mass_kg + input.carbonaceous_mass_kg - input.solid_mass_kg;
     let species_error = envelope_species_mass - input.envelope_mass_kg;
     let tolerance = input.total_mass_kg.max(1.0) * 1.0e-8;
     if total_error.abs() > tolerance {
         return Err("Solid and envelope masses must close to total planet mass.".into());
+    }
+    if interior_error.abs() > input.solid_mass_kg.max(1.0) * 1.0e-8 {
+        return Err("Iron, silicate, water-ice and carbonaceous interior inventories must close to solid mass.".into());
     }
     if species_error.abs() > input.envelope_mass_kg.max(1.0) * 1.0e-8 {
         return Err("H/He and volatile gas species must close to the envelope mass.".into());
@@ -144,6 +190,52 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
     let metallic_bottom_temperature = (molecular_bottom_temperature
         * (base_pressure / transition_pressure).powf((metallic_gamma - 1.0) / metallic_gamma))
         .min(100_000.0);
+
+    let solid_volatile_mass = input.water_ice_mass_kg + input.carbonaceous_mass_kg;
+    let volatile_phase = if solid_volatile_mass <= 0.0 {
+        None
+    } else if input.water_ice_mass_kg <= 0.0 {
+        Some(GiantVolatilePhase::DenseVolatileFluid)
+    } else if characteristic_pressure >= 1.0e11 && metallic_bottom_temperature >= 2_000.0 {
+        Some(GiantVolatilePhase::SuperionicWater)
+    } else if characteristic_pressure >= 2.0e9 {
+        Some(GiantVolatilePhase::HighPressureWaterIce)
+    } else {
+        Some(GiantVolatilePhase::WaterIceIh)
+    };
+    let interior_layers = vec![
+        GiantInteriorLayerSnapshot {
+            kind: GiantInteriorLayerKind::MetalRichCore,
+            mass_kg: input.iron_mass_kg,
+            pressure_pa: characteristic_pressure,
+            temperature_k: metallic_bottom_temperature,
+            water_ice_mass_fraction: 0.0,
+            carbonaceous_mass_fraction: 0.0,
+            volatile_phase: None,
+        },
+        GiantInteriorLayerSnapshot {
+            kind: GiantInteriorLayerKind::SilicateMantle,
+            mass_kg: input.silicate_mass_kg,
+            pressure_pa: characteristic_pressure * 0.65,
+            temperature_k: (surface_temperature + metallic_bottom_temperature) * 0.5,
+            water_ice_mass_fraction: 0.0,
+            carbonaceous_mass_fraction: 0.0,
+            volatile_phase: None,
+        },
+        GiantInteriorLayerSnapshot {
+            kind: GiantInteriorLayerKind::VolatileRichMantle,
+            mass_kg: solid_volatile_mass,
+            pressure_pa: characteristic_pressure * 0.35,
+            temperature_k: metallic_bottom_temperature,
+            water_ice_mass_fraction: if solid_volatile_mass > 0.0 { input.water_ice_mass_kg / solid_volatile_mass } else { 0.0 },
+            carbonaceous_mass_fraction: if solid_volatile_mass > 0.0 { input.carbonaceous_mass_kg / solid_volatile_mass } else { 0.0 },
+            volatile_phase,
+        },
+    ].into_iter().filter(|layer| layer.mass_kg > 0.0).collect::<Vec<_>>();
+    let interior_mass_conservation_error_kg = interior_layers.iter().map(|layer| layer.mass_kg).sum::<f64>() - input.solid_mass_kg;
+    if interior_mass_conservation_error_kg.abs() > tolerance {
+        return Err("Giant interior layers failed solid mass closure.".into());
+    }
 
     let h2_mass = input.hydrogen_helium_mass_kg * 0.75;
     let helium_mass = input.hydrogen_helium_mass_kg * 0.25;
@@ -212,6 +304,8 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
         characteristic_interior_pressure_pa: characteristic_pressure,
         hydrogen_metallization_pressure_pa: H2_METALLIZATION_PRESSURE_PA,
         estimated_metallic_hydrogen_mass_fraction: metallic_fraction,
+        interior_layers,
+        interior_mass_conservation_error_kg,
         layers,
         mass_conservation_error_kg,
         caveats: vec![
@@ -219,7 +313,8 @@ pub fn build_giant_planet_envelope(input: &GiantEnvelopeInput) -> Result<GiantEn
             "Molecular-to-metallic hydrogen partition is a smooth pressure-threshold parameterization; the phase boundary depends on temperature and composition in real H/He mixtures.".into(),
             "Temperature profiles use idealized adiabatic indices. Non-ideal H/He equations of state, helium rain, demixing, electron degeneracy and detailed heavy-element gradients are not solved.".into(),
             "The model partitions envelope mass and composition for a static game passport; it does not independently solve the planet radius or time-dependent atmospheric evolution.".into(),
-            "Volatile gases are retained as an explicit deep enriched inventory. Their chemical reactions, dissolution in metallic hydrogen and high-pressure ice phases require a later thermochemical extension.".into(),
+            "Solid giant interiors separate metal-rich, silicate and volatile-rich reservoirs; high-pressure water phase labels are threshold diagnostics, not a full water/ammonia/methane phase diagram.".into(),
+            "Volatile gases are retained as an explicit deep enriched inventory. Their chemical reactions, dissolution in metallic hydrogen and detailed high-pressure ice mixtures require a later thermochemical extension.".into(),
         ],
     })
 }
@@ -241,6 +336,10 @@ mod tests {
             total_mass_kg: total,
             radius_m: 7.0e7,
             solid_mass_kg: solid,
+            iron_mass_kg: solid * 0.20,
+            silicate_mass_kg: solid * 0.45,
+            water_ice_mass_kg: solid * 0.20,
+            carbonaceous_mass_kg: solid * 0.15,
             envelope_mass_kg: envelope,
             equilibrium_temperature_k: 120.0,
             intrinsic_temperature_k: Some(500.0),
@@ -258,6 +357,8 @@ mod tests {
         assert!(result.layers.iter().any(|layer| layer.kind == GiantEnvelopeLayerKind::MetallicHydrogenHelium));
         assert!(result.mass_conservation_error_kg.abs() / result.envelope_mass_kg < 1.0e-10);
         assert!(result.characteristic_interior_pressure_pa > 0.0);
+        assert_eq!(result.interior_layers.len(), 3);
+        assert!(result.interior_mass_conservation_error_kg.abs() / result.solid_mass_kg < 1.0e-10);
     }
 
     #[test]
@@ -274,5 +375,8 @@ mod tests {
         let mut input = sample(GiantEnvelopeRegime::GasGiant);
         input.hydrogen_helium_mass_kg *= 0.5;
         assert!(build_giant_planet_envelope(&input).is_err());
+        let mut invalid_interior = sample(GiantEnvelopeRegime::IceGiant);
+        invalid_interior.water_ice_mass_kg *= 2.0;
+        assert!(build_giant_planet_envelope(&invalid_interior).is_err());
     }
 }
