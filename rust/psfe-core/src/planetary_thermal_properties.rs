@@ -1,0 +1,395 @@
+//! Derive effective thermal properties and build a solid-body heat-flow column.
+//!
+//! Mineral values are representative game-scale reference values, not a high-pressure
+//! thermodynamic database. The adapter intentionally reports its mixing assumptions
+//! and current lithosphere limitation instead of silently filling missing properties.
+
+use serde::{Deserialize, Serialize};
+
+use crate::planetary_materials::{rock_catalog, Mineral, RockType};
+use crate::planetary_structure::{PlanetaryStructureAssemblySnapshot, SurfaceMaterialKind};
+use crate::planetary_thermal_coupling::{
+    PlanetaryThermalCouplingInput, PlanetaryThermalLayerInput, ThermalLayerDomain,
+};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveThermalProperties {
+    pub specific_heat_j_kg_k: f64,
+    pub thermal_conductivity_w_mk: f64,
+    pub solid_matrix_density_kg_m3: f64,
+    pub bulk_density_kg_m3: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MineralThermalReference {
+    mineral: Mineral,
+    density_kg_m3: f64,
+    specific_heat_j_kg_k: f64,
+    conductivity_w_mk: f64,
+}
+
+/// Approximate low-pressure mineral references near ordinary geological temperatures.
+/// Conductivity is an effective isotropic scalar; anisotropy and pressure/temperature
+/// dependence are deliberately not represented.
+fn mineral_reference(mineral: Mineral) -> MineralThermalReference {
+    use Mineral::*;
+    let (density, cp, conductivity) = match mineral {
+        Forsterite => (3270.0, 920.0, 5.0),
+        Fayalite => (4390.0, 650.0, 3.0),
+        Enstatite => (3200.0, 900.0, 4.0),
+        Ferrosilite => (3950.0, 750.0, 3.0),
+        Diopside => (3280.0, 850.0, 4.0),
+        Anorthite => (2760.0, 820.0, 2.5),
+        Albite => (2620.0, 790.0, 2.5),
+        Orthoclase => (2560.0, 760.0, 2.3),
+        Quartz => (2650.0, 730.0, 6.5),
+        Magnetite => (5170.0, 670.0, 5.0),
+        Hematite => (5260.0, 650.0, 11.0),
+        Troilite => (4610.0, 600.0, 4.0),
+        Graphite => (2260.0, 710.0, 20.0),
+        WaterIce => (917.0, 2000.0, 2.2),
+        Serpentine => (2550.0, 1000.0, 2.5),
+        Spinel => (4600.0, 850.0, 10.0),
+        Muscovite => (2830.0, 800.0, 0.7),
+        Biotite => (3000.0, 850.0, 2.0),
+        Tremolite => (2980.0, 800.0, 2.5),
+        Calcite => (2710.0, 820.0, 3.5),
+        Dolomite => (2850.0, 900.0, 5.0),
+        Gypsum => (2320.0, 1000.0, 1.3),
+        Kaolinite => (2600.0, 900.0, 1.5),
+    };
+    MineralThermalReference {
+        mineral,
+        density_kg_m3: density,
+        specific_heat_j_kg_k: cp,
+        conductivity_w_mk: conductivity,
+    }
+}
+
+/// Derive a rock's effective thermal properties from its normalized mineral recipe.
+///
+/// Heat capacity is mass-weighted. Matrix conductivity uses a geometric mean weighted
+/// by mineral volume fractions. Porosity is treated as an insulating pore phase using
+/// k_bulk = k_matrix * (1 - porosity)^1.5; pore-fluid conduction is not included.
+pub fn derive_rock_thermal_properties(
+    rock: RockType,
+    porosity: f64,
+) -> Result<EffectiveThermalProperties, String> {
+    if !porosity.is_finite() || !(0.0..=0.8).contains(&porosity) {
+        return Err("Rock porosity must be finite and in [0, 0.8].".into());
+    }
+    let recipe = rock_catalog().into_iter().find(|entry| entry.rock == rock)
+        .ok_or_else(|| format!("Rock {:?} is missing from the material catalogue.", rock))?;
+    let mut specific_heat = 0.0;
+    let mut specific_volume = 0.0;
+    for part in &recipe.mineral_fractions {
+        let reference = mineral_reference(part.mineral);
+        specific_heat += part.mass_fraction * reference.specific_heat_j_kg_k;
+        specific_volume += part.mass_fraction / reference.density_kg_m3;
+    }
+    if !specific_volume.is_finite() || specific_volume <= 0.0 {
+        return Err("Rock mineral recipe produced an invalid specific volume.".into());
+    }
+    let matrix_density = 1.0 / specific_volume;
+    let mut log_conductivity = 0.0;
+    for part in &recipe.mineral_fractions {
+        let reference = mineral_reference(part.mineral);
+        let volume_fraction = (part.mass_fraction / reference.density_kg_m3) / specific_volume;
+        log_conductivity += volume_fraction * reference.conductivity_w_mk.ln();
+    }
+    let matrix_conductivity = log_conductivity.exp();
+    let bulk_density = matrix_density * (1.0 - porosity);
+    let bulk_conductivity = matrix_conductivity * (1.0 - porosity).powf(1.5);
+    if !specific_heat.is_finite() || specific_heat <= 0.0
+        || !bulk_conductivity.is_finite() || bulk_conductivity <= 0.0
+        || !bulk_density.is_finite() || bulk_density <= 0.0 {
+        return Err("Derived rock thermal properties are non-physical.".into());
+    }
+    Ok(EffectiveThermalProperties {
+        specific_heat_j_kg_k: specific_heat,
+        thermal_conductivity_w_mk: bulk_conductivity,
+        solid_matrix_density_kg_m3: matrix_density,
+        bulk_density_kg_m3: bulk_density,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SurfaceThermalReference {
+    specific_heat_j_kg_k: f64,
+    conductivity_w_mk: f64,
+}
+
+/// Effective dry/solid surface-material references. These are broad game-scale
+/// classes; volatile species, pore fluid, grain contacts and sintering are unresolved.
+fn surface_reference(kind: SurfaceMaterialKind) -> SurfaceThermalReference {
+    use SurfaceMaterialKind::*;
+    let (cp, conductivity) = match kind {
+        Regolith => (800.0, 0.30),
+        UnconsolidatedSediment => (900.0, 1.00),
+        MineralDust => (800.0, 0.15),
+        VolcanicAsh => (850.0, 0.20),
+        WaterIceDeposit => (2000.0, 2.20),
+        SnowOrFrost => (2100.0, 0.30),
+        EvaporiteDeposit => (900.0, 1.50),
+        OrganicRichDeposit => (1500.0, 0.20),
+    };
+    SurfaceThermalReference { specific_heat_j_kg_k: cp, conductivity_w_mk: conductivity }
+}
+
+fn derive_surface_thermal_properties(
+    kind: SurfaceMaterialKind,
+    bulk_density_kg_m3: f64,
+    porosity: f64,
+) -> Result<EffectiveThermalProperties, String> {
+    if !bulk_density_kg_m3.is_finite() || bulk_density_kg_m3 <= 0.0
+        || !porosity.is_finite() || !(0.0..1.0).contains(&porosity) {
+        return Err("Surface thermal-property density and porosity must be physical.".into());
+    }
+    let reference = surface_reference(kind);
+    Ok(EffectiveThermalProperties {
+        specific_heat_j_kg_k: reference.specific_heat_j_kg_k,
+        thermal_conductivity_w_mk: reference.conductivity_w_mk * (1.0 - porosity).powf(1.5),
+        solid_matrix_density_kg_m3: bulk_density_kg_m3 / (1.0 - porosity),
+        bulk_density_kg_m3,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryThermalColumnBuildInput {
+    pub structure: PlanetaryStructureAssemblySnapshot,
+    pub region_id: String,
+    /// Uniform initial temperature assigned to the explicit surface-deposit stack.
+    pub surface_temperature_k: f64,
+    pub timestep_seconds: f64,
+    pub basal_internal_heat_flux_w_m2: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryThermalColumnBuildSnapshot {
+    pub body_id: String,
+    pub region_id: String,
+    pub thermal_input: PlanetaryThermalCouplingInput,
+    pub surface_layer_count: usize,
+    pub crust_layer_count: usize,
+    pub upper_mantle_layer_id: String,
+    pub caveats: Vec<String>,
+}
+
+/// Build a thermal coupling input directly from a selected region of the assembled
+/// surface/crust/interior snapshot. The atmosphere later supplies the surface flux.
+pub fn build_planetary_thermal_column_from_structure(
+    input: &PlanetaryThermalColumnBuildInput,
+) -> Result<PlanetaryThermalColumnBuildSnapshot, String> {
+    let structure = &input.structure;
+    if structure.body_id.trim().is_empty() || input.region_id.trim().is_empty() {
+        return Err("Body and region IDs must not be empty.".into());
+    }
+    if !input.surface_temperature_k.is_finite() || input.surface_temperature_k <= 0.0 {
+        return Err("Surface temperature must be finite and positive.".into());
+    }
+    if !input.timestep_seconds.is_finite() || input.timestep_seconds <= 0.0 {
+        return Err("Thermal timestep must be finite and positive.".into());
+    }
+    if !input.basal_internal_heat_flux_w_m2.is_finite() {
+        return Err("Basal internal heat flux must be finite.".into());
+    }
+
+    let surface = structure.surface_regions.iter().find(|region| region.id == input.region_id)
+        .ok_or_else(|| format!("Surface region '{}' is missing from the structure snapshot.", input.region_id))?;
+    let crust = structure.crust.as_ref()
+        .ok_or_else(|| "A crust snapshot is required to build a surface-crust-mantle thermal column.".to_string())?;
+    let crust_region = crust.regions.iter().find(|region| region.id == input.region_id)
+        .ok_or_else(|| format!("Crust region '{}' is missing from the structure snapshot.", input.region_id))?;
+    if (surface.surface_coverage_fraction - crust_region.surface_coverage_fraction).abs() > 1.0e-8 {
+        return Err("Selected surface and crust region coverage must match.".into());
+    }
+    let interior = structure.interior.as_ref()
+        .ok_or_else(|| "An interior snapshot is required to build the thermal column.".to_string())?;
+    let mantle = interior.mantle.first()
+        .ok_or_else(|| "At least one mantle shell is required for the thermal column.".to_string())?;
+
+    let mut layers = Vec::new();
+    for deposit in &surface.layers {
+        let properties = derive_surface_thermal_properties(
+            deposit.material, deposit.bulk_density_kg_m3, deposit.porosity,
+        )?;
+        layers.push(PlanetaryThermalLayerInput {
+            id: format!("surface:{}:{}", surface.id, deposit.id),
+            domain: ThermalLayerDomain::Surface,
+            thickness_m: deposit.thickness_m,
+            density_kg_m3: properties.bulk_density_kg_m3,
+            specific_heat_j_kg_k: properties.specific_heat_j_kg_k,
+            thermal_conductivity_w_mk: properties.thermal_conductivity_w_mk,
+            temperature_k: input.surface_temperature_k,
+        });
+    }
+    if layers.is_empty() {
+        return Err("The selected surface region must contain at least one deposit layer.".into());
+    }
+
+    for crust_layer in &crust_region.layers {
+        let properties = derive_rock_thermal_properties(crust_layer.rock, crust_layer.porosity)?;
+        layers.push(PlanetaryThermalLayerInput {
+            id: format!("crust:{}:{}", crust_region.id, crust_layer.id),
+            domain: ThermalLayerDomain::Crust,
+            thickness_m: crust_layer.thickness_m,
+            density_kg_m3: crust_layer.bulk_density_kg_m3,
+            specific_heat_j_kg_k: properties.specific_heat_j_kg_k,
+            thermal_conductivity_w_mk: properties.thermal_conductivity_w_mk,
+            temperature_k: crust_layer.mean_temperature_k,
+        });
+    }
+    layers.push(PlanetaryThermalLayerInput {
+        id: format!("upper-mantle:{}", mantle.id),
+        domain: ThermalLayerDomain::UpperMantle,
+        thickness_m: mantle.thickness_m,
+        density_kg_m3: mantle.effective_density_kg_m3,
+        specific_heat_j_kg_k: mantle.specific_heat_j_kg_k,
+        thermal_conductivity_w_mk: mantle.thermal_conductivity_w_mk,
+        temperature_k: mantle.mean_temperature_k,
+    });
+
+    Ok(PlanetaryThermalColumnBuildSnapshot {
+        body_id: structure.body_id.clone(),
+        region_id: input.region_id.clone(),
+        thermal_input: PlanetaryThermalCouplingInput {
+            body_id: structure.body_id.clone(),
+            timestep_seconds: input.timestep_seconds,
+            surface_net_heat_flux_w_m2: 0.0,
+            basal_internal_heat_flux_w_m2: input.basal_internal_heat_flux_w_m2,
+            layers,
+        },
+        surface_layer_count: surface.layers.len(),
+        crust_layer_count: crust_region.layers.len(),
+        upper_mantle_layer_id: mantle.id.clone(),
+        caveats: vec![
+            "Mineral heat capacities are mass-weighted; matrix conductivity is a geometric mean weighted by mineral volume fractions.".into(),
+            "Porosity is treated as an insulating pore phase with k_bulk = k_matrix * (1 - porosity)^1.5; pore-fluid conduction is omitted.".into(),
+            "Mineral and surface-material properties are representative low-pressure game-scale references; temperature/pressure dependence, anisotropy and phase changes are omitted.".into(),
+            "All surface deposits start at the supplied surface temperature; no initial vertical temperature gradient inside the deposit stack is inferred.".into(),
+            "Current lithosphere snapshots do not expose both density and heat capacity, so mechanical lithosphere layers are not inserted into this thermal column. The first mantle shell is used as the upper-mantle boundary layer.".into(),
+            "The returned surface heat flux is zero by design; the atmosphere-geology coupling supplies radiative flux exactly once.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planetary_crust::{CrustLayerSnapshot, CrustRegionSnapshot, PlanetaryCrustSnapshot};
+    use crate::planetary_interior::{MantleShellSnapshot, PlanetaryInteriorSnapshot};
+    use crate::planetary_materials::{resolve_rock_recipe, ElementalMassFraction};
+    use crate::planetary_structure::{
+        PlanetaryBodyArchetype, PlanetaryStructureAssemblySnapshot, SurfaceDepositLayerSnapshot,
+        SurfaceDepositRegionSnapshot,
+    };
+    use crate::planetary_surface_materials::SurfaceMaterialKind;
+    use crate::planetary_materials::RockType;
+
+    fn sample_structure() -> PlanetaryStructureAssemblySnapshot {
+        let rock = RockType::Basalt;
+        let (_, mixture) = resolve_rock_recipe(rock).unwrap();
+        let empty_elements: Vec<ElementalMassFraction> = mixture.elemental_mass_fractions.clone();
+        let mantle_mix = resolve_rock_recipe(RockType::Peridotite).unwrap().1;
+        let crust_layer = CrustLayerSnapshot {
+            id: "upper-crust".into(), rock, thickness_m: 10_000.0,
+            outer_radius_m: 6.37e6, inner_radius_m: 6.36e6, porosity: 0.05,
+            grain_mixture: mixture.clone(), elemental_mass_fractions: empty_elements,
+            solid_grain_density_kg_m3: 2900.0, bulk_density_kg_m3: 2755.0,
+            mass_kg: 1.0e21, pressure_at_top_pa: 0.0, pressure_at_bottom_pa: 1.0e8,
+            top_temperature_k: 300.0, bottom_temperature_k: 700.0, mean_temperature_k: 500.0,
+            reference_rock: resolve_rock_recipe(rock).unwrap().0,
+        };
+        let mantle = MantleShellSnapshot {
+            id: "upper-mantle".into(), rock: RockType::Peridotite, thickness_m: 100_000.0,
+            top_radius_m: 6.2e6, bottom_radius_m: 6.1e6,
+            reference_density_kg_m3: 3300.0, effective_density_kg_m3: 3350.0,
+            mean_temperature_k: 1400.0, pressure_at_top_pa: 1.0e9, pressure_at_bottom_pa: 2.0e9,
+            mass_kg: 1.0e23, mineral_mixture: mantle_mix.clone(),
+            elemental_mass_fractions: mantle_mix.elemental_mass_fractions.clone(),
+            specific_heat_j_kg_k: 1200.0, thermal_conductivity_w_mk: 4.0,
+            estimated_thermal_diffusivity_m2_s: 1.0e-6, rayleigh_number: 1.0e6,
+            convective_tendency: "convection-favoured".into(),
+        };
+        PlanetaryStructureAssemblySnapshot {
+            body_id: "thermal-test".into(), archetype: PlanetaryBodyArchetype::Terrestrial,
+            body_mass_kg: 5.97e24, body_radius_m: 6.37e6,
+            crust: Some(PlanetaryCrustSnapshot {
+                body_id: "thermal-test".into(), body_mass_kg: 5.97e24, body_radius_m: 6.37e6,
+                surface_gravity_m_s2: 9.8, crust_mass_kg: 1.0e22,
+                crust_mass_fraction_of_body: 1.0e22 / 5.97e24, regional_coverage_error: 0.0,
+                regions: vec![CrustRegionSnapshot {
+                    id: "equatorial".into(), surface_coverage_fraction: 1.0,
+                    total_thickness_m: 10_000.0, layers: vec![crust_layer],
+                    regional_mass_kg: 1.0e22, basal_pressure_pa: 1.0e8,
+                }], caveats: vec![],
+            }),
+            interior: Some(PlanetaryInteriorSnapshot {
+                body_id: "thermal-test".into(), surface_gravity_m_s2: 9.8,
+                crust_thickness_m: 10_000.0, lithosphere_thickness_m: 50_000.0,
+                mantle_thickness_m: 100_000.0, lithosphere: vec![], mantle: vec![mantle],
+                mantle_mass_kg: 1.0e23, mantle_mass_fraction_of_body: 1.0e23 / 5.97e24,
+                basal_mantle_pressure_pa: 2.0e9, caveats: vec![],
+            }),
+            core: None, core_mass_kg: 0.0,
+            surface_regions: vec![SurfaceDepositRegionSnapshot {
+                id: "equatorial".into(), surface_coverage_fraction: 1.0,
+                total_thickness_m: 2.0, mass_kg: 1.0e15,
+                layers: vec![SurfaceDepositLayerSnapshot {
+                    id: "regolith".into(), material: SurfaceMaterialKind::Regolith,
+                    thickness_m: 2.0, outer_radius_m: 6.37e6, inner_radius_m: 6.369998e6,
+                    bulk_density_kg_m3: 1450.0, porosity: 0.4, characteristic_grain_size_m: 1.0e-3,
+                    mass_kg: 1.0e15, reference_volatile_mass_fraction: 0.02,
+                    composition_basis: "local fragments".into(),
+                }],
+            }],
+            surface_deposit_mass_kg: 1.0e15, crust_mass_kg: 1.0e22,
+            mantle_mass_kg: 1.0e23, accounted_solid_mass_kg: 1.11e23,
+            unassigned_mass_kg: 5.97e24 - 1.11e23, caveats: vec![],
+        }
+    }
+
+    #[test]
+    fn rock_mixture_thermal_properties_are_positive_and_porosity_reduces_conductivity() {
+        let compact = derive_rock_thermal_properties(RockType::Basalt, 0.0).unwrap();
+        let porous = derive_rock_thermal_properties(RockType::Basalt, 0.5).unwrap();
+        assert!(compact.specific_heat_j_kg_k > 0.0);
+        assert!(compact.thermal_conductivity_w_mk > porous.thermal_conductivity_w_mk);
+        assert!(compact.bulk_density_kg_m3 > porous.bulk_density_kg_m3);
+    }
+
+    #[test]
+    fn derived_column_uses_surface_crust_and_upper_mantle_properties() {
+        let result = build_planetary_thermal_column_from_structure(&PlanetaryThermalColumnBuildInput {
+            structure: sample_structure(), region_id: "equatorial".into(),
+            surface_temperature_k: 290.0, timestep_seconds: 1.0,
+            basal_internal_heat_flux_w_m2: 0.03,
+        }).unwrap();
+        assert_eq!(result.surface_layer_count, 1);
+        assert_eq!(result.crust_layer_count, 1);
+        assert_eq!(result.thermal_input.layers.len(), 3);
+        assert_eq!(result.thermal_input.layers[0].domain, ThermalLayerDomain::Surface);
+        assert_eq!(result.thermal_input.layers[1].domain, ThermalLayerDomain::Crust);
+        assert_eq!(result.thermal_input.layers[2].domain, ThermalLayerDomain::UpperMantle);
+        assert_eq!(result.thermal_input.surface_net_heat_flux_w_m2, 0.0);
+        assert_eq!(result.thermal_input.layers[0].temperature_k, 290.0);
+        assert_eq!(result.thermal_input.layers[2].specific_heat_j_kg_k, 1200.0);
+        assert!(result.thermal_input.layers.iter().all(|layer| layer.thermal_conductivity_w_mk > 0.0));
+    }
+
+    #[test]
+    fn rejects_missing_region_or_missing_solid_layers() {
+        let mut request = PlanetaryThermalColumnBuildInput {
+            structure: sample_structure(), region_id: "missing".into(),
+            surface_temperature_k: 290.0, timestep_seconds: 1.0,
+            basal_internal_heat_flux_w_m2: 0.0,
+        };
+        assert!(build_planetary_thermal_column_from_structure(&request).is_err());
+        request.region_id = "equatorial".into();
+        request.structure.interior = None;
+        assert!(build_planetary_thermal_column_from_structure(&request).is_err());
+    }
+}
