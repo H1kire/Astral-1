@@ -21,3 +21,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Generate an ordinary molecular cloud with a fresh seed and audit every moon passport
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
+      - name: Generate a 25x-volume molecular cloud with a fresh seed and audit every moon passport
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_25x_acceptance -- --nocapture
