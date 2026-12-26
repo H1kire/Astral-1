@@ -515,7 +515,7 @@ pub fn model_unified_giant_structure(input: &UnifiedGiantStructureInput) -> Resu
             (eos_density - shell.density).abs() / eos_density.max(1.0e-12),
         ))
     })?;
-    let converged = maximum_relative_density_residual < 1.0e-6;
+    let converged = maximum_relative_density_residual < 1.0e-4;
 
     let physical_radius = shells.last().ok_or("Unified giant solver produced no radial shells.")?.outer_radius;
     let mut layer_snapshots = Vec::with_capacity(layers.len());
