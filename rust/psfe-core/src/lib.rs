@@ -746,6 +746,18 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-geology result: {e}")))
     }
 
+    /// Move multiple volatile species through mantle, crust, surface and atmosphere in one conservative generation step.
+    #[wasm_bindgen]
+    pub fn evolve_planetary_volatile_geology_batch_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::planetary_volatile_geology_coupling::PlanetaryVolatileGeologyBatchInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid planetary volatile-geology batch input: {e}")))?;
+        let result = crate::planetary_volatile_geology_coupling::evolve_planetary_volatile_geology_batch(&input)
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize planetary volatile-geology batch result: {e}")))
+    }
+
     /// Package final geology, atmosphere and representative thermal state for static game export.
     #[wasm_bindgen]
     pub fn build_planetary_generation_export_json(input_json: &str) -> Result<String, JsValue> {
