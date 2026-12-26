@@ -311,7 +311,8 @@ mod tests {
         input.layers[0].composition[0].mass_fraction = 0.8;
         assert!(derive_atmospheric_composition_opacity(&input).is_err());
         let mut input = sample();
-        input.layers[0].composition.push(input.layers[0].composition[0].clone());
+        let duplicate_species = input.layers[0].composition[0].clone();
+        input.layers[0].composition.push(duplicate_species);
         assert!(derive_atmospheric_composition_opacity(&input).is_err());
         let mut input = sample();
         input.layers.swap(0, 1);
