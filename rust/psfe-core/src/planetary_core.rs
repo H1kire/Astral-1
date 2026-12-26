@@ -192,11 +192,24 @@ pub fn build_planetary_core(
         if inner <= 0.0 {
             return Err("Core shells extend beyond the body's centre.".into());
         }
-        // First-order compression around the supplied reference pressure.
+        // Murnaghan compression with a pressure-softened thermal-expansion correction.
+        // Fe-Ni reference derivatives are applied to the caller's shell-specific
+        // reference density and bulk modulus, preserving the supplied core inventory.
         let pressure_estimate = shell.reference_pressure_pa;
-        let density_factor = 1.0 + pressure_estimate / shell.bulk_modulus_pa;
-        if !density_factor.is_finite() || density_factor > 3.0 {
-            return Err("Core compression correction is outside the supported reduced-order range.".into());
+        let iron_parameters = crate::planetary_equation_of_state::reference_parameters(
+            crate::planetary_equation_of_state::CondensedEosMaterial::IronNickelAlloy,
+        );
+        let pressure_ratio = iron_parameters.pressure_derivative
+            * pressure_estimate / shell.bulk_modulus_pa;
+        let compression_density_factor = (1.0 + pressure_ratio)
+            .powf(1.0 / iron_parameters.pressure_derivative);
+        let alpha_effective = iron_parameters.thermal_expansivity_per_k
+            / (1.0 + pressure_ratio).sqrt();
+        let thermal_density_factor = (-alpha_effective
+            * (shell.temperature_k - iron_parameters.reference_temperature_k)).exp();
+        let density_factor = compression_density_factor * thermal_density_factor;
+        if !density_factor.is_finite() || density_factor <= 0.1 || density_factor > 3.0 {
+            return Err("Core pressure-temperature EOS correction is outside the supported reduced-order range.".into());
         }
         let density = shell.reference_density_kg_m3 * density_factor;
         let volume = FOUR_PI_OVER_THREE * (radius.powi(3) - inner.powi(3));
@@ -246,7 +259,7 @@ pub fn build_planetary_core(
         dynamo_potential: dynamo.into(), shells: snapshots,
         caveats: vec![
             "Core composition is a reduced bulk inventory; alloy activity, light-element partitioning and trace chemistry are unresolved.".into(),
-            "Density uses a first-order compression correction around caller-supplied reference pressure, not a high-pressure equation of state.".into(),
+            "Core density uses a reduced-order Murnaghan Fe-Ni compression law with pressure-softened thermal expansion; alloy-specific free-energy and light-element corrections remain unresolved.".into(),
             "Pressure is an explicit shell reference input; this module does not solve a self-consistent radial hydrostatic profile.".into(),
             "The dynamo label is a qualitative tendency and does not calculate magnetic-field strength, geometry or time evolution.".into(),
             "Diffuse cores are represented by concentric effective shells; compositional gradients and erosion are not dynamically evolved.".into(),
@@ -296,6 +309,24 @@ mod tests {
         assert!(result.liquid_mass_fraction_of_core > 0.0);
         assert!(result.solid_mass_fraction_of_core > 0.0);
         assert!(result.metallic_mass_fraction_of_core > 0.9);
+    }
+
+    #[test]
+    fn core_density_responds_to_pressure_and_temperature() {
+        let input = sample();
+        let baseline = build_planetary_core(&input, 3.5e6).unwrap();
+
+        let mut higher_pressure_input = input.clone();
+        higher_pressure_input.shells[0].reference_pressure_pa *= 1.5;
+        let higher_pressure = build_planetary_core(&higher_pressure_input, 3.5e6).unwrap();
+        assert!(higher_pressure.shells[0].effective_density_kg_m3
+            > baseline.shells[0].effective_density_kg_m3);
+
+        let mut hotter_input = input;
+        hotter_input.shells[0].temperature_k += 1000.0;
+        let hotter = build_planetary_core(&hotter_input, 3.5e6).unwrap();
+        assert!(hotter.shells[0].effective_density_kg_m3
+            < baseline.shells[0].effective_density_kg_m3);
     }
 
     #[test]
