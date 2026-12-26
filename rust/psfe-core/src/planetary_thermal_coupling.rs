@@ -271,7 +271,7 @@ mod tests {
     fn conduction_moves_heat_from_hot_mantle_toward_cool_surface_and_conserves_energy() {
         let result = evolve_planetary_thermal_coupling(&sample()).unwrap();
         assert!(result.layers[0].conductive_energy_change_j_m2 > 0.0);
-        assert!(result.layers[1].conductive_energy_change_j_m2 > 0.0);
+        assert!(result.layers[1].conductive_energy_change_j_m2 < 0.0);
         assert!(result.layers[2].conductive_energy_change_j_m2 < 0.0);
         assert!(result.energy_closure_relative_error < 1e-12);
     }
