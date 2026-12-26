@@ -658,3 +658,82 @@ mod tests {
         assert!(evolve_planetary_volatile_geology_coupling(&input).is_err());
     }
 }
+
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    fn inventory(species: PlanetaryVolatileSpecies, mantle: f64, crust: f64) -> PlanetaryVolatileGeologyInventory {
+        PlanetaryVolatileGeologyInventory {
+            species,
+            surface_material: if species == PlanetaryVolatileSpecies::H2O {
+                SurfaceMaterialKind::WaterIceDeposit
+            } else {
+                SurfaceMaterialKind::SnowOrFrost
+            },
+            mantle_volatile_mass_kg: mantle,
+            crust_volatile_mass_kg: crust,
+            surface_reservoir_mass_kg: 1.0e15,
+            atmospheric_species_mass_kg: 1.0e15,
+            accommodation_coefficient: Some(0.5),
+        }
+    }
+
+    fn batch(inventories: Vec<PlanetaryVolatileGeologyInventory>) -> PlanetaryVolatileGeologyBatchInput {
+        PlanetaryVolatileGeologyBatchInput {
+            structure: super::tests::structure(),
+            surface_area_m2: 5.1e14,
+            surface_gravity_m_per_s2: 9.8,
+            surface_temperature_k: 180.0,
+            atmospheric_mass_kg: 5.0e18,
+            timestep_seconds: 3600.0,
+            mantle_to_crust_fraction_per_step: 1.0e-4,
+            crust_to_surface_fraction_per_step: 1.0e-3,
+            inventories,
+            thermal_column: None,
+        }
+    }
+
+    #[test]
+    fn multi_species_geology_batch_closes_mass_across_all_four_reservoirs() {
+        let result = evolve_planetary_volatile_geology_batch(&batch(vec![
+            inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16),
+            inventory(PlanetaryVolatileSpecies::SO2, 2.0e17, 2.0e15),
+            inventory(PlanetaryVolatileSpecies::H2S, 1.0e17, 1.0e15),
+        ])).unwrap();
+        assert_eq!(result.species.len(), 3);
+        assert!(result.mass_conservation_error_kg.abs()
+            <= 1.0e-10 * result.total_volatile_mass_before_kg.max(1.0));
+        assert!(result.mantle_to_crust_total_kg > 0.0);
+        assert!(result.crust_to_surface_total_kg > 0.0);
+    }
+
+    #[test]
+    fn geology_batch_is_independent_of_inventory_order() {
+        let co2 = inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16);
+        let so2 = inventory(PlanetaryVolatileSpecies::SO2, 2.0e17, 2.0e15);
+        let a = evolve_planetary_volatile_geology_batch(&batch(vec![co2.clone(), so2.clone()])).unwrap();
+        let b = evolve_planetary_volatile_geology_batch(&batch(vec![so2, co2])).unwrap();
+        assert_eq!(a.surface_atmosphere_exchange.atmospheric_mass_after_kg,
+            b.surface_atmosphere_exchange.atmospheric_mass_after_kg);
+        for species in [PlanetaryVolatileSpecies::CO2, PlanetaryVolatileSpecies::SO2] {
+            let left = a.species.iter().find(|x| x.species == species).unwrap();
+            let right = b.species.iter().find(|x| x.species == species).unwrap();
+            assert_eq!(left.mantle_mass_after_kg, right.mantle_mass_after_kg);
+            assert_eq!(left.surface_mass_after_kg, right.surface_mass_after_kg);
+        }
+    }
+
+    #[test]
+    fn geology_batch_checks_aggregate_host_capacity_and_duplicate_species() {
+        let too_much = batch(vec![
+            inventory(PlanetaryVolatileSpecies::CO2, 0.6 * 3.0e23, 0.0),
+            inventory(PlanetaryVolatileSpecies::SO2, 0.6 * 3.0e23, 0.0),
+        ]);
+        assert!(evolve_planetary_volatile_geology_batch(&too_much).is_err());
+
+        let duplicate = inventory(PlanetaryVolatileSpecies::CO2, 1.0e18, 1.0e16);
+        assert!(evolve_planetary_volatile_geology_batch(&batch(vec![duplicate.clone(), duplicate])).is_err());
+    }
+}
