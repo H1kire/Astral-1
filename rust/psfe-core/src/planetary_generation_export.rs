@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot;
+use crate::planetary_atmosphere::{AtmosphericCondensationSnapshot, AtmosphericVerticalProfileSnapshot};
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
 use crate::planetary_volatile_cycle::PlanetaryVolatileBatchSnapshot;
@@ -21,6 +21,9 @@ pub struct PlanetaryGenerationExportInput {
     /// At least one of structure or atmosphere_profile must be supplied.
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
+    /// Per-layer equilibrium cloud condensate phases and masses for static rendering.
+    #[serde(default)]
+    pub cloud_condensation: Option<AtmosphericCondensationSnapshot>,
     /// Optional representative final thermal-column state, not a runtime simulation.
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     /// Final generation-time volatile inventory; never advanced during gameplay.
@@ -40,6 +43,7 @@ pub struct PlanetaryGenerationExportSnapshot {
     pub body_radius_m: f64,
     pub structure: Option<PlanetaryStructureAssemblySnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
+    pub cloud_condensation: Option<AtmosphericCondensationSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
     pub volatile_geology: Option<PlanetaryVolatileGeologyBatchSnapshot>,
@@ -111,6 +115,35 @@ pub fn build_planetary_generation_export(
             || atmosphere.surface_pressure_pa < 0.0
         {
             return Err("Atmospheric mass and surface pressure must be finite and non-negative.".into());
+        }
+    }
+
+    if let Some(clouds) = &input.cloud_condensation {
+        if clouds.body_id != body_id {
+            return Err("Cloud-condensation body ID must match the planetary export.".into());
+        }
+        let atmosphere = input.atmosphere_profile.as_ref()
+            .ok_or_else(|| "Cloud condensation requires an atmospheric vertical profile in the final export.".to_string())?;
+        if clouds.layers.len() != atmosphere.layers.len()
+            || clouds.layers.iter().zip(atmosphere.layers.iter()).any(|(cloud, layer)| cloud.id != layer.id)
+        {
+            return Err("Cloud-condensation layers must match the exported atmospheric profile by count, ID and order.".into());
+        }
+        if !clouds.total_condensate_mass_kg.is_finite()
+            || clouds.total_condensate_mass_kg < 0.0
+            || !clouds.total_latent_energy_change_j.is_finite()
+            || clouds.layers.iter().any(|layer| {
+                !layer.total_condensate_mass_kg.is_finite()
+                    || layer.total_condensate_mass_kg < 0.0
+                    || layer.species.iter().any(|species| {
+                        !species.condensate_mass_kg.is_finite()
+                            || species.condensate_mass_kg < 0.0
+                            || !species.final_vapour_mass_kg.is_finite()
+                            || species.final_vapour_mass_kg < 0.0
+                    })
+            })
+        {
+            return Err("Cloud-condensation masses and latent-energy diagnostics must be finite and non-negative where applicable.".into());
         }
     }
 
@@ -198,6 +231,9 @@ pub fn build_planetary_generation_export(
     if let Some(value) = &input.atmosphere_profile {
         caveats.extend(value.caveats.clone());
     }
+    if let Some(value) = &input.cloud_condensation {
+        caveats.extend(value.caveats.clone());
+    }
     if let Some(value) = &input.thermal_column {
         caveats.extend(value.caveats.clone());
     }
@@ -215,6 +251,7 @@ pub fn build_planetary_generation_export(
         body_radius_m,
         structure: input.structure.clone(),
         atmosphere_profile: input.atmosphere_profile.clone(),
+        cloud_condensation: input.cloud_condensation.clone(),
         thermal_column: input.thermal_column.clone(),
         volatile_inventory: input.volatile_inventory.clone(),
         volatile_geology: input.volatile_geology.clone(),
@@ -296,6 +333,7 @@ mod tests {
             body_radius_m: 1.0e6,
             structure: Some(structure()),
             atmosphere_profile: Some(atmosphere()),
+            cloud_condensation: None,
             thermal_column: Some(thermal()),
             volatile_inventory: None,
             volatile_geology: None,
@@ -328,7 +366,7 @@ mod tests {
     fn rejects_missing_components_and_mismatched_body_ids() {
         assert!(build_planetary_generation_export(&PlanetaryGenerationExportInput {
             body_id: "world-a".into(), body_mass_kg: 1.0e20, body_radius_m: 1.0e6,
-            structure: None, atmosphere_profile: None, thermal_column: None, volatile_inventory: None, volatile_geology: None,
+            structure: None, atmosphere_profile: None, cloud_condensation: None, thermal_column: None, volatile_inventory: None, volatile_geology: None,
         }).is_err());
 
         let mut profile = atmosphere();
@@ -351,6 +389,7 @@ mod tests {
             body_radius_m: 2.0e6,
             structure: Some(structure()),
             atmosphere_profile: None,
+            cloud_condensation: None,
             thermal_column: None,
             volatile_inventory: None,
             volatile_geology: None,
