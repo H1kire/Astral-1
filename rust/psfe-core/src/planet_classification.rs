@@ -33,7 +33,7 @@ pub fn classify_planet(i:&PlanetClassificationInput)->Result<PlanetClassificatio
  else if water>=0.35&&env<0.1{class=PlanetClass::OceanWorldCandidate;rationale.push("Water ice accounts for at least 35% of total body mass, with no substantial gas envelope.".into());caveats.push("The model tracks bulk water inventory, not liquid phase, ocean depth, pressure or surface state; an actual liquid ocean is not proven.".into());}
  else if volatile>=0.35&&env<0.1{class=PlanetClass::IcyWorld;rationale.push("Water ice and carbonaceous solids dominate the volatile-rich solid inventory.".into());}
  else if c.iron>=0.45&&me<=2.0&&env<0.1{class=PlanetClass::MercuryLike;rationale.push("Iron-rich solid composition and terrestrial-scale mass.".into());}
- else if me<2.0&&env<0.1{class=PlanetClass::Rocky;rationale.push("Low-mass, predominantly refractory solid body without a substantial gas envelope.".into());}
+ else if me<2.0&&env<0.1{class=PlanetClass::Rocky;rationale.push("Low-mass, predominantly refractory solid body without a substantial H/He envelope; a secondary atmosphere may still be present and does not change this bulk class.".into());}
  else{class=PlanetClass::SuperEarth;rationale.push("High-mass solid-dominated planet, without the envelope fraction required for a Neptune-like classification.".into());}
  if i.equilibrium_temperature_k>1000.0&&volatile>0.2{caveats.push("High equilibrium temperature may drive volatile loss; this classification uses supplied bulk composition and does not calculate atmospheric escape.".into());confidence="low";}
  if i.equilibrium_temperature_k<80.0&&water>0.2{rationale.push("Low equilibrium temperature is compatible with long-term retention of water ice.".into());}
