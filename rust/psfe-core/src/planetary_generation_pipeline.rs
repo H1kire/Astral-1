@@ -155,7 +155,7 @@ pub fn run_planetary_generation_pipeline(
             let calibration = calibrate_atmosphere(&AtmosphericCalibrationInput {
                 body_id: body_id.clone(), body_mass_kg, body_radius_m,
                 atmosphere_mass_kg: result.profile.atmospheric_mass_kg,
-                equilibrium_temperature_k: result.profile.surface_temperature_k,
+                equilibrium_temperature_k: atmosphere_input.profile.surface_temperature_k,
                 surface_boundary_available: true, composition,
                 cloud_condensate_mass_fraction: Some(cloud_fraction),
                 cloud_particle_radius_m: None, cloud_particle_density_kg_m3: None,
