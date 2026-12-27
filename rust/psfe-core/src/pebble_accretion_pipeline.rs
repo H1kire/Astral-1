@@ -51,7 +51,7 @@ impl Default for PebbleCouplingOptions {
             shared_throughput: false,
             global_flow_budget_fraction: 1.0,
             runaway_accretion_exponent: 0.0,
-            maximum_envelope_to_core_ratio: 20.0,
+            maximum_envelope_to_core_ratio: 0.1,
         }
     }
 }
