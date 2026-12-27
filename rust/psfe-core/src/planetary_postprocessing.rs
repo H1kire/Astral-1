@@ -174,6 +174,15 @@ pub struct PlanetaryPostProcessingSnapshot {
     pub caveats: Vec<String>,
 }
 
+fn estimate_outgassing_fraction(solid_mass_kg: f64, equilibrium_temperature_k: f64) -> f64 {
+    let mass_in_earths = (solid_mass_kg / EARTH_MASS_KG).clamp(0.01, 100.0);
+    let thermal_ratio = (equilibrium_temperature_k / 255.0).clamp(0.1, 4.0);
+    // A small accessible fraction of the bulk volatile reservoir is degassed.
+    // Thermal activity raises release; weak gravity strongly limits retained release.
+    (1.0e-7 + 1.0e-5 * mass_in_earths.powf(1.2) * thermal_ratio.powi(2))
+        .clamp(1.0e-7, 5.0e-4)
+}
+
 fn assess_surface_environment(
     classification: &PlanetClassificationResult,
     atmosphere: &AtmosphereEvolutionSnapshot,
@@ -859,6 +868,11 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
                 },
             },
         )?;
+        let atmosphere_equilibrium_temperature_k = (
+            input.stellar_luminosity_w * 0.7
+                / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * body.semi_major_axis_m.powi(2))
+        ).powf(0.25);
+        let outgassing_fraction = estimate_outgassing_fraction(body.mass_kg, atmosphere_equilibrium_temperature_k);
         let atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
             id: body.id.clone(), solid_mass_kg: body.mass_kg, solid_radius_m: core.physical_radius_m,
             semi_major_axis_m: body.semi_major_axis_m, stellar_luminosity_w: input.stellar_luminosity_w,
@@ -868,7 +882,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             disk_gas_available_kg: gas_available, disk_gas_lifetime_seconds: disk_lifetime,
             gas_accretion_rate_limit_kg_per_second: Some(gas_rate), kelvin_helmholtz_timescale_seconds: None,
             maximum_envelope_to_core_mass_ratio: Some(RUNAWAY_CROSSOVER_ENVELOPE_TO_CORE_MASS_RATIO),
-            solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction: 0.02,
+            solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction,
             outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: outgassed_species.water_vapour, carbon_dioxide: outgassed_species.carbon_dioxide, nitrogen: outgassed_species.nitrogen },
             xuv_saturated_luminosity_w: input.stellar_luminosity_w * 1e-3,
             xuv_saturation_duration_seconds: None, xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
@@ -1051,6 +1065,7 @@ mod tests {
             critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
             runaway_start_time_seconds: None,
             final_envelope_opacity_factor: 1.0,
+            outgassing_fraction: 0.0,
             outgassed_volatile_mass_kg: 0.0,
             mass_escaped_kg: 0.0,
             mass_stripped_by_impact_kg: 0.0,
@@ -1126,6 +1141,16 @@ mod tests {
         assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
     }
     #[test]
+    fn volatile_outgassing_scales_with_planet_mass_and_thermal_state() {
+        let earth = estimate_outgassing_fraction(EARTH_MASS_KG, 255.0);
+        let mars = estimate_outgassing_fraction(0.1 * EARTH_MASS_KG, 210.0);
+        let venus = estimate_outgassing_fraction(0.8 * EARTH_MASS_KG, 737.0);
+        assert!(mars < earth * 0.1);
+        assert!(venus > earth * 3.0);
+        assert!((1.0e-7..=5.0e-4).contains(&earth));
+    }
+
+    #[test]
     fn surface_environment_separates_rocky_composition_from_dense_atmosphere_and_earth_likeness() {
         let composition = PostProcessingComposition {
             iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05,
@@ -1151,6 +1176,7 @@ mod tests {
                 critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
                 runaway_start_time_seconds: None,
             final_envelope_opacity_factor: 1.0,
+            outgassing_fraction: 0.0,
                 outgassed_volatile_mass_kg: 0.0,
                 mass_escaped_kg: 0.0,
                 mass_stripped_by_impact_kg: 0.0,
