@@ -104,6 +104,77 @@ fn generate_ten_cloud_complex_and_component_population() {
             "audit":audit
         }))
     }).collect::<Vec<_>>();
+    let mut radial_cells=Vec::<f64>::new();
+    let mut annular_masses=Vec::<f64>::new();
+    let mut satellite_diag=BTreeMap::<String,f64>::new();
+    for system in &result.systems {
+        let Some(snapshot)=system.satellite_systems.as_ref() else {continue;};
+        let Some(parents)=snapshot.get("planets").and_then(Value::as_array) else {continue;};
+        for parent in parents {
+            let Some(formation)=parent.get("formation").filter(|x|!x.is_null()) else {continue;};
+            let mut add=|key:&str,field:&str| {
+                let value=formation.get(field).and_then(Value::as_f64).unwrap_or(0.0);
+                *satellite_diag.entry(key.to_owned()).or_default()+=value;
+            };
+            radial_cells.push(formation.get("radialCellCount").and_then(Value::as_f64).unwrap_or(0.0));
+            if let Some(masses)=formation.get("annularSolidMassKg").and_then(Value::as_array) {
+                annular_masses.extend(masses.iter().filter_map(Value::as_f64));
+            }
+            for (key,field) in [
+                ("parentSystemsWithFormation","parentMassKg"),
+                ("localPeakCount","localPeakCount"),
+                ("candidateAnnulusCount","candidateAnnulusCount"),
+                ("rejectedByMinimumMassCount","rejectedByMinimumMassCount"),
+                ("rejectedByMinimumMassKg","rejectedByMinimumMassKg"),
+                ("massInsideRocheLimitKg","massInsideRocheLimitKg"),
+                ("annuliExcludedByRocheCount","annuliExcludedByRocheCount"),
+                ("massOutsideHillStabilityKg","massOutsideHillStabilityKg"),
+                ("annuliExcludedByHillCount","annuliExcludedByHillCount"),
+                ("rejectedByHillSpacingCount","rejectedByHillSpacingCount"),
+                ("rejectedByHillSpacingMassKg","rejectedByHillSpacingMassKg"),
+                ("stableRegionSolidMassKg","stableRegionSolidMassKg"),
+                ("ringReservoirMassKg","ringReservoirMassKg"),
+                ("formedSatelliteMassKg","formedSatelliteMassKg"),
+                ("remainingDiskSolidMassKg","remainingDiskSolidMassKg"),
+                ("massConservationErrorKg","massConservationErrorKg")
+            ] {
+                if key=="parentSystemsWithFormation" {
+                    *satellite_diag.entry(key.to_owned()).or_default()+=1.0;
+                } else { add(key,field); }
+            }
+        }
+    }
+    let mut cells=radial_cells.clone();
+    let cell_min=cells.iter().copied().fold(f64::INFINITY,f64::min);
+    let cell_max=cells.iter().copied().fold(0.0_f64,f64::max);
+    let cell_median=quantile(&mut cells,0.5);
+    let mut annular=annular_masses.clone();
+    let annular_p10=quantile(&mut annular,0.1);
+    let mut annular=annular_masses.clone();
+    let annular_median=quantile(&mut annular,0.5);
+    let mut annular=annular_masses.clone();
+    let annular_p90=quantile(&mut annular,0.9);
+    let annular_max=annular_masses.iter().copied().fold(0.0_f64,f64::max);
+    let satellite_formation_diagnostics=json!({
+        "parentSystemsWithFormation":satellite_diag.get("parentSystemsWithFormation").copied().unwrap_or(0.0),
+        "radialCellCount":{"total":radial_cells.iter().sum::<f64>(),"min":if radial_cells.is_empty(){0.0}else{cell_min},"median":cell_median,"max":cell_max},
+        "annularMassDistributionKg":{"sampleCount":annular_masses.len(),"p10":annular_p10,"median":annular_median,"p90":annular_p90,"max":annular_max},
+        "localPeakCount":satellite_diag.get("localPeakCount").copied().unwrap_or(0.0),
+        "candidateAnnulusCount":satellite_diag.get("candidateAnnulusCount").copied().unwrap_or(0.0),
+        "rejectedByMinimumMassCount":satellite_diag.get("rejectedByMinimumMassCount").copied().unwrap_or(0.0),
+        "rejectedByMinimumMassKg":satellite_diag.get("rejectedByMinimumMassKg").copied().unwrap_or(0.0),
+        "massInsideRocheLimitKg":satellite_diag.get("massInsideRocheLimitKg").copied().unwrap_or(0.0),
+        "annuliExcludedByRocheCount":satellite_diag.get("annuliExcludedByRocheCount").copied().unwrap_or(0.0),
+        "massOutsideHillStabilityKg":satellite_diag.get("massOutsideHillStabilityKg").copied().unwrap_or(0.0),
+        "annuliExcludedByHillCount":satellite_diag.get("annuliExcludedByHillCount").copied().unwrap_or(0.0),
+        "rejectedByHillSpacingCount":satellite_diag.get("rejectedByHillSpacingCount").copied().unwrap_or(0.0),
+        "rejectedByHillSpacingMassKg":satellite_diag.get("rejectedByHillSpacingMassKg").copied().unwrap_or(0.0),
+        "stableRegionSolidMassKg":satellite_diag.get("stableRegionSolidMassKg").copied().unwrap_or(0.0),
+        "ringReservoirMassKg":satellite_diag.get("ringReservoirMassKg").copied().unwrap_or(0.0),
+        "formedSatelliteMassKg":satellite_diag.get("formedSatelliteMassKg").copied().unwrap_or(0.0),
+        "remainingDiskSolidMassKg":satellite_diag.get("remainingDiskSolidMassKg").copied().unwrap_or(0.0),
+        "massConservationErrorKg":satellite_diag.get("massConservationErrorKg").copied().unwrap_or(0.0)
+    });
     let report=json!({
         "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":maximum_envelope_ratio,
         "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
@@ -113,6 +184,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"oceanCandidates":ocean_candidates},
+        "satelliteFormationDiagnostics":satellite_formation_diagnostics,
         "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","Cloud-cloud hydrodynamics, shocks, turbulence, magnetic fields, radiation feedback and gas mass exchange are not modelled.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
     });
     let path=std::env::var_os("PSFE_REPORT_PATH").map(std::path::PathBuf::from).unwrap_or_else(||std::env::temp_dir().join(format!("psfe-complex-cloud-{index}.json")));
