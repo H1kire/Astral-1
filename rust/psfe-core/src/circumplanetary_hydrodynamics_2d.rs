@@ -29,6 +29,9 @@ pub struct CircumplanetaryHydro2DInput {
     /// Optional cell-centred photoevaporation sink, kg m^-2 s^-1.
     pub photoevaporation_rate_kg_m2_s: Option<Vec<f64>>,
     pub planet_accretion_inner_boundary: Option<bool>,
+    /// Optional cumulative H/He mass that may cross the inner boundary onto the planet.
+    /// Excess inner flux is returned to the innermost CPD annulus.
+    pub maximum_accreted_by_planet_mass_kg: Option<f64>,
     pub maximum_time_steps: Option<usize>,
 }
 
@@ -230,7 +233,14 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
 
     let initial = total_mass(&input.radial_edges_m, np, &sigma, dphi);
     let sink = input.photoevaporation_rate_kg_m2_s.clone().unwrap_or_else(|| vec![0.0; count]);
-    let inner_accretion = input.planet_accretion_inner_boundary.unwrap_or(true);
+    let mut inner_accretion = input.planet_accretion_inner_boundary.unwrap_or(true);
+    let maximum_accreted = input.maximum_accreted_by_planet_mass_kg.unwrap_or(f64::INFINITY);
+    if !maximum_accreted.is_finite() && maximum_accreted != f64::INFINITY {
+        return Err("maximumAccretedByPlanetMassKg must be finite and non-negative.".into());
+    }
+    if maximum_accreted < 0.0 {
+        return Err("maximumAccretedByPlanetMassKg must be finite and non-negative.".into());
+    }
     let max_steps = input.maximum_time_steps.unwrap_or(500_000);
     if max_steps == 0 || max_steps > MAX_STEPS {
         return Err(format!("maximumTimeSteps must be 1..={MAX_STEPS}."));
@@ -403,7 +413,29 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
         if inner_rate < -initial.max(1.0) * 1.0e-14 {
             return Err("The inner CPD boundary produced an unphysical outward mass sink.".into());
         }
-        accreted += dt * inner_rate.max(0.0);
+        let requested_inner_mass = dt * inner_rate.max(0.0);
+        let remaining_planet_capacity = (maximum_accreted - accreted).max(0.0);
+        let accepted_inner_mass = requested_inner_mass.min(remaining_planet_capacity);
+        let returned_inner_mass = requested_inner_mass - accepted_inner_mass;
+        if returned_inner_mass > 0.0 && requested_inner_mass > 0.0 {
+            let inner_area = cell_area(input.radial_edges_m[0], input.radial_edges_m[1], dphi);
+            let positive_flux_total = (0..np)
+                .map(|p| radial_flux[p].max(0.0) * dphi)
+                .sum::<f64>();
+            if positive_flux_total > 0.0 {
+                for p in 0..np {
+                    let sector_flux_mass = dt * radial_flux[p].max(0.0) * dphi;
+                    let returned_sector_mass = returned_inner_mass
+                        * sector_flux_mass / (dt * positive_flux_total);
+                    next_sigma[p] += returned_sector_mass / inner_area;
+                }
+            }
+        }
+        accreted += accepted_inner_mass;
+        let accepted_inner_rate = if dt > 0.0 { accepted_inner_mass / dt } else { 0.0 };
+        if remaining_planet_capacity <= requested_inner_mass {
+            inner_accretion = false;
+        }
         sigma = next_sigma;
         elapsed += dt;
         let history_tolerance = input.duration_seconds * 1.0e-14;
@@ -418,7 +450,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
                 elapsed_time_seconds: elapsed.min(input.duration_seconds),
                 cumulative_accreted_by_planet_kg: accreted,
                 remaining_disk_gas_mass_kg: remaining,
-                instantaneous_accretion_rate_kg_s: inner_rate.max(0.0),
+                instantaneous_accretion_rate_kg_s: accepted_inner_rate,
             });
             while history_index < history_intervals {
                 let following_time = if history_index + 1 >= history_intervals {
@@ -452,6 +484,7 @@ pub fn evolve_circumplanetary_hydrodynamics_2d(
             "Radial viscous transport uses the axisymmetric thin-disk diffusion operator independently at each azimuth; non-axisymmetric pressure forces, spiral shocks and wave torques are not solved.".into(),
             "Temperature is prescribed per cell; radiative transfer, energy conservation, magnetic stresses, self-gravity and vertical structure are not included.".into(),
             "The outer radial boundary is closed; mass supply from the circumstellar disk must be coupled explicitly.".into(),
+            "An optional parent-envelope cap limits cumulative inner-boundary accretion; excess flux is retained in the innermost CPD annulus.".into(),
             "This module produces a gas-disk state only. Satellite solids/accretion must consume its output through an explicit dust/solid coupling model.".into(),
         ],
     })
