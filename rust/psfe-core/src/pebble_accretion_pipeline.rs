@@ -5,6 +5,7 @@ use std::time::Instant;
 use crate::pebble_accretion::{create_pebble_accretion_requests, PebbleAccretionRequestInput, PebbleCouplingBodyState};
 use crate::radial_disk_evolution::{DustTransferRequest, GasAccretionRequest, RadialDiskEvolution};
 use crate::orbital_migration::{evolve_orbital_migration_from_state, MigrationBodyInput, MigrationSnapshot, MigrationTrap, OrbitalMigrationInput};
+use crate::planetary_atmosphere::{estimate_critical_core_mass_kg, pre_runaway_envelope_to_core_ratio};
 
 const G: f64 = 6.6743e-11;
 const KB: f64 = 1.380649e-23;
@@ -334,7 +335,11 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
                 * runaway_factor)
                 .max(1.0e4 * SECONDS_PER_YEAR);
             state.final_kelvin_helmholtz_timescale_seconds = kh;
-            let envelope_room = (state.core_mass_kg * coupling_options.maximum_envelope_to_core_ratio
+            let critical_core_mass = estimate_critical_core_mass_kg(temperature, 2.0);
+            let effective_envelope_ratio = pre_runaway_envelope_to_core_ratio(
+                state.core_mass_kg, critical_core_mass, coupling_options.maximum_envelope_to_core_ratio,
+            );
+            let envelope_room = (state.core_mass_kg * effective_envelope_ratio
                 - state.envelope_mass_kg).max(0.0);
             let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
             let requested = kh_demand.min(supply_rate * dt);
