@@ -510,6 +510,20 @@ mod tests {
     }
 
     #[test]
+    fn parent_envelope_cap_returns_excess_inner_flux_to_cpd() {
+        let mut unlimited_input = fixture(8, 1.0e-3);
+        let unlimited = evolve_circumplanetary_hydrodynamics_2d(&unlimited_input).unwrap();
+        assert!(unlimited.accreted_by_planet_kg > 0.0);
+        let cap = unlimited.accreted_by_planet_kg * 0.5;
+        unlimited_input.maximum_accreted_by_planet_mass_kg = Some(cap);
+        let limited = evolve_circumplanetary_hydrodynamics_2d(&unlimited_input).unwrap();
+        assert!((limited.accreted_by_planet_kg - cap).abs() <= cap * 1.0e-10);
+        assert!(limited.final_gas_mass_kg > unlimited.final_gas_mass_kg);
+        assert!(limited.mass_conservation_error_kg.abs()
+            <= limited.initial_gas_mass_kg.max(1.0) * 1.0e-7);
+    }
+
+    #[test]
     fn periodic_azimuthal_advection_preserves_mass_and_moves_asymmetry() {
         let input = fixture(16, 0.0);
         let result = evolve_circumplanetary_hydrodynamics_2d(&input).unwrap();
