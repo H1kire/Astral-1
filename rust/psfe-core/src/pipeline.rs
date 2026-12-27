@@ -420,6 +420,17 @@ fn apply_tidal_lifecycle_to_satellites(
 pub fn run_formation_pipeline(
     request: &FormationRequest,
 ) -> Result<FormationResultEnvelope, String> {
+    run_formation_pipeline_with_runaway_accretion_exponent(request, 0.0)
+}
+
+/// Run PSFE with a controlled envelope-growth feedback exponent for sensitivity experiments.
+pub fn run_formation_pipeline_with_runaway_accretion_exponent(
+    request: &FormationRequest,
+    runaway_accretion_exponent: f64,
+) -> Result<FormationResultEnvelope, String> {
+    if !runaway_accretion_exponent.is_finite() || runaway_accretion_exponent < 0.0 {
+        return Err("Runaway accretion exponent must be finite and non-negative.".into());
+    }
     request.validate()?;
 
     let disk_input = RadialDiskEvolutionInput {
@@ -821,7 +832,7 @@ pub fn run_formation_pipeline(
                     maximum_transport_stokes_number: 0.01,
                     shared_throughput: true,
                     global_flow_budget_fraction: 0.25,
-                    runaway_accretion_exponent: 0.0,
+                    runaway_accretion_exponent,
                 },
             )?)
         } else { None };

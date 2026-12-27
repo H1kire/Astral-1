@@ -1,5 +1,5 @@
 use psfe_core::molecular_cloud_complex::{generate_molecular_cloud_complex,MolecularCloudComplexConfig};
-use psfe_core::stellar_population::{generate_stellar_population_systems,PopulationBatchConfig,PopulationScenario};
+use psfe_core::stellar_population::{generate_stellar_population_systems_with_runaway_accretion_exponent,PopulationBatchConfig,PopulationScenario};
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
 
@@ -10,6 +10,8 @@ fn generate_ten_cloud_complex_and_component_population() {
     let index=std::env::var("PSFE_CLOUD_INDEX").ok().and_then(|x|x.parse::<usize>().ok()).unwrap_or(1);
     assert!((1..=10).contains(&index));
     let seed=std::env::var("PSFE_CLOUD_SEED").unwrap_or_else(|_|format!("astral1-ten-cloud-complex-{index}"));
+    let runaway_exponent=std::env::var("PSFE_RUNAWAY_EXPONENT").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);
+    assert!(runaway_exponent.is_finite()&&runaway_exponent>=0.0);
     let complex=generate_molecular_cloud_complex(&MolecularCloudComplexConfig{
         seed:"astral1-ten-ordinary-cloud-complex-20261227".into(),cloud_count:10,
         cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,
@@ -22,12 +24,13 @@ fn generate_ten_cloud_complex_and_component_population() {
         virial_ratio:0.5,molecular_cloud_radius_pc:10.0,molecular_cloud_temperature_k:12.0,
         global_star_formation_efficiency:0.002,cloud_mass_solar:10_000.0,nebula_clump_count:6
     };
-    let result=generate_stellar_population_systems(&config).expect("ordinary cloud PSFE generation must complete");
+    let result=generate_stellar_population_systems_with_runaway_accretion_exponent(&config,runaway_exponent).expect("ordinary cloud PSFE generation must complete");
     assert_eq!(result.generated_star_count,result.completed_system_count+result.incomplete_system_count,
         "every generated star must be accounted for as completed or incomplete");
     let mut classes=BTreeMap::<String,usize>::new();
     let mut envelope=Vec::<f64>::new();
-    let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut ledger_count=0;
+    let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut total_atmosphere=0.0; let mut total_secondary_atmosphere=0.0; let mut ledger_count=0;
+    let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
     let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut ocean_candidates=0;
     for system in &result.systems { for planet in &system.planets {
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
@@ -36,8 +39,22 @@ fn generate_ten_cloud_complex_and_component_population() {
         if let Some(x)=planet.game_data.get("classification").and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64){envelope.push(x);}
         if let Some(a)=planet.game_data.get("atmosphere"){
             if let Some(x)=a.get("solidMassKg").and_then(Value::as_f64){total_solid+=x;}
-            if let Some(x)=a.get("gasEnvelopeMassKg").and_then(Value::as_f64){total_envelope+=x;}
+            let hhe=a.get("gasEnvelopeMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            let secondary=a.get("secondaryAtmosphereMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            let atmosphere=a.get("atmosphericMassKg").and_then(Value::as_f64).unwrap_or(hhe+secondary);
+            total_envelope+=hhe; total_secondary_atmosphere+=secondary; total_atmosphere+=atmosphere;
             if a.get("solidMassKg").is_some()&&a.get("gasEnvelopeMassKg").is_some(){ledger_count+=1;}
+            let terrestrial=matches!(class.as_str(),"rocky"|"super-earth"|"mercury-like"|"ocean-world-candidate"|"icy-world");
+            if terrestrial {
+                terrestrial_count+=1;
+                if atmosphere>0.0 {terrestrial_with_atmosphere+=1;}
+                if secondary>0.0 {terrestrial_with_secondary+=1;}
+            }
+            let mass_earth=planet.mass_kg/5.9722e24;
+            if (0.5..=2.0).contains(&mass_earth) {
+                earth_mass_range_count+=1;
+                if atmosphere>0.0 {earth_mass_range_with_atmosphere+=1;}
+            }
         }
         let passports=planet.game_data.get("satellitePassports").and_then(Value::as_object).expect("moon passport map");
         assert_eq!(passports.len(),planet.satellite_count);
@@ -70,11 +87,12 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut e=envelope.clone(); let env_p10=quantile(&mut e,0.1); let mut e=envelope.clone(); let env_med=quantile(&mut e,0.5); let mut e=envelope.clone(); let env_p90=quantile(&mut e,0.9); let env_max=envelope.iter().copied().fold(0.0_f64,f64::max);
     let mut d=disk_ratios.clone(); let disk_p10=quantile(&mut d,0.1); let mut d=disk_ratios.clone(); let disk_med=quantile(&mut d,0.5); let mut d=disk_ratios.clone(); let disk_p90=quantile(&mut d,0.9);
     let report=json!({
-        "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,
+        "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":20.0,
         "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
         "population":{"generatedStars":result.generated_star_count,"completedSystems":result.completed_system_count,"incompleteSystems":result.incomplete_system_count,"totalPlanets":result.total_planet_count,"totalSatellites":result.total_satellite_count,"totalRuntimeMs":result.total_wall_time_milliseconds,"parallelism":result.parallelism_used},
         "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
-        "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"massLedgerResidualKg":total_planet_mass-total_solid-total_envelope,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
+        "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
+        "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"oceanCandidates":ocean_candidates},
         "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","Cloud-cloud hydrodynamics, shocks, turbulence, magnetic fields, radiation feedback and gas mass exchange are not modelled.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
     });

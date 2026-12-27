@@ -12,7 +12,7 @@ use crate::contracts::{
 };
 use crate::n_body::{integrate_n_body, NBody, NBodyInput};
 use crate::small_bodies::{Composition, RegionInput, ReservoirKind};
-use crate::pipeline::run_formation_pipeline;
+use crate::pipeline::run_formation_pipeline_with_runaway_accretion_exponent;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 #[cfg(not(target_arch = "wasm32"))]
@@ -705,7 +705,7 @@ fn summarize_planets(system: &serde_json::Value) -> Vec<PlanetRecord> {
         .unwrap_or_default()
 }
 
-fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
+fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64) -> PopulationSystemRecord {
     let started = Instant::now();
     let mut record = PopulationSystemRecord {
         ordinal: spec.ordinal, star_id: spec.id.clone(), seed: spec.seed.clone(),
@@ -726,7 +726,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
         circumplanetary_material_ledger: None, small_body_population: None, object_information: None, completed: false,
     };
     let pipeline_started = Instant::now();
-    match run_formation_pipeline(&formation_request(spec)) {
+    match run_formation_pipeline_with_runaway_accretion_exponent(&formation_request(spec), runaway_accretion_exponent) {
         Ok(result) => {
             record.pipeline_wall_time_milliseconds = pipeline_started.elapsed().as_secs_f64() * 1000.0;
             record.stage_wall_time_milliseconds = result.diagnostics.iter()
@@ -762,7 +762,7 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
     record
 }
 
-fn run_population_systems(specs: &[StarSpec], parallelism: usize) -> Vec<PopulationSystemRecord> {
+fn run_population_systems(specs: &[StarSpec], parallelism: usize, runaway_accretion_exponent: f64) -> Vec<PopulationSystemRecord> {
     // Browser WASM builds do not assume shared-memory/thread support. Keep the
     // exact same deterministic input order and result ordering, but execute
     // population systems serially in that environment. Native acceptance runs
@@ -770,7 +770,7 @@ fn run_population_systems(specs: &[StarSpec], parallelism: usize) -> Vec<Populat
     #[cfg(target_arch = "wasm32")]
     {
         let _ = parallelism;
-        specs.iter().map(run_one).collect()
+        specs.iter().map(|spec| run_one(spec, runaway_accretion_exponent)).collect()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -787,7 +787,7 @@ fn run_population_systems(specs: &[StarSpec], parallelism: usize) -> Vec<Populat
                 scope.spawn(|| loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= specs.len() { break; }
-                    let result = run_one(&specs[index]);
+                    let result = run_one(&specs[index], runaway_accretion_exponent);
                     if let Ok(mut records) = output.lock() {
                         records[index] = Some(result);
                     } else {
@@ -916,6 +916,17 @@ fn disk_population_audit(
 pub fn generate_stellar_population_systems(
     config: &PopulationBatchConfig,
 ) -> Result<PopulationBatchResult, String> {
+    generate_stellar_population_systems_with_runaway_accretion_exponent(config, 0.0)
+}
+
+/// Generate a population with an explicit live gas-envelope growth feedback exponent.
+pub fn generate_stellar_population_systems_with_runaway_accretion_exponent(
+    config: &PopulationBatchConfig,
+    runaway_accretion_exponent: f64,
+) -> Result<PopulationBatchResult, String> {
+    if !runaway_accretion_exponent.is_finite() || runaway_accretion_exponent < 0.0 {
+        return Err("Runaway accretion exponent must be finite and non-negative.".into());
+    }
     validate_config(config)?;
     let batch_started = Instant::now();
     let cluster = sample_population(config)?;
@@ -941,7 +952,7 @@ pub fn generate_stellar_population_systems(
     let parallelism = config.parallelism.min(specs.len()).min(
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     ).max(1);
-    let systems = run_population_systems(&specs, parallelism);
+    let systems = run_population_systems(&specs, parallelism, runaway_accretion_exponent);
     let disk_audit = disk_population_audit(&specs, &systems);
     let total_wall_time = batch_started.elapsed().as_secs_f64() * 1000.0;
     let mut durations: Vec<f64> = systems.iter()
