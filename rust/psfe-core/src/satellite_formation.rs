@@ -201,6 +201,9 @@ pub struct SatelliteFormationSnapshot {
     pub mass_conservation_error_kg: f64,
     pub radial_cell_count: usize,
     pub local_peak_count: usize,
+    pub annular_solid_mass_kg: Vec<f64>,
+    pub local_peak_annulus_indices: Vec<usize>,
+    pub candidate_annulus_indices: Vec<usize>,
     pub candidate_annulus_count: usize,
     pub rejected_by_minimum_mass_count: usize,
     pub rejected_by_minimum_mass_kg: f64,
@@ -280,6 +283,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     }
 
     let mut candidate_indices = Vec::new();
+    let mut local_peak_indices = Vec::new();
     let mut rejected_by_minimum_mass_count = 0usize;
     let mut rejected_by_minimum_mass_kg = 0.0;
     for index in 0..stable_cells.len() {
@@ -290,6 +294,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
             * LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
         let is_local_peak = mass + tolerance >= previous && mass > next + tolerance;
         if !is_local_peak { continue; }
+        local_peak_indices.push(index);
         if mass * efficiency < minimum_mass {
             rejected_by_minimum_mass_count += 1;
             rejected_by_minimum_mass_kg += mass;
@@ -353,6 +358,9 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         remaining_disk_solid_mass_kg: initial_mass - ring_mass - satellite_mass,
         mass_conservation_error_kg: error,
         radial_cell_count: i.solid_surface_density_kg_m2.len(),
+        annular_solid_mass_kg: stable_cells.clone(),
+        local_peak_annulus_indices: local_peak_indices,
+        candidate_annulus_indices: candidate_indices.clone(),
         local_peak_count: candidate_indices.len(),
         candidate_annulus_count: candidate_indices.len(),
         rejected_by_minimum_mass_count,
