@@ -39,7 +39,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: psfe-25x-cloud-report
-          path: ${{ runner.temp }}/psfe-25x-cloud-report.json
+          name: psfe-10x-cloud-report
+          path: ${{ runner.temp }}/psfe-10x-cloud-report.json
           if-no-files-found: warn
           retention-days: 30
