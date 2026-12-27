@@ -33,13 +33,13 @@ pub struct AtmosphereEvolutionInput {
 pub struct AtmosphericMassInventory { pub hydrogen_helium_kg:f64,pub water_vapour_kg:f64,pub carbon_dioxide_kg:f64,pub nitrogen_kg:f64 }
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
-pub struct AtmosphericHistoryFrame { pub elapsed_time_seconds:f64,pub atmospheric_mass_kg:f64,pub surface_pressure_pa:f64,pub xuv_luminosity_w:f64,pub gas_captured_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64 }
+pub struct AtmosphericHistoryFrame { pub elapsed_time_seconds:f64,pub atmospheric_mass_kg:f64,pub surface_pressure_pa:f64,pub xuv_luminosity_w:f64,pub gas_captured_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64,pub envelope_to_core_mass_ratio:f64,pub runaway_active:bool }
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct AtmosphereEvolutionSnapshot {
  pub id:String,pub final_age_seconds:f64,pub solid_mass_kg:f64,pub final_planet_mass_kg:f64,pub atmospheric_mass_kg:f64,
  pub gas_envelope_mass_kg:f64,pub secondary_atmosphere_mass_kg:f64,pub species_mass_kg:AtmosphericMassInventory,
- pub gas_captured_kg:f64,pub outgassed_volatile_mass_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64,
+ pub gas_captured_kg:f64,pub runaway_gas_captured_kg:f64,pub runaway_accretion_started:bool,pub critical_core_mass_kg:f64,pub runaway_start_time_seconds:Option<f64>,pub outgassed_volatile_mass_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64,
  pub mass_conservation_error_kg:f64,pub equilibrium_temperature_k:f64,pub surface_pressure_pa:f64,
  pub atmospheric_scale_height_m:f64,pub mean_molecular_mass_kg:f64,pub jeans_parameter:AtmosphericSpeciesFractions,
  pub history:Vec<AtmosphericHistoryFrame>,pub integration_step_count:usize,pub caveats:Vec<String>
@@ -76,18 +76,43 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  let outgas=i.solid_volatile_reservoir_kg*i.outgassing_fraction;let solid=i.solid_mass_kg-outgas;
  let c=&i.initial_atmosphere_composition;let v=&i.outgassed_volatile_composition;
  let mut a=AtmosphericMassInventory{hydrogen_helium_kg:i.initial_atmosphere_mass_kg*c.hydrogen_helium,water_vapour_kg:i.initial_atmosphere_mass_kg*c.water_vapour+outgas*v.water_vapour,carbon_dioxide_kg:i.initial_atmosphere_mass_kg*c.carbon_dioxide+outgas*v.carbon_dioxide,nitrogen_kg:i.initial_atmosphere_mass_kg*c.nitrogen+outgas*v.nitrogen};
- let maxenv=solid*maxratio;let mut disk=i.disk_gas_available_kg.min((maxenv-a.hydrogen_helium_kg).max(0.0));
+ let maxenv=solid*maxratio;
  let eq=(i.stellar_luminosity_w*(1.0-albedo)/(16.0*PI*SIGMA*i.semi_major_axis_m.powi(2))).powf(0.25);
+ // The configured 0.1 ratio is the pre-runaway transition threshold, not a hard final-mass cap.
+ // Colder disks lower the approximate critical core mass; hot inner disks raise it.
+ let critical_core_mass_kg=(8.0*M_EARTH*(eq/150.0).powf(0.25)).clamp(5.0*M_EARTH,15.0*M_EARTH);
+ let can_runaway=solid>=critical_core_mass_kg;
+ let mut disk=i.disk_gas_available_kg;
  let area=4.0*PI*i.solid_radius_m.powi(2);let dt=i.evolution_duration_seconds/steps as f64;
- let mut captured=0.0;let mut escaped=0.0;let mut stripped=0.0;let mut impacted=false;let mut hist=Vec::with_capacity(steps+1);
- let record=|t:f64,l:f64,a:&AtmosphericMassInventory,g:f64,e:f64,s:f64,h:&mut Vec<AtmosphericHistoryFrame>|{let m=total(a);let p=G*(solid+m)/(i.solid_radius_m*i.solid_radius_m);h.push(AtmosphericHistoryFrame{elapsed_time_seconds:t,atmospheric_mass_kg:m,surface_pressure_pa:m*p/area,xuv_luminosity_w:l,gas_captured_kg:g,mass_escaped_kg:e,mass_stripped_by_impact_kg:s});};
- record(0.0,xuv(i.xuv_saturated_luminosity_w,i.stellar_age_at_start_seconds,sat,decay),&a,captured,escaped,stripped,&mut hist);
+ let mut captured=0.0;let mut runaway_captured=0.0;let mut runaway_start=None;let mut escaped=0.0;let mut stripped=0.0;let mut impacted=false;let mut hist=Vec::with_capacity(steps+1);
+ let record=|t:f64,l:f64,a:&AtmosphericMassInventory,g:f64,e:f64,s:f64,runaway:bool,h:&mut Vec<AtmosphericHistoryFrame>|{let m=total(a);let p=G*(solid+m)/(i.solid_radius_m*i.solid_radius_m);h.push(AtmosphericHistoryFrame{elapsed_time_seconds:t,atmospheric_mass_kg:m,surface_pressure_pa:m*p/area,xuv_luminosity_w:l,gas_captured_kg:g,mass_escaped_kg:e,mass_stripped_by_impact_kg:s,envelope_to_core_mass_ratio:a.hydrogen_helium_kg/solid,runaway_active:runaway});};
+ record(0.0,xuv(i.xuv_saturated_luminosity_w,i.stellar_age_at_start_seconds,sat,decay),&a,captured,escaped,stripped,false,&mut hist);
  for step in 0..steps{let t=step as f64*dt;let next=t+dt;
-  if t<i.disk_gas_lifetime_seconds&&disk>0.0{let active=dt.min(i.disk_gas_lifetime_seconds-t);let request=disk*(1.0-(-active/kh).exp());let supply=i.gas_accretion_rate_limit_kg_per_second.map(|r|r*active).unwrap_or(f64::INFINITY);let accepted=request.min(disk).min(supply).min((maxenv-total(&a)).max(0.0));a.hydrogen_helium_kg+=accepted;disk-=accepted;captured+=accepted;}
+  let mut runaway_active=false;
+  if t<i.disk_gas_lifetime_seconds&&disk>0.0{
+   let active=dt.min(i.disk_gas_lifetime_seconds-t);
+   let current_ratio=a.hydrogen_helium_kg/solid;
+   runaway_active=can_runaway&&current_ratio+1.0e-12>=maxratio;
+   if runaway_active&&runaway_start.is_none(){runaway_start=Some(t);}
+   let (request,allowed)=if runaway_active{
+    // Envelope self-gravity accelerates Kelvin-Helmholtz cooling after crossover.
+    let growth_ratio=(current_ratio/maxratio).max(1.0);
+    let runaway_kh=(kh*growth_ratio.powf(-2.0)).max(1.0);
+    let exponent=(active/runaway_kh).min(50.0);
+    (a.hydrogen_helium_kg*exponent.exp_m1(),disk)
+   }else{
+    let remaining=(maxenv-a.hydrogen_helium_kg).max(0.0);
+    (remaining*(1.0-(-active/kh).exp()),remaining)
+   };
+   let supply=i.gas_accretion_rate_limit_kg_per_second.map(|r|r*active).unwrap_or(f64::INFINITY);
+   let accepted=request.min(disk).min(supply).min(allowed);
+   a.hydrogen_helium_kg+=accepted;disk-=accepted;captured+=accepted;
+   if runaway_active{runaway_captured+=accepted;}
+  }
   if !impacted&&i.impact_energy_j.is_some()&&next>=impact_time{let am=total(&a);let pm=solid+am;let binding=if am>0.0{G*pm*am/i.solid_radius_m}else{0.0};if binding>0.0{stripped+=remove(&mut a,am*(impact_eff*i.impact_energy_j.unwrap()/binding).min(1.0));}impacted=true;}
   let lx=xuv(i.xuv_saturated_luminosity_w,i.stellar_age_at_start_seconds+t+dt/2.0,sat,decay);let am=total(&a);
   if am>0.0&&lx>0.0{let pm=solid+am;let flux=lx/(4.0*PI*i.semi_major_axis_m.powi(2));let rate=efficiency*PI*(i.solid_radius_m*xuv_factor).powi(3)*flux/(G*pm);escaped+=remove(&mut a,rate*dt);}
-  record(next,lx,&a,captured,escaped,stripped,&mut hist);
+  record(next,lx,&a,captured,escaped,stripped,runaway_active,&mut hist);
  }
  let am=total(&a);let pm=solid+am;let gravity=G*pm/i.solid_radius_m.powi(2);
  let mean=if am>0.0{am/(a.hydrogen_helium_kg/SPECIES[0]+a.water_vapour_kg/SPECIES[1]+a.carbon_dioxide_kg/SPECIES[2]+a.nitrogen_kg/SPECIES[3])}else{0.0};
@@ -95,8 +120,9 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  let jeans=AtmosphericSpeciesFractions{hydrogen_helium:G*pm*SPECIES[0]/(K_B*eq*i.solid_radius_m),water_vapour:G*pm*SPECIES[1]/(K_B*eq*i.solid_radius_m),carbon_dioxide:G*pm*SPECIES[2]/(K_B*eq*i.solid_radius_m),nitrogen:G*pm*SPECIES[3]/(K_B*eq*i.solid_radius_m)};
  let accounted=i.solid_mass_kg+i.initial_atmosphere_mass_kg+captured-escaped-stripped;
  let secondary=a.water_vapour_kg+a.carbon_dioxide_kg+a.nitrogen_kg;
- Ok(AtmosphereEvolutionSnapshot{id:i.id.clone(),final_age_seconds:i.stellar_age_at_start_seconds+i.evolution_duration_seconds,solid_mass_kg:solid,final_planet_mass_kg:pm,atmospheric_mass_kg:am,gas_envelope_mass_kg:a.hydrogen_helium_kg,secondary_atmosphere_mass_kg:secondary,species_mass_kg:a.clone(),gas_captured_kg:captured,outgassed_volatile_mass_kg:outgas,mass_escaped_kg:escaped,mass_stripped_by_impact_kg:stripped,mass_conservation_error_kg:accounted-(solid+am),equilibrium_temperature_k:eq,surface_pressure_pa:pressure,atmospheric_scale_height_m:scale,mean_molecular_mass_kg:mean,jeans_parameter:jeans,history:hist,integration_step_count:steps,caveats:vec![
- "Gas capture uses a Kelvin–Helmholtz timescale parameterization and a finite supplied disk-gas reservoir; it is not a radiation-hydrodynamic envelope solver.".into(),
+ Ok(AtmosphereEvolutionSnapshot{id:i.id.clone(),final_age_seconds:i.stellar_age_at_start_seconds+i.evolution_duration_seconds,solid_mass_kg:solid,final_planet_mass_kg:pm,atmospheric_mass_kg:am,gas_envelope_mass_kg:a.hydrogen_helium_kg,secondary_atmosphere_mass_kg:secondary,species_mass_kg:a.clone(),gas_captured_kg:captured,runaway_gas_captured_kg:runaway_captured,runaway_accretion_started:runaway_start.is_some(),critical_core_mass_kg,runaway_start_time_seconds:runaway_start,outgassed_volatile_mass_kg:outgas,mass_escaped_kg:escaped,mass_stripped_by_impact_kg:stripped,mass_conservation_error_kg:accounted-(solid+am),equilibrium_temperature_k:eq,surface_pressure_pa:pressure,atmospheric_scale_height_m:scale,mean_molecular_mass_kg:mean,jeans_parameter:jeans,history:hist,integration_step_count:steps,caveats:vec![
+ "The configured envelope/core ratio is the pre-runaway crossover threshold. Cores above the temperature-dependent critical mass may enter self-gravitating runaway growth, limited by local disk supply and the finite allocated gas reservoir.".into(),
+ "Runaway cooling uses a reduced-order envelope-mass feedback on the Kelvin–Helmholtz timescale; it is not a radiation-hydrodynamic or opacity-resolved envelope solver.".into(),
  "Atmospheric escape is energy-limited with prescribed saturated XUV luminosity and power-law decay; recombination-limited and diffusion-limited regimes are omitted.".into(),
  "Escape removes the mixed atmosphere proportionally. Jeans parameters are diagnostics, not a species-resolved kinetic escape calculation.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
@@ -110,7 +136,10 @@ mod tests{
  use super::*;
  fn input()->AtmosphereEvolutionInput{AtmosphereEvolutionInput{id:"earthlike".into(),solid_mass_kg:M_EARTH,solid_radius_m:6.371e6,semi_major_axis_m:1.496e11,stellar_luminosity_w:3.828e26,stellar_age_at_start_seconds:1e9*YEAR,evolution_duration_seconds:1e8*YEAR,initial_atmosphere_mass_kg:5e18,initial_atmosphere_composition:AtmosphericSpeciesFractions{hydrogen_helium:0.0,water_vapour:0.1,carbon_dioxide:0.2,nitrogen:0.7},disk_gas_available_kg:1e20,disk_gas_lifetime_seconds:1e7*YEAR,gas_accretion_rate_limit_kg_per_second:None,kelvin_helmholtz_timescale_seconds:Some(1e12),maximum_envelope_to_core_mass_ratio:None,solid_volatile_reservoir_kg:1e20,outgassing_fraction:0.1,outgassed_volatile_composition:VolatileSpeciesFractions{water_vapour:0.5,carbon_dioxide:0.3,nitrogen:0.2},xuv_saturated_luminosity_w:1e22,xuv_saturation_duration_seconds:None,xuv_decay_exponent:None,escape_efficiency:None,xuv_radius_factor:None,impact_energy_j:None,impact_elapsed_time_seconds:None,impact_coupling_efficiency:None,bond_albedo:None,integration_steps:Some(64)}}
  #[test]fn atmosphere_mass_ledger_closes(){let x=evolve_planetary_atmosphere(&input()).unwrap();assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);assert_eq!(x.history.len(),65);}
- #[test]fn finite_disk_gas_and_envelope_cap_are_respected(){let mut i=input();i.disk_gas_available_kg=1e22;i.maximum_envelope_to_core_mass_ratio=Some(0.01);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.gas_captured_kg<=i.solid_mass_kg*0.01+1e-6);}
+ #[test]fn finite_disk_gas_and_pre_runaway_threshold_are_respected(){let mut i=input();i.disk_gas_available_kg=1e22;i.maximum_envelope_to_core_mass_ratio=Some(0.01);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.gas_captured_kg<=i.solid_mass_kg*0.01+1e-6);assert!(!x.runaway_accretion_started);}
+ #[test]fn massive_cold_core_can_grow_beyond_the_point_one_transition_threshold(){let mut i=input();i.solid_mass_kg=15.0*M_EARTH;i.solid_radius_m=1.15e7;i.semi_major_axis_m=5.0*1.496e11;i.stellar_age_at_start_seconds=1.0e6*YEAR;i.evolution_duration_seconds=10.0e6*YEAR;i.disk_gas_lifetime_seconds=5.0e6*YEAR;i.disk_gas_available_kg=100.0*M_EARTH;i.initial_atmosphere_mass_kg=0.0;i.initial_atmosphere_composition=AtmosphericSpeciesFractions{hydrogen_helium:1.0,water_vapour:0.0,carbon_dioxide:0.0,nitrogen:0.0};i.kelvin_helmholtz_timescale_seconds=None;i.maximum_envelope_to_core_mass_ratio=Some(0.1);i.gas_accretion_rate_limit_kg_per_second=None;i.solid_volatile_reservoir_kg=0.0;i.outgassing_fraction=0.0;i.integration_steps=Some(512);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.runaway_accretion_started);assert!(x.runaway_gas_captured_kg>0.0);assert!(x.gas_envelope_mass_kg/i.solid_mass_kg>0.1);assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);}
+ #[test]fn low_mass_core_keeps_the_transition_threshold_without_runaway(){let mut i=input();i.solid_mass_kg=M_EARTH;i.disk_gas_available_kg=10.0*M_EARTH;i.kelvin_helmholtz_timescale_seconds=Some(1.0e10*YEAR);i.maximum_envelope_to_core_mass_ratio=Some(0.1);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(!x.runaway_accretion_started);assert!(x.gas_envelope_mass_kg/i.solid_mass_kg<=0.1+1.0e-9);}
+ #[test]fn secondary_atmosphere_does_not_consume_the_hhe_crossover_budget(){let mut i=input();i.solid_mass_kg=10.0*M_EARTH;i.solid_volatile_reservoir_kg=8.0*M_EARTH;i.outgassing_fraction=0.1;i.disk_gas_available_kg=10.0*M_EARTH;i.kelvin_helmholtz_timescale_seconds=Some(1.0e15);i.maximum_envelope_to_core_mass_ratio=Some(0.1);let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.gas_envelope_mass_kg>0.09*x.solid_mass_kg);assert!(x.secondary_atmosphere_mass_kg>0.0);}
  #[test]fn impact_presence_is_distinct_from_zero_energy(){let mut i=input();i.impact_energy_j=Some(0.0);let x=evolve_planetary_atmosphere(&i).unwrap();assert_eq!(x.mass_stripped_by_impact_kg,0.0);}
  
  #[test]fn weaker_xuv_retains_more_atmosphere(){
