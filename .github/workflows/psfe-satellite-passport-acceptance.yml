@@ -23,15 +23,23 @@ jobs:
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-ordinary-cloud-report.json
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
+      - name: Upload ordinary molecular-cloud report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: psfe-ordinary-cloud-report
+          path: ${{ runner.temp }}/psfe-ordinary-cloud-report.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Generate a 25x-volume molecular cloud with a fresh seed and audit every moon passport
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-25x-cloud-report.json
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_25x_acceptance -- --nocapture
-      - name: Upload molecular-cloud generation reports
+      - name: Upload 25x molecular-cloud report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: psfe-molecular-cloud-reports
-          path: ${{ runner.temp }}/psfe-*-cloud-report.json
+          name: psfe-25x-cloud-report
+          path: ${{ runner.temp }}/psfe-25x-cloud-report.json
           if-no-files-found: warn
           retention-days: 30
