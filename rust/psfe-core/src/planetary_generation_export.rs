@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::planetary_atmosphere::{AtmosphericCondensationSnapshot, AtmosphericVerticalProfileSnapshot};
+use crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot;
 use crate::planetary_structure::PlanetaryStructureAssemblySnapshot;
 use crate::planetary_giant_eos::UnifiedGiantStructureSnapshot;
 use crate::planetary_thermal_coupling::PlanetaryThermalCouplingSnapshot;
@@ -50,6 +51,9 @@ pub struct PlanetaryGenerationExportSnapshot {
     #[serde(default)]
     pub giant_structure: Option<UnifiedGiantStructureSnapshot>,
     pub atmosphere_profile: Option<AtmosphericVerticalProfileSnapshot>,
+    /// Composition-calibrated static radiative/hydrostatic atmospheric column.
+    #[serde(default)]
+    pub atmosphere_calibration: Option<AtmosphericCalibrationSnapshot>,
     pub cloud_condensation: Option<AtmosphericCondensationSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub volatile_inventory: Option<PlanetaryVolatileBatchSnapshot>,
@@ -288,6 +292,7 @@ pub fn build_planetary_generation_export(
         structure: input.structure.clone(),
         giant_structure: input.giant_structure.clone(),
         atmosphere_profile: input.atmosphere_profile.clone(),
+        atmosphere_calibration: None,
         cloud_condensation: input.cloud_condensation.clone(),
         thermal_column: input.thermal_column.clone(),
         volatile_inventory: input.volatile_inventory.clone(),

@@ -121,18 +121,20 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     let gravity = G * input.body_mass_kg / input.body_radius_m.powi(2);
     let area = 4.0 * std::f64::consts::PI * input.body_radius_m.powi(2);
     let pressure = input.atmosphere_mass_kg * gravity / area;
-    if input.atmosphere_mass_kg == 0.0 {
-        if !input.composition.is_empty() { return Err("An airless body cannot have atmospheric composition entries.".into()); }
+    if input.atmosphere_mass_kg == 0.0 || pressure < 1.0 {
+        if input.atmosphere_mass_kg == 0.0 && !input.composition.is_empty() {
+            return Err("An airless body cannot have atmospheric composition entries.".into());
+        }
         return Ok(AtmosphericCalibrationSnapshot {
-            body_id: input.body_id.clone(), atmosphere_present: false, surface_pressure_pa: 0.0,
-            surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: 0.0,
+            body_id: input.body_id.clone(), atmosphere_present: false, surface_pressure_pa: pressure,
+            surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: if gravity > 0.0 { pressure / gravity } else { 0.0 },
             mean_molecular_mass_kg_per_mol: 0.0, dry_adiabatic_exponent: 0.0,
             gas_optical_depth: 0.0, cloud_optical_depth: 0.0, collision_induced_optical_depth: 0.0, total_optical_depth: 0.0,
             pressure_broadening_factor: 1.0, equilibrium_temperature_k: input.equilibrium_temperature_k,
             estimated_surface_temperature_k: if input.surface_boundary_available { Some(input.equilibrium_temperature_k) } else { None },
             outgoing_effective_flux_w_m2: SIGMA * input.equilibrium_temperature_k.powi(4),
             layers: Vec::new(), mass_closure_error_kg: 0.0,
-            caveats: vec!["Airless body: no atmospheric greenhouse or vertical gas column is applied.".into()],
+            caveats: vec!["Airless or trace-atmosphere body: below 1 Pa, residual gas is retained in the mass/pressure ledger but omitted from the resolved thermal profile.".into()],
         });
     }
     if input.composition.is_empty() { return Err("A non-zero atmosphere requires explicit constituent fractions.".into()); }

@@ -259,7 +259,7 @@ pub fn run_planetary_generation_pipeline(
 
     let volatile_inventory = volatile_geology.as_ref()
         .map(|result| result.surface_atmosphere_exchange.clone());
-    let export = build_planetary_generation_export(
+    let mut export = build_planetary_generation_export(
         &crate::planetary_generation_export::PlanetaryGenerationExportInput {
             body_id: body_id.clone(),
             body_mass_kg,
@@ -273,6 +273,10 @@ pub fn run_planetary_generation_pipeline(
             volatile_geology: volatile_geology.clone(),
         },
     )?;
+    export.atmosphere_calibration = atmosphere_calibration.clone();
+    if let Some(calibration) = &atmosphere_calibration {
+        export.caveats.extend(calibration.caveats.clone());
+    }
     completed_stages.push("static-planet-generation-export".into());
 
     let mut caveats = structure.caveats.clone();
