@@ -207,7 +207,10 @@ fn assess_surface_environment(
     // the single-column estimate near terrestrial greenhouse magnitudes.
     let pressure_broadening = (pressure / 1.0e5).max(0.01).powf(0.15).clamp(0.5, 4.0);
     let opacity = hhe * 2.0e-4 + water * 1.0e-1 + co2 * 8.0e-2 + nitrogen * 2.0e-5;
-    let optical_depth = (column_mass * opacity * 0.05 * pressure_broadening).clamp(0.0, 80.0);
+    let raw_optical_depth = column_mass * opacity * 0.05 * pressure_broadening;
+    // Log saturation approximates the diminishing contribution of already-saturated
+    // broadband absorption bands in this single-column climate proxy.
+    let optical_depth = raw_optical_depth.ln_1p().clamp(0.0, 20.0);
     let has_atmosphere = atmosphere_mass > 0.0 && pressure > 0.0;
     let pressure_regime = if !has_atmosphere { PlanetAtmospherePressureRegime::Airless }
         else if pressure < 1.0 { PlanetAtmospherePressureRegime::Tenuous }
@@ -253,7 +256,7 @@ fn assess_surface_environment(
         earth_like_surface_candidate: earth_like,
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
-            "Surface temperature is a reduced-order grey greenhouse estimate using provisional broadband opacities, not a climate or radiative-convective equilibrium solution.".into(),
+            "Surface temperature is a reduced-order grey greenhouse estimate using log-saturated provisional broadband opacities, not a climate or radiative-convective equilibrium solution.".into(),
             "Liquid-water compatibility and Earth-like status are candidate flags only; oceans, surface chemistry, clouds, photochemistry, magnetic shielding and long-term climate stability are not resolved.".into(),
             if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }
             else { "A deep volatile/H/He envelope has no accessible solid surface in this assessment; equilibrium temperature is reported instead of a solid-surface temperature.".into() },
