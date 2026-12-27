@@ -29,11 +29,11 @@ pub struct SatelliteEmbryoCollisionSnapshot {
     pub impact_specific_energy_j_per_kg: f64, pub catastrophic_disruption_threshold_j_per_kg: f64,
     pub disruption_energy_ratio: f64, pub total_mass_before_kg: f64,
     pub largest_remnant_mass_kg: f64, pub debris_mass_kg: f64,
-    pub remnant: CollisionBody, pub fragments: Vec<SatelliteCollisionFragment>,
+    pub remnant: CollisionBody, pub secondary_remnant: Option<CollisionBody>, pub fragments: Vec<SatelliteCollisionFragment>,
     pub impact_angular_momentum_kg_m2_per_second: [f64; 3],
-    pub fragment_orbital_angular_momentum_kg_m2_per_second: [f64; 3],
+    pub post_impact_orbital_angular_momentum_kg_m2_per_second: [f64; 3],
     pub remnant_spin_angular_momentum_kg_m2_per_second: [f64; 3],
-    pub impact_kinetic_energy_j: f64, pub fragment_kinetic_energy_j: f64,
+    pub impact_kinetic_energy_j: f64, pub fragment_kinetic_energy_j: f64, pub remaining_orbital_kinetic_energy_j: f64,
     pub dissipated_heat_energy_j: f64, pub mass_conservation_error_kg: f64,
     pub linear_momentum_error_kg_m_per_second: f64,
     pub angular_momentum_error_kg_m2_per_second: f64,
@@ -78,13 +78,58 @@ pub fn resolve_satellite_embryo_collision(input:&SatelliteEmbryoCollisionInput)-
     let com_position=scale(add(scale(a.body.position_m,a.body.mass_kg),scale(b.body.position_m,b.body.mass_kg)),1.0/total);
     let com_velocity=scale(add(scale(a.body.velocity_m_per_second,a.body.mass_kg),scale(b.body.velocity_m_per_second,b.body.mass_kg)),1.0/total);
     let impact_angular=scale(cross(r,v),reduced);
+    // Grazing, sub-catastrophic encounters are treated as hit-and-run rather than
+    // forcing a merger. A restitutional normal impulse preserves tangential motion.
+    if input.collision.impact_parameter_fraction > 0.75 && ratio < 1.0 {
+        let mut normal=unit(r);
+        if dot(v,normal)>0.0 { normal=scale(normal,-1.0); }
+        let normal_speed=dot(v,normal).min(0.0);
+        let restitution=0.35;
+        let outgoing_relative_velocity=sub(v,scale(normal,(1.0+restitution)*normal_speed));
+        let velocity_a=sub(com_velocity,scale(outgoing_relative_velocity,b.body.mass_kg/total));
+        let velocity_b=add(com_velocity,scale(outgoing_relative_velocity,a.body.mass_kg/total));
+        let body_a_after=CollisionBody{body:crate::n_body::NBody{id:a.body.id.clone(),mass_kg:a.body.mass_kg,
+            position_m:a.body.position_m,velocity_m_per_second:velocity_a},physical_radius_m:a.physical_radius_m};
+        let body_b_after=CollisionBody{body:crate::n_body::NBody{id:b.body.id.clone(),mass_kg:b.body.mass_kg,
+            position_m:b.body.position_m,velocity_m_per_second:velocity_b},physical_radius_m:b.physical_radius_m};
+        let (remnant,secondary_remnant)=if a.body.mass_kg>=b.body.mass_kg{(body_a_after,body_b_after)}else{(body_b_after,body_a_after)};
+        let post_impact_angular=scale(cross(r,outgoing_relative_velocity),reduced);
+        let spin=sub(impact_angular,post_impact_angular);
+        let remaining_energy=0.5*reduced*dot(outgoing_relative_velocity,outgoing_relative_velocity);
+        let before_p=add(scale(a.body.velocity_m_per_second,a.body.mass_kg),scale(b.body.velocity_m_per_second,b.body.mass_kg));
+        let after_p=add(scale(velocity_a,a.body.mass_kg),scale(velocity_b,b.body.mass_kg));
+        return Ok(SatelliteEmbryoCollisionSnapshot{
+            body_a_id:a.body.id.clone(),body_b_id:b.body.id.clone(),outcome:"hit-and-run".into(),
+            impact_specific_energy_j_per_kg:specific,catastrophic_disruption_threshold_j_per_kg:qstar,
+            disruption_energy_ratio:ratio,total_mass_before_kg:total,largest_remnant_mass_kg:a.body.mass_kg.max(b.body.mass_kg),
+            debris_mass_kg:0.0,remnant,secondary_remnant:Some(secondary_remnant),fragments:vec![],
+            impact_angular_momentum_kg_m2_per_second:impact_angular,
+            post_impact_orbital_angular_momentum_kg_m2_per_second:post_impact_angular,
+            remnant_spin_angular_momentum_kg_m2_per_second:spin,
+            impact_kinetic_energy_j:impact_energy,fragment_kinetic_energy_j:0.0,
+            remaining_orbital_kinetic_energy_j:remaining_energy,
+            dissipated_heat_energy_j:(impact_energy-remaining_energy).max(0.0),
+            mass_conservation_error_kg:total-a.body.mass_kg-b.body.mass_kg,
+            linear_momentum_error_kg_m_per_second:norm(sub(before_p,after_p)),
+            angular_momentum_error_kg_m2_per_second:norm(sub(impact_angular,add(post_impact_angular,spin))),
+            model_fidelity:"GRAZING_HIT_AND_RUN_RESTITUTIONAL_CLOSURE".into(),
+            caveats:vec![
+                "Grazing sub-catastrophic impacts preserve both remnants and apply a calibrated normal coefficient of restitution of 0.35; tangential relative velocity is retained.".into(),
+                "This is a reduced-order hit-and-run closure, not resolved shock hydrodynamics, shape deformation or material-specific equations of state.".into(),
+            ],
+        });
+    }
     let remnant_radius=(3.0*largest_mass/(4.0*std::f64::consts::PI*density)).cbrt();
     let remnant=CollisionBody{body:crate::n_body::NBody{id:format!("satellite-remnant-{}-{}-{}",a.body.id,b.body.id,input.event_index),mass_kg:largest_mass,position_m:com_position,velocity_m_per_second:com_velocity},physical_radius_m:remnant_radius};
     let mut fragments=Vec::new();let mut fragment_angular=[0.0;3];let mut fragment_energy=0.0;
     if debris_mass>total*1e-12{
-        let fm=debris_mass/bins as f64;let fr=(3.0*fm/(4.0*std::f64::consts::PI*density)).cbrt();
+        let pair_weights:Vec<f64>=(0..bins/2).map(|index|1.0/(index as f64+1.0).powf(1.8)).collect();
+        let total_weight=2.0*pair_weights.iter().sum::<f64>();
+        let fragment_masses:Vec<f64>=(0..bins).map(|index|debris_mass*pair_weights[index%(bins/2)]/total_weight).collect();
+        let fragment_radii:Vec<f64>=fragment_masses.iter().map(|mass|(3.0*mass/(4.0*std::f64::consts::PI*density)).cbrt()).collect();
+        let max_fragment_radius=fragment_radii.iter().copied().fold(0.0_f64,f64::max);
         let sine=(std::f64::consts::PI/bins as f64).sin().max(1e-6);
-        let ring_radius=(remnant_radius+2.1*fr).max(1.1*fr/sine);
+        let ring_radius=(remnant_radius+2.1*max_fragment_radius).max(1.1*max_fragment_radius/sine);
         let lnorm=norm(impact_angular);
         let normal=if lnorm>1e-20{scale(impact_angular,1.0/lnorm)}else{let candidate=cross(v,[0.0,0.0,1.0]);if norm(candidate)>1e-20{unit(candidate)}else{[0.0,0.0,1.0]}};
         let(u,w)=angular_basis(normal);let target_l=0.25*lnorm;let max_energy=0.05*impact_energy;
@@ -94,7 +139,8 @@ pub fn resolve_satellite_embryo_collision(input:&SatelliteEmbryoCollisionInput)-
             let angle=2.0*std::f64::consts::PI*index as f64/bins as f64;
             let radial=add(scale(u,angle.cos()),scale(w,angle.sin()));
             let tangent=add(scale(u,-angle.sin()),scale(w,angle.cos()));
-            fragments.push(SatelliteCollisionFragment{id:format!("satellite-debris-{}-{}-{}-{}",a.body.id,b.body.id,input.event_index,index+1),mass_kg:fm,physical_radius_m:fr,position_m:add(com_position,scale(radial,ring_radius)),velocity_m_per_second:add(com_velocity,scale(tangent,fragment_speed))});
+            let fragment_mass=fragment_masses[index];let fragment_radius=fragment_radii[index];
+            fragments.push(SatelliteCollisionFragment{id:format!("satellite-debris-{}-{}-{}-{}",a.body.id,b.body.id,input.event_index,index+1),mass_kg:fragment_mass,physical_radius_m:fragment_radius,position_m:add(com_position,scale(radial,ring_radius)),velocity_m_per_second:add(com_velocity,scale(tangent,fragment_speed))});
         }
         fragment_angular=scale(normal,debris_mass*ring_radius*fragment_speed);
     }
@@ -104,16 +150,17 @@ pub fn resolve_satellite_embryo_collision(input:&SatelliteEmbryoCollisionInput)-
     let before_p=add(scale(a.body.velocity_m_per_second,a.body.mass_kg),scale(b.body.velocity_m_per_second,b.body.mass_kg));
     let after_p=fragments.iter().fold(scale(remnant.body.velocity_m_per_second,largest_mass),|sum,f|add(sum,scale(f.velocity_m_per_second,f.mass_kg)));
     let momentum_error=norm(sub(before_p,after_p));let angular_error=norm(sub(impact_angular,add(fragment_angular,spin)));
-    let outcome=if input.collision.impact_parameter_fraction>0.75&&ratio<1.0{"grazing-accretion"}else if ratio<0.1{"accretion-dominated-merger"}else if ratio<1.0{"partial-disruption"}else if ratio<2.0{"catastrophic-disruption"}else{"supercatastrophic-disruption"};
+    let outcome=if ratio<0.1{"accretion-dominated-merger"}else if ratio<1.0{"partial-disruption"}else if ratio<2.0{"catastrophic-disruption"}else{"supercatastrophic-disruption"};
     Ok(SatelliteEmbryoCollisionSnapshot{
         body_a_id:a.body.id.clone(),body_b_id:b.body.id.clone(),outcome:outcome.into(),
         impact_specific_energy_j_per_kg:specific,catastrophic_disruption_threshold_j_per_kg:qstar,
         disruption_energy_ratio:ratio,total_mass_before_kg:total,largest_remnant_mass_kg:largest_mass,
-        debris_mass_kg:debris_mass,remnant,fragments,
+        debris_mass_kg:debris_mass,remnant,secondary_remnant:None,fragments,
         impact_angular_momentum_kg_m2_per_second:impact_angular,
-        fragment_orbital_angular_momentum_kg_m2_per_second:fragment_angular,
+        post_impact_orbital_angular_momentum_kg_m2_per_second:fragment_angular,
         remnant_spin_angular_momentum_kg_m2_per_second:spin,
         impact_kinetic_energy_j:impact_energy,fragment_kinetic_energy_j:fragment_energy,
+        remaining_orbital_kinetic_energy_j:fragment_energy,
         dissipated_heat_energy_j:(impact_energy-fragment_energy).max(0.0),
         mass_conservation_error_kg:mass_error,linear_momentum_error_kg_m_per_second:momentum_error,
         angular_momentum_error_kg_m2_per_second:angular_error,
@@ -121,7 +168,7 @@ pub fn resolve_satellite_embryo_collision(input:&SatelliteEmbryoCollisionInput)-
         caveats:vec![
             "Impact energy uses event-time reduced-mass relative kinetic energy; gravitational focusing is represented by the N-body approach velocity.".into(),
             "The disruption threshold combines material strength per unit density with a gravity-dominated self-binding term; material-specific Q*_RD calibration remains a parameter.".into(),
-            "Debris is represented by equal-mass, equally spaced super-particles. Fragment size distributions, shock propagation, melting, vaporization, reaccretion hydrodynamics and fragment self-gravity are not resolved.".into(),
+            "Debris is represented by pair-symmetric, power-law-like mass super-particles on an equally spaced ring. A calibrated collisional-cascade size distribution, shock propagation, melting, vaporization, reaccretion hydrodynamics and fragment self-gravity are not resolved.".into(),
             "Impact angular momentum is conserved between debris orbital motion and an explicit remnant-spin reservoir; spin breakup, shape deformation and thermal redistribution are deferred.".into(),
         ],
     })
@@ -240,6 +287,7 @@ pub fn evolve_satellite_embryo_collision_system(
             })?;
             current.retain(|body|body.body.id!=impact.body_a_id&&body.body.id!=impact.body_b_id);
             current.push(impact.remnant.clone());
+            if let Some(secondary) = &impact.secondary_remnant { current.push(secondary.clone()); }
             for fragment in &impact.fragments {
                 current.push(CollisionBody {
                     body:crate::n_body::NBody{id:fragment.id.clone(),mass_kg:fragment.mass_kg,
@@ -299,6 +347,20 @@ mod evolution_tests {
         assert!(result.steps_consumed<=200);
     }
     #[test]
+    fn grazing_contact_keeps_two_remnants_and_continues_nbody(){
+        let mut i=input(false);
+        i.bodies[2].body.position_m[1]+=180.0;
+        i.material_strength_pa=1.0e7;
+        let result=evolve_satellite_embryo_collision_system(&i).unwrap();
+        assert_eq!(result.status,"completed-with-resolved-collisions");
+        assert_eq!(result.resolved_collision_count,1);
+        assert_eq!(result.collision_history[0].outcome,"hit-and-run");
+        assert!(result.collision_history[0].secondary_remnant.is_some());
+        assert!(result.collision_history[0].fragments.is_empty());
+        assert_eq!(result.final_bodies.len(),3);
+        assert!(result.mass_conservation_error_kg.abs()/result.initial_total_mass_kg<1.0e-12);
+    }
+    #[test]
     fn separated_satellites_are_a_valid_zero_collision_outcome(){
         let result=evolve_satellite_embryo_collision_system(&input(true)).unwrap();
         assert_eq!(result.status,"completed-no-collisions");
@@ -312,12 +374,13 @@ mod evolution_tests {
 mod tests{
  use super::*;
  fn request(speed:f64,b: f64)->SatelliteEmbryoCollisionInput{
-  let a=CollisionBody{body:crate::n_body::NBody{id:"moon-a".into(),mass_kg:1e20,position_m:[-1e6,0.0,0.0],velocity_m_per_second:[0.0,-speed*0.5,0.0]},physical_radius_m:1e6};
-  let c=CollisionBody{body:crate::n_body::NBody{id:"moon-b".into(),mass_kg:2e20,position_m:[1e6,0.0,0.0],velocity_m_per_second:[0.0,speed*0.5,0.0]},physical_radius_m:1.2e6};
+  let contact_radius=2.2e6;let x=contact_radius*(1.0-b*b).sqrt();let y=contact_radius*b;
+  let a=CollisionBody{body:crate::n_body::NBody{id:"moon-a".into(),mass_kg:1e20,position_m:[-0.5*x,-0.5*y,0.0],velocity_m_per_second:[speed*0.5,0.0,0.0]},physical_radius_m:1e6};
+  let c=CollisionBody{body:crate::n_body::NBody{id:"moon-b".into(),mass_kg:2e20,position_m:[0.5*x,0.5*y,0.0],velocity_m_per_second:[-speed*0.5,0.0,0.0]},physical_radius_m:1.2e6};
   SatelliteEmbryoCollisionInput{collision:CollisionCandidate{body_a_id:"moon-a".into(),body_b_id:"moon-b".into(),body_a_mass_kg:1e20,body_b_mass_kg:2e20,body_a_radius_m:1e6,body_b_radius_m:1.2e6,contact_time_seconds:0.0,relative_speed_m_per_second:speed,impact_parameter_fraction:b},body_a:a,body_b:c,material_strength_pa:1e7,fragment_bins:Some(8),event_index:1}
  }
  #[test]fn low_energy_collision_merges_without_losing_mass_or_momentum(){let r=resolve_satellite_embryo_collision(&request(10.0,0.1)).unwrap();assert!(r.largest_remnant_mass_kg>0.99*r.total_mass_before_kg);assert!(r.mass_conservation_error_kg.abs()/r.total_mass_before_kg<1e-12);assert!(r.linear_momentum_error_kg_m_per_second<1e-10*r.total_mass_before_kg);assert!(r.angular_momentum_error_kg_m2_per_second<1e-10*r.impact_angular_momentum_kg_m2_per_second.iter().map(|x|x*x).sum::<f64>().sqrt().max(1.0));}
- #[test]fn energetic_collision_creates_resolved_fragment_superparticles(){let r=resolve_satellite_embryo_collision(&request(20_000.0,0.4)).unwrap();assert!(r.debris_mass_kg>0.0);assert_eq!(r.fragments.len(),8);assert!((r.fragments.iter().map(|f|f.mass_kg).sum::<f64>()+r.largest_remnant_mass_kg-r.total_mass_before_kg).abs()/r.total_mass_before_kg<1e-12);assert!(r.dissipated_heat_energy_j>=0.0);assert!(r.fragment_kinetic_energy_j<=r.impact_kinetic_energy_j);}
- #[test]fn grazing_collision_is_classified_and_angular_momentum_is_bookkept(){let r=resolve_satellite_embryo_collision(&request(500.0,0.9)).unwrap();assert_eq!(r.outcome,"grazing-accretion");assert!(r.remnant_spin_angular_momentum_kg_m2_per_second.iter().all(|v|v.is_finite()));}
+ #[test]fn energetic_collision_creates_resolved_fragment_superparticles(){let r=resolve_satellite_embryo_collision(&request(20_000.0,0.4)).unwrap();assert!(r.debris_mass_kg>0.0);assert_eq!(r.fragments.len(),8);assert!((r.fragments.iter().map(|f|f.mass_kg).sum::<f64>()+r.largest_remnant_mass_kg-r.total_mass_before_kg).abs()/r.total_mass_before_kg<1e-12);assert!(r.dissipated_heat_energy_j>=0.0);assert!(r.fragment_kinetic_energy_j<=r.impact_kinetic_energy_j);assert!(r.fragments[0].mass_kg>r.fragments[1].mass_kg);assert!((r.fragments[0].mass_kg-r.fragments[4].mass_kg).abs()/r.fragments[0].mass_kg<1e-12);}
+ #[test]fn grazing_collision_is_classified_and_angular_momentum_is_bookkept(){let r=resolve_satellite_embryo_collision(&request(500.0,0.9)).unwrap();assert_eq!(r.outcome,"hit-and-run");assert!(r.secondary_remnant.is_some());assert!(r.fragments.is_empty());assert!(r.mass_conservation_error_kg.abs()/r.total_mass_before_kg<1e-12);assert!(r.linear_momentum_error_kg_m_per_second<1e-10*r.total_mass_before_kg);assert!(r.remnant_spin_angular_momentum_kg_m2_per_second.iter().all(|v|v.is_finite()));}
  #[test]fn rejects_invalid_fragment_resolution_and_mismatched_event(){let mut i=request(100.0,0.2);i.fragment_bins=Some(3);assert!(resolve_satellite_embryo_collision(&i).is_err());let mut i=request(100.0,0.2);i.collision.body_a_mass_kg*=2.0;assert!(resolve_satellite_embryo_collision(&i).is_err());}
 }
