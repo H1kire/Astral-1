@@ -420,7 +420,7 @@ fn apply_tidal_lifecycle_to_satellites(
 pub fn run_formation_pipeline(
     request: &FormationRequest,
 ) -> Result<FormationResultEnvelope, String> {
-    run_formation_pipeline_with_gas_parameters(request, 0.0, 20.0)
+    run_formation_pipeline_internal(request, 0.0, 20.0, 0.1)
 }
 
 /// Run PSFE with a controlled envelope-growth feedback exponent.
@@ -428,20 +428,34 @@ pub fn run_formation_pipeline_with_runaway_accretion_exponent(
     request: &FormationRequest,
     runaway_accretion_exponent: f64,
 ) -> Result<FormationResultEnvelope, String> {
-    run_formation_pipeline_with_gas_parameters(request, runaway_accretion_exponent, 20.0)
+    run_formation_pipeline_internal(request, runaway_accretion_exponent, 20.0, 0.1)
 }
 
-/// Run PSFE with explicit gas-envelope feedback and envelope-to-core sensitivity parameters.
+/// Run PSFE with explicit gas-envelope feedback and a shared envelope limit for all gas sinks.
 pub fn run_formation_pipeline_with_gas_parameters(
     request: &FormationRequest,
     runaway_accretion_exponent: f64,
     maximum_envelope_to_core_ratio: f64,
 ) -> Result<FormationResultEnvelope, String> {
+    run_formation_pipeline_internal(
+        request, runaway_accretion_exponent,
+        maximum_envelope_to_core_ratio, maximum_envelope_to_core_ratio,
+    )
+}
+
+fn run_formation_pipeline_internal(
+    request: &FormationRequest,
+    runaway_accretion_exponent: f64,
+    maximum_envelope_to_core_ratio: f64,
+    fallback_maximum_envelope_to_core_ratio: f64,
+) -> Result<FormationResultEnvelope, String> {
     if !runaway_accretion_exponent.is_finite() || runaway_accretion_exponent < 0.0 {
         return Err("Runaway accretion exponent must be finite and non-negative.".into());
     }
-    if !maximum_envelope_to_core_ratio.is_finite() || maximum_envelope_to_core_ratio <= 0.0 {
-        return Err("Maximum envelope-to-core ratio must be finite and positive.".into());
+    if !maximum_envelope_to_core_ratio.is_finite() || maximum_envelope_to_core_ratio <= 0.0
+        || !fallback_maximum_envelope_to_core_ratio.is_finite()
+        || fallback_maximum_envelope_to_core_ratio <= 0.0 {
+        return Err("Maximum envelope-to-core ratios must be finite and positive.".into());
     }
     request.validate()?;
 
@@ -908,7 +922,7 @@ pub fn run_formation_pipeline_with_gas_parameters(
             kelvin_helmholtz_normalization_seconds:
                 default_kelvin_helmholtz_normalization_seconds(),
             reference_core_mass_kg: default_reference_core_mass_kg(),
-            maximum_envelope_to_core_ratio: default_maximum_envelope_to_core_ratio(),
+            maximum_envelope_to_core_ratio: fallback_maximum_envelope_to_core_ratio,
         })?;
         let gas_transfer = disk.accrete_gas_at_radii(
             gas_plan.requests.iter().map(|request| DiskGasAccretionRequest {
