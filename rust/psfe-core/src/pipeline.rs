@@ -2718,6 +2718,7 @@ mod tests {
             circumplanetary_dust_2d: Vec::new(),
             circumplanetary_solid_accretion: Vec::new(),
             satellite_dynamics: None,
+            satellite_collision_resolution: None,
         });
         let result = run_formation_pipeline(&value).unwrap();
         let lifecycle = result.stage_snapshots.iter()
@@ -2965,6 +2966,7 @@ mod tests {
                 tidal_evolution_index: Some(0),
             }],
             satellite_dynamics: None,
+            satellite_collision_evolution: None,
             mass_ledger: crate::satellite_system_pipeline::SatelliteSystemMassLedger {
                 circumplanetary_formed_satellite_mass_kg: 1.0e22,
                 dissipative_capture_mass_kg: 0.0,
@@ -3027,6 +3029,7 @@ mod satellite_cpd_temperature_tests {
             circumplanetary_dust_2d: Vec::new(),
             circumplanetary_solid_accretion: Vec::new(),
             satellite_dynamics: None,
+            satellite_collision_resolution: None,
         }
     }
 
