@@ -13,13 +13,25 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ordinary-cloud-satellite-passports:
-    name: Ordinary molecular cloud and complete satellite passports
+    name: Ordinary and 25x molecular clouds with complete satellite passports
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Generate an ordinary molecular cloud with a fresh seed and audit every moon passport
+        env:
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-ordinary-cloud-report.json
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
       - name: Generate a 25x-volume molecular cloud with a fresh seed and audit every moon passport
+        env:
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-25x-cloud-report.json
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_25x_acceptance -- --nocapture
+      - name: Upload molecular-cloud generation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: psfe-molecular-cloud-reports
+          path: ${{ runner.temp }}/psfe-*-cloud-report.json
+          if-no-files-found: warn
+          retention-days: 30
