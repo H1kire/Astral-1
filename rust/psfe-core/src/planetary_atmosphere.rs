@@ -141,7 +141,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  "The configured envelope/core ratio is the pre-runaway crossover threshold. Cores above the temperature-dependent critical mass may enter self-gravitating runaway growth, limited by local disk supply and the finite allocated gas reservoir.".into(),
  "Runaway cooling uses a reduced-order envelope-mass feedback on the Kelvin–Helmholtz timescale; it is not a radiation-hydrodynamic or opacity-resolved envelope solver.".into(),
  "Atmospheric escape is energy-limited with prescribed saturated XUV luminosity and power-law decay; recombination-limited and diffusion-limited regimes are omitted.".into(),
- "Escape removes the mixed atmosphere proportionally. Jeans parameters are diagnostics, not a species-resolved kinetic escape calculation.".into(),
+ "The energy-limited total escape rate is distributed with a Jeans-parameter susceptibility that preferentially removes light H/He. This is a reduced-order species-retention screen, not a kinetic or diffusion-limited escape solver.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
  "Equilibrium temperature assumes global redistribution and supplied Bond albedo; greenhouse feedback, clouds and radiative transfer are omitted.".into()
