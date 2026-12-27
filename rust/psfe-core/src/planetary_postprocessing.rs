@@ -1193,7 +1193,7 @@ mod tests {
         assert!(temperate.earth_like_surface_candidate);
         assert!(temperate.surface_liquid_water_compatible);
 
-        let dense_co2_mass = 5.0e21;
+        let dense_co2_mass = 6.0e21;
         let dense_co2_atmosphere = make_atmosphere(
             dense_co2_mass, 0.0, dense_co2_mass, 0.0,
         );
