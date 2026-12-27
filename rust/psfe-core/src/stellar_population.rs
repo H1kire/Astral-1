@@ -934,6 +934,9 @@ pub fn generate_stellar_population_systems(
     } else { None };
 
     let specs = build_star_specs(&cluster, config)?;
+    #[cfg(target_arch = "wasm32")]
+    let parallelism = 1;
+    #[cfg(not(target_arch = "wasm32"))]
     let parallelism = config.parallelism.min(specs.len()).min(
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     ).max(1);
