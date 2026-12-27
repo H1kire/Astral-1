@@ -725,6 +725,9 @@ mod tests {
         assert!(result.export.cloud_condensation.is_some());
         assert!(result.atmosphere_calibration.as_ref().is_some_and(|calibration|
             calibration.layers.len() == SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT));
+        assert!(result.export.atmosphere_calibration.as_ref().is_some_and(|calibration|
+            calibration.layers.len() == SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT),
+            "Retained satellite atmosphere calibration must be included in the exported passport.");
         assert_eq!(result.export.body_id, body.id);
         assert!(result.caveats.iter().any(|item| item.contains("static planetary passport")));
     }
