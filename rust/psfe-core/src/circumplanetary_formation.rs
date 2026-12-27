@@ -87,22 +87,51 @@ struct ParentWork {
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
-    // Resolve the radial profile at the same granularity as the incoming
-    // angular-momentum quadrature instead of imposing a fixed 96-bin ceiling.
+    // Build radial cells from the actual circularization radii. The mesh
+    // follows the populated angular-momentum distribution instead of using a
+    // fixed 96-cell (or other fixed-cell-count) radial grid.
     let samples=4096usize;
-    let cells=samples;
-    let edges: Vec<f64>=(0..=cells).map(|i| inner*(outer/inner).powf(i as f64/cells as f64)).collect();
-    let mut masses=vec![0.0;cells]; let mut circularized=0.0;
+    let portion=solid_mass/samples as f64;
+    let mut radii=Vec::with_capacity(samples);
     for sample in 0..samples {
         let impact=hill*(((sample as f64+0.5)/samples as f64).sqrt());
         let specific=omega*impact.powi(2);
         let radius=specific.powi(2)/(G*parent_mass);
-        if radius < inner || radius >= outer { continue; }
-        let mut low=0usize; let mut high=cells;
-        while low+1<high { let mid=(low+high)/2; if edges[mid]<=radius {low=mid;} else {high=mid;} }
-        let portion=solid_mass/samples as f64; masses[low]+=portion; circularized+=portion;
+        if radius.is_finite() && radius >= inner && radius < outer {
+            radii.push(radius);
+        }
     }
-    let sigma=masses.iter().enumerate().map(|(i,m)| m/(std::f64::consts::PI*(edges[i+1].powi(2)-edges[i].powi(2)))).collect();
+    radii.sort_by(f64::total_cmp);
+    if radii.is_empty() {
+        return (vec![inner,outer],vec![0.0],0.0);
+    }
+    let cells=radii.len();
+    let mut edges=Vec::with_capacity(cells+1);
+    edges.push(inner);
+    for pair in radii.windows(2) {
+        let midpoint=(pair[0]*pair[1]).sqrt();
+        let previous=*edges.last().unwrap();
+        if midpoint>previous && midpoint<outer {
+            edges.push(midpoint);
+        }
+    }
+    edges.push(outer);
+    let cells=edges.len()-1;
+    let mut masses=vec![0.0;cells];
+    let mut circularized=0.0;
+    for radius in radii {
+        let mut low=0usize;
+        let mut high=edges.len()-1;
+        while low+1<high {
+            let mid=(low+high)/2;
+            if edges[mid]<=radius {low=mid;} else {high=mid;}
+        }
+        masses[low]+=portion;
+        circularized+=portion;
+    }
+    let sigma=masses.iter().enumerate().map(|(i,m)|
+        m/(std::f64::consts::PI*(edges[i+1].powi(2)-edges[i].powi(2)))
+    ).collect();
     (edges,sigma,circularized)
 }
 
