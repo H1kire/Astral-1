@@ -964,6 +964,7 @@ mod tests {
         assert!(result.gas_allocation.allocated_gas_mass_kg > 0.0);
         assert!(body.gas_available_kg > 0.0);
         assert!(body.final_mass_kg > 0.0 && body.physical_radius_m > 0.0);
+        assert!((body.gas_envelope_mass_fraction - body.atmosphere.gas_envelope_mass_kg / body.final_mass_kg).abs() < 1.0e-12);
         assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
         assert!(body.material_inventory.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
         assert!(body.layered_material_composition.mass_conservation_error_kg.abs() / body.solid_mass_kg < 1e-10);
@@ -1051,6 +1052,8 @@ mod tests {
         assert_eq!(result.total_circumplanetary_accretion_energy_j, body.circumplanetary_accretion_energy_j);
         assert!((body.final_mass_kg - (body.atmosphere.solid_mass_kg + body.atmosphere.atmospheric_mass_kg)).abs()
             / body.final_mass_kg < 1.0e-12);
+        assert!((body.gas_envelope_mass_fraction - body.atmosphere.gas_envelope_mass_kg / body.final_mass_kg).abs() < 1.0e-12);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1.0e-10);
     }
 
     #[test]
