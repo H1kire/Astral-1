@@ -26,6 +26,7 @@ use crate::embryo_seeding::{
 use crate::radial_disk_evolution::{
     DustTransferRequest, GasAccretionRequest as DiskGasAccretionRequest,
 };
+use crate::planetary_atmosphere::{estimate_critical_core_mass_kg, pre_runaway_envelope_to_core_ratio};
 use crate::gas_accretion::{
     default_kelvin_helmholtz_normalization_seconds, default_maximum_envelope_to_core_ratio,
     default_reference_core_mass_kg, plan_gas_accretion, GasAccretionEmbryoInput,
@@ -1710,6 +1711,10 @@ fn run_formation_pipeline_internal(
         let temperature = vec![ambient_temperature; cell_count];
         let gas_id = format!("{}-auto-cpd-gas", parent.id);
         let dust_id = format!("{}-auto-cpd-dust", parent.id);
+        let cpd_critical_core_mass = estimate_critical_core_mass_kg(ambient_temperature, 2.0);
+        let cpd_effective_envelope_ratio = pre_runaway_envelope_to_core_ratio(
+            parent.solid_mass_kg, cpd_critical_core_mass, maximum_envelope_to_core_ratio,
+        );
         lifecycle_input.circumplanetary_hydrodynamics_2d.push(CircumplanetaryHydro2DRequest {
             parent_id: parent.id.clone(),
             input: CircumplanetaryHydro2DInput {
@@ -1728,7 +1733,7 @@ fn run_formation_pipeline_internal(
                 photoevaporation_rate_kg_m2_s: None,
                 planet_accretion_inner_boundary: Some(true),
                 maximum_accreted_by_planet_mass_kg: Some((
-                    maximum_envelope_to_core_ratio * parent.solid_mass_kg
+                    cpd_effective_envelope_ratio * parent.solid_mass_kg
                         - parent.atmosphere.gas_envelope_mass_kg
                 ).max(0.0)),
                 maximum_time_steps: Some(2_000_000),
