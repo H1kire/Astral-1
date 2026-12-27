@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use serde::Serialize;
+use crate::planetary_atmosphere::{estimate_critical_core_mass_kg, pre_runaway_envelope_to_core_ratio};
 
 const EARTH_MASS_KG: f64 = 5.9722e24;
 const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
@@ -114,8 +115,12 @@ pub fn plan_gas_accretion(input: &GasAccretionInput) -> Result<GasAccretionPlan,
 
         let growth_fraction =
             -(-input.duration_seconds / kelvin_helmholtz_timescale_seconds).exp_m1();
+        let critical_core_mass = estimate_critical_core_mass_kg(150.0, 2.0);
+        let effective_envelope_ratio = pre_runaway_envelope_to_core_ratio(
+            embryo.core_mass_kg, critical_core_mass, input.maximum_envelope_to_core_ratio,
+        );
         let requested_gas_mass_kg = (embryo.core_mass_kg * growth_fraction)
-            .min(embryo.core_mass_kg * input.maximum_envelope_to_core_ratio);
+            .min(embryo.core_mass_kg * effective_envelope_ratio);
         if !requested_gas_mass_kg.is_finite() || requested_gas_mass_kg < 0.0 {
             return Err("Estimated gas-accretion request is invalid.".into());
         }
@@ -133,7 +138,7 @@ pub fn plan_gas_accretion(input: &GasAccretionInput) -> Result<GasAccretionPlan,
         requests,
         caveats: vec![
             "Envelope growth uses a Kelvin-Helmholtz power-law timescale with t_KH proportional to core mass^-3; its normalization is a calibration parameter, not a radiation-hydrodynamic solution.".into(),
-            "This stage builds the pre-runaway seed envelope up to the configured crossover ratio. The later atmospheric-evolution stage may cross that threshold only when the core is sufficiently massive and residual disk gas remains.".into(),
+            "Below the approximate critical core mass, the pre-runaway seed envelope budget is reduced quadratically with core mass; the configured ratio remains the crossover threshold for sufficiently massive cores. The later atmospheric-evolution stage may cross that threshold only when residual disk gas remains.".into(),
             "The radial disk solver caps each request against gas available in the embryo's local annulus; gas transport during this stage and non-local capture are not modeled.".into(),
         ],
     })
