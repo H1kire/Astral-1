@@ -13,6 +13,7 @@ use crate::contracts::{
 use crate::n_body::{integrate_n_body, NBody, NBodyInput};
 use crate::small_bodies::{Composition, RegionInput, ReservoirKind};
 use crate::pipeline::run_formation_pipeline_with_gas_parameters;
+use crate::gas_accretion::default_maximum_envelope_to_core_ratio;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 #[cfg(not(target_arch = "wasm32"))]
@@ -919,7 +920,7 @@ fn disk_population_audit(
 pub fn generate_stellar_population_systems(
     config: &PopulationBatchConfig,
 ) -> Result<PopulationBatchResult, String> {
-    generate_stellar_population_systems_with_gas_parameters(config, 0.0, 20.0)
+    generate_stellar_population_systems_with_gas_parameters(config, 0.0, default_maximum_envelope_to_core_ratio())
 }
 
 /// Generate a population with an explicit live gas-envelope growth feedback exponent.
@@ -927,7 +928,7 @@ pub fn generate_stellar_population_systems_with_runaway_accretion_exponent(
     config: &PopulationBatchConfig,
     runaway_accretion_exponent: f64,
 ) -> Result<PopulationBatchResult, String> {
-    generate_stellar_population_systems_with_gas_parameters(config, runaway_accretion_exponent, 20.0)
+    generate_stellar_population_systems_with_gas_parameters(config, runaway_accretion_exponent, default_maximum_envelope_to_core_ratio())
 }
 
 /// Generate a population with explicit gas-envelope sensitivity parameters.
