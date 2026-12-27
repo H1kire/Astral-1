@@ -54,7 +54,7 @@ pub fn estimate_critical_core_mass_kg(equilibrium_temperature_k:f64,opacity_fact
 pub fn pre_runaway_envelope_to_core_ratio(core_mass_kg:f64,critical_core_mass_kg:f64,maximum_ratio:f64)->f64{
  if core_mass_kg<=0.0||critical_core_mass_kg<=0.0{return 0.0;}
  let normalized=(core_mass_kg/critical_core_mass_kg).clamp(0.0,1.0);
- maximum_ratio.max(0.0)*normalized.powi(2)
+ maximum_ratio.max(0.0)*normalized.powi(3)
 }
 fn envelope_gap_feedback_factor(envelope_to_core_ratio:f64)->f64{
  let total_to_core=(1.0+envelope_to_core_ratio.max(0.0)).max(1.0);
