@@ -112,10 +112,6 @@ fn generate_ten_cloud_complex_and_component_population() {
         let Some(parents)=snapshot.get("planets").and_then(Value::as_array) else {continue;};
         for parent in parents {
             let Some(formation)=parent.get("formation").filter(|x|!x.is_null()) else {continue;};
-            let mut add=|key:&str,field:&str| {
-                let value=formation.get(field).and_then(Value::as_f64).unwrap_or(0.0);
-                *satellite_diag.entry(key.to_owned()).or_default()+=value;
-            };
             radial_cells.push(formation.get("radialCellCount").and_then(Value::as_f64).unwrap_or(0.0));
             if let Some(masses)=formation.get("annularSolidMassKg").and_then(Value::as_array) {
                 annular_masses.extend(masses.iter().filter_map(Value::as_f64));
@@ -138,9 +134,9 @@ fn generate_ten_cloud_complex_and_component_population() {
                 ("remainingDiskSolidMassKg","remainingDiskSolidMassKg"),
                 ("massConservationErrorKg","massConservationErrorKg")
             ] {
-                if key=="parentSystemsWithFormation" {
-                    *satellite_diag.entry(key.to_owned()).or_default()+=1.0;
-                } else { add(key,field); }
+                let value=if key=="parentSystemsWithFormation" {1.0}
+                    else {formation.get(field).and_then(Value::as_f64).unwrap_or(0.0)};
+                *satellite_diag.entry(key.to_owned()).or_default()+=value;
             }
         }
     }
