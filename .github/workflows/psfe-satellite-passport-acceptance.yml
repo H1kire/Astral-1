@@ -22,6 +22,7 @@ jobs:
       - name: Generate an ordinary molecular cloud with a fresh seed and audit every moon passport
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-ordinary-cloud-report.json
+          PSFE_CLOUD_SEED: astral1-ordinary-cloud-${{ github.run_id }}-${{ github.run_attempt }}
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
       - name: Upload ordinary molecular-cloud report
         if: always()
@@ -34,6 +35,7 @@ jobs:
       - name: Generate a 10x-volume molecular cloud with a random seed and audit every moon passport
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-10x-cloud-report.json
+          PSFE_CLOUD_SEED: astral1-10x-cloud-${{ github.run_id }}-${{ github.run_attempt }}
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_10x_acceptance -- --nocapture
       - name: Upload 10x molecular-cloud report
         if: always()
