@@ -34,7 +34,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut ocean_candidates=0;
     for system in &result.systems { for planet in &system.planets {
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
-        *classes.entry(class).or_default()+=1;
+        *classes.entry(class.clone()).or_default()+=1;
         total_planet_mass+=planet.mass_kg;
         if let Some(x)=planet.game_data.get("classification").and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64){envelope.push(x);}
         if let Some(a)=planet.game_data.get("atmosphere"){
