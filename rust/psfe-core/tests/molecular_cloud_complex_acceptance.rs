@@ -38,10 +38,19 @@ fn generate_ten_cloud_complex_and_component_population() {
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
         *classes.entry(class.clone()).or_default()+=1;
         total_planet_mass+=planet.mass_kg;
-        if let Some(x)=planet.game_data.get("classification").and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64){envelope.push(x);}
+        let classified_hhe_fraction=planet.game_data.get("classification")
+            .and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64);
         if let Some(a)=planet.game_data.get("atmosphere"){
             if let Some(x)=a.get("solidMassKg").and_then(Value::as_f64){total_solid+=x;}
             let hhe=a.get("gasEnvelopeMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            if let Some(classified_fraction)=classified_hhe_fraction {
+                let expected_hhe_fraction=hhe/planet.mass_kg;
+                assert!((classified_fraction-expected_hhe_fraction).abs()
+                    <= 1.0e-8*expected_hhe_fraction.max(1.0e-12),
+                    "Planet {} classification must use H/He envelope mass, not total atmosphere.",
+                    planet.id);
+                envelope.push(classified_fraction);
+            }
             let secondary=a.get("secondaryAtmosphereMassKg").and_then(Value::as_f64).unwrap_or(0.0);
             let atmosphere=a.get("atmosphericMassKg").and_then(Value::as_f64).unwrap_or(hhe+secondary);
             total_envelope+=hhe; total_secondary_atmosphere+=secondary; total_atmosphere+=atmosphere;
