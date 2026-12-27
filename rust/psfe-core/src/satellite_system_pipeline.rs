@@ -680,7 +680,9 @@ mod tests {
                 temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
                 alpha_viscosity: 0.0, duration_seconds: 10.0,
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+                planet_accretion_inner_boundary: Some(false),
+                maximum_accreted_by_planet_mass_kg: None,
+                maximum_time_steps: Some(100),
             },
         });
         input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
@@ -724,7 +726,9 @@ mod tests {
                 temperature_k: vec![150.0; n], mean_molecular_weight: 2.34,
                 alpha_viscosity: 0.0, duration_seconds: 10.0,
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+                planet_accretion_inner_boundary: Some(false),
+                maximum_accreted_by_planet_mass_kg: None,
+                maximum_time_steps: Some(100),
             },
         });
         input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
@@ -806,7 +810,9 @@ mod tests {
                 temperature_k: vec![150.0; nr * np], mean_molecular_weight: 2.34,
                 alpha_viscosity: 0.0, duration_seconds: 100.0,
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+                planet_accretion_inner_boundary: Some(false),
+                maximum_accreted_by_planet_mass_kg: None,
+                maximum_time_steps: Some(100),
             },
         });
         let result = run_satellite_system_pipeline(&input).unwrap();
@@ -831,7 +837,9 @@ mod tests {
                 temperature_k: vec![150.0; 16], mean_molecular_weight: 2.34,
                 alpha_viscosity: 0.0, duration_seconds: 10.0,
                 photoevaporation_rate_kg_m2_s: None,
-                planet_accretion_inner_boundary: Some(false), maximum_time_steps: Some(100),
+                planet_accretion_inner_boundary: Some(false),
+                maximum_accreted_by_planet_mass_kg: None,
+                maximum_time_steps: Some(100),
             },
         };
         input.circumplanetary_hydrodynamics_2d = vec![request.clone(), request];
