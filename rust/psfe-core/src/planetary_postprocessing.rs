@@ -1043,6 +1043,10 @@ mod tests {
                 nitrogen_kg: 0.005 * envelope_mass,
             },
             gas_captured_kg: 0.0,
+            runaway_gas_captured_kg: 0.0,
+            runaway_accretion_started: false,
+            critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
+            runaway_start_time_seconds: None,
             outgassed_volatile_mass_kg: 0.0,
             mass_escaped_kg: 0.0,
             mass_stripped_by_impact_kg: 0.0,
@@ -1117,6 +1121,90 @@ mod tests {
         assert_eq!(body.classification.id, "embryo-test");
         assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
     }
+    #[test]
+    fn surface_environment_separates_rocky_composition_from_dense_atmosphere_and_earth_likeness() {
+        let composition = PostProcessingComposition {
+            iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05,
+        };
+        let make_atmosphere = |atmosphere_mass: f64, water: f64, co2: f64, nitrogen: f64| {
+            AtmosphereEvolutionSnapshot {
+                id: "surface-test".into(),
+                final_age_seconds: 1.0e9,
+                solid_mass_kg: EARTH_MASS_KG,
+                final_planet_mass_kg: EARTH_MASS_KG + atmosphere_mass,
+                atmospheric_mass_kg: atmosphere_mass,
+                gas_envelope_mass_kg: 0.0,
+                secondary_atmosphere_mass_kg: atmosphere_mass,
+                species_mass_kg: crate::planetary_atmosphere::AtmosphericMassInventory {
+                    hydrogen_helium_kg: 0.0,
+                    water_vapour_kg: water,
+                    carbon_dioxide_kg: co2,
+                    nitrogen_kg: nitrogen,
+                },
+                gas_captured_kg: 0.0,
+                runaway_gas_captured_kg: 0.0,
+                runaway_accretion_started: false,
+                critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
+                runaway_start_time_seconds: None,
+                outgassed_volatile_mass_kg: 0.0,
+                mass_escaped_kg: 0.0,
+                mass_stripped_by_impact_kg: 0.0,
+                mass_conservation_error_kg: 0.0,
+                equilibrium_temperature_k: 255.0,
+                surface_pressure_pa: 0.0,
+                atmospheric_scale_height_m: 0.0,
+                mean_molecular_mass_kg: 0.0,
+                jeans_parameter: AtmosphericSpeciesFractions {
+                    hydrogen_helium: 0.0, water_vapour: 0.0,
+                    carbon_dioxide: 0.0, nitrogen: 0.0,
+                },
+                history: Vec::new(),
+                integration_step_count: 1,
+                caveats: Vec::new(),
+            }
+        };
+        let make_classification = |atmosphere_mass: f64| classify_planet(&PlanetClassificationInput {
+            id: "surface-test".into(),
+            mass_kg: EARTH_MASS_KG + atmosphere_mass,
+            physical_radius_m: 6.371e6,
+            semi_major_axis_m: 1.495978707e11,
+            equilibrium_temperature_k: 255.0,
+            gas_envelope_mass_fraction: 0.0,
+            solid_composition: ClassificationComposition::from(&composition),
+            hydrostatic_equilibrium_likely: None,
+        }).unwrap();
+
+        let earth_atmosphere_mass = 5.15e18;
+        let earth_like_atmosphere = make_atmosphere(
+            earth_atmosphere_mass,
+            0.01 * earth_atmosphere_mass,
+            0.0006 * earth_atmosphere_mass,
+            0.9894 * earth_atmosphere_mass,
+        );
+        let earth_like_class = make_classification(earth_atmosphere_mass);
+        let temperate = assess_surface_environment(
+            &earth_like_class, &earth_like_atmosphere,
+            earth_like_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
+        ).unwrap();
+        assert!(temperate.atmosphere_present);
+        assert!(temperate.earth_like_surface_candidate);
+        assert!(temperate.surface_liquid_water_compatible);
+
+        let dense_co2_mass = 5.0e21;
+        let dense_co2_atmosphere = make_atmosphere(
+            dense_co2_mass, 0.0, dense_co2_mass, 0.0,
+        );
+        let rocky_class = make_classification(dense_co2_mass);
+        let dense = assess_surface_environment(
+            &rocky_class, &dense_co2_atmosphere,
+            dense_co2_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
+        ).unwrap();
+        assert_eq!(rocky_class.classification, crate::planet_classification::PlanetClass::Rocky);
+        assert_eq!(dense.pressure_regime, PlanetAtmospherePressureRegime::Extreme);
+        assert!(!dense.earth_like_surface_candidate);
+        assert!(dense.estimated_surface_temperature_k.unwrap() > 320.0);
+    }
+
     #[test]
     fn preaccreted_envelopes_skip_second_gas_allocation() {
         let mut input = sample();
