@@ -15,7 +15,9 @@ use crate::small_bodies::{Composition, RegionInput, ReservoirKind};
 use crate::pipeline::run_formation_pipeline;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -760,22 +762,44 @@ fn run_one(spec: &StarSpec) -> PopulationSystemRecord {
 }
 
 fn run_population_systems(specs: &[StarSpec], parallelism: usize) -> Vec<PopulationSystemRecord> {
-    let next = AtomicUsize::new(0);
-    let output: Mutex<Vec<Option<PopulationSystemRecord>>> =
-        Mutex::new((0..specs.len()).map(|_| None).collect());
-    let workers = parallelism.min(specs.len()).max(1);
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                if index >= specs.len() { break; }
-                let result = run_one(&specs[index]);
-                output.lock().expect("population result mutex poisoned")[index] = Some(result);
-            });
+    // Browser WASM builds do not assume shared-memory/thread support. Keep the
+    // exact same deterministic input order and result ordering, but execute
+    // population systems serially in that environment. Native acceptance runs
+    // retain bounded parallel execution.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = parallelism;
+        specs.iter().map(run_one).collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if specs.is_empty() {
+            return Vec::new();
         }
-    });
-    output.into_inner().expect("population result mutex poisoned")
-        .into_iter().map(|item| item.expect("every population worker must return a result")).collect()
+        let next = AtomicUsize::new(0);
+        let output: Mutex<Vec<Option<PopulationSystemRecord>>> =
+            Mutex::new((0..specs.len()).map(|_| None).collect());
+        let workers = parallelism.max(1).min(specs.len());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= specs.len() { break; }
+                    let result = run_one(&specs[index]);
+                    if let Ok(mut records) = output.lock() {
+                        records[index] = Some(result);
+                    } else {
+                        // A poisoned result lock is unrecoverable for this batch;
+                        // preserve the prior fail-fast behavior on native runs.
+                        panic!("population result mutex poisoned");
+                    }
+                });
+            }
+        });
+        output.into_inner().expect("population result mutex poisoned")
+            .into_iter().map(|item| item.expect("every population worker must return a result")).collect()
+    }
 }
 
 fn cluster_dynamics_audit(cluster: &StellarCluster) -> Result<ClusterDynamicsAudit, String> {
