@@ -2255,7 +2255,38 @@ pub fn run_formation_pipeline_with_gas_parameters(
             .map(|body| body.final_core_mass_kg).sum::<f64>(),
         "capturedGasMassKg": gas_accretion_snapshot.embryos.iter()
             .map(|body| body.final_envelope_mass_kg - body.initial_envelope_mass_kg).sum::<f64>(),
-        "envelopeToCoreRatioCounts": {
+        "solidCoreMassBeforeGasAccretionKg": gas_accretion_snapshot.embryos.iter()
+            .map(|body| body.final_core_mass_kg).sum::<f64>(),
+        "solidCoreMassAfterGasAccretionKg": planetary_post_processing.bodies.iter()
+            .map(|body| body.solid_mass_kg).sum::<f64>(),
+        "nebularGasCapturedMassKg": planetary_post_processing.bodies.iter()
+            .map(|body| body.nebular_gas_captured_kg).sum::<f64>(),
+        "circumplanetaryGasAccretedMassKg": planetary_post_processing.bodies.iter()
+            .map(|body| body.circumplanetary_gas_accreted_kg).sum::<f64>(),
+        "finalHydrogenHeliumEnvelopeMassKg": planetary_post_processing.bodies.iter()
+            .map(|body| body.atmosphere.gas_envelope_mass_kg).sum::<f64>(),
+        "finalEnvelopeToCoreRatioCounts": {
+            "greaterThan1Percent": planetary_post_processing.bodies.iter()
+                .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.01).count(),
+            "greaterThan10Percent": planetary_post_processing.bodies.iter()
+                .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.10).count(),
+            "greaterThan50Percent": planetary_post_processing.bodies.iter()
+                .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.50).count(),
+            "greaterThan90Percent": planetary_post_processing.bodies.iter()
+                .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.90).count()
+        },
+        "finalBodies": planetary_post_processing.bodies.iter().map(|body| serde_json::json!({
+            "id": body.id,
+            "initialSolidMassKg": body.initial_solid_mass_kg,
+            "finalSolidMassKg": body.solid_mass_kg,
+            "nebularGasCapturedKg": body.nebular_gas_captured_kg,
+            "circumplanetaryGasAccretedKg": body.circumplanetary_gas_accreted_kg,
+            "finalHydrogenHeliumEnvelopeMassKg": body.atmosphere.gas_envelope_mass_kg,
+            "finalTotalAtmosphereMassKg": body.atmosphere.atmospheric_mass_kg,
+            "finalEnvelopeToCoreRatio": body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg,
+            "equilibriumTemperatureK": body.atmosphere.equilibrium_temperature_k
+        })).collect::<Vec<_>>(),
+        "preCpdEnvelopeToCoreRatioCounts": {
             "greaterThan1Percent": gas_accretion_snapshot.embryos.iter()
                 .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.01).count(),
             "greaterThan10Percent": gas_accretion_snapshot.embryos.iter()
