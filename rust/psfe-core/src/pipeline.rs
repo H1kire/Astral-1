@@ -883,6 +883,8 @@ pub fn run_formation_pipeline_with_gas_parameters(
                 mean_disk_temperature_k: Some(body.mean_disk_temperature_k),
                 minimum_disk_temperature_k: Some(body.minimum_disk_temperature_k),
                 maximum_disk_temperature_k: Some(body.maximum_disk_temperature_k),
+                mean_shared_cell_gas_demand_kg: Some(body.mean_shared_cell_gas_demand_kg),
+                mean_local_gas_supply_fraction: Some(body.mean_local_gas_supply_fraction),
                 kelvin_helmholtz_timescale_seconds:
                     body.final_kelvin_helmholtz_timescale_seconds,
                 requested_gas_mass_kg: body.requested_gas_mass_kg,
@@ -931,6 +933,8 @@ pub fn run_formation_pipeline_with_gas_parameters(
                     mean_disk_temperature_k: None,
                     minimum_disk_temperature_k: None,
                     maximum_disk_temperature_k: None,
+                    mean_shared_cell_gas_demand_kg: None,
+                    mean_local_gas_supply_fraction: None,
                     kelvin_helmholtz_timescale_seconds:
                         request.kelvin_helmholtz_timescale_seconds,
                     requested_gas_mass_kg: request.requested_gas_mass_kg,
@@ -2270,7 +2274,9 @@ pub fn run_formation_pipeline_with_gas_parameters(
             "meanLocalGasInventoryKg": body.mean_local_gas_inventory_kg,
             "meanDiskTemperatureK": body.mean_disk_temperature_k,
             "minimumDiskTemperatureK": body.minimum_disk_temperature_k,
-            "maximumDiskTemperatureK": body.maximum_disk_temperature_k
+            "maximumDiskTemperatureK": body.maximum_disk_temperature_k,
+            "meanSharedCellGasDemandKg": body.mean_shared_cell_gas_demand_kg,
+            "meanLocalGasSupplyFraction": body.mean_local_gas_supply_fraction
         })).collect::<Vec<_>>()
     });
     let final_system = Some(serde_json::json!({
