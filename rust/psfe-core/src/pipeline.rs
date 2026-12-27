@@ -2668,10 +2668,15 @@ mod tests {
         assert_eq!(result.stage_snapshots[4]["stage"], "embryo-seeding");
         assert_eq!(result.stage_snapshots[5]["stage"], "solid-accretion");
         assert_eq!(result.stage_snapshots[6]["stage"], "gas-accretion");
-        assert_eq!(result.stage_snapshots[7]["stage"], "orbital-migration");
+        assert!(result.stage_snapshots.iter().any(|stage| {
+            stage["stage"] == "gas-accretion-population-audit"
+        }), "gas-accretion population audit must be archived");
+        let migration_stage = result.stage_snapshots.iter()
+            .find(|stage| stage["stage"] == "orbital-migration")
+            .expect("orbital migration stage must be included");
         assert!(
-            result.stage_snapshots[7].get("snapshot").is_some()
-                || result.stage_snapshots[7]["skipped"] == true,
+            migration_stage.get("snapshot").is_some()
+                || migration_stage["skipped"] == true,
             "enabled migration must either produce a snapshot or report an explicit skip"
         );
         let n_body_stage = result.stage_snapshots.iter()
