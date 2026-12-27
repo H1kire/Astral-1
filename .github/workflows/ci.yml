@@ -12,16 +12,16 @@ jobs:
     name: Verify project
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      - uses: jetli/wasm-pack-action@v0.4.0
+      - uses: taiki-e/install-action@v2
         with:
-          version: 'latest'
+          tool: wasm-pack@0.15.1
       - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
       - run: npm install --no-audit --no-fund
       - run: npm run check
