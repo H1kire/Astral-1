@@ -772,7 +772,7 @@ mod tests {
             radial_edges_m:(0..=nr).map(|i|1.5e8+i as f64*1.0e7).collect(),azimuthal_cells:np,
             initial_gas_surface_density_kg_m2:vec![1000.0;n],temperature_k:vec![150.0;n],mean_molecular_weight:2.34,
             alpha_viscosity:0.0,duration_seconds:10.0,photoevaporation_rate_kg_m2_s:None,
-            planet_accretion_inner_boundary:Some(false),maximum_time_steps:Some(100),
+            planet_accretion_inner_boundary:Some(false),maximum_accreted_by_planet_mass_kg:None,maximum_time_steps:Some(100),
         }});
         input.circumplanetary_dust_2d.push(CircumplanetaryDust2DRequest {
             id:"jupiter-pebbles-st01".into(),parent_id:"jupiter".into(),gas_disk_id:"jupiter-cpd-gas".into(),
