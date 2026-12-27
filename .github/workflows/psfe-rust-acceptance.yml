@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Form one star from a prestellar cloud core
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_birth_acceptance -- --nocapture
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib -- --skip cluster::tests --skip stellar_population::tests
   small-body-collision-integration:
@@ -39,11 +39,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Test complete Rust collision-to-population evolution
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test small_body_population_evolution_acceptance -- --nocapture
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install JavaScript dependencies
