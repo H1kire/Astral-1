@@ -125,66 +125,74 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
   let mut runaway_active=false;
   if t<i.disk_gas_lifetime_seconds&&disk>0.0{
    let active=dt.min(i.disk_gas_lifetime_seconds-t);
-   let current_ratio=if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0};
    let base_gas_supply_rate=i.gas_accretion_rate_limit_kg_per_second.unwrap_or(f64::INFINITY);
-   let current_gap_feedback=envelope_gap_feedback_factor(current_ratio);
-   let supply_total=base_gas_supply_rate*current_gap_feedback*active;
-   let trigger_ratio=maxratio*0.999;
-   let mut runaway_active_time=0.0;
-   let mut runaway_supply=supply_total;
-   if can_runaway&&current_ratio>=trigger_ratio{
-    runaway_active=true;
-    runaway_active_time=active;
-    if runaway_start.is_none(){runaway_start=Some(t);}
-   }else{
-    let pre_runaway_kh=kh*envelope_opacity_factor(&a);
-    let remaining_to_cap=(maxenv-a.hydrogen_helium_kg).max(0.0);
-    let pre_runaway_request=remaining_to_cap*(1.0-(-active/pre_runaway_kh).exp());
-    let target_mass=solid*if can_runaway{trigger_ratio}else{maxratio};
-    let needed_to_crossover=(target_mass-a.hydrogen_helium_kg).max(0.0);
-    let can_reach_crossover=can_runaway&&needed_to_crossover>0.0
+   // Resolve the short-lived disk-accretion epoch independently of the much longer
+   // planetary thermal/escape integration interval. This keeps gap feedback active
+   // even when the planet's stellar-age timestep is larger than the disk lifetime.
+   let accretion_substeps=64usize;
+   let accretion_dt=active/accretion_substeps as f64;
+   for substep in 0..accretion_substeps{
+    if disk<=0.0{break;}
+    let substep_time=t+substep as f64*accretion_dt;
+    let current_ratio=if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0};
+    let current_gap_feedback=envelope_gap_feedback_factor(current_ratio);
+    let supply_total=base_gas_supply_rate*current_gap_feedback*accretion_dt;
+    let trigger_ratio=maxratio*0.999;
+    let mut runaway_active_time=0.0;
+    if can_runaway&&current_ratio>=trigger_ratio{
+     runaway_active=true;
+     runaway_active_time=accretion_dt;
+     if runaway_start.is_none(){runaway_start=Some(substep_time);}
+    }else{
+     let pre_runaway_kh=kh*envelope_opacity_factor(&a);
+     let remaining_to_cap=(maxenv-a.hydrogen_helium_kg).max(0.0);
+     let pre_runaway_request=remaining_to_cap*(1.0-(-accretion_dt/pre_runaway_kh).exp());
+     let target_mass=solid*if can_runaway{trigger_ratio}else{maxratio};
+     let needed_to_crossover=(target_mass-a.hydrogen_helium_kg).max(0.0);
+     let can_reach_crossover=can_runaway&&needed_to_crossover>0.0
         &&needed_to_crossover<=pre_runaway_request
         &&needed_to_crossover<=disk
         &&needed_to_crossover<=supply_total;
-    let mut crossed_during_step=false;
-    if can_reach_crossover&&remaining_to_cap>needed_to_crossover{
-     let remaining_fraction=(remaining_to_cap-needed_to_crossover)/remaining_to_cap;
-     let kelvin_helmholtz_time=-pre_runaway_kh*remaining_fraction.ln();
-     let supply_time=i.gas_accretion_rate_limit_kg_per_second.map(|rate|{
-      let effective_rate=rate*current_gap_feedback;
-      if effective_rate>0.0{needed_to_crossover/effective_rate}else{f64::INFINITY}
-     }).unwrap_or(0.0);
-     let crossover_time=kelvin_helmholtz_time.max(supply_time);
-     if crossover_time<=active{
-      a.hydrogen_helium_kg+=needed_to_crossover;
-      disk-=needed_to_crossover;
-      captured+=needed_to_crossover;
-      runaway_active=true;
-      runaway_active_time=(active-crossover_time).max(0.0);
-      let runaway_ratio=if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0};
-      runaway_supply=base_gas_supply_rate*envelope_gap_feedback_factor(runaway_ratio)*runaway_active_time;
-      if runaway_start.is_none(){runaway_start=Some(t+crossover_time);}
-      crossed_during_step=true;
+     let mut crossed_during_substep=false;
+     if can_reach_crossover&&remaining_to_cap>needed_to_crossover{
+      let remaining_fraction=(remaining_to_cap-needed_to_crossover)/remaining_to_cap;
+      let kelvin_helmholtz_time=-pre_runaway_kh*remaining_fraction.ln();
+      let supply_time=if base_gas_supply_rate.is_finite()&&base_gas_supply_rate>0.0{
+       needed_to_crossover/(base_gas_supply_rate*current_gap_feedback)
+      }else if base_gas_supply_rate.is_infinite(){0.0}else{f64::INFINITY};
+      let crossover_time=kelvin_helmholtz_time.max(supply_time);
+      if crossover_time<=accretion_dt{
+       a.hydrogen_helium_kg+=needed_to_crossover;
+       disk-=needed_to_crossover;
+       captured+=needed_to_crossover;
+       runaway_active=true;
+       runaway_active_time=(accretion_dt-crossover_time).max(0.0);
+       if runaway_start.is_none(){runaway_start=Some(substep_time+crossover_time);}
+       crossed_during_substep=true;
+      }
+     }
+     if !crossed_during_substep{
+      let accepted=pre_runaway_request.min(disk).min(supply_total).min(remaining_to_cap);
+      a.hydrogen_helium_kg+=accepted;
+      disk-=accepted;
+      captured+=accepted;
      }
     }
-    if !crossed_during_step{
-     let accepted=pre_runaway_request.min(disk).min(supply_total).min(remaining_to_cap);
+    if runaway_active_time>0.0{
+     // Envelope self-gravity accelerates cooling; the growing planet simultaneously
+     // opens a deeper gap and receives less gas from the finite disk supply.
+     let growth_ratio=(a.hydrogen_helium_kg/(solid*maxratio)).max(1.0);
+     let runaway_kh=(kh*envelope_opacity_factor(&a)*growth_ratio.powf(-2.0)).max(1.0);
+     let exponent=(runaway_active_time/runaway_kh).min(50.0);
+     let request=a.hydrogen_helium_kg*exponent.exp_m1();
+     let current_ratio=if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0};
+     let runaway_supply=base_gas_supply_rate*envelope_gap_feedback_factor(current_ratio)*runaway_active_time;
+     let accepted=request.min(disk).min(runaway_supply);
      a.hydrogen_helium_kg+=accepted;
      disk-=accepted;
      captured+=accepted;
+     runaway_captured+=accepted;
     }
-   }
-   if runaway_active&&runaway_active_time>0.0{
-    // Envelope self-gravity accelerates Kelvin-Helmholtz cooling after crossover.
-    let growth_ratio=(a.hydrogen_helium_kg/(solid*maxratio)).max(1.0);
-    let runaway_kh=(kh*envelope_opacity_factor(&a)*growth_ratio.powf(-2.0)).max(1.0);
-    let exponent=(runaway_active_time/runaway_kh).min(50.0);
-    let request=a.hydrogen_helium_kg*exponent.exp_m1();
-    let accepted=request.min(disk).min(runaway_supply);
-    a.hydrogen_helium_kg+=accepted;
-    disk-=accepted;
-    captured+=accepted;
-    runaway_captured+=accepted;
    }
   }
   if !impacted&&i.impact_energy_j.is_some()&&next>=impact_time{let am=total(&a);let pm=solid+am;let binding=if am>0.0{G*pm*am/i.solid_radius_m}else{0.0};if binding>0.0{stripped+=remove(&mut a,am*(impact_eff*i.impact_energy_j.unwrap()/binding).min(1.0));}impacted=true;}
