@@ -1642,6 +1642,7 @@ fn run_formation_pipeline_internal(
             circumplanetary_dust_2d: Vec::new(),
             circumplanetary_solid_accretion: Vec::new(),
             satellite_dynamics: None,
+            satellite_collision_resolution: None,
         }
     });
     let mut generated_cpd_count = 0usize;
