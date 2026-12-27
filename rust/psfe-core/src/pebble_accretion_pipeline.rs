@@ -163,8 +163,8 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
     ] {
         if !value.is_finite() || value <= 0.0 { return Err(format!("{name} must be finite and positive.")); }
     }
-    if maximum_steps == 0 || bodies.len() > 128 {
-        return Err("Pebble coupling supports at most 128 bodies and requires a positive step limit.".into());
+    if maximum_steps == 0 {
+        return Err("Pebble coupling requires a positive step limit.".into());
     }
     let mut ids = HashSet::new();
     for body in bodies {

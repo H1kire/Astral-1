@@ -12,6 +12,7 @@ const EARTH_MASS_KG: f64 = 5.9722e24;
 pub struct EmbryoSeedingInput {
     pub radial_edges_m: Vec<f64>,
     pub planetesimal_mass_by_cell_kg: Vec<f64>,
+    /// Legacy compatibility field; ignored because the number of seeds is physics-driven.
     pub maximum_embryos: usize,
     pub minimum_seed_mass_kg: f64,
     pub target_seed_mass_kg: f64,
@@ -46,9 +47,6 @@ pub fn seed_embryos(input: &EmbryoSeedingInput) -> Result<EmbryoSeedingSnapshot,
     let n = input.planetesimal_mass_by_cell_kg.len();
     if n == 0 || input.radial_edges_m.len() != n + 1 {
         return Err("Embryo seeding requires n planetesimal cells and n+1 radial edges.".into());
-    }
-    if input.maximum_embryos == 0 || input.maximum_embryos > 128 {
-        return Err("maximumEmbryos must be in [1, 128].".into());
     }
     if !input.minimum_seed_mass_kg.is_finite()
         || input.minimum_seed_mass_kg <= 0.0
@@ -100,7 +98,6 @@ pub fn seed_embryos(input: &EmbryoSeedingInput) -> Result<EmbryoSeedingSnapshot,
 
     let mut embryos: Vec<EmbryoSeed> = Vec::new();
     for (cell_index, _, seed_mass) in candidates {
-        if embryos.len() >= input.maximum_embryos { break; }
         let inner = input.radial_edges_m[cell_index];
         let outer = input.radial_edges_m[cell_index + 1];
         let orbital_radius = (inner * outer).sqrt();
@@ -185,11 +182,13 @@ mod tests {
     }
 
     #[test]
-    fn embryo_count_limit_is_respected() {
+    fn legacy_embryo_count_field_does_not_limit_physical_seeds() {
         let mut value = input();
         value.maximum_embryos = 1;
         let result = seed_embryos(&value).unwrap();
-        assert_eq!(result.embryos.len(), 1);
+        assert_eq!(result.embryos.len(), 2);
+        value.maximum_embryos = 129;
+        assert_eq!(seed_embryos(&value).unwrap().embryos.len(), 2);
     }
 
     #[test]

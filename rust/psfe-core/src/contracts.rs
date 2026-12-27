@@ -94,6 +94,7 @@ pub struct ScenarioInput {
     pub embryo_accretion_duration_seconds: f64,
     pub endpoint_age_seconds: f64,
     pub encounter_integration_seconds: f64,
+    /// Legacy compatibility field; embryo seeding no longer applies a count cap.
     pub maximum_embryos: usize,
 }
 
@@ -292,9 +293,6 @@ impl FormationRequest {
                     return Err("postImpactSatelliteBody Cartesian state must be finite.".into());
                 }
             }
-        }
-        if self.scenario.maximum_embryos == 0 || self.scenario.maximum_embryos > 128 {
-            return Err("maximumEmbryos must be in [1, 128].".into());
         }
         if self.solvers.radial_cells < 8
             || self.solvers.azimuthal_cells < 8

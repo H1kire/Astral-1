@@ -87,9 +87,12 @@ struct ParentWork {
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
-    let cells=96usize;
+    // Resolve the radial profile at the same granularity as the incoming
+    // angular-momentum quadrature instead of imposing a fixed 96-bin ceiling.
+    let samples=4096usize;
+    let cells=samples;
     let edges: Vec<f64>=(0..=cells).map(|i| inner*(outer/inner).powf(i as f64/cells as f64)).collect();
-    let mut masses=vec![0.0;cells]; let samples=4096usize; let mut circularized=0.0;
+    let mut masses=vec![0.0;cells]; let mut circularized=0.0;
     for sample in 0..samples {
         let impact=hill*(((sample as f64+0.5)/samples as f64).sqrt());
         let specific=omega*impact.powi(2);
