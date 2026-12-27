@@ -13,7 +13,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let complex=generate_molecular_cloud_complex(&MolecularCloudComplexConfig{
         seed:"astral1-ten-ordinary-cloud-complex-20261227".into(),cloud_count:10,
         cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,
-        complex_radius_pc:26.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000
+        complex_radius_pc:20.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000
     }).expect("ten-cloud complex must assemble");
     assert!(complex.audit.relative_energy_error<0.05);
     let config=PopulationBatchConfig{

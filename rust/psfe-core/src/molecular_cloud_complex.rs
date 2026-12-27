@@ -184,7 +184,7 @@ pub fn generate_molecular_cloud_complex(c: &MolecularCloudComplexConfig) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn config()->MolecularCloudComplexConfig { MolecularCloudComplexConfig{seed:"ten-cloud-test".into(),cloud_count:10,cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,complex_radius_pc:26.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000} }
+    fn config()->MolecularCloudComplexConfig { MolecularCloudComplexConfig{seed:"ten-cloud-test".into(),cloud_count:10,cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,complex_radius_pc:20.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000} }
     #[test] fn ten_clouds_make_a_mass_closed_complex() {
         let x=generate_molecular_cloud_complex(&config()).unwrap();
         assert_eq!(x.initial_clouds.len(),10);
