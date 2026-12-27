@@ -76,6 +76,10 @@ pub struct PebbleAccretionBodyResult {
     pub final_kelvin_helmholtz_timescale_seconds: f64,
     pub final_gap_supply_reduction_factor: f64,
     pub final_accretion_rate_gas_kg_per_second: f64,
+    pub mean_local_gas_inventory_kg: f64,
+    pub mean_disk_temperature_k: f64,
+    pub minimum_disk_temperature_k: f64,
+    pub maximum_disk_temperature_k: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -101,6 +105,7 @@ pub struct PebbleAccretionPipelineResult {
     pub wall_time_milliseconds: f64,
     pub gas_wall_time_milliseconds: f64,
     pub elapsed_time_seconds: f64,
+    pub disk_lifetime_seconds: f64,
     pub step_count: u64,
     pub initial_disk_gas_mass_kg: f64,
     pub final_disk_gas_mass_kg: f64,
@@ -200,6 +205,8 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         initial_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
         final_kelvin_helmholtz_timescale_seconds: body.kelvin_helmholtz_timescale_seconds,
         final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
+        mean_local_gas_inventory_kg: 0.0, mean_disk_temperature_k: 0.0,
+        minimum_disk_temperature_k: f64::INFINITY, maximum_disk_temperature_k: 0.0,
     }).collect();
     let mut requested_gas_mass_kg = 0.0;
     let mut gas_wall_time_milliseconds = 0.0;
@@ -278,6 +285,20 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             ).unwrap_or(gas_snapshot.radial_edges_m.len().saturating_sub(2));
             let sigma = gas_snapshot.gas_surface_density_kg_m2[cell];
             let temperature = gas_snapshot.temperature_k[cell];
+            let local_gas_inventory = sigma * std::f64::consts::PI
+                * (gas_snapshot.radial_edges_m[cell + 1].powi(2)
+                    - gas_snapshot.radial_edges_m[cell].powi(2));
+            let completed_steps = step_index as f64;
+            state.mean_local_gas_inventory_kg =
+                (state.mean_local_gas_inventory_kg * completed_steps + local_gas_inventory)
+                    / (completed_steps + 1.0);
+            state.mean_disk_temperature_k =
+                (state.mean_disk_temperature_k * completed_steps + temperature)
+                    / (completed_steps + 1.0);
+            state.minimum_disk_temperature_k =
+                state.minimum_disk_temperature_k.min(temperature);
+            state.maximum_disk_temperature_k =
+                state.maximum_disk_temperature_k.max(temperature);
             let mean_molecular_mass = mean_molecular_weight * MP;
             let sound_speed = (KB * temperature / mean_molecular_mass).sqrt();
             let omega = (G * stellar_mass_kg / state.semi_major_axis_m.powi(3)).sqrt();
@@ -430,7 +451,8 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
     Ok(PebbleAccretionPipelineResult {
         wall_time_milliseconds: started.elapsed().as_secs_f64() * 1000.0,
         gas_wall_time_milliseconds,
-        elapsed_time_seconds: duration_seconds, step_count: step_count as u64,
+        elapsed_time_seconds: duration_seconds, disk_lifetime_seconds: duration_seconds,
+        step_count: step_count as u64,
         initial_disk_gas_mass_kg: initial_summary.gas_mass_kg,
         final_disk_gas_mass_kg: final_summary.gas_mass_kg,
         initial_disk_dust_mass_kg, final_disk_dust_mass_kg: final_summary.dust_mass_kg,
