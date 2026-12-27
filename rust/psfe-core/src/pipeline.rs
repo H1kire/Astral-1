@@ -2259,7 +2259,8 @@ pub fn run_formation_pipeline_with_gas_parameters(
             "circumplanetaryMaterialLedger": circumplanetary_material_ledger,
             "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
-            "planetaryPostProcessing": planetary_post_processing
+            "planetaryPostProcessing": planetary_post_processing,
+            "gasAccretionPopulationAudit": gas_population_audit
     }));
     let finalization_elapsed_ms = finalization_started.elapsed().as_secs_f64() * 1000.0;
     let stellar_diagnostics = StageDiagnostics {
