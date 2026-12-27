@@ -48,6 +48,14 @@ fn positive(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||x<=0.0{Err(forma
 fn nonneg(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||x<0.0{Err(format!("{n} must be finite and non-negative."))}else{Ok(())}}
 fn frac(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||!(0.0..=1.0).contains(&x){Err(format!("{n} must be between 0 and 1."))}else{Ok(())}}
 fn total(a:&AtmosphericMassInventory)->f64{a.hydrogen_helium_kg+a.water_vapour_kg+a.carbon_dioxide_kg+a.nitrogen_kg}
+pub fn estimate_critical_core_mass_kg(equilibrium_temperature_k:f64,opacity_factor:f64)->f64{
+ (8.0*M_EARTH*(equilibrium_temperature_k.max(1.0)/150.0).powf(0.25)*opacity_factor.max(1.0).powf(0.2)).clamp(5.0*M_EARTH,20.0*M_EARTH)
+}
+pub fn pre_runaway_envelope_to_core_ratio(core_mass_kg:f64,critical_core_mass_kg:f64,maximum_ratio:f64)->f64{
+ if core_mass_kg<=0.0||critical_core_mass_kg<=0.0{return 0.0;}
+ let normalized=(core_mass_kg/critical_core_mass_kg).clamp(0.0,1.0);
+ maximum_ratio.max(0.0)*normalized.powi(2)
+}
 fn envelope_gap_feedback_factor(envelope_to_core_ratio:f64)->f64{
  let total_to_core=(1.0+envelope_to_core_ratio.max(0.0)).max(1.0);
  1.0/(1.0+0.02*(total_to_core.powi(2)-1.0))
@@ -109,13 +117,14 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  let outgas=i.solid_volatile_reservoir_kg*i.outgassing_fraction;let solid=i.solid_mass_kg-outgas;
  let c=&i.initial_atmosphere_composition;let v=&i.outgassed_volatile_composition;
  let mut a=AtmosphericMassInventory{hydrogen_helium_kg:i.initial_atmosphere_mass_kg*c.hydrogen_helium,water_vapour_kg:i.initial_atmosphere_mass_kg*c.water_vapour+outgas*v.water_vapour,carbon_dioxide_kg:i.initial_atmosphere_mass_kg*c.carbon_dioxide+outgas*v.carbon_dioxide,nitrogen_kg:i.initial_atmosphere_mass_kg*c.nitrogen+outgas*v.nitrogen};
- let maxenv=solid*maxratio;
  let eq=(i.stellar_luminosity_w*(1.0-albedo)/(16.0*PI*SIGMA*i.semi_major_axis_m.powi(2))).powf(0.25);
  // The configured 0.1 ratio is the pre-runaway transition threshold, not a hard final-mass cap.
  // Colder disks lower the approximate critical core mass; hot inner disks raise it.
  let initial_opacity_factor=envelope_opacity_factor(&a);
- let critical_core_mass_kg=(8.0*M_EARTH*(eq/150.0).powf(0.25)*initial_opacity_factor.powf(0.2)).clamp(5.0*M_EARTH,20.0*M_EARTH);
+ let critical_core_mass_kg=estimate_critical_core_mass_kg(eq,initial_opacity_factor);
  let can_runaway=solid>=critical_core_mass_kg;
+ let pre_runaway_ratio=pre_runaway_envelope_to_core_ratio(solid,critical_core_mass_kg,maxratio);
+ let maxenv=solid*pre_runaway_ratio;
  let mut disk=i.disk_gas_available_kg;
  let area=4.0*PI*i.solid_radius_m.powi(2);let dt=i.evolution_duration_seconds/steps as f64;
  let mut captured=0.0;let mut runaway_captured=0.0;let mut runaway_start=None;let mut escaped=0.0;let mut stripped=0.0;let mut impacted=false;let mut hist=Vec::with_capacity(steps+1);
@@ -147,7 +156,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
      let pre_runaway_kh=kh*envelope_opacity_factor(&a);
      let remaining_to_cap=(maxenv-a.hydrogen_helium_kg).max(0.0);
      let pre_runaway_request=remaining_to_cap*(1.0-(-accretion_dt/pre_runaway_kh).exp());
-     let target_mass=solid*if can_runaway{trigger_ratio}else{maxratio};
+     let target_mass=if can_runaway{solid*trigger_ratio}else{maxenv};
      let needed_to_crossover=(target_mass-a.hydrogen_helium_kg).max(0.0);
      let can_reach_crossover=can_runaway&&needed_to_crossover>0.0
         &&needed_to_crossover<=pre_runaway_request
@@ -239,6 +248,7 @@ mod tests{
   let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.mass_stripped_by_impact_kg>0.0);
   assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);
  }
+ #[test]fn low_mass_cores_receive_a_smaller_pre_runaway_envelope_budget(){let critical=estimate_critical_core_mass_kg(150.0,2.0);let small=pre_runaway_envelope_to_core_ratio(M_EARTH,critical,0.1);let threshold=pre_runaway_envelope_to_core_ratio(critical,critical,0.1);assert!(small<0.002);assert!((threshold-0.1).abs()<1.0e-12);}
  #[test]fn disk_gap_feedback_reduces_supply_as_the_envelope_grows(){assert!(envelope_gap_feedback_factor(0.1)>envelope_gap_feedback_factor(1.0));assert!(envelope_gap_feedback_factor(1.0)>envelope_gap_feedback_factor(10.0));assert!(envelope_gap_feedback_factor(10.0)>envelope_gap_feedback_factor(50.0));}
  #[test]fn selective_escape_prefers_light_hydrogen_helium_over_heavy_secondary_gases(){let mut a=AtmosphericMassInventory{hydrogen_helium_kg:50.0,water_vapour_kg:20.0,carbon_dioxide_kg:20.0,nitrogen_kg:10.0};let before=a.clone();remove_escaped(&mut a,20.0,[5.0,40.0,80.0,60.0]);let hhe_removed=before.hydrogen_helium_kg-a.hydrogen_helium_kg;let co2_removed=before.carbon_dioxide_kg-a.carbon_dioxide_kg;assert!(hhe_removed/before.hydrogen_helium_kg>co2_removed/before.carbon_dioxide_kg);assert!((total(&before)-total(&a)-20.0).abs()<1.0e-10);}
  #[test]fn heavy_secondary_atmospheres_suppress_the_total_escape_flux(){let hhe=AtmosphericMassInventory{hydrogen_helium_kg:100.0,water_vapour_kg:0.0,carbon_dioxide_kg:0.0,nitrogen_kg:0.0};let co2=AtmosphericMassInventory{hydrogen_helium_kg:0.0,water_vapour_kg:0.0,carbon_dioxide_kg:100.0,nitrogen_kg:0.0};let jeans=[5.0,40.0,80.0,60.0];assert!(effective_escape_fraction(&co2,jeans)<effective_escape_fraction(&hhe,jeans)*0.01);}
