@@ -504,7 +504,7 @@ mod tests {
             initial_gas_surface_density_kg_m2: density,
             temperature_k: vec![150.0; nr * np], mean_molecular_weight: 2.34,
             alpha_viscosity: alpha, duration_seconds: 2.0e4,
-            photoevaporation_rate_kg_m2_s: None, planet_accretion_inner_boundary: Some(alpha > 0.0),
+            photoevaporation_rate_kg_m2_s: None, planet_accretion_inner_boundary: Some(alpha > 0.0), maximum_accreted_by_planet_mass_kg: None,
             maximum_time_steps: Some(200_000),
         }
     }
