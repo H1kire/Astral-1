@@ -33,7 +33,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut envelope=Vec::<f64>::new();
     let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut total_atmosphere=0.0; let mut total_secondary_atmosphere=0.0; let mut ledger_count=0;
     let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
-    let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut moon_calibrated_atmospheres=0; let mut planet_atmosphere_calibrations=0; let mut ocean_candidates=0;
+    let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut moon_calibrated_atmospheres=0; let mut planet_atmosphere_calibrations=0; let mut resolved_planet_atmospheres=0; let mut reference_pressure_planets=0; let mut ocean_candidates=0;
     for system in &result.systems { for planet in &system.planets {
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
         *classes.entry(class.clone()).or_default()+=1;
@@ -57,7 +57,9 @@ fn generate_ten_cloud_complex_and_component_population() {
             let calibration=surface_environment.get("atmosphericCalibration").expect("planet atmosphere calibration");
             planet_atmosphere_calibrations+=1;
             let calibration_pressure=calibration.get("surfacePressurePa").and_then(Value::as_f64).unwrap_or(0.0);
+            if calibration.get("pressureBoundaryIsReference").and_then(Value::as_bool)==Some(true) { reference_pressure_planets+=1; }
             if atmosphere>0.0 && calibration_pressure>=1.0 {
+                resolved_planet_atmospheres+=1;
                 assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|!layers.is_empty()),
                     "Planet {} must have a calibrated vertical atmosphere when resolved gas pressure is at least 1 Pa.",planet.id);
             } else {
@@ -194,7 +196,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
         "gasAccretionPopulationAudit":{"starCount":gas_accretion_audits.len(),"systems":gas_accretion_audits},
         "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
-        "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
+        "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"resolvedPlanetAtmospheres":resolved_planet_atmospheres,"referencePressurePlanetPassports":reference_pressure_planets,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"withCalibratedAtmosphere":moon_calibrated_atmospheres,"oceanCandidates":ocean_candidates},
         "satelliteFormationDiagnostics":satellite_formation_diagnostics,

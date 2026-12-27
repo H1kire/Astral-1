@@ -77,6 +77,7 @@ pub enum PlanetAtmospherePressureRegime { Airless, Tenuous, Thin, Moderate, Dens
 #[serde(rename_all = "camelCase")]
 pub struct PlanetSurfaceEnvironmentSnapshot {
     pub atmosphere_present: bool,
+    pub pressure_boundary_is_reference: bool,
     pub pressure_regime: PlanetAtmospherePressureRegime,
     pub surface_pressure_pa: f64,
     pub surface_pressure_bar: f64,
@@ -196,7 +197,13 @@ fn assess_surface_environment(
     let gravity = GRAVITATIONAL_CONSTANT * total_mass_kg / radius_m.powi(2);
     let area = 4.0 * std::f64::consts::PI * radius_m.powi(2);
     let atmosphere_mass = atmosphere.atmospheric_mass_kg;
-    let pressure = if atmosphere_mass > 0.0 { atmosphere_mass * gravity / area } else { 0.0 };
+    use crate::planet_classification::PlanetClass;
+    let has_solid_surface = !matches!(&classification.classification,
+        PlanetClass::MiniNeptune | PlanetClass::IceGiant | PlanetClass::GasGiant);
+    let pressure_boundary_is_reference = !has_solid_surface && atmosphere_mass > 0.0;
+    let pressure = if atmosphere_mass > 0.0 {
+        if pressure_boundary_is_reference { 1.0e5 } else { atmosphere_mass * gravity / area }
+    } else { 0.0 };
     let species = &atmosphere.species_mass_kg;
     let fraction = |mass: f64| if atmosphere_mass > 0.0 { (mass / atmosphere_mass).clamp(0.0, 1.0) } else { 0.0 };
     let hhe = fraction(species.hydrogen_helium_kg);
@@ -211,9 +218,6 @@ fn assess_surface_environment(
         else if pressure < 1.0e6 { PlanetAtmospherePressureRegime::Moderate }
         else if pressure < 1.0e8 { PlanetAtmospherePressureRegime::Dense }
         else { PlanetAtmospherePressureRegime::Extreme };
-    use crate::planet_classification::PlanetClass;
-    let has_solid_surface = !matches!(&classification.classification,
-        PlanetClass::MiniNeptune | PlanetClass::IceGiant | PlanetClass::GasGiant);
     use crate::planetary_atmosphere::{AtmosphericConstituent, AtmosphericConstituentFraction};
     let mut calibrated_composition = Vec::new();
     if hhe > 0.0 {
@@ -253,6 +257,7 @@ fn assess_surface_environment(
         && composition.water_ice >= 0.01;
     Ok(PlanetSurfaceEnvironmentSnapshot {
         atmosphere_present: has_atmosphere,
+        pressure_boundary_is_reference,
         pressure_regime,
         surface_pressure_pa: pressure,
         surface_pressure_bar: pressure / 1.0e5,
@@ -271,6 +276,7 @@ fn assess_surface_environment(
         earth_like_surface_candidate: earth_like,
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
+            if pressure_boundary_is_reference { "Gas and ice giants report pressure at a 1-bar reference level because they have no solid surface; total envelope mass is not treated as a surface column.".into() } else { "Solid-surface pressure is derived hydrostatically from retained atmospheric mass and surface gravity.".into() },
             "Surface temperature uses composition-weighted grey opacity, pressure broadening and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
             "Liquid-water compatibility and Earth-like status are candidate flags only; oceans, surface chemistry, clouds, photochemistry, magnetic shielding and long-term climate stability are not resolved.".into(),
             if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }

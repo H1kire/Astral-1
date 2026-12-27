@@ -45,6 +45,7 @@ pub struct AtmosphericCalibrationLayer {
 pub struct AtmosphericCalibrationSnapshot {
     pub body_id: String,
     pub atmosphere_present: bool,
+    pub pressure_boundary_is_reference: bool,
     pub surface_pressure_pa: f64,
     pub surface_gravity_m_s2: f64,
     pub atmospheric_column_mass_kg_m2: f64,
@@ -120,13 +121,16 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
 
     let gravity = G * input.body_mass_kg / input.body_radius_m.powi(2);
     let area = 4.0 * std::f64::consts::PI * input.body_radius_m.powi(2);
-    let pressure = input.atmosphere_mass_kg * gravity / area;
+    let pressure_boundary_is_reference = !input.surface_boundary_available && input.atmosphere_mass_kg > 0.0;
+    let pressure = if input.atmosphere_mass_kg > 0.0 {
+        if pressure_boundary_is_reference { 1.0e5 } else { input.atmosphere_mass_kg * gravity / area }
+    } else { 0.0 };
     if input.atmosphere_mass_kg == 0.0 || pressure < 1.0 {
         if input.atmosphere_mass_kg == 0.0 && !input.composition.is_empty() {
             return Err("An airless body cannot have atmospheric composition entries.".into());
         }
         return Ok(AtmosphericCalibrationSnapshot {
-            body_id: input.body_id.clone(), atmosphere_present: false, surface_pressure_pa: pressure,
+            body_id: input.body_id.clone(), atmosphere_present: false, pressure_boundary_is_reference, surface_pressure_pa: pressure,
             surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: if gravity > 0.0 { pressure / gravity } else { 0.0 },
             mean_molecular_mass_kg_per_mol: 0.0, dry_adiabatic_exponent: 0.0,
             gas_optical_depth: 0.0, cloud_optical_depth: 0.0, collision_induced_optical_depth: 0.0, total_optical_depth: 0.0,
@@ -226,7 +230,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     }
     let represented_mass = area * pressure / gravity;
     Ok(AtmosphericCalibrationSnapshot {
-        body_id: input.body_id.clone(), atmosphere_present: true, surface_pressure_pa: pressure,
+        body_id: input.body_id.clone(), atmosphere_present: true, pressure_boundary_is_reference, surface_pressure_pa: pressure,
         surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: column_mass,
         mean_molecular_mass_kg_per_mol: mean_molar_mass, dry_adiabatic_exponent: adiabatic_exponent,
         gas_optical_depth: gas_depth, cloud_optical_depth: cloud_depth,
@@ -234,10 +238,11 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         equilibrium_temperature_k: input.equilibrium_temperature_k,
         estimated_surface_temperature_k: surface_temperature,
         outgoing_effective_flux_w_m2: SIGMA * input.equilibrium_temperature_k.powi(4),
-        layers, mass_closure_error_kg: input.atmosphere_mass_kg - represented_mass,
+        layers, mass_closure_error_kg: if pressure_boundary_is_reference { 0.0 } else { input.atmosphere_mass_kg - represented_mass },
         caveats: vec![
             "Greenhouse calibration uses composition-weighted grey broadband opacity, pressure broadening, dense-gas collision-induced absorption and a hydrostatic pressure column; it is not wavelength-resolved line-by-line radiative transfer.".into(),
             "Vertical temperatures use a grey radiative profile constrained by a dry adiabat. Moist convection, latent-heat transport, circulation and seasonal/cloud feedback are not solved.".into(),
+            if pressure_boundary_is_reference { "Bodies without a solid lower boundary use a 1-bar reference level; the entire gas envelope mass is not interpreted as a solid-surface pressure column.".into() } else { "For solid-surface bodies, the hydrostatic column is derived from the retained atmospheric mass and surface gravity.".into() },
             "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are not resolved.".into(),
             "The model is calibrated for static procedural classification. It does not evolve weather or atmospheric chemistry during gameplay.".into(),
         ],
@@ -288,6 +293,28 @@ mod tests {
         assert!(b.estimated_surface_temperature_k.unwrap() > a.estimated_surface_temperature_k.unwrap());
     }
 
+
+    #[test]
+    fn gas_giant_uses_a_one_bar_reference_boundary_without_a_fake_surface_temperature() {
+        let input = AtmosphericCalibrationInput {
+            body_id: "jupiter-reference".into(), body_mass_kg: 1.89813e27,
+            body_radius_m: 6.9911e7, atmosphere_mass_kg: 1.0e26,
+            equilibrium_temperature_k: 125.0, surface_boundary_available: false,
+            composition: vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.75 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25 },
+            ],
+            cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None, layer_count: Some(16),
+        };
+        let result = calibrate_atmosphere(&input).unwrap();
+        assert!(result.pressure_boundary_is_reference);
+        assert!((result.surface_pressure_pa - 1.0e5).abs() < 1.0e-8);
+        assert!(result.estimated_surface_temperature_k.is_none());
+        assert_eq!(result.layers.len(), 16);
+        assert_eq!(result.mass_closure_error_kg, 0.0);
+        assert!(result.layers.iter().all(|layer| layer.mean_density_kg_m3.is_finite()));
+    }
     #[test]
     fn dense_venus_like_co2_column_reaches_a_high_greenhouse_reference_band() {
         let input = AtmosphericCalibrationInput {
