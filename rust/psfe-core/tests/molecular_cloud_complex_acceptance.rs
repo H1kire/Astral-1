@@ -12,7 +12,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let seed=std::env::var("PSFE_CLOUD_SEED").unwrap_or_else(|_|format!("astral1-ten-cloud-complex-{index}"));
     let runaway_exponent=std::env::var("PSFE_RUNAWAY_EXPONENT").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);
     assert!(runaway_exponent.is_finite()&&runaway_exponent>=0.0);
-    let maximum_envelope_ratio=std::env::var("PSFE_MAX_ENVELOPE_TO_CORE_RATIO").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(20.0);
+    let maximum_envelope_ratio=std::env::var("PSFE_MAX_ENVELOPE_TO_CORE_RATIO").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.1);
     assert!(maximum_envelope_ratio.is_finite()&&maximum_envelope_ratio>0.0);
     let complex=generate_molecular_cloud_complex(&MolecularCloudComplexConfig{
         seed:"astral1-ten-ordinary-cloud-complex-20261227".into(),cloud_count:10,
