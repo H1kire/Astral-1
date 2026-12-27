@@ -332,12 +332,21 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
         "caveats": result.caveats
     });
 
-    let report_json = serde_json::to_string_pretty(&report)
+    let report_path = std::env::var_os("PSFE_REPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("psfe-ordinary-cloud-report.json"));
+    let report_json = serde_json::to_vec(&report)
         .expect("PSFE acceptance report must serialize to valid JSON");
-    if let Ok(report_path) = std::env::var("PSFE_REPORT_PATH") {
-        std::fs::write(&report_path, &report_json)
-            .unwrap_or_else(|error| panic!("failed to persist PSFE acceptance report to {}: {}", report_path, error));
-        println!("PSFE_REPORT_FILE={}", report_path);
-    }
-    println!("PSFE_STELLAR_CLUSTER_PASSPORT_REPORT={}", report_json);
+    std::fs::write(&report_path, &report_json)
+        .unwrap_or_else(|error| panic!("failed to persist PSFE acceptance report to {}: {}", report_path.display(), error));
+    println!("PSFE_REPORT_FILE={}", report_path.display());
+    println!(
+        "PSFE_REPORT_SUMMARY seed={} stars={} systems={} planets={} satellites={} report_bytes={}",
+        result.seed,
+        result.generated_star_count,
+        result.completed_system_count,
+        result.total_planet_count,
+        result.total_satellite_count,
+        report_json.len()
+    );
 }
