@@ -497,4 +497,17 @@ mod tests{
   assert!(result.planets.iter().all(|p|p.satellite_count==p.satellites.len()));
  }
 
+ #[test]
+ fn adaptive_quantile_mesh_preserves_mass_with_multiple_samples_per_annulus() {
+  let solid_mass = 8.0e20;
+  let (edges, sigma, circularized) =
+   angular_momentum_profile(1.0e27, 1.0e9, 1.0e4, 1.0e12, solid_mass, 1.0e-6);
+  assert_eq!(edges.len(), sigma.len() + 1);
+  assert!(sigma.len() > 1 && sigma.len() <= 128);
+  assert!((circularized - solid_mass).abs() / solid_mass < 1.0e-12);
+  let reconstructed: f64 = sigma.iter().enumerate().map(|(index, value)|
+   annular_mass(*value, edges[index], edges[index + 1])).sum();
+  assert!((reconstructed - circularized).abs() / circularized < 1.0e-12);
+ }
+
 }
