@@ -420,7 +420,7 @@ fn apply_tidal_lifecycle_to_satellites(
 pub fn run_formation_pipeline(
     request: &FormationRequest,
 ) -> Result<FormationResultEnvelope, String> {
-    run_formation_pipeline_internal(request, 0.0, 20.0, 0.1)
+    run_formation_pipeline_internal(request, 0.0, 20.0, default_maximum_envelope_to_core_ratio())
 }
 
 /// Run PSFE with a controlled envelope-growth feedback exponent.
@@ -428,7 +428,7 @@ pub fn run_formation_pipeline_with_runaway_accretion_exponent(
     request: &FormationRequest,
     runaway_accretion_exponent: f64,
 ) -> Result<FormationResultEnvelope, String> {
-    run_formation_pipeline_internal(request, runaway_accretion_exponent, 20.0, 0.1)
+    run_formation_pipeline_internal(request, runaway_accretion_exponent, 20.0, default_maximum_envelope_to_core_ratio())
 }
 
 /// Run PSFE with explicit gas-envelope feedback and a shared envelope limit for all gas sinks.
