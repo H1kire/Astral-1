@@ -604,7 +604,7 @@ pub fn apply_circumplanetary_gas_accretion(
             last.gas_captured_kg += added;
         }
         body.final_mass_kg = total_mass;
-        body.gas_envelope_mass_fraction = total_atmosphere / total_mass;
+        body.gas_envelope_mass_fraction = atmosphere.gas_envelope_mass_kg / total_mass;
         body.circumplanetary_gas_accreted_kg += added;
         body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
         body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
@@ -767,7 +767,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         let inventory = material_inventory(&body.id, &atmosphere, composition)?;
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
         let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
-        let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
+        let envelope_fraction = atmosphere.gas_envelope_mass_kg / final_mass;
         let interior = model_planetary_interior(&InteriorModelInput {
             id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
             solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
