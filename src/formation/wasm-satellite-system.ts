@@ -30,6 +30,8 @@ export interface RustSatelliteSystemPipelineInput {
   tidalEvolutions?: unknown[];
   circumplanetaryAccretion?: unknown[];
   circumplanetaryDiskEvolution?: unknown[];
+  satelliteDynamics?: unknown | null;
+  satelliteCollisionResolution?: { materialStrengthPa: number; fragmentBins?: number; maximumCollisionEvents?: number } | null;
 }
 export interface RustSatelliteLifecycleRecord {
   id: string; parentId: string; massKg: number; physicalRadiusM: number;
@@ -39,6 +41,7 @@ export interface RustSatelliteLifecycleRecord {
 export interface RustSatelliteSystemPipelineResult {
   status: "no-satellites" | "formed-no-tidal-evolution" | "formed-and-tidally-evolved";
   satellites: RustSatelliteLifecycleRecord[];
+  satelliteCollisionEvolution?: unknown | null;
   massLedger: {
     circumplanetaryFormedSatelliteMassKg: number;
     dissipativeCaptureMassKg: number;

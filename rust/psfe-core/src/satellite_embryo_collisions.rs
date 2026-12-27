@@ -126,6 +126,188 @@ pub fn resolve_satellite_embryo_collision(input:&SatelliteEmbryoCollisionInput)-
         ],
     })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteCollisionEvolutionInput {
+    pub parent_body_id: String,
+    pub bodies: Vec<CollisionBody>,
+    pub duration_seconds: f64,
+    pub maximum_time_step_seconds: f64,
+    pub maximum_steps: Option<u64>,
+    pub material_strength_pa: f64,
+    pub fragment_bins: Option<usize>,
+    pub maximum_collision_events: Option<usize>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SatelliteCollisionEvolutionResult {
+    pub parent_body_id: String,
+    pub status: String,
+    pub requested_duration_seconds: f64,
+    pub elapsed_time_seconds: f64,
+    pub initial_satellite_count: usize,
+    pub final_resolved_body_count: usize,
+    pub resolved_collision_count: usize,
+    pub collision_history: Vec<SatelliteEmbryoCollisionSnapshot>,
+    pub final_bodies: Vec<CollisionBody>,
+    pub unresolved_collision: Option<CollisionCandidate>,
+    pub initial_total_mass_kg: f64,
+    pub final_total_mass_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub cumulative_fragment_mass_generated_kg: f64,
+    pub total_dissipated_heat_energy_j: f64,
+    pub steps_consumed: u64,
+    pub caveats: Vec<String>,
+}
+
+/// Generate satellite-satellite encounters with mutual N-body dynamics, resolve
+/// each contact, and continue from the conservative remnant/fragment state.
+pub fn evolve_satellite_embryo_collision_system(
+    input: &SatelliteCollisionEvolutionInput,
+) -> Result<SatelliteCollisionEvolutionResult, String> {
+    use crate::n_body::CollisionAwareNBodyInput;
+    use std::collections::{BTreeMap, BTreeSet};
+    const MAX_BODIES: usize = 128;
+    const MAX_STEPS: u64 = 2_000_000;
+    if input.parent_body_id.trim().is_empty() { return Err("parentBodyId must not be empty.".into()); }
+    if !(2..=MAX_BODIES).contains(&input.bodies.len()) { return Err("Collision evolution requires 2..=128 initial bodies.".into()); }
+    positive(input.duration_seconds, "durationSeconds")?;
+    positive(input.maximum_time_step_seconds, "maximumTimeStepSeconds")?;
+    positive(input.material_strength_pa, "materialStrengthPa")?;
+    let maximum_steps = input.maximum_steps.unwrap_or(500_000);
+    if maximum_steps == 0 || maximum_steps > MAX_STEPS { return Err(format!("maximumSteps must be 1..={MAX_STEPS}.")); }
+    let maximum_events = input.maximum_collision_events.unwrap_or(128);
+    if maximum_events == 0 || maximum_events > 1_024 { return Err("maximumCollisionEvents must be in 1..=1024.".into()); }
+    let fragment_bins = input.fragment_bins.unwrap_or(DEFAULT_FRAGMENT_BINS);
+    if !(2..=16).contains(&fragment_bins) || fragment_bins % 2 != 0 { return Err("fragmentBins must be an even resolution from 2 to 16.".into()); }
+
+    let mut ids = BTreeSet::new();
+    let mut initial_mass = 0.0;
+    for body in &input.bodies {
+        if body.body.id.trim().is_empty() || !ids.insert(body.body.id.clone()) { return Err("Collision evolution body IDs must be non-empty and unique.".into()); }
+        positive(body.body.mass_kg, "body.massKg")?;
+        positive(body.physical_radius_m, "body.physicalRadiusM")?;
+        if body.body.position_m.iter().chain(body.body.velocity_m_per_second.iter()).any(|v| !v.is_finite()) {
+            return Err("Collision evolution Cartesian states must be finite.".into());
+        }
+        initial_mass += body.body.mass_kg;
+    }
+    if !ids.contains(&input.parent_body_id) { return Err("parentBodyId must identify one initial body.".into()); }
+    let requested_steps = (input.duration_seconds / input.maximum_time_step_seconds).ceil().max(1.0);
+    if !requested_steps.is_finite() || requested_steps > maximum_steps as f64 {
+        return Err(format!("Collision evolution requires {requested_steps} steps, exceeding maximumSteps={maximum_steps}."));
+    }
+    let nominal_dt = input.duration_seconds / requested_steps;
+    let mut current = input.bodies.clone();
+    let initial_satellite_count = current.len() - 1;
+    let mut history = Vec::new();
+    let mut unresolved_collision = None;
+    let mut elapsed = 0.0;
+    let mut steps_consumed = 0_u64;
+    let tolerance = input.duration_seconds.max(1.0) * 1.0e-12;
+
+    while elapsed < input.duration_seconds - tolerance {
+        let remaining = input.duration_seconds - elapsed;
+        let full_steps = (remaining / nominal_dt).floor() as u64;
+        let call_dt = if full_steps > 0 { nominal_dt } else { remaining };
+        let requested_call_steps = if full_steps > 0 { full_steps } else { 1 };
+        let remaining_budget = maximum_steps.saturating_sub(steps_consumed);
+        if remaining_budget == 0 { return Err("Satellite collision evolution exhausted maximumSteps before completion.".into()); }
+        let call_steps = requested_call_steps.min(remaining_budget);
+        let radii: BTreeMap<String,f64> = current.iter().map(|body|(body.body.id.clone(),body.physical_radius_m)).collect();
+        let integrated = crate::n_body::integrate_n_body_with_collision_detection(
+            &CollisionAwareNBodyInput { bodies: current.clone(), time_step_seconds: call_dt, steps: call_steps },
+        )?;
+        current = integrated.integration.bodies.into_iter().map(|body| {
+            let radius = radii.get(&body.id).copied().ok_or_else(||format!("N-body continuation returned unknown body '{}'.",body.id))?;
+            Ok(CollisionBody { body, physical_radius_m: radius })
+        }).collect::<Result<Vec<_>,String>>()?;
+        if integrated.halted_by_collision {
+            steps_consumed = steps_consumed.saturating_add(integrated.integration.steps_completed).saturating_add(1);
+            elapsed += integrated.integration.elapsed_time_seconds;
+            let event = integrated.first_collision.ok_or("N-body solver halted without a collision event.")?;
+            if event.body_a_id == input.parent_body_id || event.body_b_id == input.parent_body_id {
+                unresolved_collision = Some(event);
+                break;
+            }
+            if history.len() >= maximum_events { return Err(format!("Collision evolution exceeded maximumCollisionEvents={maximum_events}.")); }
+            let body_a = current.iter().find(|body|body.body.id==event.body_a_id).cloned().ok_or("Colliding body A disappeared.")?;
+            let body_b = current.iter().find(|body|body.body.id==event.body_b_id).cloned().ok_or("Colliding body B disappeared.")?;
+            let impact = resolve_satellite_embryo_collision(&SatelliteEmbryoCollisionInput {
+                collision:event, body_a, body_b, material_strength_pa:input.material_strength_pa,
+                fragment_bins:Some(fragment_bins), event_index:history.len()+1,
+            })?;
+            current.retain(|body|body.body.id!=impact.body_a_id&&body.body.id!=impact.body_b_id);
+            current.push(impact.remnant.clone());
+            for fragment in &impact.fragments {
+                current.push(CollisionBody {
+                    body:crate::n_body::NBody{id:fragment.id.clone(),mass_kg:fragment.mass_kg,
+                        position_m:fragment.position_m,velocity_m_per_second:fragment.velocity_m_per_second},
+                    physical_radius_m:fragment.physical_radius_m,
+                });
+            }
+            if current.len()>MAX_BODIES { return Err(format!("Post-impact body count {} exceeds N-body limit {MAX_BODIES}; debris is not discarded.",current.len())); }
+            history.push(impact);
+        } else {
+            steps_consumed=steps_consumed.saturating_add(integrated.integration.steps_completed);
+            elapsed+=integrated.integration.elapsed_time_seconds;
+        }
+    }
+    current.sort_by(|a,b|a.body.id.cmp(&b.body.id));
+    let final_mass:f64=current.iter().map(|body|body.body.mass_kg).sum();
+    let total_fragment_mass:f64=history.iter().map(|impact|impact.debris_mass_kg).sum();
+    let total_heat:f64=history.iter().map(|impact|impact.dissipated_heat_energy_j).sum();
+    let status=if unresolved_collision.is_some(){"halted-parent-impact"}else if history.is_empty(){"completed-no-collisions"}else{"completed-with-resolved-collisions"};
+    Ok(SatelliteCollisionEvolutionResult{
+        parent_body_id:input.parent_body_id.clone(),status:status.into(),
+        requested_duration_seconds:input.duration_seconds,elapsed_time_seconds:elapsed,
+        initial_satellite_count,final_resolved_body_count:current.len().saturating_sub(1),
+        resolved_collision_count:history.len(),collision_history:history,final_bodies:current,
+        unresolved_collision,initial_total_mass_kg:initial_mass,final_total_mass_kg:final_mass,
+        mass_conservation_error_kg:initial_mass-final_mass,cumulative_fragment_mass_generated_kg:total_fragment_mass,
+        total_dissipated_heat_energy_j:total_heat,steps_consumed,
+        caveats:vec![
+            "Satellite-satellite encounters are generated by mutual Newtonian N-body integration; each first contact is resolved before continuation.".into(),
+            "Impact outcomes use the strength-plus-gravity Q*_RD closure and fragment super-particles; this is not SPH or shock-resolved hydrodynamics.".into(),
+            "Fragment bins are numerical super-particles, not a maximum number of physical moons. No satellite-formation count ceiling is introduced.".into(),
+            "Parent impacts stop for the planetary-impact pathway. Body-count or event-budget exhaustion returns an error rather than silently dropping debris.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod evolution_tests {
+    use super::*;
+    fn input(separated:bool)->SatelliteCollisionEvolutionInput {
+        let parent=CollisionBody{body:crate::n_body::NBody{id:"parent".into(),mass_kg:1e5,position_m:[0.0,0.0,0.0],velocity_m_per_second:[0.0,0.0,0.0]},physical_radius_m:1.0};
+        let a=CollisionBody{body:crate::n_body::NBody{id:"moon-a".into(),mass_kg:1e9,position_m:[-1e6,1e5,0.0],velocity_m_per_second:[100.0,0.0,0.0]},physical_radius_m:100.0};
+        let b=CollisionBody{body:crate::n_body::NBody{id:"moon-b".into(),mass_kg:1e9,position_m:[1e6,if separated{-1e5}else{1e5},0.0],velocity_m_per_second:[-100.0,0.0,0.0]},physical_radius_m:100.0};
+        SatelliteCollisionEvolutionInput{parent_body_id:"parent".into(),bodies:vec![parent,a,b],
+            duration_seconds:if separated{1_000.0}else{10_000.0},maximum_time_step_seconds:100.0,
+            maximum_steps:Some(200),material_strength_pa:1.0,fragment_bins:Some(8),maximum_collision_events:Some(8)}
+    }
+    #[test]
+    fn generated_contact_is_resolved_and_nbody_continues(){
+        let result=evolve_satellite_embryo_collision_system(&input(false)).unwrap();
+        assert_eq!(result.status,"completed-with-resolved-collisions");
+        assert_eq!(result.resolved_collision_count,1);
+        assert_eq!(result.collision_history[0].fragments.len(),8);
+        assert!(result.elapsed_time_seconds>=result.requested_duration_seconds*0.999);
+        assert!(result.mass_conservation_error_kg.abs()/result.initial_total_mass_kg<1e-12);
+        assert_eq!(result.final_bodies.len(),10);
+        assert!(result.steps_consumed<=200);
+    }
+    #[test]
+    fn separated_satellites_are_a_valid_zero_collision_outcome(){
+        let result=evolve_satellite_embryo_collision_system(&input(true)).unwrap();
+        assert_eq!(result.status,"completed-no-collisions");
+        assert_eq!(result.resolved_collision_count,0);
+        assert!(result.collision_history.is_empty());
+        assert!(result.mass_conservation_error_kg.abs()/result.initial_total_mass_kg<1e-12);
+    }
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;

@@ -33,7 +33,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut envelope=Vec::<f64>::new();
     let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut total_atmosphere=0.0; let mut total_secondary_atmosphere=0.0; let mut ledger_count=0;
     let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
-    let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut ocean_candidates=0;
+    let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut moon_calibrated_atmospheres=0; let mut planet_atmosphere_calibrations=0; let mut ocean_candidates=0;
     for system in &result.systems { for planet in &system.planets {
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
         *classes.entry(class.clone()).or_default()+=1;
@@ -53,6 +53,14 @@ fn generate_ten_cloud_complex_and_component_population() {
             }
             let secondary=a.get("secondaryAtmosphereMassKg").and_then(Value::as_f64).unwrap_or(0.0);
             let atmosphere=a.get("atmosphericMassKg").and_then(Value::as_f64).unwrap_or(hhe+secondary);
+            let surface_environment=planet.game_data.get("surfaceEnvironment").expect("planet surface environment");
+            let calibration=surface_environment.get("atmosphericCalibration").expect("planet atmosphere calibration");
+            planet_atmosphere_calibrations+=1;
+            if atmosphere>0.0 {
+                assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|!layers.is_empty()),
+                    "Planet {} must have a calibrated vertical atmosphere when gas is present.",planet.id);
+                assert!(calibration.get("surfacePressurePa").and_then(Value::as_f64).unwrap_or(0.0)>0.0);
+            }
             total_envelope+=hhe; total_secondary_atmosphere+=secondary; total_atmosphere+=atmosphere;
             if a.get("solidMassKg").is_some()&&a.get("gasEnvelopeMassKg").is_some(){ledger_count+=1;}
             let terrestrial=matches!(class.as_str(),"rocky"|"super-earth"|"mercury-like"|"ocean-world-candidate"|"icy-world");
@@ -80,7 +88,12 @@ fn generate_ten_cloud_complex_and_component_population() {
                 assert!(structure.get("surfaceRegions").and_then(Value::as_array).is_some_and(|x|!x.is_empty())); icy+=1;
                 if p.get("iceShell").and_then(|x|x.get("subsurfaceOcean")).and_then(|x|x.get("status")).and_then(Value::as_str)==Some("candidate"){ocean_candidates+=1;}
             }else{assert!(structure.get("crust").is_some_and(|x|!x.is_null()));rocky+=1;}
-            if p.get("atmosphereRegime").and_then(Value::as_str)==Some("profiled"){assert!(p.get("atmosphereProfile").is_some_and(|x|!x.is_null()));moon_atmospheres+=1;}
+            if p.get("atmosphereRegime").and_then(Value::as_str)==Some("profiled"){
+                assert!(p.get("atmosphereProfile").is_some_and(|x|!x.is_null()));
+                let calibration=p.get("atmosphereCalibration").expect("moon atmosphere calibration");
+                assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|!layers.is_empty()));
+                moon_atmospheres+=1;moon_calibrated_atmospheres+=1;
+            }
         }
     }}
     assert_eq!(moon_passports,result.total_satellite_count);
@@ -178,8 +191,9 @@ fn generate_ten_cloud_complex_and_component_population() {
         "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
         "gasAccretionPopulationAudit":{"starCount":gas_accretion_audits.len(),"systems":gas_accretion_audits},
         "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
+        "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
-        "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"oceanCandidates":ocean_candidates},
+        "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"withCalibratedAtmosphere":moon_calibrated_atmospheres,"oceanCandidates":ocean_candidates},
         "satelliteFormationDiagnostics":satellite_formation_diagnostics,
         "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","Cloud-cloud hydrodynamics, shocks, turbulence, magnetic fields, radiation feedback and gas mass exchange are not modelled.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
     });

@@ -1236,6 +1236,7 @@ mod tests {
             earth_like_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
         ).unwrap();
         assert!(temperate.atmosphere_present);
+        assert_eq!(temperate.atmospheric_calibration.layers.len(), 16);
         assert!(temperate.earth_like_surface_candidate);
         assert!(temperate.surface_liquid_water_compatible);
         let surface_k = temperate.estimated_surface_temperature_k.unwrap();
@@ -1264,6 +1265,7 @@ mod tests {
         ).unwrap();
         assert_eq!(effectively_airless.pressure_regime, PlanetAtmospherePressureRegime::Airless);
         assert!(!effectively_airless.atmosphere_present);
+        assert!(effectively_airless.atmospheric_calibration.layers.is_empty());
     }
 
     #[test]

@@ -52,6 +52,7 @@ pub struct AtmosphericCalibrationSnapshot {
     pub dry_adiabatic_exponent: f64,
     pub gas_optical_depth: f64,
     pub cloud_optical_depth: f64,
+    pub collision_induced_optical_depth: f64,
     pub total_optical_depth: f64,
     pub pressure_broadening_factor: f64,
     pub equilibrium_temperature_k: f64,
@@ -126,7 +127,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
             body_id: input.body_id.clone(), atmosphere_present: false, surface_pressure_pa: 0.0,
             surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: 0.0,
             mean_molecular_mass_kg_per_mol: 0.0, dry_adiabatic_exponent: 0.0,
-            gas_optical_depth: 0.0, cloud_optical_depth: 0.0, total_optical_depth: 0.0,
+            gas_optical_depth: 0.0, cloud_optical_depth: 0.0, collision_induced_optical_depth: 0.0, total_optical_depth: 0.0,
             pressure_broadening_factor: 1.0, equilibrium_temperature_k: input.equilibrium_temperature_k,
             estimated_surface_temperature_k: if input.surface_boundary_available { Some(input.equilibrium_temperature_k) } else { None },
             outgoing_effective_flux_w_m2: SIGMA * input.equilibrium_temperature_k.powi(4),
@@ -164,7 +165,19 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     let cloud_column_mass = column_mass * cloud_fraction;
     let raw_cloud_depth = 1.5 * cloud_column_mass / (cloud_density * cloud_radius);
     let cloud_depth = raw_cloud_depth.ln_1p().clamp(0.0, 20.0);
-    let total_depth = (raw_gas_depth + raw_cloud_depth).ln_1p().clamp(0.0, 20.0);
+    let co2_fraction = input.composition.iter()
+        .find(|item| item.constituent == AtmosphericConstituent::CarbonDioxide)
+        .map(|item| item.mass_fraction).unwrap_or(0.0);
+    let hhe_fraction = input.composition.iter()
+        .filter(|item| matches!(item.constituent, AtmosphericConstituent::Hydrogen | AtmosphericConstituent::Helium))
+        .map(|item| item.mass_fraction).sum::<f64>();
+    // Dense-gas collision-induced absorption grows strongly with pressure.
+    // Coefficients are calibrated against terrestrial and Venus-like reference columns.
+    let pressure_ratio = pressure / 1.0e5;
+    let collision_induced_depth = (column_mass
+        * (1.5e-8 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
+        * pressure_ratio.powi(2)).clamp(0.0, 200.0);
+    let total_depth = (gas_depth + cloud_depth + collision_induced_depth).clamp(0.0, 220.0);
     let surface_temperature = if input.surface_boundary_available {
         Some(input.equilibrium_temperature_k * (1.0 + 0.75 * total_depth).powf(0.25))
     } else { None };
@@ -177,8 +190,12 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         let top_fraction = 10.0_f64.powf(-6.0 * (index + 1) as f64 / layer_count as f64);
         let bottom_pressure = pressure * bottom_fraction;
         let top_pressure = pressure * top_fraction;
-        let tau_top = (raw_gas_depth * top_fraction + raw_cloud_depth * top_fraction).ln_1p().clamp(0.0, 20.0);
-        let tau_bottom = (raw_gas_depth * bottom_fraction + raw_cloud_depth * bottom_fraction).ln_1p().clamp(0.0, 20.0);
+        let tau_top = (raw_gas_depth * top_fraction).ln_1p().clamp(0.0, 20.0)
+            + (raw_cloud_depth * top_fraction).ln_1p().clamp(0.0, 20.0)
+            + collision_induced_depth * top_fraction.powi(3);
+        let tau_bottom = (raw_gas_depth * bottom_fraction).ln_1p().clamp(0.0, 20.0)
+            + (raw_cloud_depth * bottom_fraction).ln_1p().clamp(0.0, 20.0)
+            + collision_induced_depth * bottom_fraction.powi(3);
         let radiative_top = input.equilibrium_temperature_k * (1.0 + 0.75 * tau_top).powf(0.25);
         let radiative_bottom = input.equilibrium_temperature_k * (1.0 + 0.75 * tau_bottom).powf(0.25);
         let convective_top = lower_boundary_temperature * top_fraction.powf(adiabatic_exponent);
@@ -211,13 +228,13 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         surface_gravity_m_s2: gravity, atmospheric_column_mass_kg_m2: column_mass,
         mean_molecular_mass_kg_per_mol: mean_molar_mass, dry_adiabatic_exponent: adiabatic_exponent,
         gas_optical_depth: gas_depth, cloud_optical_depth: cloud_depth,
-        total_optical_depth: total_depth, pressure_broadening_factor: pressure_broadening,
+        collision_induced_optical_depth: collision_induced_depth, total_optical_depth: total_depth, pressure_broadening_factor: pressure_broadening,
         equilibrium_temperature_k: input.equilibrium_temperature_k,
         estimated_surface_temperature_k: surface_temperature,
         outgoing_effective_flux_w_m2: SIGMA * input.equilibrium_temperature_k.powi(4),
         layers, mass_closure_error_kg: input.atmosphere_mass_kg - represented_mass,
         caveats: vec![
-            "Greenhouse calibration uses composition-weighted grey broadband opacity, pressure broadening and a hydrostatic pressure column; it is not wavelength-resolved line-by-line radiative transfer.".into(),
+            "Greenhouse calibration uses composition-weighted grey broadband opacity, pressure broadening, dense-gas collision-induced absorption and a hydrostatic pressure column; it is not wavelength-resolved line-by-line radiative transfer.".into(),
             "Vertical temperatures use a grey radiative profile constrained by a dry adiabat. Moist convection, latent-heat transport, circulation and seasonal/cloud feedback are not solved.".into(),
             "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are not resolved.".into(),
             "The model is calibrated for static procedural classification. It does not evolve weather or atmospheric chemistry during gameplay.".into(),
@@ -267,6 +284,25 @@ mod tests {
         let b = calibrate_atmosphere(&dense).unwrap();
         assert!(b.total_optical_depth > a.total_optical_depth);
         assert!(b.estimated_surface_temperature_k.unwrap() > a.estimated_surface_temperature_k.unwrap());
+    }
+
+    #[test]
+    fn dense_venus_like_co2_column_reaches_a_high_greenhouse_reference_band() {
+        let input = AtmosphericCalibrationInput {
+            body_id: "venus-reference".into(), body_mass_kg: 4.867e24,
+            body_radius_m: 6.052e6, atmosphere_mass_kg: 4.8e20,
+            equilibrium_temperature_k: 230.0, surface_boundary_available: true,
+            composition: vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::CarbonDioxide, mass_fraction: 0.965 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.035 },
+            ],
+            cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None, layer_count: Some(16),
+        };
+        let result = calibrate_atmosphere(&input).unwrap();
+        let surface = result.estimated_surface_temperature_k.unwrap();
+        assert!((650.0..=800.0).contains(&surface), "Venus-like reference surface temperature was {surface} K");
+        assert!(result.collision_induced_optical_depth > 100.0);
     }
     #[test]
     fn composition_changes_opacity_and_cloud_particles_add_extinction() {

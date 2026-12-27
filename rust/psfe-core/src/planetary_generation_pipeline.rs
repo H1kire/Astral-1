@@ -719,6 +719,8 @@ mod tests {
         assert_eq!(atmosphere.condensation.layers.len(), atmosphere.profile.layers.len());
         assert!(result.export.atmosphere_profile.is_some());
         assert!(result.export.cloud_condensation.is_some());
+        assert!(result.atmosphere_calibration.as_ref().is_some_and(|calibration|
+            calibration.layers.len() == SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT));
         assert_eq!(result.export.body_id, body.id);
         assert!(result.caveats.iter().any(|item| item.contains("static planetary passport")));
     }

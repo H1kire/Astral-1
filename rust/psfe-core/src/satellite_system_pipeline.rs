@@ -129,6 +129,9 @@ pub struct SatelliteSystemPipelineInput {
     /// Optional direct mutual N-body evolution; all satellite states must match lifecycle records.
     #[serde(default)]
     pub satellite_dynamics: Option<SatelliteSystemDynamicsInput>,
+    /// Optional physical moonlet collision closure; requires explicit satelliteDynamics phases.
+    #[serde(default)]
+    pub satellite_collision_resolution: Option<crate::satellite_dynamics::SatelliteCollisionResolutionConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -173,6 +176,7 @@ pub struct SatelliteSystemPipelineResult {
     pub satellites: Vec<SatelliteLifecycleRecord>,
     pub mass_ledger: SatelliteSystemMassLedger,
     pub satellite_dynamics: Option<SatelliteSystemDynamicsResult>,
+    pub satellite_collision_evolution: Option<crate::satellite_embryo_collisions::SatelliteCollisionEvolutionResult>,
     pub caveats: Vec<String>,
 }
 
@@ -509,17 +513,28 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
 
     // Couple the actual lifecycle records to mutual N-body evolution only when the
     // caller supplies complete osculating elements and matching parent parameters.
+    let mut satellite_collision_evolution = None;
     let satellite_dynamics = if let Some(request) = &input.satellite_dynamics {
         validate_dynamics_against_lifecycle(request, &satellites)?;
-        let result = integrate_satellite_system(request)?;
-        for orbit in &result.final_orbital_elements {
-            if let Some(record) = satellites.iter_mut().find(|record| record.id == orbit.id && record.parent_id == request.parent_id) {
-                if let Some(axis) = orbit.semi_major_axis_m { record.final_semi_major_axis_m = axis; }
-                record.eccentricity = orbit.eccentricity;
+        if let Some(config) = &input.satellite_collision_resolution {
+            satellite_collision_evolution = Some(crate::satellite_dynamics::integrate_satellite_system_with_collision_resolution(request, config)?);
+            None
+        } else {
+            let result = integrate_satellite_system(request)?;
+            for orbit in &result.final_orbital_elements {
+                if let Some(record) = satellites.iter_mut().find(|record| record.id == orbit.id && record.parent_id == request.parent_id) {
+                    if let Some(axis) = orbit.semi_major_axis_m { record.final_semi_major_axis_m = axis; }
+                    record.eccentricity = orbit.eccentricity;
+                }
             }
+            Some(result)
         }
-        Some(result)
-    } else { None };
+    } else {
+        if input.satellite_collision_resolution.is_some() {
+            return Err("satelliteCollisionResolution requires an explicit satelliteDynamics state with orbital phases.".into());
+        }
+        None
+    };
 
     let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass + solid_accreted_mass;
     let mass_ledger = SatelliteSystemMassLedger {
@@ -541,9 +556,10 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         circumplanetary_accretion, circumplanetary_disk_evolution,
         circumplanetary_hydrodynamics_2d, circumplanetary_dust_2d,
         circumplanetary_solid_accretion, satellites, mass_ledger,
-        satellite_dynamics,
+        satellite_dynamics, satellite_collision_evolution,
         caveats: vec![
             "Optional satellite N-body evolution is coupled to the lifecycle only when explicit osculating elements exactly identify the current satellite records; it does not silently infer missing orbital angles or phases.".into(),
+            "When satelliteCollisionResolution is supplied, detected moonlet contacts are resolved with a material-strength/gravity Q*_RD closure and fragment super-particles, then N-body integration continues; the pre-impact lifecycle mass ledger remains a formation-source ledger.".into(),
             "This is an orchestration boundary over reduced-order stage models, not a coupled hydrodynamic or N-body integration.".into(),
             "Circumplanetary formation, externally supplied capture events and ring reservoirs are independent source ledgers; callers must not provide the same physical material to more than one source.".into(),
             "The encounter-capture branch uses a default bulk density of 1500 kg/m^3 only to estimate a display/physical radius; provide a dedicated material-density model before treating that radius as a composition prediction.".into(),
@@ -611,11 +627,18 @@ mod tests {
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
             circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
             circumplanetary_hydrodynamics_2d: vec![], circumplanetary_dust_2d: vec![],
-            circumplanetary_solid_accretion: vec![], satellite_dynamics: None,
+            circumplanetary_solid_accretion: vec![], satellite_dynamics: None, satellite_collision_resolution: None,
         }
     }
 
 
+
+    #[test]
+    fn collision_resolution_requires_explicit_orbital_phases() {
+        let mut input = empty_input();
+        input.satellite_collision_resolution = Some(crate::satellite_dynamics::SatelliteCollisionResolutionConfig::default());
+        assert!(run_satellite_system_pipeline(&input).unwrap_err().contains("explicit satelliteDynamics"));
+    }
 
     #[test]
     fn solid_accretion_grows_named_embryo_and_closes_dust_mass_ledger() {
