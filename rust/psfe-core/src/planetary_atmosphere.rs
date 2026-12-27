@@ -50,6 +50,23 @@ fn frac(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||!(0.0..=1.0).contain
 fn total(a:&AtmosphericMassInventory)->f64{a.hydrogen_helium_kg+a.water_vapour_kg+a.carbon_dioxide_kg+a.nitrogen_kg}
 fn normalize(v:&[f64],name:&str)->Result<(),String>{let mut s=0.0;for (i,x) in v.iter().enumerate(){frac(*x,&format!("{name}[{i}]"))?;s+=x;}if (s-1.0).abs()>1e-6{Err(format!("{name} fractions must sum to 1."))}else{Ok(())}}
 fn remove(a:&mut AtmosphericMassInventory,amount:f64)->f64{let before=total(a);if before<=0.0||amount<=0.0{return 0.0}let r=amount.min(before);let f=(before-r)/before;a.hydrogen_helium_kg*=f;a.water_vapour_kg*=f;a.carbon_dioxide_kg*=f;a.nitrogen_kg*=f;r}
+fn remove_escaped(a:&mut AtmosphericMassInventory,amount:f64,jeans:[f64;4])->f64{
+ let before=total(a);let mut remaining=amount.min(before);if remaining<=0.0{return 0.0;}
+ let susceptibility=[1.0,
+  (SPECIES[0]/SPECIES[1]).sqrt()*(-((jeans[1]-jeans[0]).max(0.0))/20.0).exp(),
+  (SPECIES[0]/SPECIES[2]).sqrt()*(-((jeans[2]-jeans[0]).max(0.0))/20.0).exp(),
+  (SPECIES[0]/SPECIES[3]).sqrt()*(-((jeans[3]-jeans[0]).max(0.0))/20.0).exp()];
+ for _ in 0..4{
+  if remaining<=before*1.0e-14{break;}
+  let weights=[a.hydrogen_helium_kg*susceptibility[0],a.water_vapour_kg*susceptibility[1],a.carbon_dioxide_kg*susceptibility[2],a.nitrogen_kg*susceptibility[3]];
+  let sum=weights.iter().sum::<f64>();if sum<=0.0{break;}
+  let target=remaining;let take=[(target*weights[0]/sum).min(a.hydrogen_helium_kg),(target*weights[1]/sum).min(a.water_vapour_kg),(target*weights[2]/sum).min(a.carbon_dioxide_kg),(target*weights[3]/sum).min(a.nitrogen_kg)];
+  a.hydrogen_helium_kg-=take[0];a.water_vapour_kg-=take[1];a.carbon_dioxide_kg-=take[2];a.nitrogen_kg-=take[3];
+  remaining=(remaining-take.iter().sum::<f64>()).max(0.0);
+ }
+ if remaining>before*1.0e-14{remove(a,remaining);}
+ before-total(a)
+}
 fn xuv(l:f64,age:f64,sat:f64,exp:f64)->f64{if age<=sat{l}else{l*(age/sat).powf(-exp)}}
 pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<AtmosphereEvolutionSnapshot,String>{
  if i.id.trim().is_empty(){return Err("id must not be empty.".into())}
@@ -111,7 +128,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
   }
   if !impacted&&i.impact_energy_j.is_some()&&next>=impact_time{let am=total(&a);let pm=solid+am;let binding=if am>0.0{G*pm*am/i.solid_radius_m}else{0.0};if binding>0.0{stripped+=remove(&mut a,am*(impact_eff*i.impact_energy_j.unwrap()/binding).min(1.0));}impacted=true;}
   let lx=xuv(i.xuv_saturated_luminosity_w,i.stellar_age_at_start_seconds+t+dt/2.0,sat,decay);let am=total(&a);
-  if am>0.0&&lx>0.0{let pm=solid+am;let flux=lx/(4.0*PI*i.semi_major_axis_m.powi(2));let rate=efficiency*PI*(i.solid_radius_m*xuv_factor).powi(3)*flux/(G*pm);escaped+=remove(&mut a,rate*dt);}
+  if am>0.0&&lx>0.0{let pm=solid+am;let flux=lx/(4.0*PI*i.semi_major_axis_m.powi(2));let rate=efficiency*PI*(i.solid_radius_m*xuv_factor).powi(3)*flux/(G*pm);let jeans_now=SPECIES.map(|molecular_mass|G*pm*molecular_mass/(K_B*eq*i.solid_radius_m));escaped+=remove_escaped(&mut a,rate*dt,jeans_now);}
   record(next,lx,&a,captured,escaped,stripped,runaway_active,&mut hist);
  }
  let am=total(&a);let pm=solid+am;let gravity=G*pm/i.solid_radius_m.powi(2);
@@ -152,6 +169,7 @@ mod tests{
   let x=evolve_planetary_atmosphere(&i).unwrap();assert!(x.mass_stripped_by_impact_kg>0.0);
   assert!(x.mass_conservation_error_kg.abs()/x.final_planet_mass_kg<1e-12);
  }
+ #[test]fn selective_escape_prefers_light_hydrogen_helium_over_heavy_secondary_gases(){let mut a=AtmosphericMassInventory{hydrogen_helium_kg:50.0,water_vapour_kg:20.0,carbon_dioxide_kg:20.0,nitrogen_kg:10.0};let before=a.clone();remove_escaped(&mut a,20.0,[5.0,40.0,80.0,60.0]);let hhe_removed=before.hydrogen_helium_kg-a.hydrogen_helium_kg;let co2_removed=before.carbon_dioxide_kg-a.carbon_dioxide_kg;assert!(hhe_removed/before.hydrogen_helium_kg>co2_removed/before.carbon_dioxide_kg);assert!((total(&before)-total(&a)-20.0).abs()<1.0e-10);}
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
 
