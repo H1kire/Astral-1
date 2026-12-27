@@ -852,6 +852,17 @@ mod tests {
         }
     }
     #[test]
+    fn metallicity_scales_the_solar_reference_gas_to_dust_ratio_once() {
+        let mut value = input();
+        value.disk.gas_to_dust_ratio = 100.0;
+        value.disk.metallicity_dex = 2.0_f64.log10();
+        let disk = RadialDiskEvolution::new(value).unwrap();
+        let summary = disk.summary();
+        let actual = summary.gas_mass_kg / summary.dust_mass_kg;
+        assert!((actual - 50.0).abs() < 1e-8, "expected 50:1 at twice-solar metallicity, got {actual}");
+    }
+
+    #[test]
     fn planet_gap_feedback_redistributes_gas_and_dust_without_losing_mass() {
         let mut disk = RadialDiskEvolution::new(input()).unwrap();
         let before = disk.summary();

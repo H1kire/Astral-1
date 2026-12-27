@@ -503,7 +503,8 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
         let alpha_viscosity = 10.0_f64.powf(
             (-3.0 + 0.55 * disk_rng.normal_standard()).clamp(-4.0, -2.0)
         );
-        let gas_to_dust_ratio = (100.0 / metallicity_solar).clamp(10.0, 300.0);
+        // Сонячне базове співвідношення; радіальна модель застосовує металевість один раз.
+        let gas_to_dust_ratio = 100.0;
         let photoevaporation_rate = 1.0e-10 * luminosity_solar.max(0.1).sqrt() * M_SUN / YEAR;
         let disk_mass = disk_mass_fraction * mass_kg;
         specs.push(StarSpec {
