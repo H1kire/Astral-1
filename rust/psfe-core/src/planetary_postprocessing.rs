@@ -207,7 +207,7 @@ fn assess_surface_environment(
         else if pressure < 1.0e8 { PlanetAtmospherePressureRegime::Dense }
         else { PlanetAtmospherePressureRegime::Extreme };
     use crate::planet_classification::PlanetClass;
-    let has_solid_surface = !matches!(classification.classification,
+    let has_solid_surface = !matches!(&classification.classification,
         PlanetClass::MiniNeptune | PlanetClass::IceGiant | PlanetClass::GasGiant);
     let surface_temperature = if has_solid_surface {
         Some(atmosphere.equilibrium_temperature_k * (1.0 + 0.75 * optical_depth).powf(0.25))
