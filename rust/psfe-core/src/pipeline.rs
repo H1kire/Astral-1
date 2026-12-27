@@ -2238,6 +2238,41 @@ pub fn run_formation_pipeline_with_gas_parameters(
     }).collect::<Result<Vec<_>, String>>()?;
     // A star without planets is still a complete stellar-system result.
     // The planet inventory may legitimately be empty after disk evolution.
+    let gas_population_audit = serde_json::json!({
+        "diskLifetimeSeconds": request.scenario.disk_lifetime_seconds,
+        "embryoCount": gas_accretion_snapshot.embryos.len(),
+        "solidCoreMassBeforePebbleGrowthKg": gas_accretion_snapshot.embryos.iter()
+            .map(|body| body.initial_core_mass_kg).sum::<f64>(),
+        "solidCoreMassAfterPebbleGrowthKg": gas_accretion_snapshot.embryos.iter()
+            .map(|body| body.final_core_mass_kg).sum::<f64>(),
+        "capturedGasMassKg": gas_accretion_snapshot.embryos.iter()
+            .map(|body| body.final_envelope_mass_kg - body.initial_envelope_mass_kg).sum::<f64>(),
+        "envelopeToCoreRatioCounts": {
+            "greaterThan1Percent": gas_accretion_snapshot.embryos.iter()
+                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.01).count(),
+            "greaterThan10Percent": gas_accretion_snapshot.embryos.iter()
+                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.10).count(),
+            "greaterThan50Percent": gas_accretion_snapshot.embryos.iter()
+                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.50).count(),
+            "greaterThan90Percent": gas_accretion_snapshot.embryos.iter()
+                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.90).count()
+        },
+        "embryos": gas_accretion_snapshot.embryos.iter().map(|body| serde_json::json!({
+            "id": body.id,
+            "initialCoreMassKg": body.initial_core_mass_kg,
+            "finalCoreMassKg": body.final_core_mass_kg,
+            "initialEnvelopeMassKg": body.initial_envelope_mass_kg,
+            "finalEnvelopeMassKg": body.final_envelope_mass_kg,
+            "envelopeToCoreRatio": body.final_envelope_mass_kg / body.final_core_mass_kg,
+            "requestedGasMassKg": body.requested_gas_mass_kg,
+            "accretedGasMassKg": body.accreted_gas_mass_kg,
+            "kelvinHelmholtzTimescaleSeconds": body.kelvin_helmholtz_timescale_seconds,
+            "meanLocalGasInventoryKg": body.mean_local_gas_inventory_kg,
+            "meanDiskTemperatureK": body.mean_disk_temperature_k,
+            "minimumDiskTemperatureK": body.minimum_disk_temperature_k,
+            "maximumDiskTemperatureK": body.maximum_disk_temperature_k
+        })).collect::<Vec<_>>()
+    });
     let final_system = Some(serde_json::json!({
             "id": request.scenario.id,
             "endpointAgeSeconds": request.scenario.endpoint_age_seconds,
@@ -2400,41 +2435,7 @@ pub fn run_formation_pipeline_with_gas_parameters(
     if let Some(result) = pebble_accretion_result {
         stage_snapshots.push(serde_json::json!({ "stage": "pebble-accretion", "snapshot": result }));
     }
-    let gas_population_audit = serde_json::json!({
-        "diskLifetimeSeconds": request.scenario.disk_lifetime_seconds,
-        "embryoCount": gas_accretion_snapshot.embryos.len(),
-        "solidCoreMassBeforePebbleGrowthKg": gas_accretion_snapshot.embryos.iter()
-            .map(|body| body.initial_core_mass_kg).sum::<f64>(),
-        "solidCoreMassAfterPebbleGrowthKg": gas_accretion_snapshot.embryos.iter()
-            .map(|body| body.final_core_mass_kg).sum::<f64>(),
-        "capturedGasMassKg": gas_accretion_snapshot.embryos.iter()
-            .map(|body| body.final_envelope_mass_kg - body.initial_envelope_mass_kg).sum::<f64>(),
-        "envelopeToCoreRatioCounts": {
-            "greaterThan1Percent": gas_accretion_snapshot.embryos.iter()
-                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.01).count(),
-            "greaterThan10Percent": gas_accretion_snapshot.embryos.iter()
-                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.10).count(),
-            "greaterThan50Percent": gas_accretion_snapshot.embryos.iter()
-                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.50).count(),
-            "greaterThan90Percent": gas_accretion_snapshot.embryos.iter()
-                .filter(|body| body.final_envelope_mass_kg / body.final_core_mass_kg > 0.90).count()
-        },
-        "embryos": gas_accretion_snapshot.embryos.iter().map(|body| serde_json::json!({
-            "id": body.id,
-            "initialCoreMassKg": body.initial_core_mass_kg,
-            "finalCoreMassKg": body.final_core_mass_kg,
-            "initialEnvelopeMassKg": body.initial_envelope_mass_kg,
-            "finalEnvelopeMassKg": body.final_envelope_mass_kg,
-            "envelopeToCoreRatio": body.final_envelope_mass_kg / body.final_core_mass_kg,
-            "requestedGasMassKg": body.requested_gas_mass_kg,
-            "accretedGasMassKg": body.accreted_gas_mass_kg,
-            "kelvinHelmholtzTimescaleSeconds": body.kelvin_helmholtz_timescale_seconds,
-            "meanLocalGasInventoryKg": body.mean_local_gas_inventory_kg,
-            "meanDiskTemperatureK": body.mean_disk_temperature_k,
-            "minimumDiskTemperatureK": body.minimum_disk_temperature_k,
-            "maximumDiskTemperatureK": body.maximum_disk_temperature_k
-        })).collect::<Vec<_>>()
-    });
+
     stage_snapshots.push(serde_json::json!({
         "stage": "gas-accretion", "snapshot": gas_accretion_snapshot,
         "diskSummaryAfterAccretion": gas_disk_summary,
