@@ -1,4 +1,4 @@
-name: PSFE ordinary molecular-cloud batch acceptance
+name: PSFE ten-cloud molecular complex acceptance
 on:
   push:
     branches: ["тест"]
@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: psfe-ordinary-cloud-batch-${{ github.ref }}
+  group: psfe-ten-cloud-complex-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  ordinary-cloud-satellite-passports:
-    name: Ordinary cloud ${{ matrix.cloud_index }}/10
+  molecular-cloud-complex:
+    name: Ten-cloud complex acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -24,16 +24,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Generate an independent ordinary molecular cloud and audit every moon passport
+      - name: Assemble the complex and generate this component's ordinary PSFE population
         env:
-          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-ordinary-cloud-${{ matrix.cloud_index }}-report.json
-          PSFE_CLOUD_SEED: astral1-ordinary-cloud-batch-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.cloud_index }}
-        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_molecular_cloud_cluster_acceptance -- --nocapture
-      - name: Upload this cloud's independent report
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-complex-cloud-${{ matrix.cloud_index }}-report.json
+          PSFE_CLOUD_INDEX: ${{ matrix.cloud_index }}
+          PSFE_CLOUD_SEED: astral1-ten-cloud-complex-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.cloud_index }}
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test molecular_cloud_complex_acceptance -- --nocapture
+      - name: Upload component report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: psfe-ordinary-cloud-${{ matrix.cloud_index }}-report
-          path: ${{ runner.temp }}/psfe-ordinary-cloud-${{ matrix.cloud_index }}-report.json
+          name: psfe-complex-cloud-${{ matrix.cloud_index }}-report
+          path: ${{ runner.temp }}/psfe-complex-cloud-${{ matrix.cloud_index }}-report.json
           if-no-files-found: warn
           retention-days: 30
