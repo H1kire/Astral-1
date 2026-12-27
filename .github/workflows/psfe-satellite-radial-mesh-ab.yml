@@ -1,0 +1,61 @@
+name: PSFE satellite radial mesh matched-seed A-B-C
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-satellite-radial-mesh-ab.yml"
+      - "rust/psfe-core/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-satellite-mesh-ab-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  matched-seed-comparison:
+    name: Cloud ${{ matrix.cloud_index }} — old/current/adaptive
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        cloud_index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run all three mesh implementations with the same cloud seed
+        env:
+          PSFE_CLOUD_INDEX: ${{ matrix.cloud_index }}
+          PSFE_CLOUD_SEED: astral1-satellite-mesh-ab-${{ matrix.cloud_index }}
+          REPORT_DIR: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OLD_SHA=3d73b24c8b0bb3d542a5ff5efbb0054e9514f617
+          CURRENT_SHA=5458f26bcab0b2908e3e45cd15efabc9684491e0
+          git worktree add --detach "$RUNNER_TEMP/psfe-old-96" "$OLD_SHA"
+          git worktree add --detach "$RUNNER_TEMP/psfe-current-4096" "$CURRENT_SHA"
+          for variant in old-96 current-4096 adaptive-fd; do
+            case "$variant" in
+              old-96) WORKTREE="$RUNNER_TEMP/psfe-old-96" ;;
+              current-4096) WORKTREE="$RUNNER_TEMP/psfe-current-4096" ;;
+              adaptive-fd) WORKTREE="$GITHUB_WORKSPACE" ;;
+            esac
+            echo "Running $variant for fixed seed $PSFE_CLOUD_SEED"
+            (
+              cd "$WORKTREE"
+              export PSFE_REPORT_PATH="$REPORT_DIR/psfe-${variant}-cloud-${PSFE_CLOUD_INDEX}.json"
+              cargo test --manifest-path rust/psfe-core/Cargo.toml --test molecular_cloud_complex_acceptance -- --nocapture
+            )
+          done
+      - name: Upload matched-seed reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psfe-satellite-mesh-ab-cloud-${{ matrix.cloud_index }}
+          path: ${{ runner.temp }}/psfe-*-cloud-${{ matrix.cloud_index }}.json
+          if-no-files-found: warn
+          retention-days: 30
