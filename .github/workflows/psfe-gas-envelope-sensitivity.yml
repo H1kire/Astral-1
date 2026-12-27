@@ -1,18 +1,6 @@
-name: PSFE gas-envelope feedback sensitivity
+name: PSFE fixed-default atmospheric validation
 on:
-  push:
-    branches: ["тест"]
-    paths:
-      - ".github/workflows/psfe-gas-envelope-sensitivity.yml"
-      - "rust/psfe-core/src/pipeline.rs"
-      - "rust/psfe-core/src/planetary_postprocessing.rs"
-      - "rust/psfe-core/src/planet_classification.rs"
-      - "rust/psfe-core/src/stellar_population.rs"
-      - "rust/psfe-core/src/pebble_accretion_pipeline.rs"
-      - "rust/psfe-core/src/gas_accretion.rs"
-      - "rust/psfe-core/src/circumplanetary_hydrodynamics_2d.rs"
-      - "rust/psfe-core/src/satellite_system_pipeline.rs"
-      - "rust/psfe-core/tests/molecular_cloud_complex_acceptance.rs"
+  # Manual only: the production default is fixed at 0.1; no six-cap matrix sweep.
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +17,7 @@ jobs:
       max-parallel: 10
       matrix:
         cloud_index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        envelope_ratio: ["0.01", "0.03", "0.1", "0.3", "1.0", "20.0"]
+        envelope_ratio: ["0.1"]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

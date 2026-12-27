@@ -2098,6 +2098,7 @@ fn run_formation_pipeline_internal(
                     "formationPhysicalRadiusM": satellite.physical_radius_m,
                     "bulkDensityKgM3": model.bulk_density_kg_m3,
                     "classification": model.classification,
+                    "surfaceEnvironment": model.surface_environment,
                     "solidComposition": model.solid_composition,
                     "compositionSource": composition_source,
                     "cpdTemperatureK": cpd_temperature_k,
@@ -2234,6 +2235,7 @@ fn run_formation_pipeline_internal(
             "physicalRadiusM": body.physical_radius_m,
             "bulkDensityKgM3": body.bulk_density_kg_m3,
             "classification": body.classification,
+            "surfaceEnvironment": body.surface_environment,
             "orbital": {
                 "preStellarMassLossSemiMajorAxisM": pre_stellar_axis,
                 "semiMajorAxisM": final_semi_major_axis_m,
@@ -2279,6 +2281,25 @@ fn run_formation_pipeline_internal(
             .map(|body| body.circumplanetary_gas_accreted_kg).sum::<f64>(),
         "finalHydrogenHeliumEnvelopeMassKg": planetary_post_processing.bodies.iter()
             .map(|body| body.atmosphere.gas_envelope_mass_kg).sum::<f64>(),
+        "runawayAccretion": {
+            "bodiesStarted": planetary_post_processing.bodies.iter()
+                .filter(|body| body.atmosphere.runaway_accretion_started).count(),
+            "capturedGasMassKg": planetary_post_processing.bodies.iter()
+                .map(|body| body.atmosphere.runaway_gas_captured_kg).sum::<f64>(),
+            "criticalCoreMassKg": planetary_post_processing.bodies.iter()
+                .map(|body| body.atmosphere.critical_core_mass_kg).collect::<Vec<_>>()
+        },
+        "planetClassCounts": {
+            "rocky": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky)).count(),
+            "miniNeptune": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::MiniNeptune)).count(),
+            "iceGiant": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::IceGiant)).count(),
+            "gasGiant": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::GasGiant)).count()
+        },
+        "surfaceEnvironmentCounts": {
+            "withAtmosphere": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| value.atmosphere_present)).count(),
+            "denseOrExtremeAtmosphere": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| matches!(value.pressure_regime, crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Dense | crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Extreme))).count(),
+            "earthLikeSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| value.earth_like_surface_candidate)).count()
+        },
         "finalEnvelopeToCoreRatioCounts": {
             "greaterThan1Percent": planetary_post_processing.bodies.iter()
                 .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.01).count(),
@@ -2298,6 +2319,11 @@ fn run_formation_pipeline_internal(
             "finalHydrogenHeliumEnvelopeMassKg": body.atmosphere.gas_envelope_mass_kg,
             "finalTotalAtmosphereMassKg": body.atmosphere.atmospheric_mass_kg,
             "finalEnvelopeToCoreRatio": body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg,
+            "runawayAccretionStarted": body.atmosphere.runaway_accretion_started,
+            "runawayGasCapturedKg": body.atmosphere.runaway_gas_captured_kg,
+            "criticalCoreMassKg": body.atmosphere.critical_core_mass_kg,
+            "finalEnvelopeOpacityFactor": body.atmosphere.final_envelope_opacity_factor,
+            "surfaceEnvironment": body.surface_environment,
             "equilibriumTemperatureK": body.atmosphere.equilibrium_temperature_k
         })).collect::<Vec<_>>(),
         "preCpdEnvelopeToCoreRatioCounts": {

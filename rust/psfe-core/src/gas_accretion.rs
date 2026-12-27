@@ -133,7 +133,7 @@ pub fn plan_gas_accretion(input: &GasAccretionInput) -> Result<GasAccretionPlan,
         requests,
         caveats: vec![
             "Envelope growth uses a Kelvin-Helmholtz power-law timescale with t_KH proportional to core mass^-3; its normalization is a calibration parameter, not a radiation-hydrodynamic solution.".into(),
-            "This stage is pre-runaway only and caps the envelope at a configured fraction of core mass; runaway gas accretion and envelope structure are not solved.".into(),
+            "This stage builds the pre-runaway seed envelope up to the configured crossover ratio. The later atmospheric-evolution stage may cross that threshold only when the core is sufficiently massive and residual disk gas remains.".into(),
             "The radial disk solver caps each request against gas available in the embryo's local annulus; gas transport during this stage and non-local capture are not modeled.".into(),
         ],
     })
