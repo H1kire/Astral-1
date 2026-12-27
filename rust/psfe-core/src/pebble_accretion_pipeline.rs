@@ -81,6 +81,8 @@ pub struct PebbleAccretionBodyResult {
     pub mean_disk_temperature_k: f64,
     pub minimum_disk_temperature_k: f64,
     pub maximum_disk_temperature_k: f64,
+    pub mean_shared_cell_gas_demand_kg: f64,
+    pub mean_local_gas_supply_fraction: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -208,6 +210,7 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         final_gap_supply_reduction_factor: 1.0, final_accretion_rate_gas_kg_per_second: 0.0,
         mean_local_gas_inventory_kg: 0.0, mean_disk_temperature_k: 0.0,
         minimum_disk_temperature_k: f64::INFINITY, maximum_disk_temperature_k: 0.0,
+        mean_shared_cell_gas_demand_kg: 0.0, mean_local_gas_supply_fraction: 0.0,
     }).collect();
     let mut requested_gas_mass_kg = 0.0;
     let mut gas_wall_time_milliseconds = 0.0;
@@ -360,6 +363,32 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
             if let Some(state) = states.iter_mut().find(|state| state.id == request.id) {
                 state.requested_gas_mass_kg += request.requested_mass_kg;
             }
+        }
+        // Mirror the disk allocator's exact per-cell pro-rata supply constraint.
+        for state in &mut states {
+            let cell = gas_snapshot.radial_edges_m.windows(2).position(|edge|
+                state.semi_major_axis_m >= edge[0] && state.semi_major_axis_m < edge[1]
+            ).unwrap_or(gas_snapshot.radial_edges_m.len().saturating_sub(2));
+            let shared_demand = gas_requests.iter().filter(|request| {
+                let request_cell = gas_snapshot.radial_edges_m.windows(2).position(|edge|
+                    request.radius_m >= edge[0] && request.radius_m < edge[1]
+                ).unwrap_or(gas_snapshot.radial_edges_m.len().saturating_sub(2));
+                request_cell == cell
+            }).map(|request| request.requested_mass_kg).sum::<f64>();
+            let available = gas_snapshot.gas_surface_density_kg_m2[cell]
+                * std::f64::consts::PI
+                * (gas_snapshot.radial_edges_m[cell + 1].powi(2)
+                    - gas_snapshot.radial_edges_m[cell].powi(2));
+            let supply_fraction = if shared_demand > 0.0 {
+                (available / shared_demand).min(1.0)
+            } else { 1.0 };
+            let completed_steps = step_index as f64;
+            state.mean_shared_cell_gas_demand_kg =
+                (state.mean_shared_cell_gas_demand_kg * completed_steps + shared_demand)
+                    / (completed_steps + 1.0);
+            state.mean_local_gas_supply_fraction =
+                (state.mean_local_gas_supply_fraction * completed_steps + supply_fraction)
+                    / (completed_steps + 1.0);
         }
         let gas_allocation = disk.accrete_gas_at_radii(gas_requests)?;
         let gas_by_id: HashMap<String, f64> = gas_allocation.allocations.into_iter()
