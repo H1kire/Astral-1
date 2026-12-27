@@ -88,11 +88,19 @@ fn generate_ten_cloud_complex_and_component_population() {
     }
     let mut e=envelope.clone(); let env_p10=quantile(&mut e,0.1); let mut e=envelope.clone(); let env_med=quantile(&mut e,0.5); let mut e=envelope.clone(); let env_p90=quantile(&mut e,0.9); let env_max=envelope.iter().copied().fold(0.0_f64,f64::max);
     let mut d=disk_ratios.clone(); let disk_p10=quantile(&mut d,0.1); let mut d=disk_ratios.clone(); let disk_med=quantile(&mut d,0.5); let mut d=disk_ratios.clone(); let disk_p90=quantile(&mut d,0.9);
+    let gas_accretion_audits=result.systems.iter().filter_map(|system| {
+        system.gas_accretion_audit.as_ref().map(|audit| json!({
+            "starId":system.star_id,
+            "diskLifetimeMyr":system.disk_lifetime_myr,
+            "audit":audit
+        }))
+    }).collect::<Vec<_>>();
     let report=json!({
         "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":maximum_envelope_ratio,
         "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
         "population":{"generatedStars":result.generated_star_count,"completedSystems":result.completed_system_count,"incompleteSystems":result.incomplete_system_count,"totalPlanets":result.total_planet_count,"totalSatellites":result.total_satellite_count,"totalRuntimeMs":result.total_wall_time_milliseconds,"parallelism":result.parallelism_used},
         "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
+        "gasAccretionPopulationAudit":{"starCount":gas_accretion_audits.len(),"systems":gas_accretion_audits},
         "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"oceanCandidates":ocean_candidates},
