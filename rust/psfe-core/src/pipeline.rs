@@ -1713,6 +1713,10 @@ pub fn run_formation_pipeline_with_gas_parameters(
                 ),
                 photoevaporation_rate_kg_m2_s: None,
                 planet_accretion_inner_boundary: Some(true),
+                maximum_accreted_by_planet_mass_kg: Some((
+                    maximum_envelope_to_core_ratio * parent.solid_mass_kg
+                        - parent.atmosphere.gas_envelope_mass_kg
+                ).max(0.0)),
                 maximum_time_steps: Some(2_000_000),
             },
         });
