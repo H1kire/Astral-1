@@ -55,6 +55,8 @@ pub struct AccretedGasEmbryo {
     pub mean_disk_temperature_k: Option<f64>,
     pub minimum_disk_temperature_k: Option<f64>,
     pub maximum_disk_temperature_k: Option<f64>,
+    pub mean_shared_cell_gas_demand_kg: Option<f64>,
+    pub mean_local_gas_supply_fraction: Option<f64>,
     pub kelvin_helmholtz_timescale_seconds: f64,
     pub requested_gas_mass_kg: f64,
     pub accreted_gas_mass_kg: f64,
