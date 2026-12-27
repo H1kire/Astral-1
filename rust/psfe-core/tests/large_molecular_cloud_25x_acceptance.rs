@@ -346,5 +346,12 @@ fn generate_25x_volume_molecular_cloud_stellar_cluster_and_satellite_passports()
         "caveats": result.caveats
     });
 
-    println!("PSFE_STELLAR_CLUSTER_PASSPORT_REPORT={}", report);
+    let report_json = serde_json::to_string_pretty(&report)
+        .expect("PSFE acceptance report must serialize to valid JSON");
+    if let Ok(report_path) = std::env::var("PSFE_REPORT_PATH") {
+        std::fs::write(&report_path, &report_json)
+            .unwrap_or_else(|error| panic!("failed to persist PSFE acceptance report to {}: {}", report_path, error));
+        println!("PSFE_REPORT_FILE={}", report_path);
+    }
+    println!("PSFE_STELLAR_CLUSTER_PASSPORT_REPORT={}", report_json);
 }
