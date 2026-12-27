@@ -328,7 +328,26 @@ fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
             "status": system.status,
             "smallBodyPopulation": system.small_body_population
         })).collect::<Vec<_>>(),
-        "interestingSystemObjectInformation": interesting,
+        "interestingSystemObjectInformation": interesting.iter().map(|system| serde_json::json!({
+            "ordinal": system.ordinal,
+            "starId": system.star_id,
+            "status": system.status,
+            "stellarMassSolar": system.stellar_mass_solar,
+            "planetCount": system.planet_count,
+            "satelliteCount": system.satellite_count,
+            "planets": system.planets.iter().map(|planet| serde_json::json!({
+                "id": planet.id,
+                "massKg": planet.mass_kg,
+                "classification": planet.game_data.get("classification")
+                    .cloned().unwrap_or(serde_json::Value::Null),
+                "satelliteCount": planet.satellite_count,
+                "satellites": planet.satellites.iter().map(|moon| serde_json::json!({
+                    "id": moon.id,
+                    "massKg": moon.mass_kg,
+                    "physicalRadiusM": moon.radius_m
+                })).collect::<Vec<_>>()
+            })).collect::<Vec<_>>()
+        })).collect::<Vec<_>>(),
         "caveats": result.caveats
     });
 
