@@ -11,11 +11,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: psfe-gas-envelope-sensitivity-\${{ github.ref }}
+  group: psfe-gas-envelope-sensitivity-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   gas-envelope-feedback:
-    name: Runaway exponent 1.0 — cloud \${{ matrix.cloud_index }}
+    name: Runaway exponent 1.0 — cloud ${{ matrix.cloud_index }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -28,16 +28,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Generate matched-seed cloud component with envelope feedback
         env:
-          PSFE_REPORT_PATH: \${{ runner.temp }}/psfe-runaway-exp1-cloud-\${{ matrix.cloud_index }}-report.json
-          PSFE_CLOUD_INDEX: \${{ matrix.cloud_index }}
-          PSFE_CLOUD_SEED: astral1-ten-cloud-complex-52119471585-1-\${{ matrix.cloud_index }}
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-runaway-exp1-cloud-${{ matrix.cloud_index }}-report.json
+          PSFE_CLOUD_INDEX: ${{ matrix.cloud_index }}
+          PSFE_CLOUD_SEED: astral1-ten-cloud-complex-52119471585-1-${{ matrix.cloud_index }}
           PSFE_RUNAWAY_EXPONENT: "1.0"
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test molecular_cloud_complex_acceptance -- --nocapture
       - name: Upload matched-seed sensitivity report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: psfe-runaway-exp1-cloud-\${{ matrix.cloud_index }}-report
-          path: \${{ runner.temp }}/psfe-runaway-exp1-cloud-\${{ matrix.cloud_index }}-report.json
+          name: psfe-runaway-exp1-cloud-${{ matrix.cloud_index }}-report
+          path: ${{ runner.temp }}/psfe-runaway-exp1-cloud-${{ matrix.cloud_index }}-report.json
           if-no-files-found: warn
           retention-days: 30
