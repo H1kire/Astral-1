@@ -5,7 +5,7 @@ use psfe_core::stellar_population::{
 #[test]
 fn generate_ordinary_molecular_cloud_stellar_cluster_and_satellite_passports() {
     let config = PopulationBatchConfig {
-        seed: "astral1-ordinary-molecular-cloud-satellite-passports-20261226-7f3c9a21".into(),
+        seed: std::env::var("PSFE_CLOUD_SEED").unwrap_or_else(|_| "astral1-ordinary-molecular-cloud-satellite-passports-20261226-7f3c9a21".into()),
         scenario: PopulationScenario::MolecularCloud,
         // Для режима молекулярного облака число звёзд рассчитывается из бюджета массы.
         star_count: 0,
