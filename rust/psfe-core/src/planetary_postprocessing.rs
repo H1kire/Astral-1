@@ -36,7 +36,7 @@ use crate::planet_classification::{
 const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
 const EARTH_MASS_KG: f64 = 5.9722e24;
 const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
-const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO: f64 = 20.0;
+const MAXIMUM_ENVELOPE_TO_CORE_MASS_RATIO: f64 = 0.1;
 const GRAVITATIONAL_CONSTANT: f64 = 6.67430e-11;
 
 /// Диагностический кадр переноса газа из CPD на родительскую планету.
@@ -604,13 +604,13 @@ pub fn apply_circumplanetary_gas_accretion(
             last.gas_captured_kg += added;
         }
         body.final_mass_kg = total_mass;
-        body.gas_envelope_mass_fraction = total_atmosphere / total_mass;
+        body.gas_envelope_mass_fraction = atmosphere.gas_envelope_mass_kg / total_mass;
         body.circumplanetary_gas_accreted_kg += added;
         body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
         body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
         body.interior = model_planetary_interior(&InteriorModelInput {
             id: body.id.clone(), total_mass_kg: total_mass,
-            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
+            gas_envelope_mass_fraction: total_atmosphere / total_mass,
             solid_composition: SolidCompositionFractions::from(&body.solid_composition),
             surface_temperature_k: atmosphere.equilibrium_temperature_k,
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None,
@@ -631,7 +631,7 @@ pub fn apply_circumplanetary_gas_accretion(
             id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
             semi_major_axis_m: body.semi_major_axis_m,
             equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-            gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
+            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
             solid_composition: ClassificationComposition::from(&body.solid_composition),
             hydrostatic_equilibrium_likely: None,
         })?;
@@ -646,7 +646,7 @@ pub fn apply_circumplanetary_gas_accretion(
                 id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
                 semi_major_axis_m: body.semi_major_axis_m,
                 equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-                gas_envelope_mass_fraction: body.gas_envelope_mass_fraction,
+                gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
                 solid_composition: ClassificationComposition::from(&body.solid_composition),
                 hydrostatic_equilibrium_likely: None,
             })?;
@@ -768,6 +768,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
         let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
         let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
+        let hhe_envelope_fraction = atmosphere.gas_envelope_mass_kg / final_mass;
         let interior = model_planetary_interior(&InteriorModelInput {
             id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
             solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
@@ -804,7 +805,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
                 id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
                 semi_major_axis_m: body.semi_major_axis_m,
                 equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-                gas_envelope_mass_fraction: envelope_fraction,
+                gas_envelope_mass_fraction: hhe_envelope_fraction,
                 solid_composition: ClassificationComposition::from(composition),
                 hydrostatic_equilibrium_likely: None,
             })?;
@@ -833,7 +834,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         })?;
         bodies.push(PlanetaryPostProcessedBody {
             id: body.id.clone(), initial_solid_mass_kg: body.mass_kg, solid_mass_kg: atmosphere.solid_mass_kg,
-            final_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
+            final_mass_kg: final_mass, gas_envelope_mass_fraction: hhe_envelope_fraction,
             semi_major_axis_m: body.semi_major_axis_m, eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
             physical_radius_m: physical_radius, bulk_density_kg_m3: density, gas_available_kg: gas_available,
             nebular_gas_captured_kg: pre_accreted + atmosphere.gas_captured_kg,
