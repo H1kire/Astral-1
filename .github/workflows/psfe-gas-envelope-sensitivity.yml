@@ -8,6 +8,8 @@ on:
       - "rust/psfe-core/src/stellar_population.rs"
       - "rust/psfe-core/src/pebble_accretion_pipeline.rs"
       - "rust/psfe-core/src/gas_accretion.rs"
+      - "rust/psfe-core/src/circumplanetary_hydrodynamics_2d.rs"
+      - "rust/psfe-core/src/satellite_system_pipeline.rs"
       - "rust/psfe-core/tests/molecular_cloud_complex_acceptance.rs"
   workflow_dispatch:
 permissions:
