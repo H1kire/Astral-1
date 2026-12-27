@@ -2298,7 +2298,14 @@ fn run_formation_pipeline_internal(
         "surfaceEnvironmentCounts": {
             "withAtmosphere": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| value.atmosphere_present)).count(),
             "denseOrExtremeAtmosphere": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| matches!(value.pressure_regime, crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Dense | crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Extreme))).count(),
-            "earthLikeSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| value.earth_like_surface_candidate)).count()
+            "earthLikeSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| body.surface_environment.as_ref().is_some_and(|value| value.earth_like_surface_candidate)).count(),
+            "rockyAirless": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| !value.atmosphere_present)).count(),
+            "rockyThinAtmosphere": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| matches!(value.pressure_regime, crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Tenuous | crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Thin))).count(),
+            "rockyModerateAtmosphere": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| matches!(value.pressure_regime, crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Moderate))).count(),
+            "rockyDenseOrExtremeAtmosphere": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| matches!(value.pressure_regime, crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Dense | crate::planetary_postprocessing::PlanetAtmospherePressureRegime::Extreme))).count(),
+            "rockyTemperateSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| value.temperate_surface_candidate)).count(),
+            "rockyLiquidWaterCompatible": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| value.surface_liquid_water_compatible)).count(),
+            "rockyEarthLikeSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| value.earth_like_surface_candidate)).count()
         },
         "finalEnvelopeToCoreRatioCounts": {
             "greaterThan1Percent": planetary_post_processing.bodies.iter()
@@ -2312,6 +2319,7 @@ fn run_formation_pipeline_internal(
         },
         "finalBodies": planetary_post_processing.bodies.iter().map(|body| serde_json::json!({
             "id": body.id,
+            "planetClass": body.classification.classification,
             "initialSolidMassKg": body.initial_solid_mass_kg,
             "finalSolidMassKg": body.solid_mass_kg,
             "nebularGasCapturedKg": body.nebular_gas_captured_kg,
@@ -2323,6 +2331,10 @@ fn run_formation_pipeline_internal(
             "runawayGasCapturedKg": body.atmosphere.runaway_gas_captured_kg,
             "criticalCoreMassKg": body.atmosphere.critical_core_mass_kg,
             "finalEnvelopeOpacityFactor": body.atmosphere.final_envelope_opacity_factor,
+            "outgassingFraction": body.atmosphere.outgassing_fraction,
+            "outgassedVolatileMassKg": body.atmosphere.outgassed_volatile_mass_kg,
+            "secondaryAtmosphereMassKg": body.atmosphere.secondary_atmosphere_mass_kg,
+            "massEscapedKg": body.atmosphere.mass_escaped_kg,
             "surfaceEnvironment": body.surface_environment,
             "equilibriumTemperatureK": body.atmosphere.equilibrium_temperature_k
         })).collect::<Vec<_>>(),
