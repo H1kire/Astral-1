@@ -10,7 +10,6 @@ const G: f64 = 6.6743e-11;
 const KB: f64 = 1.380649e-23;
 const MP: f64 = 1.67262192369e-27;
 const SECONDS_PER_YEAR: f64 = 365.25 * 24.0 * 60.0 * 60.0;
-const MAXIMUM_ENVELOPE_TO_CORE_RATIO: f64 = 20.0;
 
 #[derive(Clone, Debug)]
 pub struct PebbleAccretionBodyInput {
@@ -43,6 +42,7 @@ pub struct PebbleCouplingOptions {
     pub shared_throughput: bool,
     pub global_flow_budget_fraction: f64,
     pub runaway_accretion_exponent: f64,
+    pub maximum_envelope_to_core_ratio: f64,
 }
 impl Default for PebbleCouplingOptions {
     fn default() -> Self {
@@ -51,6 +51,7 @@ impl Default for PebbleCouplingOptions {
             shared_throughput: false,
             global_flow_budget_fraction: 1.0,
             runaway_accretion_exponent: 0.0,
+            maximum_envelope_to_core_ratio: 20.0,
         }
     }
 }
@@ -217,7 +218,9 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
         || coupling_options.global_flow_budget_fraction <= 0.0
         || coupling_options.global_flow_budget_fraction > 1.0
         || !coupling_options.runaway_accretion_exponent.is_finite()
-        || coupling_options.runaway_accretion_exponent < 0.0 {
+        || coupling_options.runaway_accretion_exponent < 0.0
+        || !coupling_options.maximum_envelope_to_core_ratio.is_finite()
+        || coupling_options.maximum_envelope_to_core_ratio <= 0.0 {
         return Err("Pebble coupling options contain an invalid Stokes cap, flow budget, or runaway exponent.".into());
     }
     let mut migration_state: Option<MigrationSnapshot> = None;
@@ -328,7 +331,7 @@ pub fn evolve_pebble_accretion_with_migration_and_options(
                 * runaway_factor)
                 .max(1.0e4 * SECONDS_PER_YEAR);
             state.final_kelvin_helmholtz_timescale_seconds = kh;
-            let envelope_room = (state.core_mass_kg * MAXIMUM_ENVELOPE_TO_CORE_RATIO
+            let envelope_room = (state.core_mass_kg * coupling_options.maximum_envelope_to_core_ratio
                 - state.envelope_mass_kg).max(0.0);
             let kh_demand = envelope_room * (1.0 - (-dt / kh).exp());
             let requested = kh_demand.min(supply_rate * dt);
