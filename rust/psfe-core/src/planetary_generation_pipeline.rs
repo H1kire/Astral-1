@@ -14,6 +14,7 @@ use crate::planetary_atmosphere::{
 use crate::planetary_generation_export::{
     build_planetary_generation_export, PlanetaryGenerationExportSnapshot,
 };
+use crate::planetary_atmosphere_calibration::{calibrate_atmosphere, AtmosphericCalibrationInput, AtmosphericCalibrationSnapshot};
 use crate::planetary_radiative_convective_column::{
     evolve_radiative_convective_column, RadiativeConvectiveColumnInput,
     RadiativeConvectiveColumnSnapshot,
@@ -65,6 +66,7 @@ pub struct PlanetaryGenerationPipelineSnapshot {
     pub volatile_geology: Option<PlanetaryVolatileGeologyBatchSnapshot>,
     pub atmosphere_clouds: Option<AtmosphericCloudProfileCouplingSnapshot>,
     pub atmosphere_radiative: Option<RadiativeConvectiveColumnSnapshot>,
+    pub atmosphere_calibration: Option<AtmosphericCalibrationSnapshot>,
     pub thermal_column: Option<PlanetaryThermalCouplingSnapshot>,
     pub export: PlanetaryGenerationExportSnapshot,
     pub caveats: Vec<String>,
@@ -120,6 +122,7 @@ pub fn run_planetary_generation_pipeline(
     }
 
     let mut atmosphere_clouds = None;
+    let mut atmosphere_calibration = None;
     if let Some(atmosphere_input) = &input.atmosphere_clouds {
         let profile = &atmosphere_input.profile;
         if profile.body_id != body_id {
@@ -143,7 +146,33 @@ pub fn run_planetary_generation_pipeline(
                 return Err("Atmospheric profile surface temperature must match the volatile-geology surface temperature.".into());
             }
         }
-        let result = build_atmospheric_cloud_profile_coupling(atmosphere_input)?;
+        let mut result = build_atmospheric_cloud_profile_coupling(atmosphere_input)?;
+        if let Some(reference_layer) = result.profile.layers.first() {
+            let composition = reference_layer.composition.clone();
+            let cloud_fraction = result.profile.layers.iter()
+                .map(|layer| layer.cloud_condensate_mass_fraction).sum::<f64>()
+                / result.profile.layers.len() as f64;
+            let calibration = calibrate_atmosphere(&AtmosphericCalibrationInput {
+                body_id: body_id.clone(), body_mass_kg, body_radius_m,
+                atmosphere_mass_kg: result.profile.atmospheric_mass_kg,
+                equilibrium_temperature_k: result.profile.surface_temperature_k,
+                surface_boundary_available: true, composition,
+                cloud_condensate_mass_fraction: Some(cloud_fraction),
+                cloud_particle_radius_m: None, cloud_particle_density_kg_m3: None,
+                layer_count: Some(result.profile.layers.len().clamp(4, 64)),
+            })?;
+            for (layer, calibrated) in result.profile.layers.iter_mut().zip(&calibration.layers) {
+                layer.top_temperature_k = calibrated.top_temperature_k;
+                layer.bottom_temperature_k = calibrated.bottom_temperature_k;
+                layer.mean_temperature_k = 0.5 * (calibrated.top_temperature_k + calibrated.bottom_temperature_k);
+                layer.top_altitude_m = calibrated.top_altitude_m;
+                layer.bottom_altitude_m = calibrated.bottom_altitude_m;
+                layer.mean_density_kg_m3 = calibrated.mean_density_kg_m3;
+                layer.scale_height_m = calibrated.scale_height_m;
+            }
+            atmosphere_calibration = Some(calibration);
+            completed_stages.push("composition-calibrated-grey-atmosphere-and-dry-adiabat".into());
+        }
         if result.profile.body_id != body_id || result.condensation.body_id != body_id {
             return Err("Atmosphere and cloud-condensation results must match the assembled body.".into());
         }
@@ -250,6 +279,7 @@ pub fn run_planetary_generation_pipeline(
     if let Some(value) = &volatile_geology { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &atmosphere_clouds { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &atmosphere_radiative { caveats.extend(value.caveats.clone()); }
+    if let Some(value) = &atmosphere_calibration { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &thermal_column { caveats.extend(value.caveats.clone()); }
     caveats.extend(export.caveats.clone());
     caveats.push(
@@ -263,6 +293,7 @@ pub fn run_planetary_generation_pipeline(
         volatile_geology,
         atmosphere_clouds,
         atmosphere_radiative,
+        atmosphere_calibration,
         thermal_column,
         export,
         caveats,
@@ -519,7 +550,7 @@ pub fn run_satellite_planetary_generation_pipeline(
         "For icy bodies, the volatile-rich outer EOS layer is the ice-shell candidate. A subsurface ocean is flagged only as a static pressure-temperature phase-screening candidate; detailed water phase curves and satellite-specific tidal heating are not coupled.".into()
     );
     result.caveats.push(
-        "Satellite atmospheres use 16 logarithmic hydrostatic pressure layers with a parameterized lower-atmosphere adiabat and weakly varying upper atmosphere. Full radiative-convective equilibrium, atmospheric chemistry, cloud microphysics, precipitation and runtime evolution are not solved.".into()
+        "Satellite atmospheres use a composition-weighted grey greenhouse calibration, pressure broadening, hydrostatic layers and a dry-adiabatic temperature envelope. Line-by-line transfer, moist convection, photochemistry, cloud microphysics and precipitation are not resolved.".into()
     );
     Ok(result)
 }

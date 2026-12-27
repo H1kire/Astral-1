@@ -84,6 +84,7 @@ pub struct PlanetSurfaceEnvironmentSnapshot {
     pub equilibrium_temperature_k: f64,
     pub estimated_surface_temperature_k: Option<f64>,
     pub greenhouse_optical_depth: f64,
+    pub atmospheric_calibration: crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
     pub hydrogen_helium_mass_fraction_of_planet: f64,
     pub water_vapour_mass_fraction_of_atmosphere: f64,
     pub carbon_dioxide_mass_fraction_of_atmosphere: f64,
@@ -202,20 +203,7 @@ fn assess_surface_environment(
     let water = fraction(species.water_vapour_kg);
     let co2 = fraction(species.carbon_dioxide_kg);
     let nitrogen = fraction(species.nitrogen_kg);
-    let column_mass = if gravity > 0.0 { pressure / gravity } else { 0.0 };
-    // Grey coefficients are calibrated game parameters. A 0.05 scale keeps
-    // the single-column estimate near terrestrial greenhouse magnitudes.
-    let pressure_broadening = (pressure / 1.0e5).max(0.01).powf(0.15).clamp(0.5, 4.0);
-    let opacity = hhe * 2.0e-4 + water * 1.0e-1 + co2 * 8.0e-2 + nitrogen * 2.0e-5;
-    // Calibrated against a 1-bar N2-dominated terrestrial reference column:
-    // the grey proxy should reproduce a modest ~33 K greenhouse increment,
-    // while retaining logarithmic saturation at high optical depth.
-    let raw_optical_depth = column_mass * opacity * 0.125 * pressure_broadening;
-    // Log saturation approximates the diminishing contribution of already-saturated
-    // broadband absorption bands in this single-column climate proxy.
-    let optical_depth = raw_optical_depth.ln_1p().clamp(0.0, 20.0);
-    // Below 1 Pa the residual gas column is dynamically/observationally negligible
-    // for this generation-time surface classification and is treated as effectively airless.
+    // Below 1 Pa the residual gas column is treated as effectively airless.
     let has_atmosphere = atmosphere_mass > 0.0 && pressure >= 1.0;
     let pressure_regime = if !has_atmosphere { PlanetAtmospherePressureRegime::Airless }
         else if pressure < 1.0 { PlanetAtmospherePressureRegime::Tenuous }
@@ -226,9 +214,30 @@ fn assess_surface_environment(
     use crate::planet_classification::PlanetClass;
     let has_solid_surface = !matches!(&classification.classification,
         PlanetClass::MiniNeptune | PlanetClass::IceGiant | PlanetClass::GasGiant);
-    let surface_temperature = if has_solid_surface {
-        Some(atmosphere.equilibrium_temperature_k * (1.0 + 0.75 * optical_depth).powf(0.25))
-    } else { None };
+    use crate::planetary_atmosphere::{AtmosphericConstituent, AtmosphericConstituentFraction};
+    let mut calibrated_composition = Vec::new();
+    if hhe > 0.0 {
+        calibrated_composition.push(AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.75 * hhe });
+        calibrated_composition.push(AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25 * hhe });
+    }
+    for (constituent, mass_fraction) in [
+        (AtmosphericConstituent::WaterVapour, water),
+        (AtmosphericConstituent::CarbonDioxide, co2),
+        (AtmosphericConstituent::Nitrogen, nitrogen),
+    ] {
+        if mass_fraction > 0.0 { calibrated_composition.push(AtmosphericConstituentFraction { constituent, mass_fraction }); }
+    }
+    let atmospheric_calibration = crate::planetary_atmosphere_calibration::calibrate_atmosphere(
+        &crate::planetary_atmosphere_calibration::AtmosphericCalibrationInput {
+            body_id: classification.id.clone(), body_mass_kg: total_mass_kg, body_radius_m: radius_m,
+            atmosphere_mass_kg: atmosphere_mass, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            surface_boundary_available: has_solid_surface, composition: calibrated_composition,
+            cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None, layer_count: Some(16),
+        },
+    )?;
+    let optical_depth = atmospheric_calibration.total_optical_depth;
+    let surface_temperature = atmospheric_calibration.estimated_surface_temperature_k;
     let temperature = surface_temperature.unwrap_or(atmosphere.equilibrium_temperature_k);
     let mass_earth = total_mass_kg / EARTH_MASS_KG;
     let radius_earth = radius_m / 6.371e6;
@@ -251,6 +260,7 @@ fn assess_surface_environment(
         equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
         estimated_surface_temperature_k: surface_temperature,
         greenhouse_optical_depth: optical_depth,
+        atmospheric_calibration: atmospheric_calibration.clone(),
         hydrogen_helium_mass_fraction_of_planet: atmosphere.gas_envelope_mass_kg / total_mass_kg,
         water_vapour_mass_fraction_of_atmosphere: water,
         carbon_dioxide_mass_fraction_of_atmosphere: co2,
@@ -261,7 +271,7 @@ fn assess_surface_environment(
         earth_like_surface_candidate: earth_like,
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
-            "Surface temperature is a reduced-order grey greenhouse estimate using log-saturated provisional broadband opacities, not a climate or radiative-convective equilibrium solution.".into(),
+            "Surface temperature uses composition-weighted grey opacity, pressure broadening and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
             "Liquid-water compatibility and Earth-like status are candidate flags only; oceans, surface chemistry, clouds, photochemistry, magnetic shielding and long-term climate stability are not resolved.".into(),
             if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }
             else { "A deep volatile/H/He envelope has no accessible solid surface in this assessment; equilibrium temperature is reported instead of a solid-surface temperature.".into() },

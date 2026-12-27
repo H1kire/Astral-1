@@ -57,6 +57,8 @@ pub mod planetary_giant_generation_pipeline;
 pub mod planetary_generation_pipeline;
 pub mod planetary_physics;
 pub mod planetary_atmosphere;
+pub mod planetary_atmosphere_calibration;
+pub mod satellite_embryo_collisions;
 pub mod planetary_cloud_microphysics;
 pub mod planetary_atmosphere_column;
 pub mod planetary_radiative_transfer;
