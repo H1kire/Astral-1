@@ -88,10 +88,6 @@ pub fn plan_gas_accretion(input: &GasAccretionInput) -> Result<GasAccretionPlan,
             return Err(format!("{name} must be finite and positive."));
         }
     }
-    if input.maximum_envelope_to_core_ratio > 1.0 {
-        return Err("Maximum envelope-to-core ratio must not exceed 1.".into());
-    }
-
     let mut ids = HashSet::new();
     let mut requests = Vec::with_capacity(input.embryos.len());
     for embryo in &input.embryos {
