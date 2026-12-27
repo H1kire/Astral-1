@@ -87,10 +87,9 @@ struct ParentWork {
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
-    // Adaptive quantile mesh: each annulus contains a small group of samples.
-    // This avoids the former one-sample-per-cell mesh, whose equal cell masses
-    // erased the radial structure used by the satellite peak detector.
-    const TARGET_SAMPLES_PER_CELL: usize = 32;
+    // Data-adaptive Freedman-Diaconis radial histogram. The number of annuli
+    // follows the actual spread and sample count; no fixed radial-cell ceiling
+    // and no one-sample-per-cell quantile mesh are used.
     const SAMPLE_COUNT: usize = 4096;
     let portion = solid_mass / SAMPLE_COUNT as f64;
     let mut radii = Vec::with_capacity(SAMPLE_COUNT);
@@ -107,21 +106,34 @@ fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
         return (vec![inner, outer], vec![0.0], 0.0);
     }
 
-    let group_count = (radii.len() + TARGET_SAMPLES_PER_CELL - 1) / TARGET_SAMPLES_PER_CELL;
-    let mut edges = Vec::with_capacity(group_count + 1);
-    edges.push(inner);
-    for group_index in 0..group_count.saturating_sub(1) {
-        let left_index = ((group_index + 1) * TARGET_SAMPLES_PER_CELL).saturating_sub(1);
-        let right_index = left_index + 1;
-        let boundary = (radii[left_index] * radii[right_index]).sqrt();
-        if boundary > *edges.last().unwrap() && boundary < outer {
-            edges.push(boundary);
-        }
+    let minimum = radii[0];
+    let maximum = *radii.last().unwrap();
+    if maximum <= minimum {
+        return (vec![inner, outer], vec![solid_mass / (std::f64::consts::PI
+            * (outer.powi(2) - inner.powi(2)))], solid_mass);
     }
-    edges.push(outer);
-    // A boundary can be skipped only for degenerate floating-point radii.
-    // Rebuild mass groups against the final edges to preserve the ledger.
-    let mut cell_masses = vec![0.0; edges.len() - 1];
+    let q1 = radii[radii.len() / 4];
+    let q3 = radii[(3 * radii.len()) / 4];
+    let interquartile_range = (q3 - q1).max(0.0);
+    let fd_width = 2.0 * interquartile_range / (radii.len() as f64).cbrt();
+    let fallback_width = (maximum - minimum) / (radii.len() as f64).sqrt();
+    let width = if fd_width.is_finite() && fd_width > 0.0 {
+        fd_width
+    } else {
+        fallback_width.max(f64::MIN_POSITIVE)
+    };
+    let bin_count = (((maximum - minimum) / width).ceil() as usize).max(1);
+    let mut edges = Vec::with_capacity(bin_count + 3);
+    edges.push(inner);
+    if minimum > inner { edges.push(minimum); }
+    for bin in 1..bin_count {
+        let edge = minimum + (maximum - minimum) * bin as f64 / bin_count as f64;
+        if edge > *edges.last().unwrap() && edge < maximum { edges.push(edge); }
+    }
+    if maximum > *edges.last().unwrap() { edges.push(maximum); }
+    if outer > *edges.last().unwrap() { edges.push(outer); }
+
+    let mut masses = vec![0.0; edges.len() - 1];
     for radius in &radii {
         let mut low = 0usize;
         let mut high = edges.len() - 1;
@@ -129,10 +141,10 @@ fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
             let mid = (low + high) / 2;
             if edges[mid] <= *radius { low = mid; } else { high = mid; }
         }
-        cell_masses[low] += portion;
+        masses[low] += portion;
     }
     let circularized = radii.len() as f64 * portion;
-    let sigma = cell_masses.iter().enumerate().map(|(index, mass)| {
+    let sigma = masses.iter().enumerate().map(|(index, mass)| {
         mass / (std::f64::consts::PI
             * (edges[index + 1].powi(2) - edges[index].powi(2)))
     }).collect();
@@ -498,12 +510,12 @@ mod tests{
  }
 
  #[test]
- fn adaptive_quantile_mesh_preserves_mass_with_multiple_samples_per_annulus() {
+ fn adaptive_histogram_mesh_preserves_mass_and_resolves_radial_density() {
   let solid_mass = 8.0e20;
   let (edges, sigma, circularized) =
    angular_momentum_profile(1.0e27, 1.0e9, 1.0e4, 1.0e12, solid_mass, 1.0e-6);
   assert_eq!(edges.len(), sigma.len() + 1);
-  assert!(sigma.len() > 1 && sigma.len() <= 128);
+  assert!(sigma.len() > 1);
   assert!((circularized - solid_mass).abs() / solid_mass < 1.0e-12);
   let reconstructed: f64 = sigma.iter().enumerate().map(|(index, value)|
    annular_mass(*value, edges[index], edges[index + 1])).sum();
