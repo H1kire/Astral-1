@@ -87,52 +87,59 @@ struct ParentWork {
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
-    // Build radial cells from the actual circularization radii. The mesh
-    // follows the populated angular-momentum distribution instead of using a
-    // fixed 96-cell (or other fixed-cell-count) radial grid.
-    let samples=4096usize;
-    let portion=solid_mass/samples as f64;
-    let mut radii=Vec::with_capacity(samples);
-    for sample in 0..samples {
-        let impact=hill*(((sample as f64+0.5)/samples as f64).sqrt());
-        let specific=omega*impact.powi(2);
-        let radius=specific.powi(2)/(G*parent_mass);
+    // Adaptive quantile mesh: each annulus contains a small group of samples.
+    // This avoids the former one-sample-per-cell mesh, whose equal cell masses
+    // erased the radial structure used by the satellite peak detector.
+    const TARGET_SAMPLES_PER_CELL: usize = 32;
+    const SAMPLE_COUNT: usize = 4096;
+    let portion = solid_mass / SAMPLE_COUNT as f64;
+    let mut radii = Vec::with_capacity(SAMPLE_COUNT);
+    for sample in 0..SAMPLE_COUNT {
+        let impact = hill * (((sample as f64 + 0.5) / SAMPLE_COUNT as f64).sqrt());
+        let specific = omega * impact.powi(2);
+        let radius = specific.powi(2) / (G * parent_mass);
         if radius.is_finite() && radius >= inner && radius < outer {
             radii.push(radius);
         }
     }
     radii.sort_by(f64::total_cmp);
     if radii.is_empty() {
-        return (vec![inner,outer],vec![0.0],0.0);
+        return (vec![inner, outer], vec![0.0], 0.0);
     }
-    let cells=radii.len();
-    let mut edges=Vec::with_capacity(cells+1);
+
+    let mut edges = Vec::with_capacity((radii.len() + TARGET_SAMPLES_PER_CELL - 1)
+        / TARGET_SAMPLES_PER_CELL + 1);
+    let mut masses = Vec::with_capacity(edges.capacity());
     edges.push(inner);
-    for pair in radii.windows(2) {
-        let midpoint=(pair[0]*pair[1]).sqrt();
-        let previous=*edges.last().unwrap();
-        if midpoint>previous && midpoint<outer {
-            edges.push(midpoint);
+    for group in radii.chunks(TARGET_SAMPLES_PER_CELL) {
+        masses.push(group.len() as f64 * portion);
+        if let Some(next_group) = radii.get(group.len() + masses.len() * TARGET_SAMPLES_PER_CELL - 1) {
+            let last = *group.last().unwrap();
+            let boundary = (last * *next_group).sqrt();
+            if boundary > *edges.last().unwrap() && boundary < outer {
+                edges.push(boundary);
+            }
         }
     }
     edges.push(outer);
-    let cells=edges.len()-1;
-    let mut masses=vec![0.0;cells];
-    let mut circularized=0.0;
-    for radius in radii {
-        let mut low=0usize;
-        let mut high=edges.len()-1;
-        while low+1<high {
-            let mid=(low+high)/2;
-            if edges[mid]<=radius {low=mid;} else {high=mid;}
+    // A boundary can be skipped only for degenerate floating-point radii.
+    // Rebuild mass groups against the final edges to preserve the ledger.
+    let mut cell_masses = vec![0.0; edges.len() - 1];
+    for radius in &radii {
+        let mut low = 0usize;
+        let mut high = edges.len() - 1;
+        while low + 1 < high {
+            let mid = (low + high) / 2;
+            if edges[mid] <= *radius { low = mid; } else { high = mid; }
         }
-        masses[low]+=portion;
-        circularized+=portion;
+        cell_masses[low] += portion;
     }
-    let sigma=masses.iter().enumerate().map(|(i,m)|
-        m/(std::f64::consts::PI*(edges[i+1].powi(2)-edges[i].powi(2)))
-    ).collect();
-    (edges,sigma,circularized)
+    let circularized = radii.len() as f64 * portion;
+    let sigma = cell_masses.iter().enumerate().map(|(index, mass)| {
+        mass / (std::f64::consts::PI
+            * (edges[index + 1].powi(2) - edges[index].powi(2)))
+    }).collect();
+    (edges, sigma, circularized)
 }
 
 pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput) -> Result<CircumplanetaryFormationResult,String> {
