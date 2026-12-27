@@ -27,7 +27,7 @@ use crate::radial_disk_evolution::{
     DustTransferRequest, GasAccretionRequest as DiskGasAccretionRequest,
 };
 use crate::gas_accretion::{
-    default_kelvin_helmholtz_normalization_seconds,
+    default_kelvin_helmholtz_normalization_seconds, default_maximum_envelope_to_core_ratio,
     default_reference_core_mass_kg, plan_gas_accretion, GasAccretionEmbryoInput,
     GasAccretionInput, AccretedGasEmbryo, GasAccretionSnapshot,
 };
@@ -908,7 +908,7 @@ pub fn run_formation_pipeline_with_gas_parameters(
             kelvin_helmholtz_normalization_seconds:
                 default_kelvin_helmholtz_normalization_seconds(),
             reference_core_mass_kg: default_reference_core_mass_kg(),
-            maximum_envelope_to_core_ratio,
+            maximum_envelope_to_core_ratio: default_maximum_envelope_to_core_ratio(),
         })?;
         let gas_transfer = disk.accrete_gas_at_radii(
             gas_plan.requests.iter().map(|request| DiskGasAccretionRequest {
