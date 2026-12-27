@@ -207,11 +207,16 @@ fn assess_surface_environment(
     // the single-column estimate near terrestrial greenhouse magnitudes.
     let pressure_broadening = (pressure / 1.0e5).max(0.01).powf(0.15).clamp(0.5, 4.0);
     let opacity = hhe * 2.0e-4 + water * 1.0e-1 + co2 * 8.0e-2 + nitrogen * 2.0e-5;
-    let raw_optical_depth = column_mass * opacity * 0.05 * pressure_broadening;
+    // Calibrated against a 1-bar N2-dominated terrestrial reference column:
+    // the grey proxy should reproduce a modest ~33 K greenhouse increment,
+    // while retaining logarithmic saturation at high optical depth.
+    let raw_optical_depth = column_mass * opacity * 0.5 * pressure_broadening;
     // Log saturation approximates the diminishing contribution of already-saturated
     // broadband absorption bands in this single-column climate proxy.
     let optical_depth = raw_optical_depth.ln_1p().clamp(0.0, 20.0);
-    let has_atmosphere = atmosphere_mass > 0.0 && pressure > 0.0;
+    // Below 1 Pa the residual gas column is dynamically/observationally negligible
+    // for this generation-time surface classification and is treated as effectively airless.
+    let has_atmosphere = atmosphere_mass > 0.0 && pressure >= 1.0;
     let pressure_regime = if !has_atmosphere { PlanetAtmospherePressureRegime::Airless }
         else if pressure < 1.0 { PlanetAtmospherePressureRegime::Tenuous }
         else if pressure < 1.0e4 { PlanetAtmospherePressureRegime::Thin }
@@ -1223,6 +1228,8 @@ mod tests {
         assert!(temperate.atmosphere_present);
         assert!(temperate.earth_like_surface_candidate);
         assert!(temperate.surface_liquid_water_compatible);
+        let surface_k = temperate.estimated_surface_temperature_k.unwrap();
+        assert!((280.0..=300.0).contains(&surface_k), "Earth-reference grey greenhouse calibration drifted: {surface_k} K");
 
         let dense_co2_mass = 6.0e21;
         let dense_co2_atmosphere = make_atmosphere(
@@ -1237,6 +1244,16 @@ mod tests {
         assert_eq!(dense.pressure_regime, PlanetAtmospherePressureRegime::Extreme);
         assert!(!dense.earth_like_surface_candidate);
         assert!(dense.estimated_surface_temperature_k.unwrap() > 320.0);
+
+        let trace_mass = 1.0e12;
+        let trace_atmosphere = make_atmosphere(trace_mass, 0.0, trace_mass, 0.0);
+        let trace_class = make_classification(trace_mass);
+        let effectively_airless = assess_surface_environment(
+            &trace_class, &trace_atmosphere, trace_atmosphere.final_planet_mass_kg,
+            6.371e6, &composition,
+        ).unwrap();
+        assert_eq!(effectively_airless.pressure_regime, PlanetAtmospherePressureRegime::Airless);
+        assert!(!effectively_airless.atmosphere_present);
     }
 
     #[test]
