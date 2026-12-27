@@ -56,10 +56,13 @@ fn generate_ten_cloud_complex_and_component_population() {
             let surface_environment=planet.game_data.get("surfaceEnvironment").expect("planet surface environment");
             let calibration=surface_environment.get("atmosphericCalibration").expect("planet atmosphere calibration");
             planet_atmosphere_calibrations+=1;
-            if atmosphere>0.0 {
+            let calibration_pressure=calibration.get("surfacePressurePa").and_then(Value::as_f64).unwrap_or(0.0);
+            if atmosphere>0.0 && calibration_pressure>=1.0 {
                 assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|!layers.is_empty()),
-                    "Planet {} must have a calibrated vertical atmosphere when gas is present.",planet.id);
-                assert!(calibration.get("surfacePressurePa").and_then(Value::as_f64).unwrap_or(0.0)>0.0);
+                    "Planet {} must have a calibrated vertical atmosphere when resolved gas pressure is at least 1 Pa.",planet.id);
+            } else {
+                assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|layers.is_empty()),
+                    "Planet {} below the 1 Pa threshold must not receive a synthetic resolved atmosphere.",planet.id);
             }
             total_envelope+=hhe; total_secondary_atmosphere+=secondary; total_atmosphere+=atmosphere;
             if a.get("solidMassKg").is_some()&&a.get("gasEnvelopeMassKg").is_some(){ledger_count+=1;}
@@ -90,7 +93,7 @@ fn generate_ten_cloud_complex_and_component_population() {
             }else{assert!(structure.get("crust").is_some_and(|x|!x.is_null()));rocky+=1;}
             if p.get("atmosphereRegime").and_then(Value::as_str)==Some("profiled"){
                 assert!(p.get("atmosphereProfile").is_some_and(|x|!x.is_null()));
-                let calibration=p.get("atmosphereCalibration").expect("moon atmosphere calibration");
+                let calibration=p.get("atmosphereCalibration").or_else(||p.get("export").and_then(|export|export.get("atmosphereCalibration"))).expect("moon atmosphere calibration");
                 assert!(calibration.get("layers").and_then(Value::as_array).is_some_and(|layers|!layers.is_empty()));
                 moon_atmospheres+=1;moon_calibrated_atmospheres+=1;
             }
