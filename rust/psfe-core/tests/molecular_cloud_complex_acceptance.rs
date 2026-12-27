@@ -1,0 +1,191 @@
+use psfe_core::molecular_cloud_complex::{generate_molecular_cloud_complex,MolecularCloudComplexConfig};
+use psfe_core::stellar_population::{generate_stellar_population_systems_with_gas_parameters,PopulationBatchConfig,PopulationScenario};
+use serde_json::{json,Value};
+use std::collections::BTreeMap;
+
+fn quantile(v:&mut [f64],q:f64)->f64 { if v.is_empty(){return 0.0;} v.sort_by(f64::total_cmp); v[((v.len()-1) as f64*q).round() as usize] }
+
+#[test]
+fn generate_ten_cloud_complex_and_component_population() {
+    let index=std::env::var("PSFE_CLOUD_INDEX").ok().and_then(|x|x.parse::<usize>().ok()).unwrap_or(1);
+    assert!((1..=10).contains(&index));
+    let seed=std::env::var("PSFE_CLOUD_SEED").unwrap_or_else(|_|format!("astral1-ten-cloud-complex-{index}"));
+    let runaway_exponent=std::env::var("PSFE_RUNAWAY_EXPONENT").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);
+    assert!(runaway_exponent.is_finite()&&runaway_exponent>=0.0);
+    let maximum_envelope_ratio=std::env::var("PSFE_MAX_ENVELOPE_TO_CORE_RATIO").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.1);
+    assert!(maximum_envelope_ratio.is_finite()&&maximum_envelope_ratio>0.0);
+    let complex=generate_molecular_cloud_complex(&MolecularCloudComplexConfig{
+        seed:"astral1-ten-ordinary-cloud-complex-20261227".into(),cloud_count:10,
+        cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,
+        complex_radius_pc:20.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000
+    }).expect("ten-cloud complex must assemble");
+    assert!(complex.audit.relative_energy_error<0.05);
+    let config=PopulationBatchConfig{
+        seed:seed.clone(),scenario:PopulationScenario::MolecularCloud,star_count:0,parallelism:4,
+        cluster_half_mass_radius_pc:3.0,mean_metallicity_dex:0.0,metallicity_scatter_dex:0.12,
+        virial_ratio:0.5,molecular_cloud_radius_pc:10.0,molecular_cloud_temperature_k:12.0,
+        global_star_formation_efficiency:0.002,cloud_mass_solar:10_000.0,nebula_clump_count:6
+    };
+    let result=generate_stellar_population_systems_with_gas_parameters(&config,runaway_exponent,maximum_envelope_ratio).expect("ordinary cloud PSFE generation must complete");
+    assert_eq!(result.generated_star_count,result.completed_system_count+result.incomplete_system_count,
+        "every generated star must be accounted for as completed or incomplete");
+    let mut classes=BTreeMap::<String,usize>::new();
+    let mut envelope=Vec::<f64>::new();
+    let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut total_atmosphere=0.0; let mut total_secondary_atmosphere=0.0; let mut ledger_count=0;
+    let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
+    let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut ocean_candidates=0;
+    for system in &result.systems { for planet in &system.planets {
+        let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
+        *classes.entry(class.clone()).or_default()+=1;
+        total_planet_mass+=planet.mass_kg;
+        let classified_hhe_fraction=planet.game_data.get("classification")
+            .and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64);
+        if let Some(a)=planet.game_data.get("atmosphere"){
+            if let Some(x)=a.get("solidMassKg").and_then(Value::as_f64){total_solid+=x;}
+            let hhe=a.get("gasEnvelopeMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            if let Some(classified_fraction)=classified_hhe_fraction {
+                let expected_hhe_fraction=hhe/planet.mass_kg;
+                assert!((classified_fraction-expected_hhe_fraction).abs()
+                    <= 1.0e-8*expected_hhe_fraction.max(1.0e-12),
+                    "Planet {} classification must use H/He envelope mass, not total atmosphere.",
+                    planet.id);
+                envelope.push(classified_fraction);
+            }
+            let secondary=a.get("secondaryAtmosphereMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            let atmosphere=a.get("atmosphericMassKg").and_then(Value::as_f64).unwrap_or(hhe+secondary);
+            total_envelope+=hhe; total_secondary_atmosphere+=secondary; total_atmosphere+=atmosphere;
+            if a.get("solidMassKg").is_some()&&a.get("gasEnvelopeMassKg").is_some(){ledger_count+=1;}
+            let terrestrial=matches!(class.as_str(),"rocky"|"super-earth"|"mercury-like"|"ocean-world-candidate"|"icy-world");
+            if terrestrial {
+                terrestrial_count+=1;
+                if atmosphere>0.0 {terrestrial_with_atmosphere+=1;}
+                if secondary>0.0 {terrestrial_with_secondary+=1;}
+            }
+            let mass_earth=planet.mass_kg/5.9722e24;
+            if (0.5..=2.0).contains(&mass_earth) {
+                earth_mass_range_count+=1;
+                if atmosphere>0.0 {earth_mass_range_with_atmosphere+=1;}
+            }
+        }
+        let passports=planet.game_data.get("satellitePassports").and_then(Value::as_object).expect("moon passport map");
+        assert_eq!(passports.len(),planet.satellite_count);
+        for moon in &planet.satellites {
+            let p=passports.get(&moon.id).expect("moon passport");
+            moon_passports+=1;
+            let interior=p.get("interior").expect("moon interior");
+            assert!(interior.get("layers").and_then(Value::as_array).is_some_and(|x|!x.is_empty()));
+            moon_interiors+=1;
+            let structure=p.get("planetaryStructure").expect("moon surface structure");
+            if structure.get("archetype").and_then(Value::as_str)==Some("icy"){
+                assert!(structure.get("surfaceRegions").and_then(Value::as_array).is_some_and(|x|!x.is_empty())); icy+=1;
+                if p.get("iceShell").and_then(|x|x.get("subsurfaceOcean")).and_then(|x|x.get("status")).and_then(Value::as_str)==Some("candidate"){ocean_candidates+=1;}
+            }else{assert!(structure.get("crust").is_some_and(|x|!x.is_null()));rocky+=1;}
+            if p.get("atmosphereRegime").and_then(Value::as_str)==Some("profiled"){assert!(p.get("atmosphereProfile").is_some_and(|x|!x.is_null()));moon_atmospheres+=1;}
+        }
+    }}
+    assert_eq!(moon_passports,result.total_satellite_count);
+    assert_eq!(moon_interiors,result.total_satellite_count);
+    assert_eq!(rocky+icy,result.total_satellite_count);
+
+    let mut disk_ratios=Vec::new(); let mut stellar_mass=0.0; let mut disk_mass=0.0; let mut gas_mass=0.0; let mut dust_mass=0.0;
+    for s in &result.systems{
+        stellar_mass+=s.stellar_mass_solar; disk_mass+=s.disk_mass_solar;
+        disk_ratios.push(s.disk_mass_solar/s.stellar_mass_solar);
+        let z=10.0_f64.powf(s.metallicity_dex);
+        let gd=100.0/z;
+        dust_mass+=s.disk_mass_solar/(1.0+gd); gas_mass+=s.disk_mass_solar-s.disk_mass_solar/(1.0+gd);
+    }
+    let mut e=envelope.clone(); let env_p10=quantile(&mut e,0.1); let mut e=envelope.clone(); let env_med=quantile(&mut e,0.5); let mut e=envelope.clone(); let env_p90=quantile(&mut e,0.9); let env_max=envelope.iter().copied().fold(0.0_f64,f64::max);
+    let mut d=disk_ratios.clone(); let disk_p10=quantile(&mut d,0.1); let mut d=disk_ratios.clone(); let disk_med=quantile(&mut d,0.5); let mut d=disk_ratios.clone(); let disk_p90=quantile(&mut d,0.9);
+    let gas_accretion_audits=result.systems.iter().filter_map(|system| {
+        system.gas_accretion_audit.as_ref().map(|audit| json!({
+            "starId":system.star_id,
+            "diskLifetimeMyr":system.disk_lifetime_myr,
+            "audit":audit
+        }))
+    }).collect::<Vec<_>>();
+    let mut radial_cells=Vec::<f64>::new();
+    let mut annular_masses=Vec::<f64>::new();
+    let mut satellite_diag=BTreeMap::<String,f64>::new();
+    for system in &result.systems {
+        let Some(snapshot)=system.satellite_systems.as_ref() else {continue;};
+        let Some(parents)=snapshot.get("planets").and_then(Value::as_array) else {continue;};
+        for parent in parents {
+            let Some(formation)=parent.get("formation").filter(|x|!x.is_null()) else {continue;};
+            radial_cells.push(formation.get("radialCellCount").and_then(Value::as_f64).unwrap_or(0.0));
+            if let Some(masses)=formation.get("annularSolidMassKg").and_then(Value::as_array) {
+                annular_masses.extend(masses.iter().filter_map(Value::as_f64));
+            }
+            for (key,field) in [
+                ("parentSystemsWithFormation","parentMassKg"),
+                ("localPeakCount","localPeakCount"),
+                ("candidateAnnulusCount","candidateAnnulusCount"),
+                ("rejectedByMinimumMassCount","rejectedByMinimumMassCount"),
+                ("rejectedByMinimumMassKg","rejectedByMinimumMassKg"),
+                ("massInsideRocheLimitKg","massInsideRocheLimitKg"),
+                ("annuliExcludedByRocheCount","annuliExcludedByRocheCount"),
+                ("massOutsideHillStabilityKg","massOutsideHillStabilityKg"),
+                ("annuliExcludedByHillCount","annuliExcludedByHillCount"),
+                ("rejectedByHillSpacingCount","rejectedByHillSpacingCount"),
+                ("rejectedByHillSpacingMassKg","rejectedByHillSpacingMassKg"),
+                ("stableRegionSolidMassKg","stableRegionSolidMassKg"),
+                ("ringReservoirMassKg","ringReservoirMassKg"),
+                ("formedSatelliteMassKg","formedSatelliteMassKg"),
+                ("remainingDiskSolidMassKg","remainingDiskSolidMassKg"),
+                ("massConservationErrorKg","massConservationErrorKg")
+            ] {
+                let value=if key=="parentSystemsWithFormation" {1.0}
+                    else {formation.get(field).and_then(Value::as_f64).unwrap_or(0.0)};
+                *satellite_diag.entry(key.to_owned()).or_default()+=value;
+            }
+        }
+    }
+    let mut cells=radial_cells.clone();
+    let cell_min=cells.iter().copied().fold(f64::INFINITY,f64::min);
+    let cell_max=cells.iter().copied().fold(0.0_f64,f64::max);
+    let cell_median=quantile(&mut cells,0.5);
+    let mut annular=annular_masses.clone();
+    let annular_p10=quantile(&mut annular,0.1);
+    let mut annular=annular_masses.clone();
+    let annular_median=quantile(&mut annular,0.5);
+    let mut annular=annular_masses.clone();
+    let annular_p90=quantile(&mut annular,0.9);
+    let annular_max=annular_masses.iter().copied().fold(0.0_f64,f64::max);
+    let satellite_formation_diagnostics=json!({
+        "parentSystemsWithFormation":satellite_diag.get("parentSystemsWithFormation").copied().unwrap_or(0.0),
+        "radialCellCount":{"total":radial_cells.iter().sum::<f64>(),"min":if radial_cells.is_empty(){0.0}else{cell_min},"median":cell_median,"max":cell_max},
+        "annularMassDistributionKg":{"sampleCount":annular_masses.len(),"p10":annular_p10,"median":annular_median,"p90":annular_p90,"max":annular_max},
+        "localPeakCount":satellite_diag.get("localPeakCount").copied().unwrap_or(0.0),
+        "candidateAnnulusCount":satellite_diag.get("candidateAnnulusCount").copied().unwrap_or(0.0),
+        "rejectedByMinimumMassCount":satellite_diag.get("rejectedByMinimumMassCount").copied().unwrap_or(0.0),
+        "rejectedByMinimumMassKg":satellite_diag.get("rejectedByMinimumMassKg").copied().unwrap_or(0.0),
+        "massInsideRocheLimitKg":satellite_diag.get("massInsideRocheLimitKg").copied().unwrap_or(0.0),
+        "annuliExcludedByRocheCount":satellite_diag.get("annuliExcludedByRocheCount").copied().unwrap_or(0.0),
+        "massOutsideHillStabilityKg":satellite_diag.get("massOutsideHillStabilityKg").copied().unwrap_or(0.0),
+        "annuliExcludedByHillCount":satellite_diag.get("annuliExcludedByHillCount").copied().unwrap_or(0.0),
+        "rejectedByHillSpacingCount":satellite_diag.get("rejectedByHillSpacingCount").copied().unwrap_or(0.0),
+        "rejectedByHillSpacingMassKg":satellite_diag.get("rejectedByHillSpacingMassKg").copied().unwrap_or(0.0),
+        "stableRegionSolidMassKg":satellite_diag.get("stableRegionSolidMassKg").copied().unwrap_or(0.0),
+        "ringReservoirMassKg":satellite_diag.get("ringReservoirMassKg").copied().unwrap_or(0.0),
+        "formedSatelliteMassKg":satellite_diag.get("formedSatelliteMassKg").copied().unwrap_or(0.0),
+        "remainingDiskSolidMassKg":satellite_diag.get("remainingDiskSolidMassKg").copied().unwrap_or(0.0),
+        "massConservationErrorKg":satellite_diag.get("massConservationErrorKg").copied().unwrap_or(0.0)
+    });
+    let report=json!({
+        "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":maximum_envelope_ratio,
+        "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
+        "population":{"generatedStars":result.generated_star_count,"completedSystems":result.completed_system_count,"incompleteSystems":result.incomplete_system_count,"totalPlanets":result.total_planet_count,"totalSatellites":result.total_satellite_count,"totalRuntimeMs":result.total_wall_time_milliseconds,"parallelism":result.parallelism_used},
+        "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
+        "gasAccretionPopulationAudit":{"starCount":gas_accretion_audits.len(),"systems":gas_accretion_audits},
+        "planetEnvelopeAudit":{"classCounts":classes,"planetCount":result.total_planet_count,"planetCountWithMassLedger":ledger_count,"totalPlanetMassKg":total_planet_mass,"totalSolidMassKg":total_solid,"totalGasEnvelopeMassKg":total_envelope,"totalAtmosphereMassKg":total_atmosphere,"totalSecondaryAtmosphereMassKg":total_secondary_atmosphere,"massLedgerResidualKg":total_planet_mass-total_solid-total_atmosphere,"atmosphereBreakdownResidualKg":total_atmosphere-total_envelope-total_secondary_atmosphere,"gasEnvelopeMassFraction":{"sampleCount":envelope.len(),"p10":env_p10,"median":env_med,"p90":env_p90,"max":env_max}},
+        "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
+        "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"oceanCandidates":ocean_candidates},
+        "satelliteFormationDiagnostics":satellite_formation_diagnostics,
+        "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","Cloud-cloud hydrodynamics, shocks, turbulence, magnetic fields, radiation feedback and gas mass exchange are not modelled.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
+    });
+    let path=std::env::var_os("PSFE_REPORT_PATH").map(std::path::PathBuf::from).unwrap_or_else(||std::env::temp_dir().join(format!("psfe-complex-cloud-{index}.json")));
+    let bytes=serde_json::to_vec(&report).expect("report serialization");
+    std::fs::write(&path,&bytes).unwrap_or_else(|e|panic!("report write failed: {e}"));
+    println!("PSFE_COMPLEX_REPORT_FILE={}",path.display());
+    println!("PSFE_COMPLEX_REPORT_SUMMARY cloud={} stars={} planets={} moons={} bytes={}",index,result.generated_star_count,result.total_planet_count,result.total_satellite_count,bytes.len());
+}

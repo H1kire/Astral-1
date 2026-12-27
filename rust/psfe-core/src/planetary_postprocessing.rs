@@ -1,0 +1,1394 @@
+//! Integrated Stage 10C planetary post-processing.
+//! Composes the migrated finite gas allocation, atmosphere, interior, thermal,
+//! material-ledger, universal-structure and classification models.
+//! The disk's condensed-solid composition is supplied per embryo by the caller;
+//! this keeps the Rust boundary independent of the TypeScript disk object graph.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use crate::gas_reservoir_allocation::{
+    allocate_nebular_gas, GasReservoirAllocationInput, GasReservoirAllocationSnapshot,
+    GasReservoirBody,
+};
+use crate::planetary_atmosphere::{
+    evolve_planetary_atmosphere, AtmosphereEvolutionInput, AtmosphereEvolutionSnapshot,
+    AtmosphericSpeciesFractions, VolatileSpeciesFractions,
+};
+use crate::planetary_physics::{
+    build_celestial_body_structure, create_body_material_inventory,
+    model_planetary_interior, BodyMaterialInventory, BodyMaterialInventoryInput,
+    MaterialComponentMass, MaterialPhase, MaterialReservoirInput, MaterialReservoirKind,
+    CelestialBodyKind, CelestialBodyStructureInput, CelestialBodyStructureSnapshot,
+    CelestialMaterialFraction, CelestialStructureLayerInput, InteriorLayerKind,
+    InteriorModelInput, InteriorModelSnapshot, PlanetaryThermalEvolutionInput,
+    PlanetaryThermalEvolutionSnapshot, SolidCompositionFractions,
+};
+use crate::planetary_material_composition::{
+    resolve_planetary_layered_material_composition, resolve_atmospheric_elemental_inventory,
+    AtmosphericElementalInventoryInput, AtmosphericElementalInventorySnapshot,
+    PlanetaryLayeredMaterialCompositionSnapshot, PlanetaryMaterialCompositionInput,
+    SolidMaterialMassFractions,
+};
+use crate::planet_classification::{
+    classify_planet, PlanetClassificationInput, PlanetClassificationResult,
+    SolidCompositionFractions as ClassificationComposition,
+};
+
+const YEAR_SECONDS: f64 = 365.25 * 24.0 * 60.0 * 60.0;
+const EARTH_MASS_KG: f64 = 5.9722e24;
+const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
+const RUNAWAY_CROSSOVER_ENVELOPE_TO_CORE_MASS_RATIO: f64 = 0.1;
+const GRAVITATIONAL_CONSTANT: f64 = 6.67430e-11;
+
+/// Диагностический кадр переноса газа из CPD на родительскую планету.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CircumplanetaryAccretionHistoryFrame {
+    pub elapsed_time_seconds: f64,
+    pub cumulative_accreted_mass_kg: f64,
+    pub remaining_disk_gas_mass_kg: f64,
+    pub instantaneous_accretion_rate_kg_s: f64,
+    pub accretion_luminosity_w: f64,
+    pub cumulative_gravitational_energy_j: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostProcessingComposition {
+    pub iron: f64,
+    pub silicates: f64,
+    pub water_ice: f64,
+    pub carbonaceous: f64,
+}
+impl From<&PostProcessingComposition> for SolidCompositionFractions {
+    fn from(c: &PostProcessingComposition) -> Self {
+        Self { iron: c.iron, silicates: c.silicates, water_ice: c.water_ice, carbonaceous: c.carbonaceous }
+    }
+}
+impl From<&PostProcessingComposition> for ClassificationComposition {
+    fn from(c: &PostProcessingComposition) -> Self {
+        Self { iron: c.iron, silicates: c.silicates, water_ice: c.water_ice, carbonaceous: c.carbonaceous }
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlanetAtmospherePressureRegime { Airless, Tenuous, Thin, Moderate, Dense, Extreme }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetSurfaceEnvironmentSnapshot {
+    pub atmosphere_present: bool,
+    pub pressure_regime: PlanetAtmospherePressureRegime,
+    pub surface_pressure_pa: f64,
+    pub surface_pressure_bar: f64,
+    pub surface_gravity_m_s2: f64,
+    pub equilibrium_temperature_k: f64,
+    pub estimated_surface_temperature_k: Option<f64>,
+    pub greenhouse_optical_depth: f64,
+    pub hydrogen_helium_mass_fraction_of_planet: f64,
+    pub water_vapour_mass_fraction_of_atmosphere: f64,
+    pub carbon_dioxide_mass_fraction_of_atmosphere: f64,
+    pub nitrogen_mass_fraction_of_atmosphere: f64,
+    pub has_accessible_solid_surface: bool,
+    pub temperate_surface_candidate: bool,
+    pub surface_liquid_water_compatible: bool,
+    pub earth_like_surface_candidate: bool,
+    pub caveats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostProcessingEmbryo {
+    pub id: String,
+    pub mass_kg: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub solid_composition: PostProcessingComposition,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessingInput {
+    pub stellar_mass_kg: f64,
+    pub stellar_luminosity_w: f64,
+    pub stellar_age_at_start_seconds: f64,
+    pub endpoint_age_seconds: f64,
+    pub remaining_disk_lifetime_seconds: f64,
+    pub disk_alpha_viscosity: f64,
+    pub radial_edges_m: Vec<f64>,
+    pub gas_surface_density_kg_m2: Vec<f64>,
+    pub temperature_k: Vec<f64>,
+    pub embryos: Vec<PostProcessingEmbryo>,
+    pub pre_accreted_envelope_mass_kg_by_body: Option<BTreeMap<String, f64>>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessedBody {
+    pub id: String,
+    pub initial_solid_mass_kg: f64,
+    pub solid_mass_kg: f64,
+    pub final_mass_kg: f64,
+    pub gas_envelope_mass_fraction: f64,
+    pub semi_major_axis_m: f64,
+    pub eccentricity: f64,
+    pub inclination_rad: f64,
+    pub physical_radius_m: f64,
+    pub bulk_density_kg_m3: f64,
+    pub gas_available_kg: f64,
+    pub nebular_gas_captured_kg: f64,
+    pub circumplanetary_gas_accreted_kg: f64,
+    pub circumplanetary_accretion_energy_j: f64,
+    pub circumplanetary_gas_accretion_history: Vec<CircumplanetaryAccretionHistoryFrame>,
+    pub gas_accretion_rate_limit_kg_per_second: f64,
+    pub gap_supply_reduction_factor: f64,
+    pub solid_composition: PostProcessingComposition,
+    pub material_inventory: BodyMaterialInventory,
+    pub layered_material_composition: PlanetaryLayeredMaterialCompositionSnapshot,
+    pub atmospheric_elemental_inventory: AtmosphericElementalInventorySnapshot,
+    pub structure: CelestialBodyStructureSnapshot,
+    pub classification: PlanetClassificationResult,
+    #[serde(default)]
+    pub surface_environment: Option<PlanetSurfaceEnvironmentSnapshot>,
+    pub interior: InteriorModelSnapshot,
+    pub interior_phase_profile: crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
+    #[serde(default)]
+    pub giant_structure: Option<crate::planetary_giant_eos::UnifiedGiantStructureSnapshot>,
+    #[serde(default)]
+    pub giant_envelope: Option<crate::planetary_giant_envelope::GiantEnvelopeSnapshot>,
+    pub atmosphere: AtmosphereEvolutionSnapshot,
+    pub thermal: PlanetaryThermalEvolutionSnapshot,
+    pub caveats: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanetaryPostProcessingSnapshot {
+    pub gas_allocation: GasReservoirAllocationSnapshot,
+    pub bodies: Vec<PlanetaryPostProcessedBody>,
+    pub total_solid_mass_kg: f64,
+    pub total_final_mass_kg: f64,
+    pub total_gas_captured_kg: f64,
+    pub total_circumplanetary_gas_accreted_kg: f64,
+    pub total_circumplanetary_accretion_energy_j: f64,
+    pub total_gas_escaped_kg: f64,
+    pub unallocated_nebular_gas_kg: f64,
+    pub mass_conservation_error_kg: f64,
+    pub caveats: Vec<String>,
+}
+
+fn estimate_outgassing_fraction(solid_mass_kg: f64, equilibrium_temperature_k: f64) -> f64 {
+    let mass_in_earths = (solid_mass_kg / EARTH_MASS_KG).clamp(0.01, 100.0);
+    let thermal_ratio = (equilibrium_temperature_k / 255.0).clamp(0.1, 4.0);
+    // A small accessible fraction of the bulk volatile reservoir is degassed.
+    // Thermal activity raises release; weak gravity strongly limits retained release.
+    (1.0e-7 + 1.0e-5 * mass_in_earths.powf(1.2) * thermal_ratio.powi(2))
+        .clamp(1.0e-7, 5.0e-4)
+}
+
+fn assess_surface_environment(
+    classification: &PlanetClassificationResult,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    total_mass_kg: f64,
+    radius_m: f64,
+    composition: &PostProcessingComposition,
+) -> Result<PlanetSurfaceEnvironmentSnapshot, String> {
+    positive(total_mass_kg, "surfaceEnvironment.totalMassKg")?;
+    positive(radius_m, "surfaceEnvironment.radiusM")?;
+    let gravity = GRAVITATIONAL_CONSTANT * total_mass_kg / radius_m.powi(2);
+    let area = 4.0 * std::f64::consts::PI * radius_m.powi(2);
+    let atmosphere_mass = atmosphere.atmospheric_mass_kg;
+    let pressure = if atmosphere_mass > 0.0 { atmosphere_mass * gravity / area } else { 0.0 };
+    let species = &atmosphere.species_mass_kg;
+    let fraction = |mass: f64| if atmosphere_mass > 0.0 { (mass / atmosphere_mass).clamp(0.0, 1.0) } else { 0.0 };
+    let hhe = fraction(species.hydrogen_helium_kg);
+    let water = fraction(species.water_vapour_kg);
+    let co2 = fraction(species.carbon_dioxide_kg);
+    let nitrogen = fraction(species.nitrogen_kg);
+    let column_mass = if gravity > 0.0 { pressure / gravity } else { 0.0 };
+    // Grey coefficients are calibrated game parameters. A 0.05 scale keeps
+    // the single-column estimate near terrestrial greenhouse magnitudes.
+    let pressure_broadening = (pressure / 1.0e5).max(0.01).powf(0.15).clamp(0.5, 4.0);
+    let opacity = hhe * 2.0e-4 + water * 1.0e-1 + co2 * 8.0e-2 + nitrogen * 2.0e-5;
+    // Calibrated against a 1-bar N2-dominated terrestrial reference column:
+    // the grey proxy should reproduce a modest ~33 K greenhouse increment,
+    // while retaining logarithmic saturation at high optical depth.
+    let raw_optical_depth = column_mass * opacity * 0.125 * pressure_broadening;
+    // Log saturation approximates the diminishing contribution of already-saturated
+    // broadband absorption bands in this single-column climate proxy.
+    let optical_depth = raw_optical_depth.ln_1p().clamp(0.0, 20.0);
+    // Below 1 Pa the residual gas column is dynamically/observationally negligible
+    // for this generation-time surface classification and is treated as effectively airless.
+    let has_atmosphere = atmosphere_mass > 0.0 && pressure >= 1.0;
+    let pressure_regime = if !has_atmosphere { PlanetAtmospherePressureRegime::Airless }
+        else if pressure < 1.0 { PlanetAtmospherePressureRegime::Tenuous }
+        else if pressure < 1.0e4 { PlanetAtmospherePressureRegime::Thin }
+        else if pressure < 1.0e6 { PlanetAtmospherePressureRegime::Moderate }
+        else if pressure < 1.0e8 { PlanetAtmospherePressureRegime::Dense }
+        else { PlanetAtmospherePressureRegime::Extreme };
+    use crate::planet_classification::PlanetClass;
+    let has_solid_surface = !matches!(&classification.classification,
+        PlanetClass::MiniNeptune | PlanetClass::IceGiant | PlanetClass::GasGiant);
+    let surface_temperature = if has_solid_surface {
+        Some(atmosphere.equilibrium_temperature_k * (1.0 + 0.75 * optical_depth).powf(0.25))
+    } else { None };
+    let temperature = surface_temperature.unwrap_or(atmosphere.equilibrium_temperature_k);
+    let mass_earth = total_mass_kg / EARTH_MASS_KG;
+    let radius_earth = radius_m / 6.371e6;
+    let temperate = has_solid_surface && has_atmosphere && pressure >= 1.0e4
+        && (250.0..=340.0).contains(&temperature);
+    let water_compatible = has_solid_surface && has_atmosphere && composition.water_ice >= 0.01
+        && temperature >= 273.0 && temperature <= 373.0 && pressure >= 611.0;
+    let earth_like = has_solid_surface && (0.5..=2.0).contains(&mass_earth)
+        && (0.8..=1.25).contains(&radius_earth)
+        && (3.0e4..=3.0e5).contains(&pressure)
+        && (250.0..=320.0).contains(&temperature)
+        && atmosphere.gas_envelope_mass_kg / total_mass_kg < 0.01
+        && composition.water_ice >= 0.01;
+    Ok(PlanetSurfaceEnvironmentSnapshot {
+        atmosphere_present: has_atmosphere,
+        pressure_regime,
+        surface_pressure_pa: pressure,
+        surface_pressure_bar: pressure / 1.0e5,
+        surface_gravity_m_s2: gravity,
+        equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        estimated_surface_temperature_k: surface_temperature,
+        greenhouse_optical_depth: optical_depth,
+        hydrogen_helium_mass_fraction_of_planet: atmosphere.gas_envelope_mass_kg / total_mass_kg,
+        water_vapour_mass_fraction_of_atmosphere: water,
+        carbon_dioxide_mass_fraction_of_atmosphere: co2,
+        nitrogen_mass_fraction_of_atmosphere: nitrogen,
+        has_accessible_solid_surface: has_solid_surface,
+        temperate_surface_candidate: temperate,
+        surface_liquid_water_compatible: water_compatible,
+        earth_like_surface_candidate: earth_like,
+        caveats: vec![
+            "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
+            "Surface temperature is a reduced-order grey greenhouse estimate using log-saturated provisional broadband opacities, not a climate or radiative-convective equilibrium solution.".into(),
+            "Liquid-water compatibility and Earth-like status are candidate flags only; oceans, surface chemistry, clouds, photochemistry, magnetic shielding and long-term climate stability are not resolved.".into(),
+            if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }
+            else { "A deep volatile/H/He envelope has no accessible solid surface in this assessment; equilibrium temperature is reported instead of a solid-surface temperature.".into() },
+        ],
+    })
+}
+
+fn positive(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v <= 0.0 { Err(format!("{name} must be finite and positive.")) } else { Ok(()) }
+}
+fn non_negative(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v < 0.0 { Err(format!("{name} must be finite and non-negative.")) } else { Ok(()) }
+}
+fn equilibrium_temperature_k(luminosity_w: f64, semi_major_axis_m: f64) -> f64 {
+    (luminosity_w * 0.7 / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * semi_major_axis_m.powi(2))).powf(0.25)
+}
+
+/// Estimate a static bulk radius from separately accounted solid and envelope volumes.
+/// The envelope mean density is a game-scale closure, not a resolved H/He EOS.
+fn estimate_bulk_density_and_radius(
+    total_mass_kg: f64,
+    solid_mass_kg: f64,
+    envelope_mass_kg: f64,
+    solid_density_kg_m3: f64,
+    equilibrium_temperature_k: f64,
+) -> Result<(f64, f64), String> {
+    positive(total_mass_kg, "totalMassKg")?;
+    positive(solid_mass_kg, "solidMassKg")?;
+    non_negative(envelope_mass_kg, "envelopeMassKg")?;
+    positive(solid_density_kg_m3, "solidDensityKgM3")?;
+    positive(equilibrium_temperature_k, "equilibriumTemperatureK")?;
+    if (solid_mass_kg + envelope_mass_kg - total_mass_kg).abs() > total_mass_kg.max(1.0) * 1.0e-8 {
+        return Err("Solid and envelope masses must close before radius estimation.".into());
+    }
+    let mass_earth = total_mass_kg / EARTH_MASS_KG;
+    let envelope_reference_density = if mass_earth >= 50.0 { 700.0 }
+        else if mass_earth >= 10.0 { 450.0 }
+        else if mass_earth >= 2.0 { 300.0 }
+        else { 180.0 };
+    let temperature_expansion = (equilibrium_temperature_k / 300.0).powf(0.15).clamp(0.75, 2.0);
+    let envelope_mean_density = envelope_reference_density / temperature_expansion;
+    let solid_volume = solid_mass_kg / solid_density_kg_m3;
+    let envelope_volume = if envelope_mass_kg > 0.0 { envelope_mass_kg / envelope_mean_density } else { 0.0 };
+    let total_volume = solid_volume + envelope_volume;
+    positive(total_volume, "planetaryTotalVolumeM3")?;
+    let density = total_mass_kg / total_volume;
+    let radius = (3.0 * total_volume / (4.0 * std::f64::consts::PI)).cbrt();
+    Ok((density, radius))
+}
+fn validate_composition(c: &PostProcessingComposition, id: &str) -> Result<(), String> {
+    let v = [c.iron, c.silicates, c.water_ice, c.carbonaceous];
+    if v.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0) || (v.iter().sum::<f64>() - 1.0).abs() > 1e-6 {
+        return Err(format!("Embryo {id} solidComposition fractions must be in [0,1] and sum to 1."));
+    }
+    Ok(())
+}
+fn gas_supply_at(
+    input: &PlanetaryPostProcessingInput,
+    body: &PostProcessingEmbryo,
+    gas_available_kg: f64,
+    disk_gas_lifetime_seconds: f64,
+) -> Result<(f64, f64), String> {
+    let mut cell = input.radial_edges_m.len() - 2;
+    for index in 0..input.radial_edges_m.len() - 1 {
+        if body.semi_major_axis_m >= input.radial_edges_m[index] && body.semi_major_axis_m < input.radial_edges_m[index + 1] {
+            cell = index;
+            break;
+        }
+    }
+    let temperature = input.temperature_k[cell];
+    let sigma = input.gas_surface_density_kg_m2[cell];
+    positive(temperature, &format!("temperatureK[{cell}]"))?;
+    non_negative(sigma, &format!("gasSurfaceDensityKgM2[{cell}]"))?;
+    let sound_speed = (1.380649e-23 * temperature / (2.34 * 1.67262192369e-27)).sqrt();
+    let omega = (6.6743e-11 * input.stellar_mass_kg / body.semi_major_axis_m.powi(3)).sqrt();
+    let scale_height = sound_speed / omega;
+    let aspect_ratio = scale_height / body.semi_major_axis_m;
+    let viscosity = input.disk_alpha_viscosity * sound_speed * scale_height;
+    let unperturbed = 3.0 * std::f64::consts::PI * viscosity * sigma;
+    let mass_ratio = body.mass_kg / input.stellar_mass_kg;
+    let gap_parameter = mass_ratio.powi(2) /
+        (input.disk_alpha_viscosity * aspect_ratio.max(1e-6).powi(5));
+    let gap_reduction = 1.0 / (1.0 + 0.04 * gap_parameter);
+    let local_supply = unperturbed * gap_reduction;
+    let finite_rate = if disk_gas_lifetime_seconds > 0.0 { gas_available_kg / disk_gas_lifetime_seconds } else { 0.0 };
+    Ok((local_supply.min(finite_rate), gap_reduction))
+}
+fn build_structure(
+    body_id: &str,
+    interior: &InteriorModelSnapshot,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    composition: &PostProcessingComposition,
+) -> Result<CelestialBodyStructureSnapshot, String> {
+    let mut layers = Vec::new();
+    for layer in &interior.layers {
+        let samples: Vec<_> = interior.radial_profile.iter().filter(|s| s.layer == layer.kind).collect();
+        let mean_temperature = if samples.is_empty() { None } else {
+            Some(samples.iter().map(|s| s.temperature_k).sum::<f64>() / samples.len() as f64)
+        };
+        let mean_pressure = if samples.is_empty() { None } else {
+            Some(samples.iter().map(|s| s.pressure_pa).sum::<f64>() / samples.len() as f64)
+        };
+        let composition_fractions = match &layer.kind {
+            InteriorLayerKind::IronCore => vec![CelestialMaterialFraction { material_id: "iron".into(), mass_fraction: 1.0 }],
+            InteriorLayerKind::SilicateMantle => vec![CelestialMaterialFraction { material_id: "silicates".into(), mass_fraction: 1.0 }],
+            InteriorLayerKind::VolatileRichLayer => {
+                let total = composition.water_ice + composition.carbonaceous;
+                if total <= 0.0 { return Err(format!("Body {body_id} has an empty volatile layer.")); }
+                vec![
+                    CelestialMaterialFraction { material_id: "water-ice".into(), mass_fraction: composition.water_ice / total },
+                    CelestialMaterialFraction { material_id: "carbonaceous".into(), mass_fraction: composition.carbonaceous / total },
+                ]
+            }
+        };
+        layers.push(CelestialStructureLayerInput {
+            id: match &layer.kind { InteriorLayerKind::IronCore => "iron-core", InteriorLayerKind::SilicateMantle => "silicate-mantle", InteriorLayerKind::VolatileRichLayer => "volatile-rich-layer" }.into(),
+            mass_kg: layer.mass_kg,
+            phase: if layer.kind == InteriorLayerKind::VolatileRichLayer { MaterialPhase::Mixed } else { MaterialPhase::Solid },
+            bulk_density_kg_m3: Some(layer.mean_density_kg_m3),
+            temperature_k: mean_temperature,
+            pressure_pa: mean_pressure,
+            composition: composition_fractions,
+        });
+    }
+    if atmosphere.atmospheric_mass_kg > 0.0 {
+        let a = atmosphere.atmospheric_mass_kg;
+        let s = &atmosphere.species_mass_kg;
+        layers.push(CelestialStructureLayerInput {
+            id: "atmosphere".into(), mass_kg: a, phase: MaterialPhase::Gas,
+            bulk_density_kg_m3: None, temperature_k: Some(atmosphere.equilibrium_temperature_k), pressure_pa: None,
+            composition: vec![
+                CelestialMaterialFraction { material_id: "hydrogen-helium".into(), mass_fraction: s.hydrogen_helium_kg / a },
+                CelestialMaterialFraction { material_id: "water-vapour".into(), mass_fraction: s.water_vapour_kg / a },
+                CelestialMaterialFraction { material_id: "carbon-dioxide".into(), mass_fraction: s.carbon_dioxide_kg / a },
+                CelestialMaterialFraction { material_id: "nitrogen".into(), mass_fraction: s.nitrogen_kg / a },
+            ],
+        });
+    }
+    build_celestial_body_structure(&CelestialBodyStructureInput {
+        body_id: body_id.into(), body_kind: CelestialBodyKind::Planet,
+        geometry: if atmosphere.atmospheric_mass_kg > 0.0 { crate::planetary_physics::StructureGeometry::Unresolved } else { crate::planetary_physics::StructureGeometry::Spherical },
+        total_mass_kg: atmosphere.final_planet_mass_kg, layers, relative_mass_tolerance: None,
+    })
+}
+fn build_giant_envelope_snapshot(
+    body_id: &str,
+    classification: &PlanetClassificationResult,
+    total_mass_kg: f64,
+    physical_radius_m: f64,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<Option<crate::planetary_giant_envelope::GiantEnvelopeSnapshot>, String> {
+    use crate::planet_classification::PlanetClass;
+    use crate::planetary_giant_envelope::{build_giant_planet_envelope, GiantEnvelopeInput, GiantEnvelopeRegime};
+
+    let regime = match &classification.classification {
+        PlanetClass::GasGiant => GiantEnvelopeRegime::GasGiant,
+        PlanetClass::IceGiant => GiantEnvelopeRegime::IceGiant,
+        PlanetClass::MiniNeptune => GiantEnvelopeRegime::MiniNeptune,
+        _ => return Ok(None),
+    };
+    let species = &atmosphere.species_mass_kg;
+    let snapshot = build_giant_planet_envelope(&GiantEnvelopeInput {
+        body_id: body_id.into(),
+        regime,
+        total_mass_kg,
+        radius_m: physical_radius_m,
+        solid_mass_kg,
+        iron_mass_kg: solid_mass_kg * composition.iron,
+        silicate_mass_kg: solid_mass_kg * composition.silicates,
+        water_ice_mass_kg: solid_mass_kg * composition.water_ice,
+        carbonaceous_mass_kg: solid_mass_kg * composition.carbonaceous,
+        envelope_mass_kg: atmosphere.atmospheric_mass_kg,
+        equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        intrinsic_temperature_k: None,
+        hydrogen_helium_mass_kg: species.hydrogen_helium_kg,
+        water_vapour_mass_kg: species.water_vapour_kg,
+        carbon_dioxide_mass_kg: species.carbon_dioxide_kg,
+        nitrogen_mass_kg: species.nitrogen_kg,
+    })?;
+    Ok(Some(snapshot))
+}
+
+/// Build the unified hydrostatic solid-interior/H-He structure for classified gas and ice giants.
+fn build_unified_giant_structure_snapshot(
+    body_id: &str,
+    classification: &PlanetClassificationResult,
+    total_mass_kg: f64,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<Option<crate::planetary_giant_eos::UnifiedGiantStructureSnapshot>, String> {
+    use crate::planet_classification::PlanetClass;
+    use crate::planetary_giant_eos::{
+        model_unified_giant_structure, HydrogenHeliumComposition, UnifiedGiantStructureInput,
+    };
+    if !matches!(
+        &classification.classification,
+        PlanetClass::GasGiant | PlanetClass::IceGiant
+    ) {
+        return Ok(None);
+    }
+    let envelope_mass = atmosphere.atmospheric_mass_kg;
+    positive(total_mass_kg, "giantTotalMassKg")?;
+    positive(solid_mass_kg, "giantSolidMassKg")?;
+    positive(envelope_mass, "giantEnvelopeMassKg")?;
+    if (solid_mass_kg + envelope_mass - total_mass_kg).abs()
+        > total_mass_kg.max(1.0) * 1.0e-8
+    {
+        return Err("Unified giant solid and atmospheric envelope masses must close to total mass.".into());
+    }
+    let hhe_mass = atmosphere.species_mass_kg.hydrogen_helium_kg;
+    if !hhe_mass.is_finite() || hhe_mass <= 0.0 || hhe_mass > envelope_mass {
+        return Err("A gas/ice giant requires a positive, bounded H/He envelope inventory.".into());
+    }
+    // Preserve the evolved H/He mass while using a solar-like H:He split for the
+    // unresolved bulk H/He species. Water/CO2/N2 and the remaining H/He metals
+    // are carried by the heavy-element fraction.
+    let hydrogen = 0.71 * hhe_mass / envelope_mass;
+    let helium = 0.27 * hhe_mass / envelope_mass;
+    let heavy = 1.0 - hydrogen - helium;
+    let input = UnifiedGiantStructureInput {
+        body_id: body_id.into(),
+        total_mass_kg,
+        solid_composition: SolidCompositionFractions::from(composition),
+        envelope_mass_fraction: envelope_mass / total_mass_kg,
+        envelope_composition: HydrogenHeliumComposition {
+            hydrogen_mass_fraction: hydrogen,
+            helium_mass_fraction: helium,
+            heavy_element_mass_fraction: heavy,
+        },
+        equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        intrinsic_temperature_k: None,
+        photospheric_pressure_pa: None,
+        gas_adiabatic_gradient: None,
+        solid_geothermal_gradient_k_per_m: None,
+        radial_shell_count_per_layer: Some(12),
+        maximum_iterations: Some(60),
+    };
+    let result = model_unified_giant_structure(&input)?;
+    if !result.converged {
+        return Err(format!(
+            "Unified giant hydrostatic structure did not converge for {body_id}; density residual {:.3e}.",
+            result.maximum_relative_density_residual,
+        ));
+    }
+    Ok(Some(result))
+}
+
+fn material_composition_input(
+    body_id: &str,
+    solid_mass_kg: f64,
+    composition: &PostProcessingComposition,
+) -> PlanetaryMaterialCompositionInput {
+    PlanetaryMaterialCompositionInput {
+        body_id: body_id.into(),
+        solid_mass_kg,
+        solid_composition: SolidMaterialMassFractions {
+            iron: composition.iron,
+            silicates: composition.silicates,
+            water_ice: composition.water_ice,
+            carbonaceous: composition.carbonaceous,
+        },
+    }
+}
+
+fn atmospheric_elemental_inventory(
+    body_id: &str,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+) -> Result<AtmosphericElementalInventorySnapshot, String> {
+    resolve_atmospheric_elemental_inventory(&AtmosphericElementalInventoryInput {
+        body_id: body_id.into(),
+        hydrogen_helium_mass_kg: atmosphere.species_mass_kg.hydrogen_helium_kg,
+        water_vapour_mass_kg: atmosphere.species_mass_kg.water_vapour_kg,
+        carbon_dioxide_mass_kg: atmosphere.species_mass_kg.carbon_dioxide_kg,
+        nitrogen_mass_kg: atmosphere.species_mass_kg.nitrogen_kg,
+    })
+}
+
+fn material_inventory(
+    body_id: &str,
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    composition: &PostProcessingComposition,
+) -> Result<BodyMaterialInventory, String> {
+    let mut reservoirs = Vec::new();
+    let solid = atmosphere.solid_mass_kg;
+    if solid > 0.0 {
+        reservoirs.push(MaterialReservoirInput {
+            id: "solid-interior".into(), kind: MaterialReservoirKind::SolidInterior, mass_kg: solid,
+            components: vec![
+                MaterialComponentMass { id: "iron".into(), mass_kg: solid * composition.iron, phase: MaterialPhase::Solid },
+                MaterialComponentMass { id: "silicates".into(), mass_kg: solid * composition.silicates, phase: MaterialPhase::Solid },
+                MaterialComponentMass { id: "water-ice".into(), mass_kg: solid * composition.water_ice, phase: MaterialPhase::Mixed },
+                MaterialComponentMass { id: "carbonaceous".into(), mass_kg: solid * composition.carbonaceous, phase: MaterialPhase::Solid },
+            ],
+        });
+    }
+    if atmosphere.atmospheric_mass_kg > 0.0 {
+        let s = &atmosphere.species_mass_kg;
+        reservoirs.push(MaterialReservoirInput {
+            id: "atmosphere".into(), kind: MaterialReservoirKind::Atmosphere, mass_kg: atmosphere.atmospheric_mass_kg,
+            components: vec![
+                MaterialComponentMass { id: "hydrogen-helium".into(), mass_kg: s.hydrogen_helium_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "water-vapour".into(), mass_kg: s.water_vapour_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "carbon-dioxide".into(), mass_kg: s.carbon_dioxide_kg, phase: MaterialPhase::Gas },
+                MaterialComponentMass { id: "nitrogen".into(), mass_kg: s.nitrogen_kg, phase: MaterialPhase::Gas },
+            ],
+        });
+    }
+    create_body_material_inventory(&BodyMaterialInventoryInput {
+        body_id: body_id.into(), total_mass_kg: atmosphere.final_planet_mass_kg, reservoirs, relative_mass_tolerance: None,
+    })
+}
+
+/// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
+/// Сохраняет временной профиль CPD-притока и рассчитывает гравитационную
+/// энергию аккреции. Энергия остаётся диагностикой: тепловой резервуар планеты
+/// не получает её автоматически, пока не появится физическая модель удержания/излучения.
+pub fn apply_circumplanetary_gas_accretion_history(
+    snapshot: &mut PlanetaryPostProcessingSnapshot,
+    history_by_body: &BTreeMap<String, Vec<crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame>>,
+    expected_accreted_by_body: &BTreeMap<String, f64>,
+) -> Result<(), String> {
+    for (id, history) in history_by_body {
+        if !snapshot.bodies.iter().any(|body| &body.id == id) {
+            return Err(format!("Circumplanetary gas history references unknown planet '{id}'."));
+        }
+        if history.is_empty() {
+            return Err(format!("Circumplanetary gas history for '{id}' is empty."));
+        }
+        let mut previous_time = -1.0;
+        let mut previous_mass: f64 = 0.0;
+        let mut previous_remaining: f64 = f64::INFINITY;
+        for (index, frame) in history.iter().enumerate() {
+            for (value, name) in [
+                (frame.elapsed_time_seconds, "elapsedTimeSeconds"),
+                (frame.cumulative_accreted_by_planet_kg, "cumulativeAccretedByPlanetKg"),
+                (frame.remaining_disk_gas_mass_kg, "remainingDiskGasMassKg"),
+                (frame.instantaneous_accretion_rate_kg_s, "instantaneousAccretionRateKgS"),
+            ] {
+                non_negative(value, &format!("circumplanetaryGasHistory.{id}[{index}].{name}"))?;
+            }
+            if frame.elapsed_time_seconds <= previous_time
+                || frame.cumulative_accreted_by_planet_kg + 1e-10 * previous_mass.max(1.0) < previous_mass
+                || frame.remaining_disk_gas_mass_kg > previous_remaining + 1e-10 * previous_remaining.max(1.0)
+            {
+                return Err(format!("Circumplanetary gas history for '{id}' is not monotonic at frame {index}."));
+            }
+            previous_time = frame.elapsed_time_seconds;
+            previous_mass = frame.cumulative_accreted_by_planet_kg;
+            previous_remaining = frame.remaining_disk_gas_mass_kg;
+        }
+        let expected = expected_accreted_by_body.get(id).copied().unwrap_or(0.0);
+        non_negative(expected, &format!("circumplanetaryGasAccretedKg.{id}"))?;
+        let mismatch = (previous_mass - expected).abs();
+        if mismatch > 1e-8 * expected.max(1.0) {
+            return Err(format!(
+                "Circumplanetary gas history for '{id}' ends at {:.9e} kg, but the CPD ledger reports {:.9e} kg.",
+                previous_mass, expected
+            ));
+        }
+    }
+    for (id, expected) in expected_accreted_by_body {
+        if *expected > 0.0 && !history_by_body.contains_key(id) {
+            return Err(format!("Circumplanetary gas accretion for '{id}' has no time history."));
+        }
+    }
+
+    for body in &mut snapshot.bodies {
+        let Some(history) = history_by_body.get(&body.id) else { continue; };
+        let initial_mass = body.final_mass_kg;
+        let initial_radius = body.physical_radius_m;
+        positive(initial_mass, &format!("{}.initialPlanetMassKg", body.id))?;
+        positive(initial_radius, &format!("{}.initialPlanetRadiusM", body.id))?;
+        let mut previous_cumulative = 0.0;
+        let mut cumulative_energy = 0.0;
+        let mut converted = Vec::with_capacity(history.len());
+        for frame in history {
+            let delta_mass = (frame.cumulative_accreted_by_planet_kg - previous_cumulative).max(0.0);
+            let midpoint_mass = initial_mass + previous_cumulative + 0.5 * delta_mass;
+            cumulative_energy += GRAVITATIONAL_CONSTANT * midpoint_mass / initial_radius * delta_mass;
+            let current_mass = initial_mass + frame.cumulative_accreted_by_planet_kg;
+            let luminosity = GRAVITATIONAL_CONSTANT * current_mass
+                * frame.instantaneous_accretion_rate_kg_s / initial_radius;
+            converted.push(CircumplanetaryAccretionHistoryFrame {
+                elapsed_time_seconds: frame.elapsed_time_seconds,
+                cumulative_accreted_mass_kg: frame.cumulative_accreted_by_planet_kg,
+                remaining_disk_gas_mass_kg: frame.remaining_disk_gas_mass_kg,
+                instantaneous_accretion_rate_kg_s: frame.instantaneous_accretion_rate_kg_s,
+                accretion_luminosity_w: luminosity,
+                cumulative_gravitational_energy_j: cumulative_energy,
+            });
+            previous_cumulative = frame.cumulative_accreted_by_planet_kg;
+        }
+        body.circumplanetary_accretion_energy_j = cumulative_energy;
+        body.circumplanetary_gas_accretion_history = converted;
+        body.caveats.push(
+            "The CPD inflow time series and first-order gravitational accretion luminosity/energy are reported. This energy diagnostic is not yet deposited into the one-zone interior thermal model or fed back into atmospheric cooling/escape.".into()
+        );
+    }
+    snapshot.total_circumplanetary_accretion_energy_j = snapshot.bodies.iter()
+        .map(|body| body.circumplanetary_accretion_energy_j).sum();
+    Ok(())
+}
+
+/// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
+pub fn apply_circumplanetary_gas_accretion(
+    snapshot: &mut PlanetaryPostProcessingSnapshot,
+    accreted_by_body: &BTreeMap<String, f64>,
+) -> Result<(), String> {
+    for (id, mass) in accreted_by_body {
+        non_negative(*mass, &format!("circumplanetaryGasAccretedKg.{id}"))?;
+        if !snapshot.bodies.iter().any(|body| &body.id == id) {
+            return Err(format!("Circumplanetary gas accretion references unknown planet '{id}'."));
+        }
+    }
+    for body in &mut snapshot.bodies {
+        let Some(&added) = accreted_by_body.get(&body.id) else { continue; };
+        if added == 0.0 { continue; }
+        let atmosphere = &mut body.atmosphere;
+        let old_atmosphere_mass = atmosphere.atmospheric_mass_kg;
+        let old_planet_mass = atmosphere.final_planet_mass_kg;
+        let old_mean_molecular_mass = atmosphere.mean_molecular_mass_kg;
+        atmosphere.atmospheric_mass_kg += added;
+        atmosphere.gas_envelope_mass_kg += added;
+        atmosphere.species_mass_kg.hydrogen_helium_kg += added;
+        atmosphere.final_planet_mass_kg += added;
+        atmosphere.gas_captured_kg += added;
+        let total_atmosphere = atmosphere.atmospheric_mass_kg;
+        let total_mass = atmosphere.solid_mass_kg + total_atmosphere;
+        if old_atmosphere_mass > 0.0 && old_planet_mass > 0.0 {
+            atmosphere.surface_pressure_pa *= (total_atmosphere / old_atmosphere_mass)
+                * (total_mass / old_planet_mass);
+        } else {
+            let core_radius = body.interior.physical_radius_m.max(1.0);
+            let gravity = 6.67430e-11 * total_mass / core_radius.powi(2);
+            let area = 4.0 * std::f64::consts::PI * core_radius.powi(2);
+            atmosphere.surface_pressure_pa = total_atmosphere * gravity / area;
+        }
+        let species = &atmosphere.species_mass_kg;
+        let proton_mass = 1.67262192369e-27;
+        let particles = species.hydrogen_helium_kg / (2.3 * proton_mass)
+            + species.water_vapour_kg / (18.0 * proton_mass)
+            + species.carbon_dioxide_kg / (44.0 * proton_mass)
+            + species.nitrogen_kg / (28.0 * proton_mass);
+        atmosphere.mean_molecular_mass_kg = if particles > 0.0 { total_atmosphere / particles } else { 0.0 };
+        atmosphere.atmospheric_scale_height_m = if atmosphere.mean_molecular_mass_kg > 0.0
+            && old_mean_molecular_mass > 0.0 && old_planet_mass > 0.0 {
+            atmosphere.atmospheric_scale_height_m * old_mean_molecular_mass
+                / atmosphere.mean_molecular_mass_kg * old_planet_mass / total_mass
+        } else { atmosphere.atmospheric_scale_height_m };
+        if old_planet_mass > 0.0 {
+            let ratio = total_mass / old_planet_mass;
+            atmosphere.jeans_parameter.hydrogen_helium *= ratio;
+            atmosphere.jeans_parameter.water_vapour *= ratio;
+            atmosphere.jeans_parameter.carbon_dioxide *= ratio;
+            atmosphere.jeans_parameter.nitrogen *= ratio;
+        }
+        if let Some(last) = atmosphere.history.last_mut() {
+            last.atmospheric_mass_kg = total_atmosphere;
+            last.surface_pressure_pa = atmosphere.surface_pressure_pa;
+            last.gas_captured_kg += added;
+        }
+        body.final_mass_kg = total_mass;
+        body.gas_envelope_mass_fraction = atmosphere.gas_envelope_mass_kg / total_mass;
+        body.circumplanetary_gas_accreted_kg += added;
+        body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
+        body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
+        body.interior = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: total_mass,
+            gas_envelope_mass_fraction: total_atmosphere / total_mass,
+            solid_composition: SolidCompositionFractions::from(&body.solid_composition),
+            surface_temperature_k: atmosphere.equilibrium_temperature_k,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None,
+            maximum_compression_iterations: None,
+        })?;
+        body.interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&body.interior)?;
+        body.structure = build_structure(&body.id, &body.interior, atmosphere, &body.solid_composition)?;
+        let (density, radius) = estimate_bulk_density_and_radius(
+            total_mass,
+            atmosphere.solid_mass_kg,
+            atmosphere.atmospheric_mass_kg,
+            body.interior.bulk_density_kg_m3,
+            atmosphere.equilibrium_temperature_k,
+        )?;
+        body.bulk_density_kg_m3 = density;
+        body.physical_radius_m = radius;
+        body.classification = classify_planet(&PlanetClassificationInput {
+            id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
+            semi_major_axis_m: body.semi_major_axis_m,
+            equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
+            solid_composition: ClassificationComposition::from(&body.solid_composition),
+            hydrostatic_equilibrium_likely: None,
+        })?;
+        let mut giant_structure = build_unified_giant_structure_snapshot(
+            &body.id, &body.classification, total_mass, atmosphere.solid_mass_kg,
+            &body.solid_composition, atmosphere,
+        )?;
+        if let Some(giant) = &giant_structure {
+            body.physical_radius_m = giant.physical_radius_m;
+            body.bulk_density_kg_m3 = giant.bulk_density_kg_m3;
+            body.classification = classify_planet(&PlanetClassificationInput {
+                id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
+                semi_major_axis_m: body.semi_major_axis_m,
+                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
+                solid_composition: ClassificationComposition::from(&body.solid_composition),
+                hydrostatic_equilibrium_likely: None,
+            })?;
+        }
+        body.giant_structure = giant_structure.take();
+        body.surface_environment = Some(assess_surface_environment(
+            &body.classification, atmosphere, total_mass, body.physical_radius_m, &body.solid_composition,
+        )?);
+        let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
+        body.giant_envelope = build_giant_envelope_snapshot(
+            &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,
+        )?;
+        body.layered_material_composition = if matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        ) {
+            crate::planetary_material_composition::resolve_giant_planet_layered_material_composition(&material_input)?
+        } else {
+            resolve_planetary_layered_material_composition(&material_input)?
+        };
+        body.caveats.push("CPD H/He mass is added to the envelope at finalization; the inflow time series and gravitational accretion luminosity are retained, but atmospheric cooling/escape is not re-integrated along that history.".into());
+    }
+    snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
+    snapshot.total_gas_captured_kg = snapshot.bodies.iter()
+        .map(|body| body.nebular_gas_captured_kg).sum();
+    snapshot.total_circumplanetary_gas_accreted_kg =
+        snapshot.bodies.iter().map(|body| body.circumplanetary_gas_accreted_kg).sum();
+    Ok(())
+}
+
+pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Result<PlanetaryPostProcessingSnapshot, String> {
+    positive(input.stellar_mass_kg, "stellarMassKg")?;
+    positive(input.stellar_luminosity_w, "stellarLuminosityW")?;
+    positive(input.endpoint_age_seconds, "endpointAgeSeconds")?;
+    positive(input.remaining_disk_lifetime_seconds, "remainingDiskLifetimeSeconds")?;
+    positive(input.disk_alpha_viscosity, "diskAlphaViscosity")?;
+    non_negative(input.stellar_age_at_start_seconds, "stellarAgeAtStartSeconds")?;
+    if input.endpoint_age_seconds <= input.stellar_age_at_start_seconds {
+        return Err("endpointAgeSeconds must be later than stellarAgeAtStartSeconds.".into());
+    }
+    if input.radial_edges_m.len() != 129 || input.gas_surface_density_kg_m2.len() != 128 || input.temperature_k.len() != 128 {
+        return Err("Gas snapshot and radial grid must match the 128-cell disk grid.".into());
+    }
+    for (index, edge) in input.radial_edges_m.iter().enumerate() {
+        positive(*edge, &format!("radialEdgesM[{index}]"))?;
+        if index > 0 && *edge <= input.radial_edges_m[index - 1] { return Err("radialEdgesM must be strictly increasing.".into()); }
+    }
+    for (index, sigma) in input.gas_surface_density_kg_m2.iter().enumerate() {
+        non_negative(*sigma, &format!("gasSurfaceDensityKgM2[{index}]"))?;
+    }
+    let mut ids = BTreeSet::new();
+    for body in &input.embryos {
+        if body.id.trim().is_empty() || !ids.insert(body.id.clone()) { return Err("Embryo IDs must be non-empty and unique.".into()); }
+        positive(body.mass_kg, &format!("{}.massKg", body.id))?;
+        positive(body.semi_major_axis_m, &format!("{}.semiMajorAxisM", body.id))?;
+        if !body.eccentricity.is_finite() || body.eccentricity < 0.0 || body.eccentricity >= 1.0 { return Err(format!("{}.eccentricity must be in [0,1).", body.id)); }
+        if !body.inclination_rad.is_finite() || body.inclination_rad < 0.0 { return Err(format!("{}.inclinationRad must be finite and non-negative.", body.id)); }
+        validate_composition(&body.solid_composition, &body.id)?;
+    }
+    if let Some(map) = &input.pre_accreted_envelope_mass_kg_by_body {
+        for (id, mass) in map { non_negative(*mass, &format!("preAccretedEnvelopeMassKgByBody.{id}"))?; }
+    }
+    let duration = input.endpoint_age_seconds - input.stellar_age_at_start_seconds;
+    let disk_lifetime = input.remaining_disk_lifetime_seconds.min(duration);
+    // Earlier gas-accretion stages have already removed pre-accreted H/He from the disk.
+    // The supplied disk snapshot is the residual reservoir, so allocate that remaining gas
+    // independently instead of disabling the atmospheric-stage runaway supply.
+    let allocation_bodies = input.embryos.iter().map(|b| GasReservoirBody {
+        id: b.id.clone(), mass_kg: b.mass_kg, semi_major_axis_m: b.semi_major_axis_m,
+    }).collect();
+    let gas_allocation = allocate_nebular_gas(&GasReservoirAllocationInput {
+        stellar_mass_kg: input.stellar_mass_kg, radial_edges_m: input.radial_edges_m.clone(),
+        gas_surface_density_kg_m2: input.gas_surface_density_kg_m2.clone(), bodies: allocation_bodies,
+        feeding_zone_hill_radii: None,
+    })?;
+    let gas_by_body: BTreeMap<String, f64> = gas_allocation.allocations.iter()
+        .map(|a| (a.body_id.clone(), a.available_gas_mass_kg)).collect();
+
+    let mut bodies = Vec::with_capacity(input.embryos.len());
+    for body in &input.embryos {
+        let composition = &body.solid_composition;
+        let equilibrium = equilibrium_temperature_k(input.stellar_luminosity_w, body.semi_major_axis_m);
+        let solid_composition = SolidCompositionFractions::from(composition);
+        let core = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: body.mass_kg, gas_envelope_mass_fraction: 0.0,
+            solid_composition: solid_composition.clone(), surface_temperature_k: equilibrium,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
+        })?;
+        let gas_available = *gas_by_body.get(&body.id).unwrap_or(&0.0);
+        let pre_accreted = input.pre_accreted_envelope_mass_kg_by_body.as_ref().and_then(|m| m.get(&body.id)).copied().unwrap_or(0.0);
+        let (gas_rate, gap_reduction) = gas_supply_at(input, body, gas_available, disk_lifetime)?;
+        let volatile_reservoir = body.mass_kg * (composition.water_ice + composition.carbonaceous);
+        let outgassed_species = crate::planetary_material_composition::derive_outgassed_volatile_fractions(
+            &crate::planetary_material_composition::PlanetaryMaterialCompositionInput {
+                body_id: body.id.clone(),
+                solid_mass_kg: body.mass_kg,
+                solid_composition: crate::planetary_material_composition::SolidMaterialMassFractions {
+                    iron: composition.iron,
+                    silicates: composition.silicates,
+                    water_ice: composition.water_ice,
+                    carbonaceous: composition.carbonaceous,
+                },
+            },
+        )?;
+        let atmosphere_equilibrium_temperature_k = (
+            input.stellar_luminosity_w * 0.7
+                / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * body.semi_major_axis_m.powi(2))
+        ).powf(0.25);
+        let outgassing_fraction = estimate_outgassing_fraction(body.mass_kg, atmosphere_equilibrium_temperature_k);
+        let atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
+            id: body.id.clone(), solid_mass_kg: body.mass_kg, solid_radius_m: core.physical_radius_m,
+            semi_major_axis_m: body.semi_major_axis_m, stellar_luminosity_w: input.stellar_luminosity_w,
+            stellar_age_at_start_seconds: input.stellar_age_at_start_seconds, evolution_duration_seconds: duration,
+            initial_atmosphere_mass_kg: pre_accreted,
+            initial_atmosphere_composition: AtmosphericSpeciesFractions { hydrogen_helium: 1.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0 },
+            disk_gas_available_kg: gas_available, disk_gas_lifetime_seconds: disk_lifetime,
+            gas_accretion_rate_limit_kg_per_second: Some(gas_rate), kelvin_helmholtz_timescale_seconds: None,
+            maximum_envelope_to_core_mass_ratio: Some(RUNAWAY_CROSSOVER_ENVELOPE_TO_CORE_MASS_RATIO),
+            solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction,
+            outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: outgassed_species.water_vapour, carbon_dioxide: outgassed_species.carbon_dioxide, nitrogen: outgassed_species.nitrogen },
+            xuv_saturated_luminosity_w: input.stellar_luminosity_w * 1e-3,
+            xuv_saturation_duration_seconds: None, xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
+            impact_energy_j: None, impact_elapsed_time_seconds: None, impact_coupling_efficiency: None,
+            bond_albedo: None, integration_steps: Some(1024),
+        })?;
+        let final_mass = atmosphere.final_planet_mass_kg;
+        let inventory = material_inventory(&body.id, &atmosphere, composition)?;
+        let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
+        let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
+        let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
+        let hhe_envelope_fraction = atmosphere.gas_envelope_mass_kg / final_mass;
+        let interior = model_planetary_interior(&InteriorModelInput {
+            id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
+            solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
+            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
+        })?;
+        let interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&interior)?;
+        let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
+        // Treat the differentiated solid body and H/He/volatile envelope as
+        // separate volume reservoirs; this same closure is reused after CPD gas capture.
+        let (density, physical_radius) = estimate_bulk_density_and_radius(
+            final_mass,
+            atmosphere.solid_mass_kg,
+            atmosphere.atmospheric_mass_kg,
+            interior.bulk_density_kg_m3,
+            atmosphere.equilibrium_temperature_k,
+        )?;
+        let mut classification = classify_planet(&PlanetClassificationInput {
+            id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
+            semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / final_mass,
+            solid_composition: ClassificationComposition::from(composition),
+            hydrostatic_equilibrium_likely: None,
+        })?;
+        let giant_structure = build_unified_giant_structure_snapshot(
+            &body.id, &classification, final_mass, atmosphere.solid_mass_kg, composition, &atmosphere,
+        )?;
+        let (density, physical_radius) = if let Some(giant) = &giant_structure {
+            (giant.bulk_density_kg_m3, giant.physical_radius_m)
+        } else {
+            (density, physical_radius)
+        };
+        if giant_structure.is_some() {
+            classification = classify_planet(&PlanetClassificationInput {
+                id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
+                semi_major_axis_m: body.semi_major_axis_m,
+                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction: hhe_envelope_fraction,
+                solid_composition: ClassificationComposition::from(composition),
+                hydrostatic_equilibrium_likely: None,
+            })?;
+        }
+        let giant_architecture = matches!(
+            &classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        );
+        let layered_material_composition = if giant_architecture {
+            crate::planetary_material_composition::resolve_giant_planet_layered_material_composition(&material_input)?
+        } else {
+            resolve_planetary_layered_material_composition(&material_input)?
+        };
+        let surface_environment = assess_surface_environment(
+            &classification, &atmosphere, final_mass, physical_radius, composition,
+        )?;
+        let giant_envelope = build_giant_envelope_snapshot(
+            &body.id, &classification, final_mass, physical_radius, atmosphere.solid_mass_kg, composition, &atmosphere,
+        )?;
+        let thermal = crate::planetary_physics::evolve_planetary_thermal_state(&PlanetaryThermalEvolutionInput {
+            id: body.id.clone(), solid_mass_kg: atmosphere.solid_mass_kg, physical_radius_m: interior.physical_radius_m,
+            initial_interior_temperature_k: 1500.0_f64.max(atmosphere.equilibrium_temperature_k + 100.0),
+            equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+            initial_radiogenic_power_w: interior.solid_mass_kg * 1e-11,
+            radiogenic_half_life_seconds: 2e9 * YEAR_SECONDS, thermal_relaxation_time_seconds: 1e9 * YEAR_SECONDS,
+            evolution_duration_seconds: duration, specific_heat_capacity_j_per_kg_k: None, integration_steps: Some(256),
+        })?;
+        bodies.push(PlanetaryPostProcessedBody {
+            id: body.id.clone(), initial_solid_mass_kg: body.mass_kg, solid_mass_kg: atmosphere.solid_mass_kg,
+            final_mass_kg: final_mass, gas_envelope_mass_fraction: hhe_envelope_fraction,
+            semi_major_axis_m: body.semi_major_axis_m, eccentricity: body.eccentricity, inclination_rad: body.inclination_rad,
+            physical_radius_m: physical_radius, bulk_density_kg_m3: density, gas_available_kg: gas_available,
+            nebular_gas_captured_kg: pre_accreted + atmosphere.gas_captured_kg,
+            circumplanetary_gas_accreted_kg: 0.0,
+            circumplanetary_accretion_energy_j: 0.0,
+            circumplanetary_gas_accretion_history: Vec::new(),
+            gas_accretion_rate_limit_kg_per_second: gas_rate, gap_supply_reduction_factor: gap_reduction,
+            solid_composition: composition.clone(), material_inventory: inventory,
+            layered_material_composition, atmospheric_elemental_inventory: atmospheric_elements,
+            structure, classification, surface_environment: Some(surface_environment), interior, interior_phase_profile, giant_structure, giant_envelope, atmosphere, thermal,
+            caveats: vec![
+                "The solid composition is sampled from the disk condensation zones at the embryo's formation radius.".into(),
+                "Atmospheric capture uses the Stage 7B Kelvin–Helmholtz parameterization and an explicitly allocated finite gas reservoir.".into(),
+                "Gas/ice giants use the unified reduced-order hydrostatic solid-interior/H-He EOS; bodies without that giant solution retain the two-component bulk-volume radius closure.".into(),
+                "Outgassed H2O/CO2/N2 proportions are derived from the modelled H/C/O/N inventory with bounded accessible fractions; atmospheric chemical equilibrium and photochemistry are not solved.".into(),
+                "The universal material ledger remains mass-closed; gas/ice giants additionally carry a resolved reduced-order radial hydrostatic profile, while other atmospheric bodies retain unresolved geometry.".into(),
+            ],
+        });
+    }
+    let total_solid = bodies.iter().map(|b| b.solid_mass_kg).sum();
+    let total_final = bodies.iter().map(|b| b.final_mass_kg).sum();
+    let total_captured = bodies.iter().map(|b| b.nebular_gas_captured_kg).sum();
+    let total_escaped = bodies.iter().map(|b| b.atmosphere.mass_escaped_kg).sum();
+    let mass_error = bodies.iter().map(|b| b.atmosphere.mass_conservation_error_kg).sum();
+    Ok(PlanetaryPostProcessingSnapshot {
+        gas_allocation: gas_allocation.clone(), bodies, total_solid_mass_kg: total_solid,
+        total_final_mass_kg: total_final, total_gas_captured_kg: total_captured,
+        total_circumplanetary_gas_accreted_kg: 0.0,
+        total_circumplanetary_accretion_energy_j: 0.0,
+        total_gas_escaped_kg: total_escaped, unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
+        mass_conservation_error_kg: mass_error,
+        caveats: vec![
+            "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.".into(),
+            "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.".into(),
+            "Each body's capture is additionally capped by local 3πνΣ viscous supply, reduced with a Kanagawa-style gap parameter and capped by its finite allocated reservoir over the remaining disk lifetime. This local closure does not yet solve global gas-flow competition between planets.".into(),
+            "The H/He envelope radius is resolved with the unified hydrostatic EOS for gas/ice giants; other envelope-bearing classes retain a first-order bulk-density closure.".into(),
+            "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> PlanetaryPostProcessingInput {
+        let au = 1.495978707e11;
+        let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
+        PlanetaryPostProcessingInput {
+            stellar_mass_kg: 1.98847e30, stellar_luminosity_w: 3.828e26,
+            stellar_age_at_start_seconds: 1e6, endpoint_age_seconds: 1e9,
+            remaining_disk_lifetime_seconds: 1e7, disk_alpha_viscosity: 1e-3,
+            radial_edges_m: edges, gas_surface_density_kg_m2: vec![1000.0; 128], temperature_k: vec![200.0; 128],
+            embryos: vec![PostProcessingEmbryo {
+                id: "embryo-test".into(), mass_kg: 5.0 * EARTH_MASS_KG, semi_major_axis_m: 2.0 * au,
+                eccentricity: 0.01, inclination_rad: 0.005,
+                solid_composition: PostProcessingComposition { iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05 },
+            }],
+            pre_accreted_envelope_mass_kg_by_body: None,
+        }
+    }
+    #[test]
+    fn gas_giant_postprocessing_builds_unified_hydrostatic_structure() {
+        let composition = PostProcessingComposition {
+            iron: 0.25, silicates: 0.45, water_ice: 0.22, carbonaceous: 0.08,
+        };
+        let total_mass = 40.0 * EARTH_MASS_KG;
+        let envelope_mass = 0.75 * total_mass;
+        let solid_mass = total_mass - envelope_mass;
+        let classification = classify_planet(&PlanetClassificationInput {
+            id: "giant-post-test".into(),
+            mass_kg: total_mass,
+            physical_radius_m: 7.0e7,
+            semi_major_axis_m: 5.0 * 1.495978707e11,
+            equilibrium_temperature_k: 150.0,
+            gas_envelope_mass_fraction: envelope_mass / total_mass,
+            solid_composition: ClassificationComposition::from(&composition),
+            hydrostatic_equilibrium_likely: None,
+        }).unwrap();
+        assert!(matches!(classification.classification, crate::planet_classification::PlanetClass::GasGiant));
+
+        let hhe_mass = 0.98 * envelope_mass;
+        let atmosphere = AtmosphereEvolutionSnapshot {
+            id: "giant-post-test".into(),
+            final_age_seconds: 1.0e9,
+            solid_mass_kg: solid_mass,
+            final_planet_mass_kg: total_mass,
+            atmospheric_mass_kg: envelope_mass,
+            gas_envelope_mass_kg: hhe_mass,
+            secondary_atmosphere_mass_kg: envelope_mass - hhe_mass,
+            species_mass_kg: crate::planetary_atmosphere::AtmosphericMassInventory {
+                hydrogen_helium_kg: hhe_mass,
+                water_vapour_kg: 0.01 * envelope_mass,
+                carbon_dioxide_kg: 0.005 * envelope_mass,
+                nitrogen_kg: 0.005 * envelope_mass,
+            },
+            gas_captured_kg: 0.0,
+            runaway_gas_captured_kg: 0.0,
+            runaway_accretion_started: false,
+            critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
+            runaway_start_time_seconds: None,
+            final_envelope_opacity_factor: 1.0,
+            outgassing_fraction: 0.0,
+            outgassed_volatile_mass_kg: 0.0,
+            mass_escaped_kg: 0.0,
+            mass_stripped_by_impact_kg: 0.0,
+            mass_conservation_error_kg: 0.0,
+            equilibrium_temperature_k: 150.0,
+            surface_pressure_pa: 1.0e5,
+            atmospheric_scale_height_m: 1.0e6,
+            mean_molecular_mass_kg: 2.3e-3,
+            jeans_parameter: AtmosphericSpeciesFractions {
+                hydrogen_helium: 0.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0,
+            },
+            history: Vec::new(),
+            integration_step_count: 1,
+            caveats: Vec::new(),
+        };
+        let giant = build_unified_giant_structure_snapshot(
+            "giant-post-test", &classification, total_mass, solid_mass, &composition, &atmosphere,
+        ).unwrap().unwrap();
+        assert!(giant.converged);
+        assert!(giant.physical_radius_m.is_finite() && giant.physical_radius_m > 0.0);
+        assert!(giant.mass_conservation_error_kg.abs() / giant.total_mass_kg < 1.0e-10);
+        assert_eq!(giant.layers.last().unwrap().kind,
+            crate::planetary_giant_eos::UnifiedLayerKind::HydrogenHeliumEnvelope);
+    }
+
+    #[test]
+    fn integrates_all_physical_stages_and_closes_mass_ledgers() {
+        let result = post_process_planetary_system(&sample()).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!(result.gas_allocation.allocated_gas_mass_kg > 0.0);
+        assert!(body.gas_available_kg > 0.0);
+        assert!(body.final_mass_kg > 0.0 && body.physical_radius_m > 0.0);
+        assert!((body.gas_envelope_mass_fraction - body.atmosphere.gas_envelope_mass_kg / body.final_mass_kg).abs() < 1.0e-12);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!(body.material_inventory.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
+        assert!(body.layered_material_composition.mass_conservation_error_kg.abs() / body.solid_mass_kg < 1e-10);
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Core));
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Mantle));
+        assert!(body.layered_material_composition.layers.iter().any(|layer| layer.layer == crate::planetary_material_composition::PlanetaryMaterialLayerKind::Crust));
+        assert!((body.atmospheric_elemental_inventory.total_atmospheric_mass_kg - body.atmosphere.atmospheric_mass_kg).abs()
+            / body.atmosphere.atmospheric_mass_kg.max(1.0) < 1e-10);
+        assert!(body.atmosphere.mass_conservation_error_kg.abs() / body.final_mass_kg < 1e-10);
+        assert_eq!(body.thermal.integration_step_count, 256);
+        assert_eq!(body.interior_phase_profile.body_id, body.id);
+        assert_eq!(body.interior_phase_profile.samples.len(), body.interior.radial_profile.len());
+        assert!(body.interior_phase_profile.samples.iter().all(|sample| sample.phase_adjusted_density_kg_m3 > 0.0));
+        let is_giant = matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+                | crate::planet_classification::PlanetClass::MiniNeptune
+        );
+        assert_eq!(body.giant_envelope.is_some(), is_giant);
+        let is_hhe_giant = matches!(
+            &body.classification.classification,
+            crate::planet_classification::PlanetClass::GasGiant
+                | crate::planet_classification::PlanetClass::IceGiant
+        );
+        assert_eq!(body.giant_structure.is_some(), is_hhe_giant);
+        if let Some(giant) = &body.giant_structure {
+            assert!(giant.converged);
+            assert!(giant.mass_conservation_error_kg.abs() / giant.total_mass_kg < 1.0e-10);
+            assert!((giant.physical_radius_m - body.physical_radius_m).abs() / body.physical_radius_m < 1.0e-10);
+        }
+        if let Some(envelope) = &body.giant_envelope {
+            assert!((envelope.mass_conservation_error_kg / envelope.envelope_mass_kg.max(1.0)).abs() < 1e-8);
+            assert!(!envelope.interior_layers.is_empty());
+            assert!(!envelope.layers.is_empty());
+        }
+        assert_eq!(body.atmosphere.integration_step_count, 1024);
+        assert_eq!(body.classification.id, "embryo-test");
+        assert!(result.mass_conservation_error_kg.abs() / result.total_final_mass_kg < 1e-10);
+    }
+    #[test]
+    fn volatile_outgassing_scales_with_planet_mass_and_thermal_state() {
+        let earth = estimate_outgassing_fraction(EARTH_MASS_KG, 255.0);
+        let mars = estimate_outgassing_fraction(0.1 * EARTH_MASS_KG, 210.0);
+        let venus = estimate_outgassing_fraction(0.8 * EARTH_MASS_KG, 737.0);
+        assert!(mars < earth * 0.1);
+        assert!(venus > earth * 3.0);
+        assert!((1.0e-7..=5.0e-4).contains(&earth));
+    }
+
+    #[test]
+    fn surface_environment_separates_rocky_composition_from_dense_atmosphere_and_earth_likeness() {
+        let composition = PostProcessingComposition {
+            iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05,
+        };
+        let make_atmosphere = |atmosphere_mass: f64, water: f64, co2: f64, nitrogen: f64| {
+            AtmosphereEvolutionSnapshot {
+                id: "surface-test".into(),
+                final_age_seconds: 1.0e9,
+                solid_mass_kg: EARTH_MASS_KG,
+                final_planet_mass_kg: EARTH_MASS_KG + atmosphere_mass,
+                atmospheric_mass_kg: atmosphere_mass,
+                gas_envelope_mass_kg: 0.0,
+                secondary_atmosphere_mass_kg: atmosphere_mass,
+                species_mass_kg: crate::planetary_atmosphere::AtmosphericMassInventory {
+                    hydrogen_helium_kg: 0.0,
+                    water_vapour_kg: water,
+                    carbon_dioxide_kg: co2,
+                    nitrogen_kg: nitrogen,
+                },
+                gas_captured_kg: 0.0,
+                runaway_gas_captured_kg: 0.0,
+                runaway_accretion_started: false,
+                critical_core_mass_kg: 8.0 * EARTH_MASS_KG,
+                runaway_start_time_seconds: None,
+            final_envelope_opacity_factor: 1.0,
+            outgassing_fraction: 0.0,
+                outgassed_volatile_mass_kg: 0.0,
+                mass_escaped_kg: 0.0,
+                mass_stripped_by_impact_kg: 0.0,
+                mass_conservation_error_kg: 0.0,
+                equilibrium_temperature_k: 255.0,
+                surface_pressure_pa: 0.0,
+                atmospheric_scale_height_m: 0.0,
+                mean_molecular_mass_kg: 0.0,
+                jeans_parameter: AtmosphericSpeciesFractions {
+                    hydrogen_helium: 0.0, water_vapour: 0.0,
+                    carbon_dioxide: 0.0, nitrogen: 0.0,
+                },
+                history: Vec::new(),
+                integration_step_count: 1,
+                caveats: Vec::new(),
+            }
+        };
+        let make_classification = |atmosphere_mass: f64| classify_planet(&PlanetClassificationInput {
+            id: "surface-test".into(),
+            mass_kg: EARTH_MASS_KG + atmosphere_mass,
+            physical_radius_m: 6.371e6,
+            semi_major_axis_m: 1.495978707e11,
+            equilibrium_temperature_k: 255.0,
+            gas_envelope_mass_fraction: 0.0,
+            solid_composition: ClassificationComposition::from(&composition),
+            hydrostatic_equilibrium_likely: None,
+        }).unwrap();
+
+        let earth_atmosphere_mass = 5.15e18;
+        let earth_like_atmosphere = make_atmosphere(
+            earth_atmosphere_mass,
+            0.01 * earth_atmosphere_mass,
+            0.0006 * earth_atmosphere_mass,
+            0.9894 * earth_atmosphere_mass,
+        );
+        let earth_like_class = make_classification(earth_atmosphere_mass);
+        let temperate = assess_surface_environment(
+            &earth_like_class, &earth_like_atmosphere,
+            earth_like_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
+        ).unwrap();
+        assert!(temperate.atmosphere_present);
+        assert!(temperate.earth_like_surface_candidate);
+        assert!(temperate.surface_liquid_water_compatible);
+        let surface_k = temperate.estimated_surface_temperature_k.unwrap();
+        assert!((280.0..=300.0).contains(&surface_k), "Earth-reference grey greenhouse calibration drifted: {surface_k} K");
+
+        let dense_co2_mass = 6.0e21;
+        let dense_co2_atmosphere = make_atmosphere(
+            dense_co2_mass, 0.0, dense_co2_mass, 0.0,
+        );
+        let rocky_class = make_classification(dense_co2_mass);
+        let dense = assess_surface_environment(
+            &rocky_class, &dense_co2_atmosphere,
+            dense_co2_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
+        ).unwrap();
+        assert_eq!(rocky_class.classification, crate::planet_classification::PlanetClass::Rocky);
+        assert_eq!(dense.pressure_regime, PlanetAtmospherePressureRegime::Extreme);
+        assert!(!dense.earth_like_surface_candidate);
+        assert!(dense.estimated_surface_temperature_k.unwrap() > 320.0);
+
+        let trace_mass = 1.0e12;
+        let trace_atmosphere = make_atmosphere(trace_mass, 0.0, trace_mass, 0.0);
+        let trace_class = make_classification(trace_mass);
+        let effectively_airless = assess_surface_environment(
+            &trace_class, &trace_atmosphere, trace_atmosphere.final_planet_mass_kg,
+            6.371e6, &composition,
+        ).unwrap();
+        assert_eq!(effectively_airless.pressure_regime, PlanetAtmospherePressureRegime::Airless);
+        assert!(!effectively_airless.atmosphere_present);
+    }
+
+    #[test]
+    fn preaccreted_envelopes_and_residual_disk_gas_are_both_accounted() {
+        let mut input = sample();
+        input.pre_accreted_envelope_mass_kg_by_body = Some(BTreeMap::from([("embryo-test".into(), 1e20)]));
+        let result = post_process_planetary_system(&input).unwrap();
+        assert_eq!(result.gas_allocation.allocations.len(), 1);
+        assert!(result.bodies[0].gas_available_kg > 0.0);
+        assert!(result.bodies[0].nebular_gas_captured_kg >= 1e20);
+        assert!(result.bodies[0].atmosphere.gas_captured_kg > 0.0);
+    }
+    #[test]
+    fn circumplanetary_gas_history_closes_mass_and_reports_accretion_energy() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let body_id = "embryo-test".to_string();
+        let expected_mass = 3.0e20;
+        let history = vec![
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 0.0,
+                cumulative_accreted_by_planet_kg: 0.0,
+                remaining_disk_gas_mass_kg: 4.0e20,
+                instantaneous_accretion_rate_kg_s: 0.0,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 10.0,
+                cumulative_accreted_by_planet_kg: 1.0e20,
+                remaining_disk_gas_mass_kg: 3.0e20,
+                instantaneous_accretion_rate_kg_s: 1.0e19,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 20.0,
+                cumulative_accreted_by_planet_kg: expected_mass,
+                remaining_disk_gas_mass_kg: 1.0e20,
+                instantaneous_accretion_rate_kg_s: 2.0e19,
+            },
+        ];
+        let histories = BTreeMap::from([(body_id.clone(), history)]);
+        let expected = BTreeMap::from([(body_id.clone(), expected_mass)]);
+        apply_circumplanetary_gas_accretion_history(&mut result, &histories, &expected).unwrap();
+        apply_circumplanetary_gas_accretion(&mut result, &expected).unwrap();
+
+        let body = &result.bodies[0];
+        assert_eq!(body.circumplanetary_gas_accretion_history.len(), 3);
+        assert_eq!(body.circumplanetary_gas_accretion_history.last().unwrap().cumulative_accreted_mass_kg, expected_mass);
+        assert!(body.circumplanetary_accretion_energy_j > 0.0);
+        assert!(body.circumplanetary_gas_accretion_history.iter().all(|frame| frame.accretion_luminosity_w.is_finite()));
+        assert_eq!(result.total_circumplanetary_accretion_energy_j, body.circumplanetary_accretion_energy_j);
+        assert!((body.final_mass_kg - (body.atmosphere.solid_mass_kg + body.atmosphere.atmospheric_mass_kg)).abs()
+            / body.final_mass_kg < 1.0e-12);
+        assert!((body.gas_envelope_mass_fraction - body.atmosphere.gas_envelope_mass_kg / body.final_mass_kg).abs() < 1.0e-12);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1.0e-10);
+    }
+
+    #[test]
+    fn circumplanetary_gas_history_rejects_non_monotonic_mass() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let id = "embryo-test".to_string();
+        let history = vec![
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 0.0, cumulative_accreted_by_planet_kg: 0.0,
+                remaining_disk_gas_mass_kg: 2.0e20, instantaneous_accretion_rate_kg_s: 0.0,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 1.0, cumulative_accreted_by_planet_kg: 1.0e20,
+                remaining_disk_gas_mass_kg: 1.0e20, instantaneous_accretion_rate_kg_s: 1.0e20,
+            },
+            crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame {
+                elapsed_time_seconds: 2.0, cumulative_accreted_by_planet_kg: 0.5e20,
+                remaining_disk_gas_mass_kg: 0.5e20, instantaneous_accretion_rate_kg_s: 0.0,
+            },
+        ];
+        let histories = BTreeMap::from([(id.clone(), history)]);
+        let expected = BTreeMap::from([(id, 0.5e20)]);
+        assert!(apply_circumplanetary_gas_accretion_history(&mut result, &histories, &expected).is_err());
+    }
+
+    #[test]
+    fn circumplanetary_gas_accretion_updates_parent_envelope_and_closes_inventory() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        let before_mass = result.bodies[0].final_mass_kg;
+        let before_atmosphere = result.bodies[0].atmosphere.atmospheric_mass_kg;
+        let before_radius = result.bodies[0].physical_radius_m;
+        let added = 2.5e20;
+        apply_circumplanetary_gas_accretion(
+            &mut result,
+            &BTreeMap::from([("embryo-test".into(), added)]),
+        ).unwrap();
+        let body = &result.bodies[0];
+        // At planetary mass scales, adding a CPD parcel smaller than ~1e-4
+        // of the planet is quantized by f64 spacing. Bound the residual by
+        // representational precision of the accumulated mass, not by the
+        // parcel alone (which would incorrectly demand sub-ULP accuracy).
+        let planet_roundoff = 4.0 * f64::EPSILON * before_mass.max(added);
+        let atmosphere_roundoff = 4.0 * f64::EPSILON * before_atmosphere.max(added);
+        assert!((body.final_mass_kg - before_mass - added).abs() <= planet_roundoff);
+        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() <= atmosphere_roundoff);
+        assert_eq!(body.circumplanetary_gas_accreted_kg, added);
+        assert!((body.material_inventory.mass_conservation_error_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!((body.atmospheric_elemental_inventory.total_atmospheric_mass_kg - body.atmosphere.atmospheric_mass_kg).abs()
+            / body.atmosphere.atmospheric_mass_kg.max(1.0) < 1e-10);
+        assert!((body.structure.total_mass_kg - body.final_mass_kg).abs() / body.final_mass_kg < 1e-10);
+        assert!(body.physical_radius_m > 0.0);
+        assert!(result.total_final_mass_kg > before_mass);
+        assert_eq!(result.total_circumplanetary_gas_accreted_kg, added);
+        assert!(body.physical_radius_m.is_finite() && before_radius.is_finite());
+    }
+
+    #[test]
+    fn circumplanetary_gas_accretion_rejects_unknown_parent_and_negative_mass() {
+        let mut result = post_process_planetary_system(&sample()).unwrap();
+        assert!(apply_circumplanetary_gas_accretion(
+            &mut result, &BTreeMap::from([("missing".into(), 1.0)])
+        ).is_err());
+        assert!(apply_circumplanetary_gas_accretion(
+            &mut result, &BTreeMap::from([("embryo-test".into(), -1.0)])
+        ).is_err());
+    }
+
+    #[test]
+    fn empty_embryo_set_returns_finite_unallocated_disk_mass() {
+        let mut input = sample();
+        input.embryos.clear();
+        let result = post_process_planetary_system(&input).unwrap();
+        assert!(result.bodies.is_empty());
+        assert_eq!(result.total_final_mass_kg, 0.0);
+        assert!(result.unallocated_nebular_gas_kg > 0.0);
+    }
+    #[test]
+    fn invalid_composition_and_duplicate_ids_are_rejected() {
+        let mut input = sample();
+        input.embryos[0].solid_composition.iron = 0.9;
+        assert!(post_process_planetary_system(&input).is_err());
+        let mut input = sample();
+        input.embryos.push(input.embryos[0].clone());
+        assert!(post_process_planetary_system(&input).is_err());
+    }
+}

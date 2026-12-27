@@ -1,0 +1,39 @@
+name: PSFE fixed-default atmospheric validation
+on:
+  # Manual only: the production default is fixed at 0.1; no six-cap matrix sweep.
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-gas-envelope-sensitivity-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  gas-envelope-feedback:
+    name: Envelope/core ${{ matrix.envelope_ratio }} — cloud ${{ matrix.cloud_index }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        cloud_index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        envelope_ratio: ["0.1"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate matched-seed cloud component with envelope-to-core limit
+        env:
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-envelope-ratio-${{ matrix.envelope_ratio }}-cloud-${{ matrix.cloud_index }}-report.json
+          PSFE_CLOUD_INDEX: ${{ matrix.cloud_index }}
+          PSFE_CLOUD_SEED: astral1-ten-cloud-complex-52119471585-1-${{ matrix.cloud_index }}
+          PSFE_RUNAWAY_EXPONENT: "0.0"
+          PSFE_MAX_ENVELOPE_TO_CORE_RATIO: ${{ matrix.envelope_ratio }}
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test molecular_cloud_complex_acceptance -- --nocapture
+      - name: Upload matched-seed sensitivity report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psfe-envelope-ratio-${{ matrix.envelope_ratio }}-cloud-${{ matrix.cloud_index }}-report
+          path: ${{ runner.temp }}/psfe-envelope-ratio-${{ matrix.envelope_ratio }}-cloud-${{ matrix.cloud_index }}-report.json
+          if-no-files-found: warn
+          retention-days: 30
