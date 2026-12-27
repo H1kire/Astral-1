@@ -104,14 +104,14 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  let mut disk=i.disk_gas_available_kg;
  let area=4.0*PI*i.solid_radius_m.powi(2);let dt=i.evolution_duration_seconds/steps as f64;
  let mut captured=0.0;let mut runaway_captured=0.0;let mut runaway_start=None;let mut escaped=0.0;let mut stripped=0.0;let mut impacted=false;let mut hist=Vec::with_capacity(steps+1);
- let record=|t:f64,l:f64,a:&AtmosphericMassInventory,g:f64,e:f64,s:f64,runaway:bool,h:&mut Vec<AtmosphericHistoryFrame>|{let m=total(a);let p=G*(solid+m)/(i.solid_radius_m*i.solid_radius_m);h.push(AtmosphericHistoryFrame{elapsed_time_seconds:t,atmospheric_mass_kg:m,surface_pressure_pa:m*p/area,xuv_luminosity_w:l,gas_captured_kg:g,mass_escaped_kg:e,mass_stripped_by_impact_kg:s,envelope_to_core_mass_ratio:a.hydrogen_helium_kg/solid,runaway_active:runaway});};
+ let record=|t:f64,l:f64,a:&AtmosphericMassInventory,g:f64,e:f64,s:f64,runaway:bool,h:&mut Vec<AtmosphericHistoryFrame>|{let m=total(a);let p=G*(solid+m)/(i.solid_radius_m*i.solid_radius_m);h.push(AtmosphericHistoryFrame{elapsed_time_seconds:t,atmospheric_mass_kg:m,surface_pressure_pa:m*p/area,xuv_luminosity_w:l,gas_captured_kg:g,mass_escaped_kg:e,mass_stripped_by_impact_kg:s,envelope_to_core_mass_ratio:if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0},runaway_active:runaway});};
  record(0.0,xuv(i.xuv_saturated_luminosity_w,i.stellar_age_at_start_seconds,sat,decay),&a,captured,escaped,stripped,false,&mut hist);
  for step in 0..steps{let t=step as f64*dt;let next=t+dt;
   let mut runaway_active=false;
   if t<i.disk_gas_lifetime_seconds&&disk>0.0{
    let active=dt.min(i.disk_gas_lifetime_seconds-t);
    let supply_total=i.gas_accretion_rate_limit_kg_per_second.map(|r|r*active).unwrap_or(f64::INFINITY);
-   let current_ratio=a.hydrogen_helium_kg/solid;
+   let current_ratio=if solid>0.0{a.hydrogen_helium_kg/solid}else{0.0};
    let trigger_ratio=maxratio*0.999;
    let mut runaway_active_time=0.0;
    let mut runaway_supply=supply_total;
