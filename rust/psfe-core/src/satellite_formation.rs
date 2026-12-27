@@ -199,8 +199,15 @@ pub struct SatelliteFormationSnapshot {
     pub formed_satellite_mass_kg: f64,
     pub remaining_disk_solid_mass_kg: f64,
     pub mass_conservation_error_kg: f64,
+    pub radial_cell_count: usize,
+    pub local_peak_count: usize,
     pub candidate_annulus_count: usize,
+    pub rejected_by_minimum_mass_count: usize,
+    pub rejected_by_minimum_mass_kg: f64,
+    pub mass_inside_roche_limit_kg: f64,
+    pub mass_outside_hill_stability_kg: f64,
     pub rejected_by_hill_spacing_count: usize,
+    pub rejected_by_hill_spacing_mass_kg: f64,
     pub migrated_into_ring_count: usize,
     pub satellites: Vec<FormedSatellite>,
     pub caveats: Vec<String>,
@@ -248,22 +255,35 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut initial_mass = 0.0;
     let mut stable_mass = 0.0;
     let mut ring_mass = 0.0;
+    let mut mass_inside_roche_limit = 0.0;
+    let mut mass_outside_hill_stability = 0.0;
     let mut stable_cells = vec![0.0; i.solid_surface_density_kg_m2.len()];
     for index in 0..i.solid_surface_density_kg_m2.len() {
         let inner = i.radial_edges_m[index];
         let outer = i.radial_edges_m[index + 1];
         let sigma = i.solid_surface_density_kg_m2[index];
         initial_mass += annular_mass(sigma, inner, outer);
-        ring_mass += annular_mass(sigma, inner, outer.min(roche));
+        let roche_excluded = annular_mass(sigma, inner, outer.min(roche));
+        ring_mass += roche_excluded;
+        mass_inside_roche_limit += roche_excluded;
+        mass_outside_hill_stability += annular_mass(sigma, inner.max(stable_outer), outer);
         let cell_stable = annular_mass(sigma, inner.max(roche), outer.min(stable_outer));
         stable_cells[index] = cell_stable;
         stable_mass += cell_stable;
     }
 
     let mut candidate_indices = Vec::new();
+    let mut rejected_by_minimum_mass_count = 0usize;
+    let mut rejected_by_minimum_mass_kg = 0.0;
     for index in 0..stable_cells.len() {
         let mass = stable_cells[index];
-        if mass * efficiency < minimum_mass { continue; }
+        if mass * efficiency < minimum_mass {
+            if mass > 0.0 {
+                rejected_by_minimum_mass_count += 1;
+                rejected_by_minimum_mass_kg += mass;
+            }
+            continue;
+        }
         let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
         let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
         let tolerance = mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
@@ -282,13 +302,14 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
 
     let mut selected: Vec<Candidate> = Vec::new();
     let mut rejected = 0;
+    let mut rejected_by_hill_spacing_mass_kg = 0.0;
     for candidate in ranked {
         let overlaps = selected.iter().any(|existing| {
             let mutual_hill = 0.5 * (candidate.semi_major_axis_m + existing.semi_major_axis_m)
                 * ((candidate.mass_kg + existing.mass_kg) / (3.0 * i.parent_mass_kg)).cbrt();
             (candidate.semi_major_axis_m - existing.semi_major_axis_m).abs() <= spacing * mutual_hill
         });
-        if overlaps { rejected += 1; } else { selected.push(candidate); }
+        if overlaps { rejected += 1; rejected_by_hill_spacing_mass_kg += candidate.mass_kg; } else { selected.push(candidate); }
     }
     selected.sort_by(|a, b| a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m).then_with(|| a.index.cmp(&b.index)));
 
@@ -325,8 +346,16 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         initial_disk_solid_mass_kg: initial_mass, stable_region_solid_mass_kg: stable_mass,
         ring_reservoir_mass_kg: ring_mass, formed_satellite_mass_kg: formed_mass,
         remaining_disk_solid_mass_kg: initial_mass - ring_mass - satellite_mass,
-        mass_conservation_error_kg: error, candidate_annulus_count: candidate_indices.len(),
-        rejected_by_hill_spacing_count: rejected, migrated_into_ring_count: migrated_count, satellites,
+        mass_conservation_error_kg: error,
+        radial_cell_count: i.solid_surface_density_kg_m2.len(),
+        local_peak_count: candidate_indices.len(),
+        candidate_annulus_count: candidate_indices.len(),
+        rejected_by_minimum_mass_count,
+        rejected_by_minimum_mass_kg,
+        mass_inside_roche_limit_kg: mass_inside_roche_limit,
+        mass_outside_hill_stability_kg: mass_outside_hill_stability,
+        rejected_by_hill_spacing_count: rejected,
+        rejected_by_hill_spacing_mass_kg, migrated_into_ring_count: migrated_count, satellites,
         caveats: vec![
             "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
             "Every resolved local annular solid-mass maximum is considered; there is no configured satellite-count ceiling. Mutual-Hill spacing, the Roche limit, available annular mass and migration determine which candidates survive. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
