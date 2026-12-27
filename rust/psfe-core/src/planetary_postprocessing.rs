@@ -210,7 +210,7 @@ fn assess_surface_environment(
     // Calibrated against a 1-bar N2-dominated terrestrial reference column:
     // the grey proxy should reproduce a modest ~33 K greenhouse increment,
     // while retaining logarithmic saturation at high optical depth.
-    let raw_optical_depth = column_mass * opacity * 0.5 * pressure_broadening;
+    let raw_optical_depth = column_mass * opacity * 0.125 * pressure_broadening;
     // Log saturation approximates the diminishing contribution of already-saturated
     // broadband absorption bands in this single-column climate proxy.
     let optical_depth = raw_optical_depth.ln_1p().clamp(0.0, 20.0);
