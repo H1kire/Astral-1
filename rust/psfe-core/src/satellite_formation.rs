@@ -205,7 +205,9 @@ pub struct SatelliteFormationSnapshot {
     pub rejected_by_minimum_mass_count: usize,
     pub rejected_by_minimum_mass_kg: f64,
     pub mass_inside_roche_limit_kg: f64,
+    pub annuli_excluded_by_roche_count: usize,
     pub mass_outside_hill_stability_kg: f64,
+    pub annuli_excluded_by_hill_count: usize,
     pub rejected_by_hill_spacing_count: usize,
     pub rejected_by_hill_spacing_mass_kg: f64,
     pub migrated_into_ring_count: usize,
@@ -256,7 +258,9 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut stable_mass = 0.0;
     let mut ring_mass = 0.0;
     let mut mass_inside_roche_limit = 0.0;
+    let mut annuli_excluded_by_roche_count = 0usize;
     let mut mass_outside_hill_stability = 0.0;
+    let mut annuli_excluded_by_hill_count = 0usize;
     let mut stable_cells = vec![0.0; i.solid_surface_density_kg_m2.len()];
     for index in 0..i.solid_surface_density_kg_m2.len() {
         let inner = i.radial_edges_m[index];
@@ -266,7 +270,10 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         let roche_excluded = annular_mass(sigma, inner, outer.min(roche));
         ring_mass += roche_excluded;
         mass_inside_roche_limit += roche_excluded;
-        mass_outside_hill_stability += annular_mass(sigma, inner.max(stable_outer), outer);
+        if roche_excluded > 0.0 { annuli_excluded_by_roche_count += 1; }
+        let hill_excluded = annular_mass(sigma, inner.max(stable_outer), outer);
+        mass_outside_hill_stability += hill_excluded;
+        if hill_excluded > 0.0 { annuli_excluded_by_hill_count += 1; }
         let cell_stable = annular_mass(sigma, inner.max(roche), outer.min(stable_outer));
         stable_cells[index] = cell_stable;
         stable_mass += cell_stable;
@@ -277,20 +284,18 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut rejected_by_minimum_mass_kg = 0.0;
     for index in 0..stable_cells.len() {
         let mass = stable_cells[index];
-        if mass * efficiency < minimum_mass {
-            if mass > 0.0 {
-                rejected_by_minimum_mass_count += 1;
-                rejected_by_minimum_mass_kg += mass;
-            }
-            continue;
-        }
         let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
         let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
         let tolerance = mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
             * LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
-        if mass + tolerance >= previous && mass > next + tolerance {
-            candidate_indices.push(index);
+        let is_local_peak = mass + tolerance >= previous && mass > next + tolerance;
+        if !is_local_peak { continue; }
+        if mass * efficiency < minimum_mass {
+            rejected_by_minimum_mass_count += 1;
+            rejected_by_minimum_mass_kg += mass;
+            continue;
         }
+        candidate_indices.push(index);
     }
     let mut ranked: Vec<Candidate> = candidate_indices.iter().map(|index| {
         let inner = i.radial_edges_m[*index].max(roche);
@@ -353,7 +358,9 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         rejected_by_minimum_mass_count,
         rejected_by_minimum_mass_kg,
         mass_inside_roche_limit_kg: mass_inside_roche_limit,
+        annuli_excluded_by_roche_count,
         mass_outside_hill_stability_kg: mass_outside_hill_stability,
+        annuli_excluded_by_hill_count,
         rejected_by_hill_spacing_count: rejected,
         rejected_by_hill_spacing_mass_kg, migrated_into_ring_count: migrated_count, satellites,
         caveats: vec![
