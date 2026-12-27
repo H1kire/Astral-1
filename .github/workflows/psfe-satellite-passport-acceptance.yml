@@ -1,4 +1,4 @@
-name: PSFE ordinary molecular-cloud satellite passport acceptance
+name: PSFE molecular-cloud satellite passport acceptance
 on:
   push:
     branches: ["тест"]
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ordinary-cloud-satellite-passports:
-    name: Ordinary and 10x molecular clouds with complete satellite passports
+    name: Ordinary molecular cloud with complete satellite passports
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -32,7 +32,15 @@ jobs:
           path: ${{ runner.temp }}/psfe-ordinary-cloud-report.json
           if-no-files-found: warn
           retention-days: 30
-      - name: Generate a 10x-volume molecular cloud with a random seed and audit every moon passport
+
+  ten-x-cloud-satellite-passports:
+    name: 10x-volume molecular cloud with complete satellite passports
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate a 10x-volume molecular cloud with a fresh seed and audit every moon passport
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-10x-cloud-report.json
           PSFE_CLOUD_SEED: astral1-10x-cloud-${{ github.run_id }}-${{ github.run_attempt }}
