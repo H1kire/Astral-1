@@ -111,7 +111,8 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
   if t<i.disk_gas_lifetime_seconds&&disk>0.0{
    let active=dt.min(i.disk_gas_lifetime_seconds-t);
    let current_ratio=a.hydrogen_helium_kg/solid;
-   runaway_active=can_runaway&&current_ratio+1.0e-12>=maxratio;
+   // Trigger at 99.9% of crossover to avoid asymptotically never reaching the threshold numerically.
+   runaway_active=can_runaway&&current_ratio>=maxratio*0.999;
    if runaway_active&&runaway_start.is_none(){runaway_start=Some(t);}
    let (request,allowed)=if runaway_active{
     // Envelope self-gravity accelerates Kelvin-Helmholtz cooling after crossover.
