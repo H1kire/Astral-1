@@ -819,9 +819,12 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
     }
     let duration = input.endpoint_age_seconds - input.stellar_age_at_start_seconds;
     let disk_lifetime = input.remaining_disk_lifetime_seconds.min(duration);
-    let allocation_bodies = if input.pre_accreted_envelope_mass_kg_by_body.is_some() { Vec::new() } else {
-        input.embryos.iter().map(|b| GasReservoirBody { id: b.id.clone(), mass_kg: b.mass_kg, semi_major_axis_m: b.semi_major_axis_m }).collect()
-    };
+    // Earlier gas-accretion stages have already removed pre-accreted H/He from the disk.
+    // The supplied disk snapshot is the residual reservoir, so allocate that remaining gas
+    // independently instead of disabling the atmospheric-stage runaway supply.
+    let allocation_bodies = input.embryos.iter().map(|b| GasReservoirBody {
+        id: b.id.clone(), mass_kg: b.mass_kg, semi_major_axis_m: b.semi_major_axis_m,
+    }).collect();
     let gas_allocation = allocate_nebular_gas(&GasReservoirAllocationInput {
         stellar_mass_kg: input.stellar_mass_kg, radial_edges_m: input.radial_edges_m.clone(),
         gas_surface_density_kg_m2: input.gas_surface_density_kg_m2.clone(), bodies: allocation_bodies,
@@ -840,7 +843,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             solid_composition: solid_composition.clone(), surface_temperature_k: equilibrium,
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
         })?;
-        let gas_available = if input.pre_accreted_envelope_mass_kg_by_body.is_some() { 0.0 } else { *gas_by_body.get(&body.id).unwrap_or(&0.0) };
+        let gas_available = *gas_by_body.get(&body.id).unwrap_or(&0.0);
         let pre_accreted = input.pre_accreted_envelope_mass_kg_by_body.as_ref().and_then(|m| m.get(&body.id)).copied().unwrap_or(0.0);
         let (gas_rate, gap_reduction) = gas_supply_at(input, body, gas_available, disk_lifetime)?;
         let volatile_reservoir = body.mass_kg * (composition.water_ice + composition.carbonaceous);
@@ -1206,13 +1209,14 @@ mod tests {
     }
 
     #[test]
-    fn preaccreted_envelopes_skip_second_gas_allocation() {
+    fn preaccreted_envelopes_and_residual_disk_gas_are_both_accounted() {
         let mut input = sample();
         input.pre_accreted_envelope_mass_kg_by_body = Some(BTreeMap::from([("embryo-test".into(), 1e20)]));
         let result = post_process_planetary_system(&input).unwrap();
-        assert_eq!(result.gas_allocation.allocations.len(), 0);
-        assert_eq!(result.bodies[0].gas_available_kg, 0.0);
+        assert_eq!(result.gas_allocation.allocations.len(), 1);
+        assert!(result.bodies[0].gas_available_kg > 0.0);
         assert!(result.bodies[0].nebular_gas_captured_kg >= 1e20);
+        assert!(result.bodies[0].atmosphere.gas_captured_kg > 0.0);
     }
     #[test]
     fn circumplanetary_gas_history_closes_mass_and_reports_accretion_energy() {
