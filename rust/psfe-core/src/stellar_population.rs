@@ -118,6 +118,7 @@ pub struct PopulationSystemRecord {
     pub stellar_evolution: Option<serde_json::Value>,
     pub satellite_systems: Option<serde_json::Value>,
     pub circumplanetary_material_ledger: Option<serde_json::Value>,
+    pub gas_accretion_audit: Option<serde_json::Value>,
     pub small_body_population: Option<SmallBodyPopulationSummary>,
     /// Precomputed lookup-ready information for the star, planets and satellites.
     pub object_information: Option<crate::object_information::ObjectInformationCatalog>,
@@ -723,7 +724,8 @@ fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64, maximum_envelope_to
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
         stellar_evolution: None, satellite_systems: None,
-        circumplanetary_material_ledger: None, small_body_population: None, object_information: None, completed: false,
+        circumplanetary_material_ledger: None, gas_accretion_audit: None,
+        small_body_population: None, object_information: None, completed: false,
     };
     let pipeline_started = Instant::now();
     match run_formation_pipeline_with_gas_parameters(&formation_request(spec), runaway_accretion_exponent, maximum_envelope_to_core_ratio) {
@@ -738,6 +740,7 @@ fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64, maximum_envelope_to
                 record.stellar_evolution = system.get("stellarEvolution").cloned();
                 record.satellite_systems = system.get("satelliteSystems").cloned();
                 record.circumplanetary_material_ledger = system.get("circumplanetaryMaterialLedger").cloned();
+                record.gas_accretion_audit = system.get("gasAccretionPopulationAudit").cloned();
                 record.small_body_population = small_body_population_summary(system);
                 // A star is a valid completed result even when its disk never forms
                 // planets. Planet and satellite inventories may legitimately be empty.
