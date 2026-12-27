@@ -27,7 +27,7 @@ use crate::radial_disk_evolution::{
     DustTransferRequest, GasAccretionRequest as DiskGasAccretionRequest,
 };
 use crate::gas_accretion::{
-    default_kelvin_helmholtz_normalization_seconds, default_maximum_envelope_to_core_ratio,
+    default_kelvin_helmholtz_normalization_seconds,
     default_reference_core_mass_kg, plan_gas_accretion, GasAccretionEmbryoInput,
     GasAccretionInput, AccretedGasEmbryo, GasAccretionSnapshot,
 };
