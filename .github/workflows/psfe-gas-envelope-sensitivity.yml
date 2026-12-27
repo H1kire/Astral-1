@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/psfe-gas-envelope-sensitivity.yml"
       - "rust/psfe-core/src/pipeline.rs"
+      - "rust/psfe-core/src/planetary_postprocessing.rs"
       - "rust/psfe-core/src/stellar_population.rs"
       - "rust/psfe-core/src/pebble_accretion_pipeline.rs"
       - "rust/psfe-core/src/gas_accretion.rs"
