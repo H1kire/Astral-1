@@ -107,18 +107,15 @@ fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
         return (vec![inner, outer], vec![0.0], 0.0);
     }
 
-    let mut edges = Vec::with_capacity((radii.len() + TARGET_SAMPLES_PER_CELL - 1)
-        / TARGET_SAMPLES_PER_CELL + 1);
-    let mut masses = Vec::with_capacity(edges.capacity());
+    let group_count = (radii.len() + TARGET_SAMPLES_PER_CELL - 1) / TARGET_SAMPLES_PER_CELL;
+    let mut edges = Vec::with_capacity(group_count + 1);
     edges.push(inner);
-    for group in radii.chunks(TARGET_SAMPLES_PER_CELL) {
-        masses.push(group.len() as f64 * portion);
-        if let Some(next_group) = radii.get(group.len() + masses.len() * TARGET_SAMPLES_PER_CELL - 1) {
-            let last = *group.last().unwrap();
-            let boundary = (last * *next_group).sqrt();
-            if boundary > *edges.last().unwrap() && boundary < outer {
-                edges.push(boundary);
-            }
+    for group_index in 0..group_count.saturating_sub(1) {
+        let left_index = ((group_index + 1) * TARGET_SAMPLES_PER_CELL).saturating_sub(1);
+        let right_index = left_index + 1;
+        let boundary = (radii[left_index] * radii[right_index]).sqrt();
+        if boundary > *edges.last().unwrap() && boundary < outer {
+            edges.push(boundary);
         }
     }
     edges.push(outer);
