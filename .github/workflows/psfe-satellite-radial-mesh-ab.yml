@@ -50,13 +50,13 @@ jobs:
           def extract(source):
               text = pathlib.Path(source).read_text()
               start = text.index("fn angular_momentum_profile(")
-              end = text.index("\\npub fn form_circumplanetary_satellite_systems", start)
+              end = text.index("\npub fn form_circumplanetary_satellite_systems", start)
               return text[start:end]
           def replace(target, function):
               path = pathlib.Path(target)
               text = path.read_text()
               start = text.index("fn angular_momentum_profile(")
-              end = text.index("\\npub fn form_circumplanetary_satellite_systems", start)
+              end = text.index("\npub fn form_circumplanetary_satellite_systems", start)
               path.write_text(text[:start] + function + text[end:])
           replace(sys.argv[3], extract(sys.argv[1]))
           replace(sys.argv[4], extract(sys.argv[2]))
