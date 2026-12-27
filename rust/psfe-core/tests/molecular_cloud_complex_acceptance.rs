@@ -1,5 +1,5 @@
 use psfe_core::molecular_cloud_complex::{generate_molecular_cloud_complex,MolecularCloudComplexConfig};
-use psfe_core::stellar_population::{generate_stellar_population_systems_with_runaway_accretion_exponent,PopulationBatchConfig,PopulationScenario};
+use psfe_core::stellar_population::{generate_stellar_population_systems_with_gas_parameters,PopulationBatchConfig,PopulationScenario};
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
 
@@ -12,6 +12,8 @@ fn generate_ten_cloud_complex_and_component_population() {
     let seed=std::env::var("PSFE_CLOUD_SEED").unwrap_or_else(|_|format!("astral1-ten-cloud-complex-{index}"));
     let runaway_exponent=std::env::var("PSFE_RUNAWAY_EXPONENT").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);
     assert!(runaway_exponent.is_finite()&&runaway_exponent>=0.0);
+    let maximum_envelope_ratio=std::env::var("PSFE_MAX_ENVELOPE_TO_CORE_RATIO").ok().and_then(|x|x.parse::<f64>().ok()).unwrap_or(20.0);
+    assert!(maximum_envelope_ratio.is_finite()&&maximum_envelope_ratio>0.0);
     let complex=generate_molecular_cloud_complex(&MolecularCloudComplexConfig{
         seed:"astral1-ten-ordinary-cloud-complex-20261227".into(),cloud_count:10,
         cloud_mass_solar:10_000.0,cloud_radius_pc:10.0,cloud_temperature_k:12.0,
@@ -24,7 +26,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         virial_ratio:0.5,molecular_cloud_radius_pc:10.0,molecular_cloud_temperature_k:12.0,
         global_star_formation_efficiency:0.002,cloud_mass_solar:10_000.0,nebula_clump_count:6
     };
-    let result=generate_stellar_population_systems_with_runaway_accretion_exponent(&config,runaway_exponent).expect("ordinary cloud PSFE generation must complete");
+    let result=generate_stellar_population_systems_with_gas_parameters(&config,runaway_exponent,maximum_envelope_ratio).expect("ordinary cloud PSFE generation must complete");
     assert_eq!(result.generated_star_count,result.completed_system_count+result.incomplete_system_count,
         "every generated star must be accounted for as completed or incomplete");
     let mut classes=BTreeMap::<String,usize>::new();
@@ -87,7 +89,7 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut e=envelope.clone(); let env_p10=quantile(&mut e,0.1); let mut e=envelope.clone(); let env_med=quantile(&mut e,0.5); let mut e=envelope.clone(); let env_p90=quantile(&mut e,0.9); let env_max=envelope.iter().copied().fold(0.0_f64,f64::max);
     let mut d=disk_ratios.clone(); let disk_p10=quantile(&mut d,0.1); let mut d=disk_ratios.clone(); let disk_med=quantile(&mut d,0.5); let mut d=disk_ratios.clone(); let disk_p90=quantile(&mut d,0.9);
     let report=json!({
-        "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":20.0,
+        "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":maximum_envelope_ratio,
         "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
         "population":{"generatedStars":result.generated_star_count,"completedSystems":result.completed_system_count,"incompleteSystems":result.incomplete_system_count,"totalPlanets":result.total_planet_count,"totalSatellites":result.total_satellite_count,"totalRuntimeMs":result.total_wall_time_milliseconds,"parallelism":result.parallelism_used},
         "diskMassAudit":{"systemCount":result.systems.len(),"totalStellarMassSolar":stellar_mass,"totalInitialDiskMassSolar":disk_mass,"weightedDiskToStarRatio":disk_mass/stellar_mass,"diskToStarRatioMin":disk_ratios.iter().copied().fold(f64::INFINITY,f64::min),"diskToStarRatioP10":disk_p10,"diskToStarRatioMedian":disk_med,"diskToStarRatioP90":disk_p90,"diskToStarRatioMax":disk_ratios.iter().copied().fold(0.0_f64,f64::max),"initialGasMassSolar":gas_mass,"initialDustMassSolar":dust_mass,"gasToDustMassRatio":gas_mass/dust_mass,"initializerNote":"Solar reference gas/dust ratio is 100:1; metallicity is applied exactly once by the radial disk initializer. This is initial inventory, not post-evolution residual mass."},
