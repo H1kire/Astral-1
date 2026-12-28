@@ -767,10 +767,11 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
     }
 
     let nfreq = input.frequency_grid_hz.len();
+    let applied_line_count=applied_line_ids.len();
     let mut total_tau = vec![0.0; nfreq];
     let mut layer_results = Vec::with_capacity(input.layers.len());
     let mut previous_bottom: Option<f64> = None;
-    let mut applied_line_count=0usize;
+    let mut applied_line_ids=std::collections::HashSet::new();
     let mut used_fallback = false;
 
     for layer in &input.layers {
@@ -818,7 +819,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         } else {layer.continuum_optical_depth_by_frequency.clone()};
         let mut species_tau = Vec::new();
 
-        for line in &input.catalogue.lines {
+        for (line_index,line) in input.catalogue.lines.iter().enumerate() {
             let metadata = input.catalogue.species.iter().find(|item|
                 item.species == line.species && item.isotopologue_id == line.isotopologue_id)
                 .expect("line metadata validated before layer loop");
@@ -842,7 +843,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             let start=input.frequency_grid_hz.partition_point(|frequency|*frequency<shifted_centre-wing_cutoff);
             let end=input.frequency_grid_hz.partition_point(|frequency|*frequency<=shifted_centre+wing_cutoff);
             if start>=end {continue;}
-            applied_line_count+=1;
+            applied_line_ids.insert(line_index);
             let mut species_line_tau=0.0;
             for index in start..end {
                 let profile=pseudo_voigt_profile(
@@ -980,6 +981,7 @@ mod tests {
                 composition: vec![AtmosphericConstituentFraction {
                     constituent: AtmosphericConstituent::WaterVapour, mass_fraction: 1.0,
                 }],
+                continuum_optical_depth_by_frequency:vec![0.0;201],
             }],
             catalogue: SpectroscopicLineCatalog {
                 catalogue_id: "test-line-list".into(), source: "synthetic unit-test fixture".into(),
