@@ -1,13 +1,10 @@
 //! Spectral line-by-line absorption for static PSFE atmospheric passports.
 //!
-//! The solver consumes a versioned spectroscopic line catalogue (for example,
-//! HITRAN/ExoMol-derived data). It deliberately does not invent molecular line
-//! positions or intensities. The Voigt profile is evaluated with the normalized
-//! Olivero-Longbothum pseudo-Voigt approximation; line strengths include lower-state
-//! population and stimulated-emission temperature corrections.
-//!
-//! This module computes monochromatic transmission/optical depth. It is not by
-//! itself a complete scattering, cloud, or radiative-convective climate solver.
+//! This engine consumes versioned HITRAN/ExoMol-derived transition catalogues.
+//! It never fabricates line positions, intensities, isotope abundances or partition
+//! functions. HITRAN 160-character records can be converted with the parser below.
+//! The line shape is a normalized pseudo-Voigt approximation; continuum absorption,
+//! scattering and thermal source functions are separate coupled stages.
 use serde::{Deserialize, Serialize};
 use crate::planetary_atmosphere::AtmosphericConstituent;
 
@@ -17,26 +14,55 @@ const C: f64 = 299_792_458.0;
 const AVOGADRO: f64 = 6.02214076e23;
 const STANDARD_ATMOSPHERE_PA: f64 = 101_325.0;
 const SQRT_2_LN_2: f64 = 1.1774100225154747;
-const SQRT_LN_2_OVER_PI: f64 = 0.46971863934982566;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PartitionFunctionSample {
+    pub temperature_k: f64,
+    pub partition_function: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SpectroscopicSpeciesMetadata {
+    pub species: AtmosphericConstituent,
+    pub isotopologue_id: String,
+    pub molecular_mass_kg: f64,
+    /// Target isotopologue abundance in the modeled atmosphere, not necessarily terrestrial.
+    pub target_isotopic_abundance_fraction: f64,
+    /// Tabulated Q(T), normally from HITRAN/TIPS or the ExoMol .pf file.
+    pub partition_function: Vec<PartitionFunctionSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PerturberBroadeningCoefficient {
+    pub perturber: AtmosphericConstituent,
+    /// Lorentz HWHM per atm of this collider at the line reference temperature.
+    pub hwhm_hz_atm: f64,
+    pub temperature_exponent: f64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpectroscopicLine {
     pub species: AtmosphericConstituent,
-    /// Line centre in Hz.
+    pub isotopologue_id: String,
     pub centre_frequency_hz: f64,
-    /// Integrated absorption cross-section at reference temperature, m² Hz molecule⁻¹.
+    /// Integrated cross-section in m² Hz per molecule at reference temperature.
     pub reference_integrated_cross_section_m2_hz_per_molecule: f64,
     pub reference_temperature_k: f64,
-    /// Lower-state energy in joules.
     pub lower_state_energy_j: f64,
-    /// Local power-law approximation to the partition-function ratio.
-    pub partition_function_temperature_exponent: f64,
-    /// Air/foreign-gas Lorentz HWHM at 1 atm and reference temperature, Hz.
+    /// The abundance already included in the source line intensity (HITRAN convention).
+    pub reference_isotopic_abundance_fraction: f64,
     pub air_broadening_hwhm_hz_atm: f64,
-    /// Self-broadening Lorentz HWHM at 1 atm and reference temperature, Hz.
     pub self_broadening_hwhm_hz_atm: f64,
     pub temperature_broadening_exponent: f64,
+    pub pressure_shift_hz_atm: Option<f64>,
+    /// Optional collider-specific data (e.g. H₂/He broadening for giant-planet atmospheres).
+    /// If empty, the air coefficient is used for all foreign colliders and flagged.
+    #[serde(default)]
+    pub perturber_broadening: Vec<PerturberBroadeningCoefficient>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -47,6 +73,7 @@ pub struct SpectroscopicLineCatalog {
     pub source_version: String,
     pub spectral_domain: String,
     pub completeness_note: String,
+    pub species: Vec<SpectroscopicSpeciesMetadata>,
     pub lines: Vec<SpectroscopicLine>,
 }
 
@@ -68,6 +95,8 @@ pub struct LineByLineInput {
     pub body_id: String,
     /// Strictly increasing monochromatic frequency grid in Hz.
     pub frequency_grid_hz: Vec<f64>,
+    /// Incident stellar spectral flux at the top of the modeled column, W m⁻² Hz⁻¹.
+    pub incident_spectral_flux_w_m2_hz: Vec<f64>,
     pub layers: Vec<LineByLineLayerInput>,
     pub catalogue: SpectroscopicLineCatalog,
 }
@@ -78,7 +107,7 @@ pub struct LineByLineLayerSpectrum {
     pub layer_id: String,
     pub optical_depth_by_frequency: Vec<f64>,
     pub transmission_by_frequency: Vec<f64>,
-    pub species_optical_depth: Vec<(AtmosphericConstituent, f64)>,
+    pub species_mean_optical_depth: Vec<(AtmosphericConstituent, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -91,9 +120,19 @@ pub struct LineByLineSnapshot {
     pub total_optical_depth_by_frequency: Vec<f64>,
     pub top_of_atmosphere_transmission_by_frequency: Vec<f64>,
     pub layers: Vec<LineByLineLayerSpectrum>,
+    pub incident_band_flux_w_m2: f64,
+    pub absorbed_band_flux_w_m2: f64,
     pub integrated_absorbed_fraction: f64,
     pub line_count: usize,
+    pub used_foreign_broadening_fallback: bool,
     pub caveats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HitranRecordContext {
+    pub species: AtmosphericConstituent,
+    pub reference_isotopic_abundance_fraction: f64,
 }
 
 fn positive(v: f64, name: &str) -> Result<(), String> {
@@ -101,8 +140,125 @@ fn positive(v: f64, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn voigt_pseudo_profile(frequency_hz: f64, centre_hz: f64, temperature_k: f64,
-                        molecular_mass_kg: f64, lorentz_hwhm_hz: f64) -> f64 {
+fn fraction(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        return Err(format!("{name} must be finite and in [0,1]."));
+    }
+    Ok(())
+}
+
+/// Convert a standard HITRAN 160-character .par record into SI line parameters.
+/// The species mapping and terrestrial source isotope abundance are explicit inputs.
+pub fn parse_hitran_160_character_record(
+    record: &str,
+    isotopologue_id: &str,
+    context: HitranRecordContext,
+) -> Result<SpectroscopicLine, String> {
+    if record.len() < 67 { return Err("HITRAN .par record must contain at least 67 ASCII characters.".into()); }
+    if isotopologue_id.trim().is_empty() { return Err("isotopologueId must not be empty.".into()); }
+    fraction(context.reference_isotopic_abundance_fraction, "referenceIsotopicAbundanceFraction")?;
+    if context.reference_isotopic_abundance_fraction <= 0.0 {
+        return Err("HITRAN reference isotopic abundance must be positive.".into());
+    }
+    let parse = |start: usize, end: usize, name: &str| -> Result<f64, String> {
+        record.get(start..end).ok_or_else(|| format!("HITRAN record is missing {name}."))?
+            .trim().parse::<f64>().map_err(|_| format!("HITRAN field {name} is not numeric."))
+    };
+    // HITRAN layout: molecule[0:2], isotope[2:3], nu[3:15], S[15:25],
+    // Einstein-A[25:35], gamma_air[35:40], gamma_self[40:45],
+    // E_lower[45:55], n_air[55:59], delta_air[59:67].
+    let wavenumber_cm = parse(3, 15, "line position")?;
+    let intensity_cm_per_molecule = parse(15, 25, "line intensity")?;
+    let gamma_air_cm_atm = parse(35, 40, "air width")?;
+    let gamma_self_cm_atm = parse(40, 45, "self width")?;
+    let lower_energy_cm = parse(45, 55, "lower-state energy")?;
+    let temperature_exponent = parse(55, 59, "air temperature exponent")?;
+    let pressure_shift_cm_atm = parse(59, 67, "air pressure shift")?;
+    for (value, name) in [
+        (wavenumber_cm, "line position"), (intensity_cm_per_molecule, "line intensity"),
+        (gamma_air_cm_atm, "air width"), (gamma_self_cm_atm, "self width"),
+    ] { positive(value, name)?; }
+    if !lower_energy_cm.is_finite() || lower_energy_cm < 0.0
+        || !temperature_exponent.is_finite() || !pressure_shift_cm_atm.is_finite() {
+        return Err("HITRAN line contains invalid lower-state or broadening metadata.".into());
+    }
+    // S_HITRAN is cm/molecule. d(nu_Hz) = 100*c*d(nu_cm^-1), and
+    // sigma_m2 = 1e-4*sigma_cm2, hence integral S_SI = 1e-2*c*S_HITRAN.
+    Ok(SpectroscopicLine {
+        species: context.species,
+        isotopologue_id: isotopologue_id.to_owned(),
+        centre_frequency_hz: wavenumber_cm * 100.0 * C,
+        reference_integrated_cross_section_m2_hz_per_molecule: intensity_cm_per_molecule * 1.0e-2 * C,
+        reference_temperature_k: 296.0,
+        lower_state_energy_j: lower_energy_cm * 100.0 * H * C,
+        reference_isotopic_abundance_fraction: context.reference_isotopic_abundance_fraction,
+        air_broadening_hwhm_hz_atm: gamma_air_cm_atm * 100.0 * C,
+        self_broadening_hwhm_hz_atm: gamma_self_cm_atm * 100.0 * C,
+        temperature_broadening_exponent: temperature_exponent,
+        pressure_shift_hz_atm: Some(pressure_shift_cm_atm * 100.0 * C),
+        perturber_broadening: Vec::new(),
+    })
+}
+
+fn partition_function_at(metadata: &SpectroscopicSpeciesMetadata, temperature_k: f64) -> Result<f64, String> {
+    positive(temperature_k, "partitionFunction.temperatureK")?;
+    if metadata.partition_function.len() < 2 {
+        return Err(format!("Isotopologue '{}' needs at least two partition-function samples.", metadata.isotopologue_id));
+    }
+    let samples = &metadata.partition_function;
+    for (index, sample) in samples.iter().enumerate() {
+        positive(sample.temperature_k, "partitionFunction.sample.temperatureK")?;
+        positive(sample.partition_function, "partitionFunction.sample.partitionFunction")?;
+        if index > 0 && sample.temperature_k <= samples[index - 1].temperature_k {
+            return Err("Partition-function samples must be strictly ordered by temperature.".into());
+        }
+    }
+    if temperature_k < samples[0].temperature_k || temperature_k > samples[samples.len() - 1].temperature_k {
+        return Err(format!(
+            "Temperature {temperature_k:.3} K is outside the tabulated partition-function range [{:.3}, {:.3}] K for '{}'.",
+            samples[0].temperature_k, samples[samples.len() - 1].temperature_k, metadata.isotopologue_id
+        ));
+    }
+    let upper = samples.iter().position(|sample| sample.temperature_k >= temperature_k)
+        .unwrap_or(samples.len() - 1);
+    if upper == 0 { return Ok(samples[0].partition_function); }
+    let a = &samples[upper - 1];
+    let b = &samples[upper];
+    let weight = (temperature_k.ln() - a.temperature_k.ln())
+        / (b.temperature_k.ln() - a.temperature_k.ln());
+    Ok((a.partition_function.ln()
+        + weight * (b.partition_function.ln() - a.partition_function.ln())).exp())
+}
+
+fn temperature_scaled_strength(
+    line: &SpectroscopicLine,
+    metadata: &SpectroscopicSpeciesMetadata,
+    temperature_k: f64,
+) -> Result<f64, String> {
+    let q_ref = partition_function_at(metadata, line.reference_temperature_k)?;
+    let q_temperature = partition_function_at(metadata, temperature_k)?;
+    let boltzmann = (-line.lower_state_energy_j / K_B
+        * (1.0 / temperature_k - 1.0 / line.reference_temperature_k)).exp();
+    let stimulated_temperature = 1.0 - (-H * line.centre_frequency_hz / (K_B * temperature_k)).exp();
+    let stimulated_reference = 1.0 - (-H * line.centre_frequency_hz / (K_B * line.reference_temperature_k)).exp();
+    let isotope_scale = metadata.target_isotopic_abundance_fraction
+        / line.reference_isotopic_abundance_fraction;
+    let strength = line.reference_integrated_cross_section_m2_hz_per_molecule
+        * (q_ref / q_temperature) * boltzmann
+        * (stimulated_temperature / stimulated_reference) * isotope_scale;
+    if !strength.is_finite() || strength <= 0.0 {
+        return Err(format!("Temperature-scaled line strength became invalid for '{}'.", line.isotopologue_id));
+    }
+    Ok(strength)
+}
+
+fn pseudo_voigt_profile(
+    frequency_hz: f64,
+    centre_hz: f64,
+    temperature_k: f64,
+    molecular_mass_kg: f64,
+    lorentz_hwhm_hz: f64,
+) -> f64 {
     let sigma_d = centre_hz / C * (K_B * temperature_k / molecular_mass_kg).sqrt();
     let gaussian_fwhm = 2.0 * SQRT_2_LN_2 * sigma_d;
     let lorentz_fwhm = 2.0 * lorentz_hwhm_hz;
@@ -123,20 +279,40 @@ fn voigt_pseudo_profile(frequency_hz: f64, centre_hz: f64, temperature_k: f64,
     eta * lorentz + (1.0 - eta) * gaussian
 }
 
-fn temperature_scaled_strength(line: &SpectroscopicLine, temperature_k: f64) -> f64 {
-    let t0 = line.reference_temperature_k;
-    let partition_ratio = (t0 / temperature_k).powf(line.partition_function_temperature_exponent);
-    let lower_state_population = (-line.lower_state_energy_j / K_B
-        * (1.0 / temperature_k - 1.0 / t0)).exp();
-    let stimulated = (1.0 - (-H * line.centre_frequency_hz / (K_B * temperature_k)).exp())
-        / (1.0 - (-H * line.centre_frequency_hz / (K_B * t0)).exp());
-    line.reference_integrated_cross_section_m2_hz_per_molecule
-        * partition_ratio * lower_state_population * stimulated
+fn line_broadening_hwhm(
+    line: &SpectroscopicLine,
+    composition: &[(AtmosphericConstituent, f64)],
+    pressure_pa: f64,
+    temperature_k: f64,
+) -> (f64, bool) {
+    let pressure_atm = pressure_pa / STANDARD_ATMOSPHERE_PA;
+    let self_fraction = composition.iter().find(|(species, _)| *species == line.species)
+        .map(|(_, fraction)| *fraction).unwrap_or(0.0);
+    let temperature_factor = (line.reference_temperature_k / temperature_k)
+        .powf(line.temperature_broadening_exponent);
+    let mut gamma = line.self_broadening_hwhm_hz_atm * pressure_atm * self_fraction * temperature_factor;
+    let mut used_fallback = false;
+    if line.perturber_broadening.is_empty() {
+        gamma += line.air_broadening_hwhm_hz_atm * pressure_atm
+            * (1.0 - self_fraction).max(0.0) * temperature_factor;
+        used_fallback = true;
+    } else {
+        for (perturber, mole_fraction) in composition {
+            if *perturber == line.species || *mole_fraction <= 0.0 { continue; }
+            if let Some(coefficient) = line.perturber_broadening.iter()
+                .find(|item| item.perturber == *perturber) {
+                gamma += coefficient.hwhm_hz_atm * pressure_atm * mole_fraction
+                    * (line.reference_temperature_k / temperature_k).powf(coefficient.temperature_exponent);
+            } else if line.air_broadening_hwhm_hz_atm > 0.0 {
+                gamma += line.air_broadening_hwhm_hz_atm * pressure_atm * mole_fraction * temperature_factor;
+                used_fallback = true;
+            }
+        }
+    }
+    (gamma.max(1.0e-12), used_fallback)
 }
 
-/// Resolve monochromatic absorption from every supplied transition in every layer.
-/// No default or synthetic line list is inserted: an empty/incomplete catalogue is
-/// rejected or explicitly reported by its caller.
+/// Resolve monochromatic absorption transition-by-transition in each hydrostatic layer.
 pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineByLineSnapshot, String> {
     if input.body_id.trim().is_empty() { return Err("bodyId must not be empty.".into()); }
     if input.catalogue.catalogue_id.trim().is_empty() || input.catalogue.source.trim().is_empty()
@@ -144,10 +320,17 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         return Err("Spectroscopic catalogue identity, source and version are required.".into());
     }
     if input.frequency_grid_hz.len() < 2 { return Err("At least two spectral frequency samples are required.".into()); }
+    if input.incident_spectral_flux_w_m2_hz.len() != input.frequency_grid_hz.len() {
+        return Err("Incident spectral flux must have the same length as the frequency grid.".into());
+    }
     for (i, f) in input.frequency_grid_hz.iter().enumerate() {
         positive(*f, &format!("frequencyGridHz[{i}]"))?;
         if i > 0 && *f <= input.frequency_grid_hz[i - 1] {
             return Err("Frequency grid must be strictly increasing.".into());
+        }
+        let flux = input.incident_spectral_flux_w_m2_hz[i];
+        if !flux.is_finite() || flux < 0.0 {
+            return Err(format!("incidentSpectralFluxWm2Hz[{i}] must be finite and non-negative."));
         }
     }
     if input.layers.is_empty() {
@@ -156,26 +339,47 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             catalogue_source: input.catalogue.source.clone(), frequency_grid_hz: input.frequency_grid_hz.clone(),
             total_optical_depth_by_frequency: vec![0.0; input.frequency_grid_hz.len()],
             top_of_atmosphere_transmission_by_frequency: vec![1.0; input.frequency_grid_hz.len()],
-            layers: Vec::new(), integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(),
+            layers: Vec::new(), incident_band_flux_w_m2: 0.0, absorbed_band_flux_w_m2: 0.0,
+            integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(),
+            used_foreign_broadening_fallback: false,
             caveats: vec!["Airless body: no atmospheric line absorption is applied.".into()],
         });
     }
     if input.catalogue.lines.is_empty() {
-        return Err("A non-airless atmosphere requires a non-empty measured/calculated spectroscopic line catalogue.".into());
+        return Err("A non-airless atmosphere requires a measured/calculated spectroscopic line catalogue.".into());
+    }
+    for (i, species) in input.catalogue.species.iter().enumerate() {
+        if species.isotopologue_id.trim().is_empty() { return Err(format!("catalogue.species[{i}] has an empty isotopologue ID.")); }
+        positive(species.molecular_mass_kg, "species.molecularMassKg")?;
+        fraction(species.target_isotopic_abundance_fraction, "species.targetIsotopicAbundanceFraction")?;
+        if species.target_isotopic_abundance_fraction <= 0.0 {
+            return Err("A represented isotopologue must have positive target abundance.".into());
+        }
+        let _ = partition_function_at(species, 296.0)?;
     }
     for (i, line) in input.catalogue.lines.iter().enumerate() {
         positive(line.centre_frequency_hz, &format!("catalogue.lines[{i}].centreFrequencyHz"))?;
         positive(line.reference_integrated_cross_section_m2_hz_per_molecule, "lineStrength")?;
         positive(line.reference_temperature_k, "lineReferenceTemperatureK")?;
-        if !line.lower_state_energy_j.is_finite() || line.lower_state_energy_j < 0.0
-            || !line.partition_function_temperature_exponent.is_finite()
+        fraction(line.reference_isotopic_abundance_fraction, "line.referenceIsotopicAbundanceFraction")?;
+        if line.reference_isotopic_abundance_fraction <= 0.0
+            || !line.lower_state_energy_j.is_finite() || line.lower_state_energy_j < 0.0
             || !line.temperature_broadening_exponent.is_finite() {
-            return Err(format!("Spectroscopic line {i} has invalid temperature metadata."));
+            return Err(format!("Spectroscopic line {i} has invalid temperature/isotope metadata."));
         }
         if !line.air_broadening_hwhm_hz_atm.is_finite() || line.air_broadening_hwhm_hz_atm < 0.0
-            || !line.self_broadening_hwhm_hz_atm.is_finite() || line.self_broadening_hwhm_hz_atm < 0.0
-            || line.air_broadening_hwhm_hz_atm + line.self_broadening_hwhm_hz_atm <= 0.0 {
-            return Err(format!("Spectroscopic line {i} must have positive pressure broadening."));
+            || !line.self_broadening_hwhm_hz_atm.is_finite() || line.self_broadening_hwhm_hz_atm < 0.0 {
+            return Err(format!("Spectroscopic line {i} has invalid pressure broadening."));
+        }
+        if !input.catalogue.species.iter().any(|item|
+            item.species == line.species && item.isotopologue_id == line.isotopologue_id) {
+            return Err(format!("No partition-function/mass metadata for line isotopologue '{}'.", line.isotopologue_id));
+        }
+        for coefficient in &line.perturber_broadening {
+            if !coefficient.hwhm_hz_atm.is_finite() || coefficient.hwhm_hz_atm < 0.0
+                || !coefficient.temperature_exponent.is_finite() {
+                return Err("Collider-specific broadening coefficient is invalid.".into());
+            }
         }
     }
 
@@ -183,8 +387,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
     let mut total_tau = vec![0.0; nfreq];
     let mut layer_results = Vec::with_capacity(input.layers.len());
     let mut previous_bottom: Option<f64> = None;
-    let mut integrated_absorbed = 0.0;
-    let mut total_bandwidth = 0.0;
+    let mut used_fallback = false;
 
     for layer in &input.layers {
         positive(layer.top_pressure_pa, "layer.topPressurePa")?;
@@ -203,88 +406,97 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         if layer.composition.is_empty() { return Err("Each atmospheric layer needs explicit composition.".into()); }
         let mut mass_sum = 0.0;
         let mut inverse_mu = 0.0;
-        let mut mole_fractions = Vec::with_capacity(layer.composition.len());
         for item in &layer.composition {
-            if !item.mass_fraction.is_finite() || item.mass_fraction < 0.0 || item.mass_fraction > 1.0 {
-                return Err("Atmospheric mass fractions must be in [0,1].".into());
-            }
-            let molar_mass = item.constituent.molar_mass_kg_per_mol();
+            fraction(item.mass_fraction, "layer.composition.massFraction")?;
             mass_sum += item.mass_fraction;
-            inverse_mu += item.mass_fraction / molar_mass;
+            inverse_mu += item.mass_fraction / item.constituent.molar_mass_kg_per_mol();
         }
         if (mass_sum - 1.0).abs() > 1.0e-6 || inverse_mu <= 0.0 {
             return Err("Atmospheric mass fractions must sum to one.".into());
         }
-        for item in &layer.composition {
-            mole_fractions.push((item.constituent,
-                item.mass_fraction / item.constituent.molar_mass_kg_per_mol() / inverse_mu));
-        }
+        let mole_fractions = layer.composition.iter().map(|item| (
+            item.constituent,
+            item.mass_fraction / item.constituent.molar_mass_kg_per_mol() / inverse_mu,
+        )).collect::<Vec<_>>();
         let mean_molar_mass = 1.0 / inverse_mu;
         let column_mass_kg_m2 = (layer.bottom_pressure_pa - layer.top_pressure_pa) / layer.gravity_m_s2;
         let total_molecule_column = column_mass_kg_m2 / mean_molar_mass * AVOGADRO;
+        let mean_pressure_pa = (layer.top_pressure_pa * layer.bottom_pressure_pa).sqrt();
         let mut layer_tau = vec![0.0; nfreq];
         let mut species_tau = Vec::new();
 
-        for (species, mole_fraction) in &mole_fractions {
-            let species_lines: Vec<&SpectroscopicLine> = input.catalogue.lines.iter()
-                .filter(|line| line.species == *species).collect();
-            if species_lines.is_empty() { continue; }
-            let number_column = total_molecule_column * mole_fraction;
-            let self_fraction = *mole_fraction;
-            let foreign_fraction = (1.0 - self_fraction).max(0.0);
-            let mut species_total = 0.0;
-            for line in species_lines {
-                let mass = species.molar_mass_kg_per_mol() / AVOGADRO;
-                let strength = temperature_scaled_strength(line, layer.temperature_k);
-                let pressure_atm = layer.bottom_pressure_pa / STANDARD_ATMOSPHERE_PA;
-                let broadening = (line.air_broadening_hwhm_hz_atm * foreign_fraction
-                    + line.self_broadening_hwhm_hz_atm * self_fraction)
-                    * pressure_atm
-                    * (line.reference_temperature_k / layer.temperature_k).powf(line.temperature_broadening_exponent);
-                for (index, frequency) in input.frequency_grid_hz.iter().enumerate() {
-                    let profile = voigt_pseudo_profile(*frequency, line.centre_frequency_hz,
-                        layer.temperature_k, mass, broadening.max(1.0e-12));
-                    let contribution = number_column * strength * profile;
-                    layer_tau[index] += contribution;
-                    species_total += contribution;
-                }
+        for line in &input.catalogue.lines {
+            let metadata = input.catalogue.species.iter().find(|item|
+                item.species == line.species && item.isotopologue_id == line.isotopologue_id)
+                .expect("line metadata validated before layer loop");
+            let species_mole_fraction = mole_fractions.iter()
+                .find(|(species, _)| *species == line.species)
+                .map(|(_, value)| *value).unwrap_or(0.0);
+            if species_mole_fraction <= 0.0 { continue; }
+            let number_column = total_molecule_column * species_mole_fraction
+                * metadata.target_isotopic_abundance_fraction;
+            let strength = temperature_scaled_strength(line, metadata, layer.temperature_k)?;
+            let (lorentz_hwhm, fallback) = line_broadening_hwhm(
+                line, &mole_fractions, mean_pressure_pa, layer.temperature_k,
+            );
+            used_fallback |= fallback;
+            let pressure_shift = line.pressure_shift_hz_atm.unwrap_or(0.0)
+                * mean_pressure_pa / STANDARD_ATMOSPHERE_PA;
+            let shifted_centre = line.centre_frequency_hz + pressure_shift;
+            if shifted_centre <= 0.0 { return Err("Pressure-shifted line centre is non-positive.".into()); }
+            let mut species_line_tau = 0.0;
+            for (index, frequency) in input.frequency_grid_hz.iter().enumerate() {
+                let profile = pseudo_voigt_profile(
+                    *frequency, shifted_centre, layer.temperature_k,
+                    metadata.molecular_mass_kg, lorentz_hwhm,
+                );
+                let contribution = number_column * strength * profile;
+                layer_tau[index] += contribution;
+                species_line_tau += contribution;
             }
-            species_tau.push((*species, species_total / nfreq as f64));
-        }
-        for i in 0..nfreq {
-            total_tau[i] += layer_tau[i];
+            species_tau.push((line.species, species_line_tau / nfreq as f64));
         }
         let transmission = layer_tau.iter().map(|tau| (-tau).exp()).collect::<Vec<_>>();
+        for i in 0..nfreq { total_tau[i] += layer_tau[i]; }
         layer_results.push(LineByLineLayerSpectrum {
             layer_id: layer.id.clone(), optical_depth_by_frequency: layer_tau,
-            transmission_by_frequency: transmission, species_optical_depth: species_tau,
+            transmission_by_frequency: transmission, species_mean_optical_depth: species_tau,
         });
     }
 
-    for i in 0..nfreq {
-        let transmission = (-total_tau[i]).exp();
-        let weight = if i == 0 {
-            input.frequency_grid_hz[1] - input.frequency_grid_hz[0]
-        } else if i + 1 == nfreq {
-            input.frequency_grid_hz[i] - input.frequency_grid_hz[i - 1]
-        } else {
-            0.5 * (input.frequency_grid_hz[i + 1] - input.frequency_grid_hz[i - 1])
-        };
-        integrated_absorbed += (1.0 - transmission) * weight;
-        total_bandwidth += weight;
+    let transmission = total_tau.iter().map(|tau| (-tau).exp()).collect::<Vec<_>>();
+    let mut incident_band_flux = 0.0;
+    let mut absorbed_band_flux = 0.0;
+    for i in 0..(nfreq - 1) {
+        let width = input.frequency_grid_hz[i + 1] - input.frequency_grid_hz[i];
+        let incident_a = input.incident_spectral_flux_w_m2_hz[i];
+        let incident_b = input.incident_spectral_flux_w_m2_hz[i + 1];
+        let transmitted_a = incident_a * transmission[i];
+        let transmitted_b = incident_b * transmission[i + 1];
+        incident_band_flux += 0.5 * (incident_a + incident_b) * width;
+        absorbed_band_flux += 0.5 * ((incident_a - transmitted_a) + (incident_b - transmitted_b)) * width;
     }
-    let top_transmission = total_tau.iter().map(|tau| (-tau).exp()).collect::<Vec<_>>();
     Ok(LineByLineSnapshot {
         body_id: input.body_id.clone(), catalogue_id: input.catalogue.catalogue_id.clone(),
         catalogue_source: input.catalogue.source.clone(), frequency_grid_hz: input.frequency_grid_hz.clone(),
-        total_optical_depth_by_frequency: total_tau, top_of_atmosphere_transmission_by_frequency: top_transmission,
-        layers: layer_results, integrated_absorbed_fraction: if total_bandwidth > 0.0 { integrated_absorbed / total_bandwidth } else { 0.0 },
-        line_count: input.catalogue.lines.len(),
+        total_optical_depth_by_frequency: total_tau, top_of_atmosphere_transmission_by_frequency: transmission,
+        layers: layer_results, incident_band_flux_w_m2: incident_band_flux,
+        absorbed_band_flux_w_m2: absorbed_band_flux,
+        integrated_absorbed_fraction: if incident_band_flux > 0.0 {
+            (absorbed_band_flux / incident_band_flux).clamp(0.0, 1.0)
+        } else { 0.0 },
+        line_count: input.catalogue.lines.len(), used_foreign_broadening_fallback: used_fallback,
         caveats: vec![
-            "Spectral opacity is computed transition-by-transition using a normalized pseudo-Voigt profile; it is not a grey broadband opacity.".into(),
-            "Accuracy is bounded by the supplied line-list completeness, isotopologue coverage, line cut-offs and broadening metadata.".into(),
-            "Continuum absorption (collision-induced absorption, H-minus, Rayleigh and aerosol scattering) must be supplied by separate continuum models.".into(),
-            "This snapshot is monochromatic transmission only; thermal source functions, multiple scattering and radiative-convective equilibrium are coupled in a separate solver.".into(),
+            "Line strengths use tabulated partition functions, lower-state Boltzmann populations, stimulated-emission correction and explicit isotopologue abundance scaling.".into(),
+            "Spectral line shapes use a normalized pseudo-Voigt approximation; speed-dependent Voigt/Hartmann-Tran profiles and line mixing are not yet included.".into(),
+            "Accuracy is bounded by the supplied line-list completeness, isotopologue coverage, line cut-offs and collider-broadening data.".into(),
+            "Collision-induced absorption, molecular continua, Rayleigh scattering and aerosol/cloud scattering must be added as separate opacity sources.".into(),
+            "This stage calculates incident-beam transmission; thermal source functions and multiple-scattering radiative-convective equilibrium are a separate coupling stage.".into(),
+            if used_fallback {
+                "At least one foreign collider used an air-broadening fallback; H2/He-dominated atmospheres require collider-specific coefficients for calibrated widths.".into()
+            } else {
+                "All foreign-gas line broadening used explicit collider-specific coefficients.".into()
+            },
         ],
     })
 }
@@ -298,6 +510,7 @@ mod tests {
         LineByLineInput {
             body_id: "spectral-test".into(),
             frequency_grid_hz: (0..=200).map(|i| 1.0e12 + i as f64 * 1.0e8).collect(),
+            incident_spectral_flux_w_m2_hz: vec![1.0; 201],
             layers: vec![LineByLineLayerInput {
                 id: "lower".into(), top_pressure_pa: 5.0e4, bottom_pressure_pa: 1.0e5,
                 temperature_k: 296.0, gravity_m_s2: 9.81,
@@ -309,26 +522,40 @@ mod tests {
                 catalogue_id: "test-line-list".into(), source: "synthetic unit-test fixture".into(),
                 source_version: "1".into(), spectral_domain: "microwave test band".into(),
                 completeness_note: "One synthetic line used only to test numerical mechanics.".into(),
+                species: vec![SpectroscopicSpeciesMetadata {
+                    species: AtmosphericConstituent::WaterVapour, isotopologue_id: "H2O-161".into(),
+                    molecular_mass_kg: 18.01528e-3 / AVOGADRO,
+                    target_isotopic_abundance_fraction: 0.997,
+                    partition_function: vec![
+                        PartitionFunctionSample { temperature_k: 70.0, partition_function: 100.0 },
+                        PartitionFunctionSample { temperature_k: 296.0, partition_function: 300.0 },
+                        PartitionFunctionSample { temperature_k: 1000.0, partition_function: 1000.0 },
+                    ],
+                }],
                 lines: vec![SpectroscopicLine {
-                    species: AtmosphericConstituent::WaterVapour, centre_frequency_hz: 1.0e12,
+                    species: AtmosphericConstituent::WaterVapour, isotopologue_id: "H2O-161".into(),
+                    centre_frequency_hz: 1.0e12,
                     reference_integrated_cross_section_m2_hz_per_molecule: 1.0e-22,
                     reference_temperature_k: 296.0, lower_state_energy_j: 0.0,
-                    partition_function_temperature_exponent: 1.5,
+                    reference_isotopic_abundance_fraction: 0.997,
                     air_broadening_hwhm_hz_atm: 1.0e8, self_broadening_hwhm_hz_atm: 2.0e8,
-                    temperature_broadening_exponent: 0.7,
+                    temperature_broadening_exponent: 0.7, pressure_shift_hz_atm: Some(0.0),
+                    perturber_broadening: Vec::new(),
                 }],
             },
         }
     }
 
     #[test]
-    fn line_by_line_returns_finite_monotone_transmission() {
+    fn line_by_line_returns_finite_transmission_and_flux_budget() {
         let result = solve_line_by_line_transmission(&sample()).unwrap();
         assert_eq!(result.line_count, 1);
         assert_eq!(result.layers.len(), 1);
         assert!(result.total_optical_depth_by_frequency.iter().all(|x| x.is_finite() && *x >= 0.0));
         assert!(result.top_of_atmosphere_transmission_by_frequency.iter().all(|x| (0.0..=1.0).contains(x)));
         assert!(result.integrated_absorbed_fraction > 0.0);
+        assert!(result.absorbed_band_flux_w_m2 > 0.0);
+        assert!(result.incident_band_flux_w_m2 > result.absorbed_band_flux_w_m2);
     }
 
     #[test]
@@ -342,7 +569,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_line_catalogue_for_atmosphere() {
+    fn rejects_missing_partition_function_and_line_data() {
+        let mut input = sample();
+        input.catalogue.species[0].partition_function.clear();
+        assert!(solve_line_by_line_transmission(&input).is_err());
         let mut input = sample();
         input.catalogue.lines.clear();
         assert!(solve_line_by_line_transmission(&input).is_err());
@@ -355,5 +585,21 @@ mod tests {
         input.catalogue.lines.clear();
         let result = solve_line_by_line_transmission(&input).unwrap();
         assert!(result.top_of_atmosphere_transmission_by_frequency.iter().all(|x| *x == 1.0));
+    }
+
+    #[test]
+    fn parses_hitran_line_parameters_into_si_units() {
+        let fields = format!(
+            "{:>2}{:>1}{:>12.6}{:>10.3E}{:>10.3E}{:>5.3}{:>5.3}{:>10.3}{:>4.2}{:>8.4}",
+            1, 1, 1000.0, 1.0e-20, 1.0, 0.07, 0.10, 50.0, 0.70, -0.01
+        );
+        let line = parse_hitran_160_character_record(
+            &fields, "H2O-161",
+            HitranRecordContext { species: AtmosphericConstituent::WaterVapour, reference_isotopic_abundance_fraction: 0.997 },
+        ).unwrap();
+        assert!((line.centre_frequency_hz - 1000.0 * 100.0 * C).abs() < 1.0);
+        assert!((line.reference_integrated_cross_section_m2_hz_per_molecule - 1.0e-20 * 1.0e-2 * C).abs() < 1.0e-18);
+        assert!((line.lower_state_energy_j - 50.0 * 100.0 * H * C).abs() < 1.0e-28);
+        assert!(line.pressure_shift_hz_atm.unwrap() < 0.0);
     }
 }
