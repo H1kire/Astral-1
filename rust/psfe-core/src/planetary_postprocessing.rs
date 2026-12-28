@@ -142,7 +142,7 @@ pub struct PlanetSurfaceEnvironmentSnapshot {
     pub estimated_surface_temperature_k: Option<f64>,
     pub greenhouse_optical_depth: f64,
     pub atmospheric_calibration: crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
-    pub line_by_line: Option<crate::planetary_line_by_line::LineByLineSnapshot>,
+    pub line_by_line: Option<crate::planetary_line_by_line::LineByLineSummarySnapshot>,
     pub hydrogen_helium_mass_fraction_of_planet: f64,
     pub water_vapour_mass_fraction_of_atmosphere: f64,
     pub carbon_dioxide_mass_fraction_of_atmosphere: f64,
@@ -483,6 +483,7 @@ pub struct LineByLineBatchDiagnostics {
     pub trace_atmosphere_count:usize,
     pub airless_count:usize,
     pub total_catalogue_line_count:usize,
+    pub total_applied_line_count:usize,
     pub total_incident_band_flux_w_m2:f64,
     pub total_absorbed_band_flux_w_m2:f64,
     pub total_outgoing_thermal_band_flux_w_m2:f64,
@@ -501,7 +502,7 @@ pub fn apply_line_by_line_spectroscopy_to_snapshot(
 )->Result<LineByLineBatchDiagnostics,String>{
     let mut diagnostics=LineByLineBatchDiagnostics{
         body_count:0,resolved_atmosphere_count:0,trace_atmosphere_count:0,airless_count:0,
-        total_catalogue_line_count:0,total_incident_band_flux_w_m2:0.0,
+        total_catalogue_line_count:0,total_applied_line_count:0,total_incident_band_flux_w_m2:0.0,
         total_absorbed_band_flux_w_m2:0.0,total_outgoing_thermal_band_flux_w_m2:0.0,
         total_downward_thermal_band_flux_w_m2:0.0,
     };
@@ -528,11 +529,12 @@ pub fn apply_line_by_line_spectroscopy_to_snapshot(
             diagnostics.airless_count+=1;
         }
         diagnostics.total_catalogue_line_count+=result.line_count;
+        diagnostics.total_applied_line_count+=result.applied_line_count;
         diagnostics.total_incident_band_flux_w_m2+=result.incident_band_flux_w_m2;
         diagnostics.total_absorbed_band_flux_w_m2+=result.absorbed_band_flux_w_m2;
         diagnostics.total_outgoing_thermal_band_flux_w_m2+=result.outgoing_thermal_band_flux_w_m2;
         diagnostics.total_downward_thermal_band_flux_w_m2+=result.downward_thermal_band_flux_w_m2;
-        surface.line_by_line=Some(result);
+        surface.line_by_line=Some(result.summary());
     }
     Ok(diagnostics)
 }
