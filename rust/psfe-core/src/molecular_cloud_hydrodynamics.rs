@@ -347,7 +347,8 @@ pub fn evolve_molecular_cloud_complex_hydrodynamics(
         }
         for i in 0..particles.len() {
             add_scaled(&mut particles[i].velocity_m_s,acceleration[i],0.5*dt);
-            add_scaled(&mut particles[i].position_m,particles[i].velocity_m_s,dt);
+            let drift_velocity = particles[i].velocity_m_s;
+            add_scaled(&mut particles[i].position_m,drift_velocity,dt);
         }
         mean_cross_fraction = update_densities(&mut particles);
         let (next_acceleration, shock_power) = compute_accelerations(&particles,input.artificial_viscosity_alpha,
