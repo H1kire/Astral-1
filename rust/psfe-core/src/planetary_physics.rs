@@ -156,7 +156,7 @@ pub struct InteriorRadialSample { pub radius_m:f64, pub enclosed_mass_kg:f64, pu
 #[serde(rename_all="camelCase")]
 pub struct InteriorModelSnapshot {
     pub id:String, pub total_mass_kg:f64, pub solid_mass_kg:f64, pub gas_envelope_mass_kg:f64, pub physical_radius_m:f64,
-    pub bulk_density_kg_m3:f64, pub central_pressure_pa:f64, pub central_temperature_k:f64, pub layers:Vec<InteriorLayerResult>,
+    pub bulk_density_kg_m3:f64, pub surface_pressure_pa:f64, pub central_pressure_pa:f64, pub central_temperature_k:f64, pub layers:Vec<InteriorLayerResult>,
     pub radial_profile:Vec<InteriorRadialSample>, pub mass_conservation_error_kg:f64, pub compression_iterations:usize, pub caveats:Vec<String>
 }
 #[derive(Clone)]
@@ -176,7 +176,7 @@ struct Shell {
     p: f64,
 }
 
-fn build_shells(ls: &[LayerDef], densities: &[f64], n: usize) -> Vec<Shell> {
+fn build_shells(ls: &[LayerDef], densities: &[f64], n: usize, surface_pressure_pa:f64) -> Vec<Shell> {
     let mut shells = Vec::new();
     let mut density_index = 0usize;
     for (idx, layer) in ls.iter().enumerate() {
@@ -205,7 +205,7 @@ fn build_shells(ls: &[LayerDef], densities: &[f64], n: usize) -> Vec<Shell> {
     }
 
     // Integrate dP = g dm / (4 pi r^2) inward from the surface.
-    let mut overlying_pressure = 0.0;
+    let mut overlying_pressure = surface_pressure_pa;
     for shell in shells.iter_mut().rev() {
         let radius_mid = ((shell.ri.powi(3) + shell.ro.powi(3)) * 0.5).cbrt().max(1.0);
         let mass_mid = (shell.enclosed - 0.5 * shell.mass).max(0.0);
@@ -228,6 +228,14 @@ fn layer_eos(
 }
 
 pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelSnapshot, String> {
+    model_planetary_interior_with_surface_pressure(i,0.0)
+}
+
+pub fn model_planetary_interior_with_surface_pressure(
+    i:&InteriorModelInput,
+    surface_pressure_pa:f64,
+)->Result<InteriorModelSnapshot,String> {
+    non_negative(surface_pressure_pa,"surfacePressurePa")?;
     if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
     positive(i.total_mass_kg, "totalMassKg")?;
     positive(i.surface_temperature_k, "surfaceTemperatureK")?;
@@ -288,12 +296,12 @@ pub fn model_planetary_interior(i: &InteriorModelInput) -> Result<InteriorModelS
 
     // Start at each material's reference density, then solve pressure and density together.
     let mut densities = layers.iter().flat_map(|layer| {
-        (0..shells_per_layer).map(move |_| layer_eos(layer, 0.0, i.surface_temperature_k))
+        (0..shells_per_layer).map(move |_| layer_eos(layer, surface_pressure_pa, i.surface_temperature_k))
     }).map(|state| state.map(|value| value.density_kg_m3)).collect::<Result<Vec<_>, _>>()?;
     let mut iterations = 0usize;
     let mut converged = false;
     for _ in 0..maximum_iterations {
-        let shells = build_shells(&layers, &densities, shells_per_layer);
+        let shells = build_shells(&layers, &densities, shells_per_layer, surface_pressure_pa);
         let surface_radius = shells.last().map(|shell| shell.ro).unwrap_or(0.0);
         let mut next_densities = Vec::with_capacity(shells.len());
         for shell in &shells {
@@ -444,6 +452,23 @@ mod tests {
         let i=InteriorModelInput{id:"earthlike".into(),total_mass_kg:5.9722e24,gas_envelope_mass_fraction:0.0,solid_composition:SolidCompositionFractions{iron:0.32,silicates:0.48,water_ice:0.15,carbonaceous:0.05},surface_temperature_k:288.0,mean_geothermal_gradient_k_per_m:None,radial_shell_count_per_layer:Some(8),maximum_compression_iterations:None};
         let x=model_planetary_interior(&i).unwrap();assert!((x.solid_mass_kg-i.total_mass_kg).abs()/i.total_mass_kg<1e-12);assert!(x.radial_profile.windows(2).all(|w|w[0].radius_m<w[1].radius_m));assert!(x.physical_radius_m>0.0);
     }
+    #[test]
+    fn atmospheric_surface_pressure_is_applied_to_interior_boundary() {
+        let input=InteriorModelInput{
+            id:"pressurized-surface".into(),total_mass_kg:5.9722e24,
+            gas_envelope_mass_fraction:0.0,
+            solid_composition:SolidCompositionFractions{iron:0.32,silicates:0.48,water_ice:0.20,carbonaceous:0.0},
+            surface_temperature_k:493.0,mean_geothermal_gradient_k_per_m:Some(5.0e-4),
+            radial_shell_count_per_layer:Some(16),maximum_compression_iterations:Some(24),
+        };
+        let baseline=model_planetary_interior(&input).unwrap();
+        let pressured=model_planetary_interior_with_surface_pressure(&input,1.657e9).unwrap();
+        assert!((pressured.surface_pressure_pa-1.657e9).abs()<1.0);
+        assert!(pressured.radial_profile.last().unwrap().pressure_pa>baseline.radial_profile.last().unwrap().pressure_pa);
+        assert!(pressured.central_pressure_pa>baseline.central_pressure_pa);
+        assert!(pressured.mass_conservation_error_kg.abs()/input.total_mass_kg<1.0e-10);
+    }
+
     #[test]
     fn hydrostatic_eos_profile_is_ordered_and_mass_closed() {
         let input = InteriorModelInput {
