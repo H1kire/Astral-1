@@ -1,4 +1,4 @@
-name: PSFE ExoMolHR public line-data discovery
+name: PSFE ExoMolHR public H2O line-data discovery
 on:
   push:
     branches: ["тест"]
@@ -12,16 +12,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   download-public-lines:
-    name: Request H2O and CO2 high-resolution lines
+    name: Request H2O empirical high-resolution lines
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Query ExoMolHR for public spectral windows
         run: |
           mkdir -p "${RUNNER_TEMP}/psfe-exomolhr"
-          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=500&numax=510&T=500&Smin=1e-25&iso=1H2-16O'
-          curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' "$QUERY_URL" \
-            --output "${RUNNER_TEMP}/psfe-exomolhr/query.html"
+          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=450&numax=600&T=500&Smin=1e-25&iso=1H2-16O'
+          curl --fail-with-body --location --retry 6 --retry-delay 5 --retry-all-errors --retry-max-time 90 --user-agent 'Mozilla/5.0' "$QUERY_URL" \
+            --output "${RUNNER_TEMP}/psfe-exomolhr/query.html" || { echo 'ExoMolHR public query failed; preserving the response for diagnosis.'; test -f "${RUNNER_TEMP}/psfe-exomolhr/query.html" && head -c 4000 "${RUNNER_TEMP}/psfe-exomolhr/query.html"; exit 1; }
           file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
           head -c 2500 "${RUNNER_TEMP}/psfe-exomolhr/query.html" || true
           ARCHIVE_NAME=$(grep -oE 'archive_name=[0-9]{14}\.zip' "${RUNNER_TEMP}/psfe-exomolhr/query.html" | head -1 | cut -d= -f2)
@@ -43,7 +43,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: psfe-exomolhr-line-data-discovery
+          name: psfe-exomolhr-h2o-line-data-discovery
           path: ${{ runner.temp }}/psfe-exomolhr/
           if-no-files-found: warn
           retention-days: 30
