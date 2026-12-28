@@ -25,15 +25,42 @@ jobs:
             --output "${RUNNER_TEMP}/psfe-exomolhr/query.html" || { echo 'ExoMolHR public query failed; preserving the response for diagnosis.'; test -f "${RUNNER_TEMP}/psfe-exomolhr/query.html" && head -c 4000 "${RUNNER_TEMP}/psfe-exomolhr/query.html"; exit 1; }
           file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
           head -c 2500 "${RUNNER_TEMP}/psfe-exomolhr/query.html" || true
-          ARCHIVE_NAME=$(grep -oE 'archive_name=[0-9]{14}\.zip' "${RUNNER_TEMP}/psfe-exomolhr/query.html" | head -1 | cut -d= -f2)
+          REQUEST_ID=$(grep -oE '/exomolhr/get-data/status/[0-9]{14}/' "${RUNNER_TEMP}/psfe-exomolhr/query.html" | head -1 | grep -oE '[0-9]{14}')
+          if [ -z "$REQUEST_ID" ]; then
+            echo "ExoMolHR response did not expose an asynchronous request ID."
+            exit 1
+          fi
+          STATUS_URL="https://www.exomol.com/exomolhr/get-data/status/$REQUEST_ID/"
+          RESULT_URL="https://www.exomol.com/exomolhr/get-data/result/$REQUEST_ID/"
+          echo "ExoMolHR request ID: $REQUEST_ID"
+          for attempt in $(seq 1 240); do
+            curl --fail --location --retry 2 --user-agent 'Mozilla/5.0' "$STATUS_URL" \
+              --output "${RUNNER_TEMP}/psfe-exomolhr/status.json"
+            STATUS=$(jq -r '.status // "unknown"' "${RUNNER_TEMP}/psfe-exomolhr/status.json")
+            echo "ExoMolHR status ($attempt/240): $STATUS"
+            if [ "$STATUS" = "done" ]; then
+              break
+            fi
+            if [ "$STATUS" = "error" ]; then
+              cat "${RUNNER_TEMP}/psfe-exomolhr/status.json"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$STATUS" != "done" ]; then
+            echo "ExoMolHR request did not finish within eight minutes."
+            exit 1
+          fi
+          curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' "$RESULT_URL" \
+            --output "${RUNNER_TEMP}/psfe-exomolhr/result.html"
+          file "${RUNNER_TEMP}/psfe-exomolhr/result.html"
+          head -c 4000 "${RUNNER_TEMP}/psfe-exomolhr/result.html"
+          ARCHIVE_NAME=$(grep -oE 'archive_name=[0-9]{14}\.zip' "${RUNNER_TEMP}/psfe-exomolhr/result.html" | head -1 | cut -d= -f2)
           if [ -z "$ARCHIVE_NAME" ]; then
-            echo "ExoMolHR query did not expose an archive_name."
+            echo "Completed ExoMolHR result page did not expose an archive name; preserve it for format inspection."
             exit 1
           fi
           echo "ExoMolHR archive: $ARCHIVE_NAME"
-          echo "Query response file details:"
-          file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
-          head -c 2500 "${RUNNER_TEMP}/psfe-exomolhr/query.html"
           curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' \
             "https://www.exomol.com/exomolhr/get-data/download/?archive_name=$ARCHIVE_NAME" \
             --output "${RUNNER_TEMP}/psfe-exomolhr/line-data.zip"
