@@ -62,6 +62,7 @@ pub mod satellite_embryo_collisions;
 pub mod planetary_cloud_microphysics;
 pub mod planetary_atmosphere_column;
 pub mod planetary_radiative_transfer;
+pub mod planetary_line_by_line;
 pub mod planetary_atmospheric_opacity;
 pub mod planetary_convection;
 pub mod planetary_radiative_convective_column;
