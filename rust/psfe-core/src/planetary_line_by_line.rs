@@ -405,7 +405,9 @@ pub fn build_line_by_line_input_from_calibration(
         }
     }
     let layers=if calibration.atmosphere_present {
-        calibration.layers.iter().map(|layer|LineByLineLayerInput{
+        let mut calibration_layers=calibration.layers.iter().collect::<Vec<_>>();
+        calibration_layers.sort_by(|a,b|a.top_pressure_pa.total_cmp(&b.top_pressure_pa));
+        calibration_layers.into_iter().map(|layer|LineByLineLayerInput{
             id:format!("{body_id}-layer-{}",layer.index),
             top_pressure_pa:layer.top_pressure_pa,bottom_pressure_pa:layer.bottom_pressure_pa,
             temperature_k:0.5*(layer.top_temperature_k+layer.bottom_temperature_k),
