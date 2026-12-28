@@ -1094,6 +1094,10 @@ fn line_broadening_hwhm(
             } else if line.air_broadening_hwhm_hz_atm > 0.0 {
                 gamma += line.air_broadening_hwhm_hz_atm * pressure_atm * mole_fraction * temperature_factor;
                 used_fallback = true;
+            } else {
+                // The catalogue has no measured coefficient for this atmospheric collider.
+                // Do not silently treat the missing broadening as physically complete.
+                used_fallback = true;
             }
         }
     }
@@ -1984,4 +1988,58 @@ mod body_batch_tests {
         assert_eq!(results[1].status, "failed");
         assert!(results[1].error.as_ref().unwrap().contains("body ID"));
     }
+
+    #[test]
+    fn exomolhr_csv_import_uses_real_partition_and_h2_he_broadening_tables() {
+        let csv = "nu,S,unc,R,A,E,g1,g2,Jp,Jpp\n500.0,1.0e-20,0.0,1000000,1.0,100.0,3,1,1,0\n";
+        let pf = "# T Q\n10 1.32837\n296 178.12212\n500 386.33332\n1000 1218.3192\n";
+        let h2 = "a1 0.0916 0.790 0 1\na0 0.0916 0.790 0\n";
+        let he = "a1 0.0219 0.462 0 1\na0 0.0219 0.462 0\n";
+        let catalogue = build_exomolhr_csv_catalogue(
+            "test-exomolhr-water", "unit-test", "450-600 cm-1",
+            "Single transition fixture used only to test the import path.",
+            AtmosphericConstituent::WaterVapour, "1H2-16O",
+            18.01528e-3 / AVOGADRO, 0.997317, 500.0, pf, h2, he, csv,
+        ).unwrap();
+        assert_eq!(catalogue.lines.len(), 1);
+        let line = &catalogue.lines[0];
+        assert!((line.centre_frequency_hz - 500.0 * 100.0 * C).abs() < 1.0e-6);
+        assert!((line.reference_integrated_cross_section_m2_hz_per_molecule - 1.0e-20 * C * 1.0e-2).abs() < 1.0e-30);
+        assert_eq!(line.perturber_broadening.len(), 2);
+        assert!(line.perturber_broadening.iter().all(|entry| (entry.reference_temperature_k - 296.0).abs() < 1.0e-9));
+    }
+
+    #[test]
+    fn exomolhr_external_water_catalogue_is_built_when_ci_data_paths_are_set() {
+        let paths = [
+            "PSFE_EXOMOLHR_CSV_PATH", "PSFE_EXOMOLHR_PF_PATH",
+            "PSFE_EXOMOLHR_H2_BROAD_PATH", "PSFE_EXOMOLHR_HE_BROAD_PATH",
+        ];
+        let resolved = paths.iter().map(|name| std::env::var(name)).collect::<Result<Vec<_>, _>>();
+        let Ok(paths) = resolved else { return; };
+        let csv = std::fs::read_to_string(&paths[0]).expect("read ExoMolHR CSV");
+        let pf = std::fs::read_to_string(&paths[1]).expect("read ExoMol VT partition function");
+        let h2 = std::fs::read_to_string(&paths[2]).expect("read ExoMol H2 broadening table");
+        let he = std::fs::read_to_string(&paths[3]).expect("read ExoMol He broadening table");
+        let catalogue = build_exomolhr_csv_catalogue(
+            "exomolhr-h2o-450-600cm-1-500k", "ExoMolHR-2026-12-28",
+            "450-600 cm-1 at 500 K",
+            "Empirical ExoMolHR water transitions with ExoMol VT partition function and H2/He pressure broadening.",
+            AtmosphericConstituent::WaterVapour, "1H2-16O",
+            18.01528e-3 / AVOGADRO, 0.997317, 500.0, &pf, &h2, &he, &csv,
+        ).expect("build real ExoMolHR water catalogue");
+        assert!(catalogue.lines.len() > 100);
+        assert!(catalogue.lines.iter().all(|line|
+            line.centre_frequency_hz.is_finite()
+            && line.reference_integrated_cross_section_m2_hz_per_molecule > 0.0
+            && line.perturber_broadening.len() == 2
+        ));
+        if let Ok(output) = std::env::var("PSFE_EXOMOLHR_CATALOGUE_OUTPUT") {
+            std::fs::write(output, serde_json::to_vec_pretty(&catalogue).unwrap())
+                .expect("write generated spectral catalogue");
+        }
+        eprintln!("Imported {} real ExoMolHR H2O transitions; high-J fallback count is recorded in catalogue metadata.",
+            catalogue.lines.len());
+    }
+
 }
