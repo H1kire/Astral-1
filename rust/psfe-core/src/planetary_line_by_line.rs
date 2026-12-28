@@ -1506,3 +1506,167 @@ mod tests {
         assert!(line.pressure_shift_hz_atm.unwrap() < 0.0);
     }
 }
+
+
+/// One generated body's irradiation and atmospheric passport for the shared spectral batch.
+/// A missing/airless profile is still processed as a transparent body.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LineByLineBodyRequest {
+    pub body_id: String,
+    #[serde(default)]
+    pub atmospheric_profile: Option<crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot>,
+    pub surface_temperature_k: Option<f64>,
+    pub stellar: StellarBlackbodyBoundary,
+    pub orbital_distance_m: f64,
+    pub spectral_grid: LineByLineSpectralGridSpec,
+}
+
+/// Per-body result: one failed/incomplete atmosphere does not discard the rest of the batch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LineByLineBodyResult {
+    pub body_id: String,
+    pub status: String,
+    pub snapshot: Option<LineByLineSnapshot>,
+    pub error: Option<String>,
+    pub caveats: Vec<String>,
+}
+
+fn build_line_by_line_input_from_vertical_profile(
+    request: &LineByLineBodyRequest,
+    catalogue: &SpectroscopicLineCatalog,
+    cia_catalogue: &CollisionInducedAbsorptionCatalog,
+) -> Result<LineByLineInput, String> {
+    if request.body_id.trim().is_empty() {
+        return Err("Line-by-line body ID must not be empty.".into());
+    }
+    positive(request.stellar.effective_temperature_k, "stellar.effectiveTemperatureK")?;
+    positive(request.stellar.radius_m, "stellar.radiusM")?;
+    positive(request.orbital_distance_m, "orbitalDistanceM")?;
+    positive(request.spectral_grid.minimum_wavenumber_cm, "spectralGrid.minimumWavenumberCm")?;
+    positive(request.spectral_grid.maximum_wavenumber_cm, "spectralGrid.maximumWavenumberCm")?;
+    if request.spectral_grid.maximum_wavenumber_cm <= request.spectral_grid.minimum_wavenumber_cm
+        || request.spectral_grid.sample_count < 2 {
+        return Err("Line-by-line spectral grid requires increasing wavenumber bounds and at least two samples.".into());
+    }
+    if catalogue.lines.is_empty() && request.atmospheric_profile.as_ref()
+        .map(|profile| profile.atmospheric_mass_kg > 0.0).unwrap_or(false) {
+        return Err("An atmosphere-bearing body requires a measured/calculated spectroscopic line catalogue.".into());
+    }
+
+    let frequencies = (0..request.spectral_grid.sample_count).map(|index| {
+        let fraction = index as f64 / (request.spectral_grid.sample_count - 1) as f64;
+        (request.spectral_grid.minimum_wavenumber_cm
+            + (request.spectral_grid.maximum_wavenumber_cm - request.spectral_grid.minimum_wavenumber_cm) * fraction)
+            * 100.0 * C
+    }).collect::<Vec<_>>();
+    let dilution = (request.stellar.radius_m / request.orbital_distance_m).powi(2);
+    let incident = frequencies.iter().map(|frequency|
+        planck_hemispheric_flux_w_m2_hz(*frequency, request.stellar.effective_temperature_k) * dilution
+    ).collect::<Vec<_>>();
+
+    let mut caveats = vec![
+        format!("Spectral coverage is limited to catalogue '{}' ({}; {}).", catalogue.catalogue_id, catalogue.source, catalogue.completeness_note),
+        "This is a static generation-time LTE pure-absorption spectrum over the supplied spectral band, not a complete all-wavelength climate solution.".into(),
+    ];
+    let mut layers = Vec::new();
+    let mut surface_temperature = request.surface_temperature_k;
+
+    if let Some(profile) = &request.atmospheric_profile {
+        if profile.body_id != request.body_id {
+            return Err("Atmospheric profile body ID must match the line-by-line body ID.".into());
+        }
+        if !profile.atmospheric_mass_kg.is_finite() || profile.atmospheric_mass_kg < 0.0
+            || !profile.surface_gravity_m_per_s2.is_finite() || profile.surface_gravity_m_per_s2 <= 0.0 {
+            return Err("Atmospheric profile mass and gravity must be finite and physically valid.".into());
+        }
+        caveats.extend(profile.caveats.clone());
+        if profile.atmospheric_mass_kg > 0.0 && profile.layers.is_empty() {
+            return Err("An atmosphere-bearing profile must contain resolved vertical layers.".into());
+        }
+        if surface_temperature.is_none() {
+            surface_temperature = profile.layers.first().map(|layer| layer.bottom_temperature_k);
+        }
+        // Profile layers are stored surface-to-top. The radiative solver expects top-to-surface.
+        for layer in profile.layers.iter().rev() {
+            let mut spectral_layer = LineByLineLayerInput {
+                id: layer.id.clone(),
+                top_pressure_pa: layer.top_pressure_pa,
+                bottom_pressure_pa: layer.bottom_pressure_pa,
+                temperature_k: layer.mean_temperature_k,
+                gravity_m_s2: profile.surface_gravity_m_per_s2,
+                composition: layer.composition.clone(),
+                continuum_optical_depth_by_frequency: vec![0.0; frequencies.len()],
+            };
+            let (continuum, continuum_caveats) =
+                build_cia_continuum_optical_depth(cia_catalogue, &frequencies, &spectral_layer)?;
+            spectral_layer.continuum_optical_depth_by_frequency = continuum;
+            caveats.extend(continuum_caveats);
+            layers.push(spectral_layer);
+        }
+
+        let represented = catalogue.species.iter().map(|species| species.species).collect::<std::collections::BTreeSet<_>>();
+        let mut unrepresented = std::collections::BTreeSet::new();
+        for layer in &profile.layers {
+            for constituent in &layer.composition {
+                if constituent.mass_fraction > 1.0e-8 && !represented.contains(&constituent.constituent) {
+                    unrepresented.insert(format!("{:?}", constituent.constituent));
+                }
+            }
+        }
+        if !unrepresented.is_empty() {
+            caveats.push(format!(
+                "Atmospheric absorbers absent from this spectroscopic catalogue and therefore not line-resolved: {}.",
+                unrepresented.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+
+    caveats.extend(request.spectral_grid.sample_count.checked_sub(1)
+        .filter(|_| layers.is_empty())
+        .map(|_| vec!["No resolved atmospheric layers were supplied; the body is treated as transparent in this spectral band.".into()])
+        .unwrap_or_default());
+    caveats.sort();
+    caveats.dedup();
+
+    Ok(LineByLineInput {
+        body_id: request.body_id.clone(),
+        frequency_grid_hz: frequencies,
+        incident_spectral_flux_w_m2_hz: incident,
+        surface_temperature_k: surface_temperature,
+        additional_caveats: caveats,
+        layers,
+        catalogue: catalogue.clone(),
+    })
+}
+
+/// Run the same measured line catalogue and CIA continuum over every supplied generated body.
+/// Missing/airless atmospheres produce transparent spectra; individual errors remain visible
+/// in their own result records rather than silently aborting the entire population.
+pub fn run_line_by_line_body_batch(
+    requests: &[LineByLineBodyRequest],
+    catalogue: &SpectroscopicLineCatalog,
+    cia_catalogue: &CollisionInducedAbsorptionCatalog,
+) -> Vec<LineByLineBodyResult> {
+    requests.iter().map(|request| {
+        let result = build_line_by_line_input_from_vertical_profile(request, catalogue, cia_catalogue)
+            .and_then(|input| solve_line_by_line_transmission(&input));
+        match result {
+            Ok(snapshot) => {
+                let mut caveats = snapshot.caveats.clone();
+                let status = if snapshot.layers.is_empty() { "transparent-or-airless" } else { "line-by-line-complete-for-catalogue-band" };
+                caveats.sort();
+                caveats.dedup();
+                LineByLineBodyResult {
+                    body_id: request.body_id.clone(), status: status.into(),
+                    snapshot: Some(snapshot), error: None, caveats,
+                }
+            }
+            Err(error) => LineByLineBodyResult {
+                body_id: request.body_id.clone(), status: "failed".into(),
+                snapshot: None, error: Some(error.clone()), caveats: vec![error],
+            },
+        }
+    }).collect()
+}
