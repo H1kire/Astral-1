@@ -1063,7 +1063,7 @@ pub fn apply_circumplanetary_gas_accretion(
         }
         body.giant_structure = giant_structure.take();
         let mut surface_environment = assess_surface_environment(
-            &body.classification, atmosphere, total_mass, body.physical_radius_m, &body.solid_composition,
+            &body.classification, atmosphere, total_mass, body.interior.physical_radius_m, &body.solid_composition,
         )?;
         apply_water_layer_accessibility_assessment(
             &mut surface_environment, &body.interior_phase_profile, body.interior.physical_radius_m,
@@ -1230,7 +1230,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             })?;
         }
         let mut surface_environment = assess_surface_environment(
-            &classification, &atmosphere, final_mass, physical_radius, composition,
+            &classification, &atmosphere, final_mass, interior.physical_radius_m, composition,
         )?;
         for _ in 0..4 {
             let boundary_pressure = if surface_environment.has_accessible_solid_surface
@@ -1273,7 +1273,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
                 })?;
             }
             let next_surface_environment = assess_surface_environment(
-                &next_classification, &atmosphere, final_mass, next_radius, composition,
+                &next_classification, &atmosphere, final_mass, next_interior.physical_radius_m, composition,
             )?;
             let pressure_delta = (next_surface_environment.surface_pressure_pa-surface_environment.surface_pressure_pa).abs()
                 / surface_environment.surface_pressure_pa.abs().max(1.0e5);
