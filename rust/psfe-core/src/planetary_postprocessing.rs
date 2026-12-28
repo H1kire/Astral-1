@@ -102,6 +102,27 @@ pub struct SurfaceWaterPhaseAssessmentSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct WaterLayerAccessibilityAssessmentSnapshot {
+    pub has_water_layer: bool,
+    pub water_ice_mass_fraction: f64,
+    pub water_layer_sample_count: usize,
+    pub liquid_water_sample_count: usize,
+    pub maximum_contiguous_liquid_samples: usize,
+    pub high_pressure_water_ice_vi_sample_count: usize,
+    pub high_pressure_water_ice_vii_sample_count: usize,
+    pub superionic_water_sample_count: usize,
+    pub outermost_water_layer_radius_m: Option<f64>,
+    pub estimated_overlying_solid_shell_thickness_m: Option<f64>,
+    pub outermost_water_layer_pressure_pa: Option<f64>,
+    pub outermost_water_layer_temperature_k: Option<f64>,
+    pub outermost_water_layer_phase: Option<crate::planetary_interior_phases::InteriorPhaseKind>,
+    pub surface_water_accessible: bool,
+    pub subsurface_liquid_water_candidate: bool,
+    pub caveats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanetSurfaceEnvironmentSnapshot {
     pub atmosphere_present: bool,
     pub pressure_boundary_is_reference: bool,
@@ -121,6 +142,7 @@ pub struct PlanetSurfaceEnvironmentSnapshot {
     pub temperate_surface_candidate: bool,
     pub surface_liquid_water_compatible: bool,
     pub water_phase_assessment: SurfaceWaterPhaseAssessmentSnapshot,
+    pub water_layer_accessibility_assessment: Option<WaterLayerAccessibilityAssessmentSnapshot>,
     pub earth_like_surface_candidate: bool,
     pub caveats: Vec<String>,
 }
@@ -401,7 +423,9 @@ fn assess_surface_environment(
     let water_phase_assessment = assess_surface_water_phase(
         composition.water_ice, has_solid_surface, temperature, pressure,
     );
-    let water_compatible = water_phase_assessment.liquid_phase_stable;
+    // Surface P-T alone is only a hypothetical pure-water screen. Actual accessibility
+    // is resolved later against the differentiated interior's outermost water layer.
+    let water_compatible = false;
     let earth_like = has_solid_surface && (0.5..=2.0).contains(&mass_earth)
         && (0.8..=1.25).contains(&radius_earth)
         && (3.0e4..=3.0e5).contains(&pressure)
@@ -427,6 +451,7 @@ fn assess_surface_environment(
         temperate_surface_candidate: temperate,
         surface_liquid_water_compatible: water_compatible,
         water_phase_assessment,
+        water_layer_accessibility_assessment: None,
         earth_like_surface_candidate: earth_like,
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
@@ -438,6 +463,101 @@ fn assess_surface_environment(
             else { "A deep volatile/H/He envelope has no accessible solid surface in this assessment; equilibrium temperature is reported instead of a solid-surface temperature.".into() },
         ],
     })
+}
+
+/// Attach the resolved interior water-layer geometry and phase state to the
+/// surface assessment. Bulk water inventory alone must never imply an exposed ocean.
+fn apply_water_layer_accessibility_assessment(
+    surface: &mut PlanetSurfaceEnvironmentSnapshot,
+    interior_profile: &crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
+    solid_surface_radius_m: f64,
+    water_ice_mass_fraction: f64,
+) {
+    use crate::planetary_interior_phases::InteriorPhaseKind;
+    use crate::planetary_physics::InteriorLayerKind;
+    let water_samples = interior_profile.samples.iter()
+        .enumerate()
+        .filter(|(_, sample)| sample.layer == InteriorLayerKind::VolatileRichLayer)
+        .collect::<Vec<_>>();
+    let mut liquid_count = 0usize;
+    let mut max_contiguous_liquid = 0usize;
+    let mut current_contiguous_liquid = 0usize;
+    let mut ice_vi_count = 0usize;
+    let mut ice_vii_count = 0usize;
+    let mut superionic_count = 0usize;
+    for (_, sample) in &water_samples {
+        match sample.dominant_phase {
+            InteriorPhaseKind::LiquidWater => {
+                liquid_count += 1;
+                current_contiguous_liquid += 1;
+                max_contiguous_liquid = max_contiguous_liquid.max(current_contiguous_liquid);
+            }
+            InteriorPhaseKind::HighPressureWaterIceVi => {
+                ice_vi_count += 1;
+                current_contiguous_liquid = 0;
+            }
+            InteriorPhaseKind::HighPressureWaterIceVii => {
+                ice_vii_count += 1;
+                current_contiguous_liquid = 0;
+            }
+            InteriorPhaseKind::SuperionicWater => {
+                superionic_count += 1;
+                current_contiguous_liquid = 0;
+            }
+            _ => current_contiguous_liquid = 0,
+        }
+    }
+    let outermost = water_samples.iter().max_by(|(_,a),(_,b)|a.radius_m.total_cmp(&b.radius_m));
+    let (outer_radius, outer_pressure, outer_temperature, outer_phase, shell_thickness) =
+        if let Some((outer_index, sample)) = outermost {
+            let next_non_water = interior_profile.samples.iter().enumerate()
+                .filter(|(index, candidate)| *index > *outer_index
+                    && candidate.layer != InteriorLayerKind::VolatileRichLayer)
+                .min_by(|(_,a),(_,b)|a.radius_m.total_cmp(&b.radius_m));
+            let thickness = if let Some((_, next_sample)) = next_non_water {
+                let boundary_radius = 0.5*(sample.radius_m+next_sample.radius_m);
+                Some((solid_surface_radius_m-boundary_radius).max(0.0))
+            } else {
+                Some(0.0)
+            };
+            (Some(sample.radius_m),Some(sample.pressure_pa),Some(sample.temperature_k),
+                Some(sample.dominant_phase),thickness)
+        } else {
+            (None,None,None,None,None)
+        };
+    let has_water_layer = !water_samples.is_empty() && water_ice_mass_fraction >= 0.01;
+    let subsurface_liquid_candidate = has_water_layer && max_contiguous_liquid >= 2;
+    let surface_water_accessible = has_water_layer
+        && outer_phase == Some(InteriorPhaseKind::LiquidWater)
+        && shell_thickness.map(|thickness|thickness<=1_000.0).unwrap_or(false);
+    surface.surface_liquid_water_compatible = surface_water_accessible;
+    surface.earth_like_surface_candidate = surface_water_accessible
+        && (0.5..=2.0).contains(&(surface.surface_pressure_pa / 1.0e5))
+        && surface.estimated_surface_temperature_k
+            .map(|temperature|(250.0..=320.0).contains(&temperature)).unwrap_or(false)
+        && surface.hydrogen_helium_mass_fraction_of_planet < 0.01;
+    surface.water_layer_accessibility_assessment = Some(WaterLayerAccessibilityAssessmentSnapshot {
+        has_water_layer,
+        water_ice_mass_fraction,
+        water_layer_sample_count:water_samples.len(),
+        liquid_water_sample_count:liquid_count,
+        maximum_contiguous_liquid_samples:max_contiguous_liquid,
+        high_pressure_water_ice_vi_sample_count:ice_vi_count,
+        high_pressure_water_ice_vii_sample_count:ice_vii_count,
+        superionic_water_sample_count:superionic_count,
+        outermost_water_layer_radius_m:outer_radius,
+        estimated_overlying_solid_shell_thickness_m:shell_thickness,
+        outermost_water_layer_pressure_pa:outer_pressure,
+        outermost_water_layer_temperature_k:outer_temperature,
+        outermost_water_layer_phase:outer_phase,
+        surface_water_accessible,
+        subsurface_liquid_water_candidate:subsurface_liquid_candidate,
+        caveats:vec![
+            "Water-layer accessibility is inferred from the radial interior samples; shell thickness is an approximate cell-centre boundary estimate.".into(),
+            "A subsurface liquid candidate requires at least two contiguous liquid-water samples; this is not an ocean-dynamics or habitability model.".into(),
+            "Surface water is marked accessible only when the outermost resolved water layer is liquid and the overlying solid shell is no thicker than 1 km.".into(),
+        ],
+    });
 }
 
 fn positive(v: f64, name: &str) -> Result<(), String> {
@@ -946,9 +1066,14 @@ pub fn apply_circumplanetary_gas_accretion(
             })?;
         }
         body.giant_structure = giant_structure.take();
-        body.surface_environment = Some(assess_surface_environment(
+        let mut surface_environment = assess_surface_environment(
             &body.classification, atmosphere, total_mass, body.physical_radius_m, &body.solid_composition,
-        )?);
+        )?;
+        apply_water_layer_accessibility_assessment(
+            &mut surface_environment, &body.interior_phase_profile, body.interior.physical_radius_m,
+            body.solid_composition.water_ice,
+        );
+        body.surface_environment = Some(surface_environment);
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
         body.giant_envelope = build_giant_envelope_snapshot(
             &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,
@@ -1126,9 +1251,13 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         } else {
             resolve_planetary_layered_material_composition(&material_input)?
         };
-        let surface_environment = assess_surface_environment(
+        let mut surface_environment = assess_surface_environment(
             &classification, &atmosphere, final_mass, physical_radius, composition,
         )?;
+        apply_water_layer_accessibility_assessment(
+            &mut surface_environment, &interior_phase_profile, interior.physical_radius_m,
+            composition.water_ice,
+        );
         let giant_envelope = build_giant_envelope_snapshot(
             &body.id, &classification, final_mass, physical_radius, atmosphere.solid_mass_kg, composition, &atmosphere,
         )?;
