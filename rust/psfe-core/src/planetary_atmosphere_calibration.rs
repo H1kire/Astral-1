@@ -191,6 +191,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
 
     let mut layers = Vec::with_capacity(layer_count);
     let mut altitude = 0.0;
+    let mut spherical_hydrostatic_fallback_used = false;
     for index in 0..layer_count {
         let bottom_fraction = 10.0_f64.powf(-6.0 * index as f64 / layer_count as f64);
         let top_fraction = 10.0_f64.powf(-6.0 * (index + 1) as f64 / layer_count as f64);
@@ -213,20 +214,41 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         // A constant surface-g approximation underestimates the height of extended,
         // low-gravity atmospheres (especially H/He envelopes and large moons).
         let log_pressure_ratio = (bottom_pressure / top_pressure).ln();
-        let mut thickness = specific_gas_constant * mean_temperature / gravity * log_pressure_ratio;
+        let constant_gravity_thickness = specific_gas_constant * mean_temperature
+            / gravity * log_pressure_ratio;
+        let mut thickness = constant_gravity_thickness;
         let mut local_gravity = gravity;
+        let mut spherical_converged = false;
         for _ in 0..24 {
             let midpoint_radius = input.body_radius_m + altitude + 0.5 * thickness;
-            local_gravity = G * input.body_mass_kg / midpoint_radius.powi(2);
+            let midpoint_gravity = G * input.body_mass_kg / midpoint_radius.powi(2);
             let updated_thickness = specific_gas_constant * mean_temperature
-                / local_gravity * log_pressure_ratio;
-            if !updated_thickness.is_finite() || updated_thickness <= 0.0 {
-                return Err(format!("Atmospheric calibration produced an invalid spherical hydrostatic layer {index}."));
+                / midpoint_gravity * log_pressure_ratio;
+            // Very extended atmospheres can have no finite hydrostatic solution
+            // in this simplified isothermal layer closure (the escape regime).
+            // Preserve a finite diagnostic profile with surface-g gravity and
+            // expose the limitation instead of rejecting an otherwise diverse body.
+            if !updated_thickness.is_finite() || updated_thickness <= 0.0
+                || updated_thickness > thickness * 4.0
+            {
+                spherical_hydrostatic_fallback_used = true;
+                thickness = constant_gravity_thickness;
+                local_gravity = gravity;
+                break;
             }
             let relative_change = (updated_thickness - thickness).abs()
                 / updated_thickness.abs().max(1.0);
             thickness = updated_thickness;
-            if relative_change < 1.0e-11 { break; }
+            local_gravity = midpoint_gravity;
+            if relative_change < 1.0e-11 {
+                spherical_converged = true;
+                break;
+            }
+        }
+        if !spherical_converged && local_gravity != gravity {
+            spherical_hydrostatic_fallback_used = true;
+            thickness = constant_gravity_thickness;
+            local_gravity = gravity;
         }
         let scale_height = specific_gas_constant * mean_temperature / local_gravity;
         let log_mean_pressure = (bottom_pressure - top_pressure) / log_pressure_ratio;
@@ -261,6 +283,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
             "Greenhouse calibration uses composition-weighted grey broadband opacity, pressure broadening, dense-gas collision-induced absorption and a hydrostatic pressure column; it is not wavelength-resolved line-by-line radiative transfer.".into(),
             "Vertical temperatures use a grey radiative profile constrained by a dry adiabat. Moist convection, latent-heat transport, circulation and seasonal/cloud feedback are not solved.".into(),
             "Hydrostatic layer thickness integrates the spherical inverse-square gravity field iteratively at each layer midpoint; atmospheric self-gravity is negligible in this column closure.".into(),
+            if spherical_hydrostatic_fallback_used { "At least one layer was too extended or weakly bound for the spherical hydrostatic iteration to converge; that layer retains a finite surface-gravity approximation and should be interpreted together with atmospheric escape diagnostics.".into() } else { "Spherical hydrostatic integration converged for all resolved layers.".into() },
             if pressure_boundary_is_reference { "Bodies without a solid lower boundary use a 1-bar reference level; the entire gas envelope mass is not interpreted as a solid-surface pressure column.".into() } else { "For solid-surface bodies, the hydrostatic column is derived from the retained atmospheric mass and surface gravity.".into() },
             "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are not resolved.".into(),
             "The model is calibrated for static procedural classification. It does not evolve weather or atmospheric chemistry during gameplay.".into(),
