@@ -4,6 +4,7 @@ on:
     branches: ["тест"]
     paths:
       - ".github/workflows/psfe-exomolhr-data-discovery.yml"
+      - "rust/psfe-core/src/planetary_line_by_line.rs"
   workflow_dispatch:
 permissions:
   contents: read
