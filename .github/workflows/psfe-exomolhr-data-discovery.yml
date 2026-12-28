@@ -19,7 +19,8 @@ jobs:
       - name: Query ExoMolHR for public spectral windows
         run: |
           mkdir -p "${RUNNER_TEMP}/psfe-exomolhr"
-          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=450&numax=600&T=500&Smin=1e-25&iso=1H2-16O'
+          # ExoMolHR currently reads both wavenumber and wavelength bounds, despite the published API example listing only numin/numax.
+          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=450&numax=600&wlmin=16666.6667&wlmax=22222.2222&T=500&Smin=1e-25&iso=1H2-16O'
           curl --fail-with-body --location --retry 6 --retry-delay 5 --retry-all-errors --retry-max-time 90 --user-agent 'Mozilla/5.0' "$QUERY_URL" \
             --output "${RUNNER_TEMP}/psfe-exomolhr/query.html" || { echo 'ExoMolHR public query failed; preserving the response for diagnosis.'; test -f "${RUNNER_TEMP}/psfe-exomolhr/query.html" && head -c 4000 "${RUNNER_TEMP}/psfe-exomolhr/query.html"; exit 1; }
           file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
