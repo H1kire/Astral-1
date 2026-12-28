@@ -1195,47 +1195,105 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         let atmospheric_elements = atmospheric_elemental_inventory(&body.id, &atmosphere)?;
         let envelope_fraction = atmosphere.atmospheric_mass_kg / final_mass;
         let hhe_envelope_fraction = atmosphere.gas_envelope_mass_kg / final_mass;
-        let interior = model_planetary_interior(&InteriorModelInput {
+        let interior_input = InteriorModelInput {
             id: body.id.clone(), total_mass_kg: final_mass, gas_envelope_mass_fraction: envelope_fraction,
             solid_composition: solid_composition.clone(), surface_temperature_k: atmosphere.equilibrium_temperature_k,
             mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None, maximum_compression_iterations: None,
-        })?;
-        let interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&interior)?;
-        let structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
-        // Treat the differentiated solid body and H/He/volatile envelope as
-        // separate volume reservoirs; this same closure is reused after CPD gas capture.
-        let (density, physical_radius) = estimate_bulk_density_and_radius(
-            final_mass,
-            atmosphere.solid_mass_kg,
-            atmosphere.atmospheric_mass_kg,
-            interior.bulk_density_kg_m3,
-            atmosphere.equilibrium_temperature_k,
+        };
+        let mut interior = model_planetary_interior(&interior_input)?;
+        let mut interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&interior)?;
+        let mut structure = build_structure(&body.id, &interior, &atmosphere, composition)?;
+        // Treat the differentiated solid body and atmosphere as separate volume reservoirs,
+        // then iterate the atmospheric pressure/temperature boundary back into the solid EOS.
+        let (mut density, mut physical_radius) = estimate_bulk_density_and_radius(
+            final_mass, atmosphere.solid_mass_kg, atmosphere.atmospheric_mass_kg,
+            interior.bulk_density_kg_m3, atmosphere.equilibrium_temperature_k,
         )?;
         let mut classification = classify_planet(&PlanetClassificationInput {
             id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
             semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / final_mass,
+            gas_envelope_mass_fraction: hhe_envelope_fraction,
             solid_composition: ClassificationComposition::from(composition),
             hydrostatic_equilibrium_likely: None,
         })?;
-        let giant_structure = build_unified_giant_structure_snapshot(
+        let mut giant_structure = build_unified_giant_structure_snapshot(
             &body.id, &classification, final_mass, atmosphere.solid_mass_kg, composition, &atmosphere,
         )?;
-        let (density, physical_radius) = if let Some(giant) = &giant_structure {
-            (giant.bulk_density_kg_m3, giant.physical_radius_m)
-        } else {
-            (density, physical_radius)
-        };
-        if giant_structure.is_some() {
+        if let Some(giant) = &giant_structure {
+            density = giant.bulk_density_kg_m3;
+            physical_radius = giant.physical_radius_m;
             classification = classify_planet(&PlanetClassificationInput {
                 id: body.id.clone(), mass_kg: final_mass, physical_radius_m: physical_radius,
-                semi_major_axis_m: body.semi_major_axis_m,
-                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
                 gas_envelope_mass_fraction: hhe_envelope_fraction,
-                solid_composition: ClassificationComposition::from(composition),
-                hydrostatic_equilibrium_likely: None,
+                solid_composition: ClassificationComposition::from(composition), hydrostatic_equilibrium_likely: None,
             })?;
         }
+        let mut surface_environment = assess_surface_environment(
+            &classification, &atmosphere, final_mass, physical_radius, composition,
+        )?;
+        for _ in 0..4 {
+            let boundary_pressure = if surface_environment.has_accessible_solid_surface
+                && !surface_environment.pressure_boundary_is_reference {
+                surface_environment.surface_pressure_pa.max(0.0)
+            } else { 0.0 };
+            let boundary_temperature = if surface_environment.has_accessible_solid_surface {
+                surface_environment.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k)
+            } else { atmosphere.equilibrium_temperature_k };
+            let coupled_input = InteriorModelInput {
+                surface_temperature_k: boundary_temperature,
+                ..interior_input.clone()
+            };
+            let next_interior = crate::planetary_physics::model_planetary_interior_with_surface_pressure(
+                &coupled_input, boundary_pressure,
+            )?;
+            let next_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&next_interior)?;
+            let next_structure = build_structure(&body.id, &next_interior, &atmosphere, composition)?;
+            let (mut next_density, mut next_radius) = estimate_bulk_density_and_radius(
+                final_mass, atmosphere.solid_mass_kg, atmosphere.atmospheric_mass_kg,
+                next_interior.bulk_density_kg_m3, atmosphere.equilibrium_temperature_k,
+            )?;
+            let mut next_classification = classify_planet(&PlanetClassificationInput {
+                id: body.id.clone(), mass_kg: final_mass, physical_radius_m: next_radius,
+                semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction: hhe_envelope_fraction,
+                solid_composition: ClassificationComposition::from(composition), hydrostatic_equilibrium_likely: None,
+            })?;
+            let next_giant_structure = build_unified_giant_structure_snapshot(
+                &body.id, &next_classification, final_mass, atmosphere.solid_mass_kg, composition, &atmosphere,
+            )?;
+            if let Some(giant) = &next_giant_structure {
+                next_density = giant.bulk_density_kg_m3;
+                next_radius = giant.physical_radius_m;
+                next_classification = classify_planet(&PlanetClassificationInput {
+                    id: body.id.clone(), mass_kg: final_mass, physical_radius_m: next_radius,
+                    semi_major_axis_m: body.semi_major_axis_m, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+                    gas_envelope_mass_fraction: hhe_envelope_fraction,
+                    solid_composition: ClassificationComposition::from(composition), hydrostatic_equilibrium_likely: None,
+                })?;
+            }
+            let next_surface_environment = assess_surface_environment(
+                &next_classification, &atmosphere, final_mass, next_radius, composition,
+            )?;
+            let pressure_delta = (next_surface_environment.surface_pressure_pa-surface_environment.surface_pressure_pa).abs()
+                / surface_environment.surface_pressure_pa.abs().max(1.0e5);
+            let old_temperature = surface_environment.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k);
+            let next_temperature = next_surface_environment.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k);
+            let temperature_delta = (next_temperature-old_temperature).abs();
+            interior = next_interior;
+            interior_phase_profile = next_profile;
+            structure = next_structure;
+            density = next_density;
+            physical_radius = next_radius;
+            classification = next_classification;
+            giant_structure = next_giant_structure;
+            surface_environment = next_surface_environment;
+            if pressure_delta < 1.0e-3 && temperature_delta < 0.5 { break; }
+        }
+        apply_water_layer_accessibility_assessment(
+            &mut surface_environment, &interior_phase_profile, interior.physical_radius_m,
+            composition.water_ice,
+        );
         let giant_architecture = matches!(
             &classification.classification,
             crate::planet_classification::PlanetClass::GasGiant
@@ -1247,13 +1305,6 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         } else {
             resolve_planetary_layered_material_composition(&material_input)?
         };
-        let mut surface_environment = assess_surface_environment(
-            &classification, &atmosphere, final_mass, physical_radius, composition,
-        )?;
-        apply_water_layer_accessibility_assessment(
-            &mut surface_environment, &interior_phase_profile, interior.physical_radius_m,
-            composition.water_ice,
-        );
         let giant_envelope = build_giant_envelope_snapshot(
             &body.id, &classification, final_mass, physical_radius, atmosphere.solid_mass_kg, composition, &atmosphere,
         )?;
