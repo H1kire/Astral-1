@@ -996,7 +996,10 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             downward_thermal_spectrum_w_m2_hz:vec![0.0;input.frequency_grid_hz.len()],
             integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(), applied_line_count:0,
             used_foreign_broadening_fallback: false,
-            caveats: vec!["Airless body: no atmospheric line absorption is applied; only the surface Planck spectrum is returned over the supplied band.".into()],
+            caveats: {
+                let mut caveats=vec!["Airless or unresolved-trace body: no resolved atmospheric line absorption is applied; only the surface Planck spectrum is returned over the supplied band.".into()];
+                caveats.extend(input.additional_caveats.clone());caveats
+            },
         });
     }
     let surface_temperature_k=input.surface_temperature_k
@@ -1198,19 +1201,23 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         } else { 0.0 },
         line_count: input.catalogue.lines.len(), applied_line_count,
         used_foreign_broadening_fallback: used_fallback,
-        caveats: vec![
-            "Line strengths use tabulated partition functions, lower-state Boltzmann populations, stimulated-emission correction and explicit isotopologue abundance scaling.".into(),
-            "Spectral line shapes use a normalized pseudo-Voigt approximation; speed-dependent Voigt/Hartmann-Tran profiles and line mixing are not yet included.".into(),
-            "Accuracy is bounded by the supplied line-list completeness, isotopologue coverage, line cut-offs and collider-broadening data.".into(),
-            "Collision-induced absorption, molecular continua, Rayleigh scattering and aerosol/cloud scattering must be added as separate opacity sources.".into(),
-            "Thermal emission uses an LTE hemispheric Planck source sweep with pure absorption; scattering, angular quadrature and multiple-scattering transfer are not yet solved.".into(),
-            "Thermal fluxes are integrated only over the supplied spectral band and must not be interpreted as bolometric outgoing radiation.".into(),
-            if used_fallback {
-                "At least one foreign collider used an air-broadening fallback; H2/He-dominated atmospheres require collider-specific coefficients for calibrated widths.".into()
-            } else {
-                "All foreign-gas line broadening used explicit collider-specific coefficients.".into()
-            },
-        ],
+        caveats: {
+            let mut caveats=vec![
+                "Line strengths use tabulated partition functions, lower-state Boltzmann populations, stimulated-emission correction and explicit isotopologue abundance scaling.".into(),
+                "Spectral line shapes use a normalized pseudo-Voigt approximation; speed-dependent Voigt/Hartmann-Tran profiles and line mixing are not yet included.".into(),
+                "Accuracy is bounded by the supplied line-list completeness, isotopologue coverage, line cut-offs and collider-broadening data.".into(),
+                "Continuum opacity is included only through caller-supplied per-layer optical-depth arrays; omitted CIA/continuum sources are not represented.".into(),
+                "Thermal emission uses an LTE hemispheric Planck source sweep with pure absorption; scattering, angular quadrature and multiple-scattering transfer are not yet solved.".into(),
+                "Thermal fluxes are integrated only over the supplied spectral band and must not be interpreted as bolometric outgoing radiation.".into(),
+                if used_fallback {
+                    "At least one foreign collider used an air-broadening fallback; H2/He-dominated atmospheres require collider-specific coefficients for calibrated widths.".into()
+                } else {
+                    "All foreign-gas line broadening used explicit collider-specific coefficients.".into()
+                },
+            ];
+            caveats.extend(input.additional_caveats.clone());
+            caveats.sort();caveats.dedup();caveats
+        },
     })
 }
 
