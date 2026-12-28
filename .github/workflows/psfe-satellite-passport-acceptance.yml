@@ -3,8 +3,18 @@ on:
   push:
     branches: ["тест"]
     paths:
-      - ".github/workflows/psfe-satellite-passport-acceptance.yml"
-      - "rust/psfe-core/**"
+      - "rust/psfe-core/src/molecular_cloud_complex.rs"
+      - "rust/psfe-core/src/molecular_cloud_hydrodynamics.rs"
+      - "rust/psfe-core/src/stellar_birth.rs"
+      - "rust/psfe-core/src/stellar_population.rs"
+      - "rust/psfe-core/src/planetary_postprocessing.rs"
+      - "rust/psfe-core/src/planetary_generation_pipeline.rs"
+      - "rust/psfe-core/src/planetary_interior.rs"
+      - "rust/psfe-core/src/planetary_atmosphere.rs"
+      - "rust/psfe-core/src/planetary_atmosphere_calibration.rs"
+      - "rust/psfe-core/src/satellite_formation.rs"
+      - "rust/psfe-core/src/satellite_system_pipeline.rs"
+      - "rust/psfe-core/tests/molecular_cloud_complex_acceptance.rs"
   workflow_dispatch:
 permissions:
   contents: read
