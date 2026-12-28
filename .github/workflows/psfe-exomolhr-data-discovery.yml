@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
       - name: Query ExoMolHR for public spectral windows
         run: |
           mkdir -p "${RUNNER_TEMP}/psfe-exomolhr"
@@ -66,7 +67,27 @@ jobs:
             --output "${RUNNER_TEMP}/psfe-exomolhr/line-data.zip"
           unzip -l "${RUNNER_TEMP}/psfe-exomolhr/line-data.zip"
           unzip -o "${RUNNER_TEMP}/psfe-exomolhr/line-data.zip" -d "${RUNNER_TEMP}/psfe-exomolhr/extracted"
-          find "${RUNNER_TEMP}/psfe-exomolhr/extracted" -type f -name '*.csv' -print -exec sh -c 'head -n 8 "$1"' _ {} \;
+          CSV_PATH=$(find "${RUNNER_TEMP}/psfe-exomolhr/extracted" -type f -name '*.csv' | head -1)
+          if [ -z "$CSV_PATH" ]; then
+            echo "ExoMolHR archive contains no CSV line data."
+            exit 1
+          fi
+          curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' \
+            "https://www.exomol.com/db/H2O/1H2-16O/VT/1H2-16O__VT.pf" \
+            --output "${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__VT.pf"
+          curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' \
+            "https://www.exomol.com/db/H2O/1H2-16O/1H2-16O__H2.broad" \
+            --output "${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__H2.broad"
+          curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' \
+            "https://www.exomol.com/db/H2O/1H2-16O/1H2-16O__He.broad" \
+            --output "${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__He.broad"
+          export PSFE_EXOMOLHR_CSV_PATH="$CSV_PATH"
+          export PSFE_EXOMOLHR_PF_PATH="${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__VT.pf"
+          export PSFE_EXOMOLHR_H2_BROAD_PATH="${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__H2.broad"
+          export PSFE_EXOMOLHR_HE_BROAD_PATH="${RUNNER_TEMP}/psfe-exomolhr/1H2-16O__He.broad"
+          export PSFE_EXOMOLHR_CATALOGUE_OUTPUT="${RUNNER_TEMP}/psfe-exomolhr/catalogue.json"
+          cargo test --manifest-path rust/psfe-core/Cargo.toml exomolhr_external_water_catalogue_is_built_when_ci_data_paths_are_set -- --nocapture
+          find "${RUNNER_TEMP}/psfe-exomolhr" -maxdepth 3 -type f -printf '%p %s bytes\\n'
       - name: Upload ExoMolHR query and line data
         if: always()
         uses: actions/upload-artifact@v7
