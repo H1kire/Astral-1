@@ -500,6 +500,28 @@ pub fn apply_line_by_line_spectroscopy_to_snapshot(
     catalogue:&crate::planetary_line_by_line::SpectroscopicLineCatalog,
     grid:crate::planetary_line_by_line::LineByLineSpectralGridSpec,
 )->Result<LineByLineBatchDiagnostics,String>{
+    apply_line_by_line_spectroscopy_to_snapshot_internal(snapshot,stellar,orbital_distances_m_by_body_id,catalogue,None,grid)
+}
+
+pub fn apply_line_by_line_spectroscopy_to_snapshot_with_cia(
+    snapshot:&mut PlanetaryPostProcessingSnapshot,
+    stellar:crate::planetary_line_by_line::StellarBlackbodyBoundary,
+    orbital_distances_m_by_body_id:&std::collections::BTreeMap<String,f64>,
+    catalogue:&crate::planetary_line_by_line::SpectroscopicLineCatalog,
+    cia_catalogue:&crate::planetary_line_by_line::CollisionInducedAbsorptionCatalog,
+    grid:crate::planetary_line_by_line::LineByLineSpectralGridSpec,
+)->Result<LineByLineBatchDiagnostics,String>{
+    apply_line_by_line_spectroscopy_to_snapshot_internal(snapshot,stellar,orbital_distances_m_by_body_id,catalogue,Some(cia_catalogue),grid)
+}
+
+fn apply_line_by_line_spectroscopy_to_snapshot_internal(
+    snapshot:&mut PlanetaryPostProcessingSnapshot,
+    stellar:crate::planetary_line_by_line::StellarBlackbodyBoundary,
+    orbital_distances_m_by_body_id:&std::collections::BTreeMap<String,f64>,
+    catalogue:&crate::planetary_line_by_line::SpectroscopicLineCatalog,
+    cia_catalogue:Option<&crate::planetary_line_by_line::CollisionInducedAbsorptionCatalog>,
+    grid:crate::planetary_line_by_line::LineByLineSpectralGridSpec,
+)->Result<LineByLineBatchDiagnostics,String>{
     let mut diagnostics=LineByLineBatchDiagnostics{
         body_count:0,resolved_atmosphere_count:0,trace_atmosphere_count:0,airless_count:0,
         total_catalogue_line_count:0,total_applied_line_count:0,total_incident_band_flux_w_m2:0.0,
@@ -516,10 +538,17 @@ pub fn apply_line_by_line_spectroscopy_to_snapshot(
             .copied().unwrap_or(body.semi_major_axis_m);
         let surface_temperature=surface.estimated_surface_temperature_k
             .unwrap_or(body.atmosphere.equilibrium_temperature_k);
-        let input=crate::planetary_line_by_line::build_line_by_line_input_from_calibration(
-            &body.id,&surface.atmospheric_calibration,&body.atmosphere,surface_temperature,
-            stellar,orbital_distance,catalogue,grid,
-        )?;
+        let input=if let Some(cia)=cia_catalogue {
+            crate::planetary_line_by_line::build_line_by_line_input_from_calibration_with_cia(
+                &body.id,&surface.atmospheric_calibration,&body.atmosphere,surface_temperature,
+                stellar,orbital_distance,catalogue,cia,grid,
+            )?
+        }else{
+            crate::planetary_line_by_line::build_line_by_line_input_from_calibration(
+                &body.id,&surface.atmospheric_calibration,&body.atmosphere,surface_temperature,
+                stellar,orbital_distance,catalogue,grid,
+            )?
+        };
         let result=crate::planetary_line_by_line::solve_line_by_line_transmission(&input)?;
         if surface.atmospheric_calibration.atmosphere_present {
             diagnostics.resolved_atmosphere_count+=1;
