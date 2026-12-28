@@ -182,7 +182,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
     let nfreq = input.frequency_grid_hz.len();
     let mut total_tau = vec![0.0; nfreq];
     let mut layer_results = Vec::with_capacity(input.layers.len());
-    let mut previous_bottom = None;
+    let mut previous_bottom: Option<f64> = None;
     let mut integrated_absorbed = 0.0;
     let mut total_bandwidth = 0.0;
 
