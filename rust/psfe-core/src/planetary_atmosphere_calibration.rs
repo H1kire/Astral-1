@@ -366,4 +366,91 @@ mod tests {
         let mut input = earth(); input.composition.pop();
         assert!(calibrate_atmosphere(&input).is_err());
     }
+
+    #[test]
+    fn broad_planet_and_satellite_reference_matrix_is_numerically_well_behaved() {
+        let make = |id: &str, mass: f64, radius: f64, atmosphere: f64, temperature: f64,
+                    surface: bool, composition: Vec<AtmosphericConstituentFraction>| {
+            AtmosphericCalibrationInput {
+                body_id: id.into(),
+                body_mass_kg: mass,
+                body_radius_m: radius,
+                atmosphere_mass_kg: atmosphere,
+                equilibrium_temperature_k: temperature,
+                surface_boundary_available: surface,
+                composition,
+                cloud_condensate_mass_fraction: Some(0.0),
+                cloud_particle_radius_m: None,
+                cloud_particle_density_kg_m3: None,
+                layer_count: Some(12),
+            }
+        };
+        let co2_n2 = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::CarbonDioxide, mass_fraction: 0.95 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.05 },
+        ];
+        let n2_ch4 = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.97 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Methane, mass_fraction: 0.03 },
+        ];
+        let hhe = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.74 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.26 },
+        ];
+        let cases = vec![
+            make("mercury-like", 3.301e23, 2.4397e6, 1.0e5, 440.0, true, co2_n2.clone()),
+            make("venus-like", 4.867e24, 6.052e6, 4.8e20, 230.0, true, co2_n2.clone()),
+            make("earth-like", 5.9722e24, 6.371e6, 5.15e18, 255.0, true, vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.9894 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::WaterVapour, mass_fraction: 0.01 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::CarbonDioxide, mass_fraction: 0.0006 },
+            ]),
+            make("super-earth", 5.0e25, 1.1e7, 5.0e19, 280.0, true, co2_n2.clone()),
+            make("mini-neptune", 1.0e25, 2.0e7, 5.0e23, 180.0, false, hhe.clone()),
+            make("neptune-like", 1.024e26, 2.462e7, 1.0e25, 72.0, false, hhe.clone()),
+            make("gas-giant", 1.89813e27, 6.9911e7, 1.0e26, 125.0, false, hhe.clone()),
+            make("ice-giant", 8.681e25, 2.536e7, 8.0e24, 80.0, false, hhe),
+            make("moon-airless", 7.342e22, 1.7374e6, 1.0e5, 110.0, true, co2_n2.clone()),
+            make("io-thin-atmosphere", 8.932e22, 1.8216e6, 1.0e8, 110.0, true, vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::SulfurDioxide, mass_fraction: 1.0 },
+            ]),
+            make("titan", 1.3452e23, 2.5747e6, 1.4e20, 94.0, true, n2_ch4),
+            make("europa-trace-atmosphere", 4.8e22, 1.5608e6, 1.0e7, 102.0, true, vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Oxygen, mass_fraction: 1.0 },
+            ]),
+        ];
+
+        let mut resolved_temperatures = Vec::new();
+        for input in cases {
+            let result = calibrate_atmosphere(&input)
+                .unwrap_or_else(|error| panic!("{} calibration failed: {error}", input.body_id));
+            assert!(result.surface_gravity_m_s2.is_finite() && result.surface_gravity_m_s2 > 0.0);
+            assert!(result.surface_pressure_pa.is_finite() && result.surface_pressure_pa >= 0.0);
+            assert!(result.total_optical_depth.is_finite() && result.total_optical_depth >= 0.0);
+            assert!(result.outgoing_effective_flux_w_m2.is_finite()
+                && result.outgoing_effective_flux_w_m2 > 0.0);
+            assert!(result.layers.iter().all(|layer| {
+                layer.top_pressure_pa.is_finite()
+                    && layer.bottom_pressure_pa.is_finite()
+                    && layer.top_temperature_k.is_finite()
+                    && layer.bottom_temperature_k.is_finite()
+                    && layer.mean_density_kg_m3.is_finite()
+                    && layer.mean_density_kg_m3 > 0.0
+            }));
+            if input.surface_boundary_available {
+                if let Some(temperature) = result.estimated_surface_temperature_k {
+                    assert!(temperature.is_finite() && temperature > 0.0);
+                    resolved_temperatures.push(temperature);
+                }
+            } else {
+                assert!(result.pressure_boundary_is_reference);
+                assert!(result.estimated_surface_temperature_k.is_none());
+                assert!((result.surface_pressure_pa - 1.0e5).abs() < 1.0e-8);
+            }
+        }
+        let spread = resolved_temperatures.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - resolved_temperatures.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(spread > 100.0, "distinct surface classes collapsed to one thermal result");
+    }
+
 }
