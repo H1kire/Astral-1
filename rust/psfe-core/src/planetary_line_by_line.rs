@@ -98,6 +98,7 @@ pub struct LineByLineInput {
     pub frequency_grid_hz: Vec<f64>,
     /// Incident stellar spectral flux at the top of the modeled column, W m⁻² Hz⁻¹.
     pub incident_spectral_flux_w_m2_hz: Vec<f64>,
+    pub surface_temperature_k: Option<f64>,
     pub layers: Vec<LineByLineLayerInput>,
     pub catalogue: SpectroscopicLineCatalog,
 }
@@ -123,6 +124,10 @@ pub struct LineByLineSnapshot {
     pub layers: Vec<LineByLineLayerSpectrum>,
     pub incident_band_flux_w_m2: f64,
     pub absorbed_band_flux_w_m2: f64,
+    pub outgoing_thermal_band_flux_w_m2: f64,
+    pub downward_thermal_band_flux_w_m2: f64,
+    pub outgoing_thermal_spectrum_w_m2_hz: Vec<f64>,
+    pub downward_thermal_spectrum_w_m2_hz: Vec<f64>,
     pub integrated_absorbed_fraction: f64,
     pub line_count: usize,
     pub used_foreign_broadening_fallback: bool,
@@ -381,6 +386,15 @@ fn temperature_scaled_strength(
     Ok(strength)
 }
 
+fn planck_hemispheric_flux_w_m2_hz(frequency_hz:f64,temperature_k:f64)->f64 {
+    if temperature_k<=0.0 { return 0.0; }
+    let x=H*frequency_hz/(K_B*temperature_k);
+    if x>700.0 { return 0.0; }
+    let denominator=if x<1.0e-6 { x } else { x.exp()-1.0 };
+    if denominator<=0.0 { return 0.0; }
+    PI*(2.0*H*frequency_hz.powi(3)/C.powi(2))/denominator
+}
+
 fn pseudo_voigt_profile(
     frequency_hz: f64,
     centre_hz: f64,
@@ -463,17 +477,41 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         }
     }
     if input.layers.is_empty() {
+        let mut incident_band_flux=0.0;
+        let mut outgoing_spectrum=vec![0.0;input.frequency_grid_hz.len()];
+        if let Some(surface_temperature)=input.surface_temperature_k {
+            positive(surface_temperature,"surfaceTemperatureK")?;
+            for (index,frequency) in input.frequency_grid_hz.iter().enumerate() {
+                outgoing_spectrum[index]=planck_hemispheric_flux_w_m2_hz(*frequency,surface_temperature);
+            }
+        }
+        for index in 0..input.frequency_grid_hz.len()-1 {
+            let width=input.frequency_grid_hz[index+1]-input.frequency_grid_hz[index];
+            incident_band_flux+=0.5*(input.incident_spectral_flux_w_m2_hz[index]
+                +input.incident_spectral_flux_w_m2_hz[index+1])*width;
+        }
+        let mut outgoing_band_flux=0.0;
+        for index in 0..outgoing_spectrum.len()-1 {
+            let width=input.frequency_grid_hz[index+1]-input.frequency_grid_hz[index];
+            outgoing_band_flux+=0.5*(outgoing_spectrum[index]+outgoing_spectrum[index+1])*width;
+        }
         return Ok(LineByLineSnapshot {
             body_id: input.body_id.clone(), catalogue_id: input.catalogue.catalogue_id.clone(),
             catalogue_source: input.catalogue.source.clone(), frequency_grid_hz: input.frequency_grid_hz.clone(),
             total_optical_depth_by_frequency: vec![0.0; input.frequency_grid_hz.len()],
             top_of_atmosphere_transmission_by_frequency: vec![1.0; input.frequency_grid_hz.len()],
-            layers: Vec::new(), incident_band_flux_w_m2: 0.0, absorbed_band_flux_w_m2: 0.0,
+            layers: Vec::new(), incident_band_flux_w_m2: incident_band_flux, absorbed_band_flux_w_m2: 0.0,
+            outgoing_thermal_band_flux_w_m2:outgoing_band_flux,downward_thermal_band_flux_w_m2:0.0,
+            outgoing_thermal_spectrum_w_m2_hz:outgoing_spectrum,
+            downward_thermal_spectrum_w_m2_hz:vec![0.0;input.frequency_grid_hz.len()],
             integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(),
             used_foreign_broadening_fallback: false,
-            caveats: vec!["Airless body: no atmospheric line absorption is applied.".into()],
+            caveats: vec!["Airless body: no atmospheric line absorption is applied; only the surface Planck spectrum is returned over the supplied band.".into()],
         });
     }
+    let surface_temperature_k=input.surface_temperature_k
+        .ok_or("A non-airless line-by-line atmosphere requires a lower-boundary surface temperature.")?;
+    positive(surface_temperature_k,"surfaceTemperatureK")?;
     if input.catalogue.lines.is_empty() {
         return Err("A non-airless atmosphere requires a measured/calculated spectroscopic line catalogue.".into());
     }
@@ -605,12 +643,46 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         incident_band_flux += 0.5 * (incident_a + incident_b) * width;
         absorbed_band_flux += 0.5 * ((incident_a - transmitted_a) + (incident_b - transmitted_b)) * width;
     }
+    // LTE pure-absorption source-function sweep: upward from the surface and
+    // downward from the top of the atmosphere, using each layer's Planck source.
+    let mut outgoing_thermal_spectrum=vec![0.0;nfreq];
+    let mut downward_thermal_spectrum=vec![0.0;nfreq];
+    for frequency_index in 0..nfreq {
+        let frequency=input.frequency_grid_hz[frequency_index];
+        let mut upward=planck_hemispheric_flux_w_m2_hz(frequency,surface_temperature_k);
+        for layer_index in (0..input.layers.len()).rev() {
+            let tau=layer_results[layer_index].optical_depth_by_frequency[frequency_index];
+            let trans=(-tau).exp();
+            let source=planck_hemispheric_flux_w_m2_hz(frequency,input.layers[layer_index].temperature_k)*(1.0-trans);
+            upward=upward*trans+source;
+        }
+        outgoing_thermal_spectrum[frequency_index]=upward;
+        let mut downward=0.0;
+        for layer_index in 0..input.layers.len() {
+            let tau=layer_results[layer_index].optical_depth_by_frequency[frequency_index];
+            let trans=(-tau).exp();
+            let source=planck_hemispheric_flux_w_m2_hz(frequency,input.layers[layer_index].temperature_k)*(1.0-trans);
+            downward=downward*trans+source;
+        }
+        downward_thermal_spectrum[frequency_index]=downward;
+    }
+    let mut outgoing_thermal_band_flux=0.0;
+    let mut downward_thermal_band_flux=0.0;
+    for index in 0..nfreq-1 {
+        let width=input.frequency_grid_hz[index+1]-input.frequency_grid_hz[index];
+        outgoing_thermal_band_flux+=0.5*(outgoing_thermal_spectrum[index]+outgoing_thermal_spectrum[index+1])*width;
+        downward_thermal_band_flux+=0.5*(downward_thermal_spectrum[index]+downward_thermal_spectrum[index+1])*width;
+    }
     Ok(LineByLineSnapshot {
         body_id: input.body_id.clone(), catalogue_id: input.catalogue.catalogue_id.clone(),
         catalogue_source: input.catalogue.source.clone(), frequency_grid_hz: input.frequency_grid_hz.clone(),
         total_optical_depth_by_frequency: total_tau, top_of_atmosphere_transmission_by_frequency: transmission,
         layers: layer_results, incident_band_flux_w_m2: incident_band_flux,
         absorbed_band_flux_w_m2: absorbed_band_flux,
+        outgoing_thermal_band_flux_w_m2:outgoing_thermal_band_flux,
+        downward_thermal_band_flux_w_m2:downward_thermal_band_flux,
+        outgoing_thermal_spectrum_w_m2_hz:outgoing_thermal_spectrum,
+        downward_thermal_spectrum_w_m2_hz:downward_thermal_spectrum,
         integrated_absorbed_fraction: if incident_band_flux > 0.0 {
             (absorbed_band_flux / incident_band_flux).clamp(0.0, 1.0)
         } else { 0.0 },
@@ -620,7 +692,8 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             "Spectral line shapes use a normalized pseudo-Voigt approximation; speed-dependent Voigt/Hartmann-Tran profiles and line mixing are not yet included.".into(),
             "Accuracy is bounded by the supplied line-list completeness, isotopologue coverage, line cut-offs and collider-broadening data.".into(),
             "Collision-induced absorption, molecular continua, Rayleigh scattering and aerosol/cloud scattering must be added as separate opacity sources.".into(),
-            "This stage calculates incident-beam transmission; thermal source functions and multiple-scattering radiative-convective equilibrium are a separate coupling stage.".into(),
+            "Thermal emission uses an LTE hemispheric Planck source sweep with pure absorption; scattering, angular quadrature and multiple-scattering transfer are not yet solved.".into(),
+            "Thermal fluxes are integrated only over the supplied spectral band and must not be interpreted as bolometric outgoing radiation.".into(),
             if used_fallback {
                 "At least one foreign collider used an air-broadening fallback; H2/He-dominated atmospheres require collider-specific coefficients for calibrated widths.".into()
             } else {
@@ -640,6 +713,7 @@ mod tests {
             body_id: "spectral-test".into(),
             frequency_grid_hz: (0..=200).map(|i| 1.0e12 + i as f64 * 1.0e8).collect(),
             incident_spectral_flux_w_m2_hz: vec![1.0; 201],
+            surface_temperature_k:Some(296.0),
             layers: vec![LineByLineLayerInput {
                 id: "lower".into(), top_pressure_pa: 5.0e4, bottom_pressure_pa: 1.0e5,
                 temperature_k: 296.0, gravity_m_s2: 9.81,
@@ -711,6 +785,16 @@ mod tests {
         let context=HitranRecordContext{molecule_id:1,isotopologue_number:1,
             species:AtmosphericConstituent::WaterVapour,reference_isotopic_abundance_fraction:0.997};
         assert!(parse_hitran_160_character_record(&fields,"H2O-161",context).is_err());
+    }
+
+    #[test]
+    fn lte_thermal_source_sweep_returns_finite_upward_and_downward_flux() {
+        let result=solve_line_by_line_transmission(&sample()).unwrap();
+        assert!(result.outgoing_thermal_band_flux_w_m2.is_finite());
+        assert!(result.downward_thermal_band_flux_w_m2.is_finite());
+        assert!(result.outgoing_thermal_band_flux_w_m2>0.0);
+        assert!(result.downward_thermal_band_flux_w_m2>0.0);
+        assert_eq!(result.outgoing_thermal_spectrum_w_m2_hz.len(),result.frequency_grid_hz.len());
     }
 
     #[test]
