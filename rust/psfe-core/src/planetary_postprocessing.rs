@@ -1724,6 +1724,38 @@ mod tests {
             hydrostatic_equilibrium_likely:None,
         }).unwrap()
     }
+    #[test]
+    fn equilibrium_cloud_condensates_contribute_to_atmospheric_optical_depth() {
+        let composition = PostProcessingComposition {
+            iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05,
+        };
+        let atmosphere = test_atmosphere(5.15e18, 5.0e16, 1.0e15, 5.10e18);
+        let classification = test_classification(atmosphere.atmospheric_mass_kg, &composition);
+        let result = assess_surface_environment(
+            &classification, &atmosphere, EARTH_MASS_KG + atmosphere.atmospheric_mass_kg,
+            6.371e6, &composition,
+        ).unwrap();
+        assert!(result.atmospheric_calibration.cloud_optical_depth > 0.0,
+            "a cool water-bearing atmospheric column should form equilibrium condensate");
+        assert!(result.atmospheric_calibration.total_optical_depth
+            > result.atmospheric_calibration.gas_optical_depth);
+    }
+
+    #[test]
+    fn cloud_free_dry_atmosphere_does_not_receive_synthetic_cloud_opacity() {
+        let composition = PostProcessingComposition {
+            iron: 0.32, silicates: 0.48, water_ice: 0.0, carbonaceous: 0.20,
+        };
+        let mut atmosphere = test_atmosphere(1.0e18, 0.0, 0.0, 1.0e18);
+        atmosphere.equilibrium_temperature_k = 290.0;
+        let classification = test_classification(atmosphere.atmospheric_mass_kg, &composition);
+        let result = assess_surface_environment(
+            &classification, &atmosphere, EARTH_MASS_KG + atmosphere.atmospheric_mass_kg,
+            6.371e6, &composition,
+        ).unwrap();
+        assert_eq!(result.atmospheric_calibration.cloud_optical_depth, 0.0);
+    }
+
     fn sample() -> PlanetaryPostProcessingInput {
         let au = 1.495978707e11;
         let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
