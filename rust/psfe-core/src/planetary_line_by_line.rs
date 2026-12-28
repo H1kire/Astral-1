@@ -41,6 +41,7 @@ pub struct PerturberBroadeningCoefficient {
     pub perturber: AtmosphericConstituent,
     /// Lorentz HWHM per atm of this collider at the line reference temperature.
     pub hwhm_hz_atm: f64,
+    pub reference_temperature_k: f64,
     pub temperature_exponent: f64,
 }
 
@@ -289,6 +290,205 @@ pub fn parse_exomol_partition_function(text: &str) -> Result<Vec<PartitionFuncti
     }
     if samples.len()<2 { return Err("ExoMol .pf file must contain at least two numeric samples.".into()); }
     Ok(samples)
+}
+
+
+/// One quantum-number-dependent entry from an ExoMol .broad file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExomolBroadeningEntry {
+    pub code: String,
+    pub j_lower: u32,
+    pub j_upper: Option<u32>,
+    /// Lorentz HWHM in cm^-1/bar at the table reference temperature.
+    pub hwhm_cm_inv_bar: f64,
+    pub temperature_exponent: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExomolBroadeningTable {
+    pub perturber: AtmosphericConstituent,
+    pub reference_temperature_k: f64,
+    pub entries: Vec<ExomolBroadeningEntry>,
+}
+
+/// Parse ExoMol's hierarchical a1 (J''/J') and a0 (J'' only) broadening table.
+pub fn parse_exomol_broadening_table(
+    text: &str,
+    perturber: AtmosphericConstituent,
+    reference_temperature_k: f64,
+) -> Result<ExomolBroadeningTable, String> {
+    positive(reference_temperature_k, "exomol.broadening.referenceTemperatureK")?;
+    let mut entries = Vec::new();
+    for (line_index, line) in text.lines().enumerate() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.is_empty() || fields[0].starts_with('#') || fields[0].starts_with('!') {
+            continue;
+        }
+        if fields.len() < 4 {
+            return Err(format!("ExoMol .broad line {} has fewer than four fields.", line_index + 1));
+        }
+        let code = fields[0].to_owned();
+        if code != "a0" && code != "a1" {
+            continue;
+        }
+        let gamma = fields[1].parse::<f64>()
+            .map_err(|_| format!("ExoMol .broad line {} has invalid gamma.", line_index + 1))?;
+        let exponent = fields[2].parse::<f64>()
+            .map_err(|_| format!("ExoMol .broad line {} has invalid temperature exponent.", line_index + 1))?;
+        let j_lower = fields[3].parse::<u32>()
+            .map_err(|_| format!("ExoMol .broad line {} has invalid lower J.", line_index + 1))?;
+        let j_upper = if code == "a1" {
+            Some(fields.get(4).ok_or_else(|| format!("ExoMol a1 broadening line {} requires upper J.", line_index + 1))?
+                .parse::<u32>().map_err(|_| format!("ExoMol .broad line {} has invalid upper J.", line_index + 1))?)
+        } else {
+            None
+        };
+        if !gamma.is_finite() || gamma <= 0.0 || !exponent.is_finite() || exponent < 0.0 {
+            return Err(format!("ExoMol .broad line {} has non-physical broadening data.", line_index + 1));
+        }
+        entries.push(ExomolBroadeningEntry {
+            code, j_lower, j_upper, hwhm_cm_inv_bar: gamma, temperature_exponent: exponent,
+        });
+    }
+    if !entries.iter().any(|entry| entry.code == "a0") {
+        return Err("ExoMol .broad table requires at least one a0 J'' fallback entry.".into());
+    }
+    Ok(ExomolBroadeningTable { perturber, reference_temperature_k, entries })
+}
+
+fn exomol_broadening_for_transition(
+    table: &ExomolBroadeningTable,
+    j_lower: u32,
+    j_upper: u32,
+) -> Result<(PerturberBroadeningCoefficient, bool), String> {
+    let exact = table.entries.iter().find(|entry|
+        entry.code == "a1" && entry.j_lower == j_lower && entry.j_upper == Some(j_upper)
+    );
+    let lower_j = table.entries.iter().find(|entry|
+        entry.code == "a0" && entry.j_lower == j_lower
+    );
+    let highest_j = table.entries.iter().filter(|entry| entry.code == "a0")
+        .max_by_key(|entry| entry.j_lower);
+    let (entry, used_high_j_fallback) = if let Some(entry) = exact {
+        (entry, false)
+    } else if let Some(entry) = lower_j {
+        (entry, false)
+    } else if let Some(entry) = highest_j {
+        (entry, true)
+    } else {
+        return Err(format!("No ExoMol broadening entry for perturber {:?}, J''={j_lower}.", table.perturber));
+    };
+    // ExoMol gamma is cm^-1/bar at 1 bar; the solver stores Hz/atm.
+    let hwhm_hz_atm = entry.hwhm_cm_inv_bar * 100.0 * C * 1.01325;
+    Ok((PerturberBroadeningCoefficient {
+        perturber: table.perturber,
+        hwhm_hz_atm,
+        reference_temperature_k: table.reference_temperature_k,
+        temperature_exponent: entry.temperature_exponent,
+    }, used_high_j_fallback))
+}
+
+/// Import ExoMolHR CSV line intensities together with the matching ExoMol .pf and
+/// collider-specific .broad files. The CSV line strengths are converted from
+/// cm^-1/(molecule cm^-2) to m² Hz/molecule without inventing line positions.
+pub fn build_exomolhr_csv_catalogue(
+    catalogue_id: &str,
+    source_version: &str,
+    spectral_domain: &str,
+    completeness_note: &str,
+    species: AtmosphericConstituent,
+    isotopologue_id: &str,
+    molecular_mass_kg_per_molecule: f64,
+    target_isotopic_abundance_fraction: f64,
+    reference_temperature_k: f64,
+    partition_function_text: &str,
+    h2_broadening_text: &str,
+    he_broadening_text: &str,
+    csv_text: &str,
+) -> Result<SpectroscopicLineCatalog, String> {
+    if catalogue_id.trim().is_empty() || isotopologue_id.trim().is_empty() {
+        return Err("ExoMolHR catalogue and isotopologue IDs must not be empty.".into());
+    }
+    positive(molecular_mass_kg_per_molecule, "exomolhr.molecularMassKgPerMolecule")?;
+    positive(target_isotopic_abundance_fraction, "exomolhr.targetIsotopicAbundanceFraction")?;
+    positive(reference_temperature_k, "exomolhr.referenceTemperatureK")?;
+    let partition_function = parse_exomol_partition_function(partition_function_text)?;
+    let h2_table = parse_exomol_broadening_table(
+        h2_broadening_text, AtmosphericConstituent::Hydrogen, 296.0,
+    )?;
+    let he_table = parse_exomol_broadening_table(
+        he_broadening_text, AtmosphericConstituent::Helium, 296.0,
+    )?;
+    let mut lines = Vec::new();
+    let mut high_j_fallback_count = 0usize;
+    for (line_index, raw_line) in csv_text.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() { continue; }
+        if line_index == 0 && trimmed.to_ascii_lowercase().starts_with("nu,") { continue; }
+        let fields = trimmed.split(',').map(str::trim).collect::<Vec<_>>();
+        if fields.len() < 10 {
+            return Err(format!("ExoMolHR CSV line {} has fewer than ten columns.", line_index + 1));
+        }
+        let parse = |index: usize, label: &str| -> Result<f64, String> {
+            fields[index].trim_matches('"').parse::<f64>()
+                .map_err(|_| format!("ExoMolHR CSV line {} has invalid {label}.", line_index + 1))
+        };
+        let wavenumber_cm = parse(0, "wavenumber")?;
+        let intensity_cm_per_molecule = parse(1, "integrated intensity")?;
+        let lower_energy_cm = parse(5, "lower-state energy")?;
+        let einstein_a_s = parse(4, "Einstein A")?;
+        let j_upper = fields[8].parse::<u32>()
+            .map_err(|_| format!("ExoMolHR CSV line {} has invalid upper J.", line_index + 1))?;
+        let j_lower = fields[9].parse::<u32>()
+            .map_err(|_| format!("ExoMolHR CSV line {} has invalid lower J.", line_index + 1))?;
+        positive(wavenumber_cm, "exomolhr.wavenumberCm")?;
+        positive(intensity_cm_per_molecule, "exomolhr.integratedIntensity")?;
+        positive(einstein_a_s, "exomolhr.einsteinA")?;
+        non_negative(lower_energy_cm, "exomolhr.lowerStateEnergyCm")?;
+        let (h2, h2_fallback) = exomol_broadening_for_transition(&h2_table, j_lower, j_upper)?;
+        let (he, he_fallback) = exomol_broadening_for_transition(&he_table, j_lower, j_upper)?;
+        high_j_fallback_count += usize::from(h2_fallback || he_fallback);
+        lines.push(SpectroscopicLine {
+            species,
+            isotopologue_id: isotopologue_id.to_owned(),
+            centre_frequency_hz: wavenumber_cm * 100.0 * C,
+            reference_integrated_cross_section_m2_hz_per_molecule: intensity_cm_per_molecule * C * 1.0e-2,
+            reference_temperature_k,
+            lower_state_energy_j: lower_energy_cm * 100.0 * H * C,
+            reference_isotopic_abundance_fraction: 1.0,
+            air_broadening_hwhm_hz_atm: 0.0,
+            self_broadening_hwhm_hz_atm: 0.0,
+            temperature_broadening_exponent: 0.0,
+            pressure_shift_hz_atm: None,
+            perturber_broadening: vec![h2, he],
+        });
+    }
+    if lines.is_empty() {
+        return Err("ExoMolHR CSV contains no usable spectral lines.".into());
+    }
+    lines.sort_by(|a, b| a.centre_frequency_hz.total_cmp(&b.centre_frequency_hz));
+    let mut note = completeness_note.to_owned();
+    note.push_str(" Line intensities are referenced to the supplied ExoMolHR temperature; H2/He broadening uses ExoMol .broad tables referenced to 296 K. Self-, N2-, O2- and CO2-broadening are not supplied by this catalogue.");
+    if high_j_fallback_count > 0 {
+        note.push_str(&format!(" {} lines used the highest available J'' a0 broadening fallback.", high_j_fallback_count));
+    }
+    let metadata = SpectroscopicSpeciesMetadata {
+        species, isotopologue_id: isotopologue_id.to_owned(),
+        molecular_mass_kg: molecular_mass_kg_per_molecule,
+        target_isotopic_abundance_fraction,
+        partition_function,
+    };
+    Ok(SpectroscopicLineCatalog {
+        catalogue_id: catalogue_id.to_owned(),
+        source: "ExoMolHR + ExoMol VT".into(),
+        source_version: source_version.to_owned(),
+        spectral_domain: spectral_domain.to_owned(),
+        completeness_note: note,
+        species: vec![metadata],
+        lines,
+    })
 }
 
 /// Convert an ExoMol transition (A coefficient plus upper/lower states) into the
@@ -890,7 +1090,7 @@ fn line_broadening_hwhm(
             if let Some(coefficient) = line.perturber_broadening.iter()
                 .find(|item| item.perturber == *perturber) {
                 gamma += coefficient.hwhm_hz_atm * pressure_atm * mole_fraction
-                    * (line.reference_temperature_k / temperature_k).powf(coefficient.temperature_exponent);
+                    * (coefficient.reference_temperature_k / temperature_k).powf(coefficient.temperature_exponent);
             } else if line.air_broadening_hwhm_hz_atm > 0.0 {
                 gamma += line.air_broadening_hwhm_hz_atm * pressure_atm * mole_fraction * temperature_factor;
                 used_fallback = true;
