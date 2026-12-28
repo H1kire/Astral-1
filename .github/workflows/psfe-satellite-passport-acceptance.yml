@@ -38,3 +38,5 @@ jobs:
           path: ${{ runner.temp }}/psfe-complex-cloud-${{ matrix.cloud_index }}-report.json
           if-no-files-found: warn
           retention-days: 30
+
+# Trigger a fresh ten-cloud ordinary molecular-cloud generation run.
