@@ -1,0 +1,78 @@
+use psfe_core::stellar_population::{
+    generate_stellar_population_systems_with_gas_parameters, PopulationBatchConfig, PopulationScenario,
+};
+use serde_json::{json, Value};
+
+#[test]
+fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
+    let seed = "astral1-ten-cloud-complex-52261229589-1-7";
+    let expected_star_id = format!("{seed}-star-021");
+    let config = PopulationBatchConfig {
+        seed: seed.to_owned(),
+        scenario: PopulationScenario::MolecularCloud,
+        star_count: 0,
+        parallelism: 4,
+        cluster_half_mass_radius_pc: 3.0,
+        mean_metallicity_dex: 0.0,
+        metallicity_scatter_dex: 0.12,
+        virial_ratio: 0.5,
+        molecular_cloud_radius_pc: 10.0,
+        molecular_cloud_temperature_k: 12.0,
+        global_star_formation_efficiency: 0.002,
+        cloud_mass_solar: 10_000.0,
+        nebula_clump_count: 6,
+    };
+    let result = generate_stellar_population_systems_with_gas_parameters(&config, 0.0, 0.1)
+        .expect("the preserved cloud seed must reproduce its stellar population");
+    let system = result.systems.iter().find(|system| system.star_id == expected_star_id)
+        .expect("preserved star 021 must exist for the saved cloud seed");
+    let planet = system.planets.iter().find(|planet| planet.id == "embryo-076")
+        .expect("preserved embryo-076 must exist around star 021");
+    let classification = planet.game_data.get("classification")
+        .and_then(|value| value.get("classification"))
+        .and_then(Value::as_str).unwrap_or("unclassified");
+    assert_eq!(classification, "super-earth",
+        "the saved candidate must remain the same super-Earth class");
+
+    let solid_composition = planet.game_data.get("solidComposition")
+        .cloned().unwrap_or(Value::Null);
+    let surface_environment = planet.game_data.get("surfaceEnvironment")
+        .cloned().unwrap_or(Value::Null);
+    let water_phase = surface_environment.get("waterPhaseAssessment")
+        .cloned().unwrap_or(Value::Null);
+    assert!(!solid_composition.is_null(), "candidate must export its solid composition");
+    assert!(!water_phase.is_null(), "candidate must export the high-pressure water phase assessment");
+
+    let report = json!({
+        "reportType": "preserved-super-earth-reproduction",
+        "seed": seed,
+        "starId": system.star_id,
+        "planetId": planet.id,
+        "planetMassKg": planet.mass_kg,
+        "physicalRadiusM": planet.physical_radius_m,
+        "semiMajorAxisM": planet.semi_major_axis_m,
+        "classification": classification,
+        "solidComposition": solid_composition,
+        "surfaceEnvironment": surface_environment,
+        "atmosphere": planet.game_data.get("atmosphere").cloned().unwrap_or(Value::Null),
+        "interior": planet.game_data.get("interior").cloned().unwrap_or(Value::Null),
+        "interiorPhaseProfile": planet.game_data.get("interiorPhaseProfile").cloned().unwrap_or(Value::Null),
+        "planetaryStructure": planet.game_data.get("planetaryStructure").cloned().unwrap_or(Value::Null),
+        "fullPlanetPassport": planet.game_data,
+        "reproduction": {
+            "generatedStars": result.generated_star_count,
+            "completedSystems": result.completed_system_count,
+            "incompleteSystems": result.incomplete_system_count,
+            "totalPlanets": result.total_planet_count,
+            "totalSatellites": result.total_satellite_count
+        }
+    });
+    let path = std::env::var_os("PSFE_CANDIDATE_REPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("psfe-preserved-super-earth.json"));
+    let bytes = serde_json::to_vec(&report).expect("candidate report serialization");
+    std::fs::write(&path, &bytes).expect("candidate report write");
+    println!("PSFE_PRESERVED_SUPER_EARTH_REPORT_FILE={}", path.display());
+    println!("PSFE_PRESERVED_SUPER_EARTH_SUMMARY seed={} star={} planet={} class={} mass_earth={:.6} bytes={}",
+        seed, system.star_id, planet.id, classification, planet.mass_kg / 5.9722e24, bytes.len());
+}
