@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: psfe-preserved-super-earth-\${{ github.ref }}
+  group: psfe-preserved-super-earth-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,13 +28,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Reproduce the original cloud seed and export the candidate passport
         env:
-          PSFE_CANDIDATE_REPORT_PATH: \${{ runner.temp }}/psfe-preserved-super-earth.json
+          PSFE_CANDIDATE_REPORT_PATH: ${{ runner.temp }}/psfe-preserved-super-earth.json
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test psfe_preserved_super_earth_reproduction -- --nocapture
       - name: Upload preserved super-Earth passport
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: psfe-preserved-super-earth-passport
-          path: \${{ runner.temp }}/psfe-preserved-super-earth.json
+          path: ${{ runner.temp }}/psfe-preserved-super-earth.json
           if-no-files-found: warn
           retention-days: 30
