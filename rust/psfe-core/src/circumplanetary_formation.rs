@@ -231,7 +231,11 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let parent_density=p.parent.mass_kg/((4.0/3.0)*std::f64::consts::PI*p.parent.radius_m.powi(3));
         let roche=2.44*p.parent.radius_m*(parent_density/satellite_density).cbrt();
         let stable=0.35*p.hill*(1.0-p.parent.eccentricity);
-        let inner=(1.05*p.parent.radius_m).max(1.02*roche);
+        // Keep the solids disk down to the planetary surface. The satellite-formation
+        // stage itself partitions material inside the fluid Roche limit into the
+        // ring reservoir; starting the disk outside Roche silently forced that
+        // physically available reservoir to zero for every generated system.
+        let inner=1.05*p.parent.radius_m;
         let outer=stable.min(p.hill/3.0);
         let common_assumptions=vec![
             "Hill-cross-section geometry and bounded Stokes-coupling capture are reduced-order closures, not resolved CPD trajectories.".into(),
@@ -507,6 +511,11 @@ mod tests{
   assert_eq!(result.remaining_dust_surface_density_kg_m2.len(),6);
   assert_eq!(result.planets.len(),2);
   assert!(result.planets.iter().all(|p|p.satellite_count==p.satellites.len()));
+  let ring_reservoir_mass: f64 = result.planets.iter()
+   .filter_map(|planet| planet.formation.as_ref())
+   .map(|formation| formation.ring_reservoir_mass_kg).sum();
+  assert!(ring_reservoir_mass > 0.0,
+   "the circumplanetary disk must retain solids inside the Roche limit as a ring reservoir");
  }
 
  #[test]
