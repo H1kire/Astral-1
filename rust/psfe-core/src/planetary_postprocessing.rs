@@ -531,11 +531,7 @@ fn apply_water_layer_accessibility_assessment(
         && outer_phase == Some(InteriorPhaseKind::LiquidWater)
         && shell_thickness.map(|thickness|thickness<=1_000.0).unwrap_or(false);
     surface.surface_liquid_water_compatible = surface_water_accessible;
-    surface.earth_like_surface_candidate = surface_water_accessible
-        && (0.5..=2.0).contains(&(surface.surface_pressure_pa / 1.0e5))
-        && surface.estimated_surface_temperature_k
-            .map(|temperature|(250.0..=320.0).contains(&temperature)).unwrap_or(false)
-        && surface.hydrogen_helium_mass_fraction_of_planet < 0.01;
+    surface.earth_like_surface_candidate = surface.earth_like_surface_candidate && surface_water_accessible;
     surface.water_layer_accessibility_assessment = Some(WaterLayerAccessibilityAssessmentSnapshot {
         has_water_layer,
         water_ice_mass_fraction,
@@ -1316,6 +1312,25 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn phase_sample(
+        radius_m:f64, layer:crate::planetary_physics::InteriorLayerKind,
+        pressure_pa:f64, temperature_k:f64,
+        phase:crate::planetary_interior_phases::InteriorPhaseKind,
+    )->crate::planetary_interior_phases::InteriorPhaseSample {
+        crate::planetary_interior_phases::InteriorPhaseSample {
+            radius_m,layer,pressure_pa,temperature_k,reference_density_kg_m3:1000.0,
+            phase_density_multiplier:1.0,phase_adjusted_density_kg_m3:1000.0,
+            dominant_phase:phase,transition_margin_pa:None,confidence:"unit-test".into(),
+        }
+    }
+    fn phase_profile(
+        body_id:&str,
+        samples:Vec<crate::planetary_interior_phases::InteriorPhaseSample>,
+    )->crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile {
+        crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile {
+            body_id:body_id.into(),samples,phase_counts:Vec::new(),caveats:Vec::new(),
+        }
+    }
     fn sample() -> PlanetaryPostProcessingInput {
         let au = 1.495978707e11;
         let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
@@ -1521,10 +1536,15 @@ mod tests {
             0.9894 * earth_atmosphere_mass,
         );
         let earth_like_class = make_classification(earth_atmosphere_mass);
-        let temperate = assess_surface_environment(
+        let mut temperate = assess_surface_environment(
             &earth_like_class, &earth_like_atmosphere,
             earth_like_atmosphere.final_planet_mass_kg, 6.371e6, &composition,
         ).unwrap();
+        let exposed_water_profile=phase_profile("earth-reference",vec![
+            phase_sample(6.371e6,crate::planetary_physics::InteriorLayerKind::VolatileRichLayer,
+                1.0e5,288.0,crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater),
+        ]);
+        apply_water_layer_accessibility_assessment(&mut temperate,&exposed_water_profile,6.371e6,composition.water_ice);
         assert!(temperate.atmosphere_present);
         assert_eq!(temperate.atmospheric_calibration.layers.len(), 16);
         assert!(temperate.earth_like_surface_candidate);
@@ -1556,6 +1576,51 @@ mod tests {
         assert_eq!(effectively_airless.pressure_regime, PlanetAtmospherePressureRegime::Airless);
         assert!(!effectively_airless.atmosphere_present);
         assert!(effectively_airless.atmospheric_calibration.layers.is_empty());
+    }
+
+    #[test]
+    fn buried_high_pressure_ice_does_not_create_a_surface_ocean() {
+        let composition=PostProcessingComposition{iron:0.25,silicates:0.45,water_ice:0.22,carbonaceous:0.08};
+        let atmosphere=make_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
+        let class=make_classification(atmosphere.final_planet_mass_kg);
+        let mut surface=assess_surface_environment(&class,&atmosphere,
+            atmosphere.final_planet_mass_kg,6.371e6,&composition).unwrap();
+        let profile=phase_profile("buried-water",vec![
+            phase_sample(6.0e6,crate::planetary_physics::InteriorLayerKind::VolatileRichLayer,
+                1.146e9,165.6,crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVi),
+            phase_sample(6.2e6,crate::planetary_physics::InteriorLayerKind::SilicateMantle,
+                8.0e8,500.0,crate::planetary_interior_phases::InteriorPhaseKind::OlivinePyroxeneAssemblage),
+        ]);
+        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,composition.water_ice);
+        let assessment=surface.water_layer_accessibility_assessment.as_ref().unwrap();
+        assert!(!surface.surface_liquid_water_compatible);
+        assert!(!assessment.surface_water_accessible);
+        assert_eq!(assessment.outermost_water_layer_phase,
+            Some(crate::planetary_interior_phases::InteriorPhaseKind::HighPressureWaterIceVi));
+        assert!(assessment.estimated_overlying_solid_shell_thickness_m.unwrap()>100_000.0);
+        assert_eq!(assessment.liquid_water_sample_count,0);
+    }
+
+    #[test]
+    fn buried_contiguous_liquid_water_is_reported_as_subsurface_not_surface() {
+        let composition=PostProcessingComposition{iron:0.25,silicates:0.45,water_ice:0.22,carbonaceous:0.08};
+        let atmosphere=make_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
+        let class=make_classification(atmosphere.final_planet_mass_kg);
+        let mut surface=assess_surface_environment(&class,&atmosphere,
+            atmosphere.final_planet_mass_kg,6.371e6,&composition).unwrap();
+        let profile=phase_profile("subsurface-ocean",vec![
+            phase_sample(5.9e6,crate::planetary_physics::InteriorLayerKind::VolatileRichLayer,
+                2.0e8,280.0,crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater),
+            phase_sample(6.0e6,crate::planetary_physics::InteriorLayerKind::VolatileRichLayer,
+                1.8e8,285.0,crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater),
+            phase_sample(6.2e6,crate::planetary_physics::InteriorLayerKind::SilicateMantle,
+                8.0e7,500.0,crate::planetary_interior_phases::InteriorPhaseKind::OlivinePyroxeneAssemblage),
+        ]);
+        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,composition.water_ice);
+        let assessment=surface.water_layer_accessibility_assessment.as_ref().unwrap();
+        assert!(!surface.surface_liquid_water_compatible);
+        assert!(assessment.subsurface_liquid_water_candidate);
+        assert_eq!(assessment.maximum_contiguous_liquid_samples,2);
     }
 
     #[test]
