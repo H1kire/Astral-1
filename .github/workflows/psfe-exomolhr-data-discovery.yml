@@ -19,7 +19,7 @@ jobs:
       - name: Query ExoMolHR for public spectral windows
         run: |
           mkdir -p "${RUNNER_TEMP}/psfe-exomolhr"
-          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=500&numax=750&T=500&Smin=1e-27&iso=1H2-16O&iso=12C-16O2'
+          QUERY_URL='https://www.exomol.com/exomolhr/get-data/?numin=500&numax=510&T=500&Smin=1e-25&iso=1H2-16O'
           curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' "$QUERY_URL" \
             --output "${RUNNER_TEMP}/psfe-exomolhr/query.html"
           file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
@@ -30,6 +30,9 @@ jobs:
             exit 1
           fi
           echo "ExoMolHR archive: $ARCHIVE_NAME"
+          echo "Query response file details:"
+          file "${RUNNER_TEMP}/psfe-exomolhr/query.html"
+          head -c 2500 "${RUNNER_TEMP}/psfe-exomolhr/query.html"
           curl --fail --location --retry 3 --user-agent 'Mozilla/5.0' \
             "https://www.exomol.com/exomolhr/get-data/download/?archive_name=$ARCHIVE_NAME" \
             --output "${RUNNER_TEMP}/psfe-exomolhr/line-data.zip"
