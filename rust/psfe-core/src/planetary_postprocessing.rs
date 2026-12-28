@@ -369,9 +369,6 @@ fn assess_surface_water_phase(
 
 /// Only a small fraction of equilibrium condensate remains suspended after
 /// sedimentation; the rest is treated as rainout in this reduced-order closure.
-const SUSPENDED_CLOUD_CONDENSATE_FRACTION: f64 = 1.0e-3;
-const EFFECTIVE_CLOUD_PARTICLE_RADIUS_M: f64 = 1.0e-4;
-
 /// Estimate the mass-weighted equilibrium cloud condensate fraction in the
 /// calibrated pressure-coordinate column. This connects the retained volatile
 /// inventory to the existing saturation model instead of silently assuming a
@@ -459,7 +456,7 @@ fn estimate_equilibrium_cloud_condensate_fraction(
     if !condensed_mass.is_finite() || condensed_mass < 0.0 || total_column_mass <= 0.0 {
         return Err("Cloud calibration produced an invalid condensate mass ledger.".into());
     }
-    Ok((condensed_mass / total_column_mass * SUSPENDED_CLOUD_CONDENSATE_FRACTION).clamp(0.0, 1.0))
+    Ok((condensed_mass / total_column_mass * crate::planetary_atmosphere::CLOUD_SUSPENDED_CONDENSATE_FRACTION).clamp(0.0, 1.0))
 }
 
 fn assess_surface_environment(
@@ -513,8 +510,8 @@ fn assess_surface_environment(
         atmosphere_mass_kg: atmosphere_mass, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
         surface_boundary_available: has_solid_surface, composition: calibrated_composition,
         cloud_condensate_mass_fraction: Some(0.0),
-        cloud_particle_radius_m: Some(EFFECTIVE_CLOUD_PARTICLE_RADIUS_M),
-        cloud_particle_density_kg_m3: Some(1_000.0), layer_count: Some(16),
+        cloud_particle_radius_m: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_RADIUS_M),
+        cloud_particle_density_kg_m3: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_DENSITY_KG_M3), layer_count: Some(16),
     };
     // First resolve the gas-only thermal profile, then evaluate water/CO2 saturation
     // against its actual pressure and temperature layers. Recalibrate once with the
