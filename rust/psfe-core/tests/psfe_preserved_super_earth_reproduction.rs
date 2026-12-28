@@ -49,7 +49,7 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         "starId": system.star_id,
         "planetId": planet.id,
         "planetMassKg": planet.mass_kg,
-        "physicalRadiusM": planet.physical_radius_m,
+        "physicalRadiusM": planet.radius_m,
         "semiMajorAxisM": planet.semi_major_axis_m,
         "classification": classification,
         "solidComposition": solid_composition,
