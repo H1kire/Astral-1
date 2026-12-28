@@ -96,9 +96,8 @@ pub fn run_giant_planet_generation_pipeline(
     let atmosphere_calibration = if let Some(clouds) = &atmosphere_clouds {
         if let Some(reference_layer) = clouds.profile.layers.first() {
             if clouds.profile.atmospheric_mass_kg > 0.0 {
-                let cloud_fraction = clouds.profile.layers.iter()
-                    .map(|layer| layer.cloud_condensate_mass_fraction)
-                    .sum::<f64>() / clouds.profile.layers.len() as f64;
+                let cloud_fraction =
+                    crate::planetary_atmosphere::mass_weighted_cloud_condensate_fraction(&clouds.profile)?;
                 Some(calibrate_atmosphere(&AtmosphericCalibrationInput {
                     body_id: giant_structure.body_id.clone(),
                     body_mass_kg: giant_structure.total_mass_kg,
