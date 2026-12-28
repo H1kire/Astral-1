@@ -3,6 +3,7 @@
 
 pub mod cluster;
 pub mod molecular_cloud_complex;
+pub mod molecular_cloud_hydrodynamics;
 pub mod object_information;
 pub mod stellar_population;
 pub mod contracts;
