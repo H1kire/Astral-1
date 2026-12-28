@@ -1,11 +1,6 @@
 name: PSFE HITEMP line-by-line atmosphere validation
+# HITEMP downloads require authenticated HITRAN access; keep this optional and manual.
 on:
-  push:
-    branches: ["тест"]
-    paths:
-      - ".github/workflows/psfe-hitemp-line-by-line-validation.yml"
-      - "rust/psfe-core/src/planetary_line_by_line.rs"
-      - "rust/psfe-core/tests/psfe_hitemp_line_by_line_acceptance.rs"
   workflow_dispatch:
 permissions:
   contents: read
