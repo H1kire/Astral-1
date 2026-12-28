@@ -321,7 +321,7 @@ pub fn model_planetary_interior_with_surface_pressure(
         }
     }
 
-    let shells = build_shells(&layers, &densities, shells_per_layer);
+    let shells = build_shells(&layers, &densities, shells_per_layer, surface_pressure_pa);
     let physical_radius = shells.last().ok_or("Hydrostatic solver produced no shells.")?.ro;
     let mut layer_results = Vec::with_capacity(layers.len());
     for (idx, layer) in layers.iter().enumerate() {
@@ -373,6 +373,7 @@ pub fn model_planetary_interior_with_surface_pressure(
         "Mixture volumes use additive specific volumes and Reuss bulk-modulus mixing; pore collapse, chemical reactions and non-ideal excess volumes are omitted.".into(),
         "The gas envelope remains a separate generation-time model and is not yet integrated through a non-ideal H/He hydrostatic EOS.".into(),
         "Temperature follows a prescribed radial gradient; thermal transport, convection and phase latent heat are not coupled to the hydrostatic iteration.".into(),
+        "The hydrostatic outer boundary includes the supplied atmospheric pressure when available.".into(),
     ];
     if !converged {
         caveats.push("The pressure-density iteration reached its configured limit before the strict convergence threshold; the final profile is the last finite iterate.".into());
@@ -382,6 +383,7 @@ pub fn model_planetary_interior_with_surface_pressure(
         gas_envelope_mass_kg: i.total_mass_kg - solid_mass,
         physical_radius_m: physical_radius,
         bulk_density_kg_m3: solid_mass / (PI4_3 * physical_radius.powi(3)),
+        surface_pressure_pa,
         central_pressure_pa: central_pressure,
         central_temperature_k: i.surface_temperature_k + gradient * physical_radius,
         layers: layer_results, radial_profile,
