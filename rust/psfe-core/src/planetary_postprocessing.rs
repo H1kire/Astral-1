@@ -1736,7 +1736,7 @@ mod tests {
             phase_sample(6.371e6,crate::planetary_physics::InteriorLayerKind::VolatileRichLayer,
                 1.0e5,288.0,crate::planetary_interior_phases::InteriorPhaseKind::LiquidWater),
         ]);
-        apply_water_layer_accessibility_assessment(&mut temperate,&exposed_water_profile,6.371e6,composition.water_ice);
+        apply_water_layer_accessibility_assessment(&mut temperate,&exposed_water_profile,6.371e6,EARTH_MASS_KG,composition.water_ice);
         assert!(temperate.atmosphere_present);
         assert_eq!(temperate.atmospheric_calibration.layers.len(), 16);
         assert!(temperate.earth_like_surface_candidate);
@@ -1783,7 +1783,7 @@ mod tests {
             phase_sample(6.2e6,crate::planetary_physics::InteriorLayerKind::SilicateMantle,
                 8.0e8,500.0,crate::planetary_interior_phases::InteriorPhaseKind::OlivinePyroxeneAssemblage),
         ]);
-        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,composition.water_ice);
+        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,EARTH_MASS_KG,composition.water_ice);
         let assessment=surface.water_layer_accessibility_assessment.as_ref().unwrap();
         assert!(!surface.surface_liquid_water_compatible);
         assert!(!assessment.surface_water_accessible);
@@ -1808,7 +1808,7 @@ mod tests {
             phase_sample(6.2e6,crate::planetary_physics::InteriorLayerKind::SilicateMantle,
                 8.0e7,500.0,crate::planetary_interior_phases::InteriorPhaseKind::OlivinePyroxeneAssemblage),
         ]);
-        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,composition.water_ice);
+        apply_water_layer_accessibility_assessment(&mut surface,&profile,6.371e6,EARTH_MASS_KG,composition.water_ice);
         let assessment=surface.water_layer_accessibility_assessment.as_ref().unwrap();
         assert!(!surface.surface_liquid_water_compatible);
         assert!(assessment.subsurface_liquid_water_candidate);
