@@ -367,6 +367,96 @@ fn assess_surface_water_phase(
     result
 }
 
+/// Estimate the mass-weighted equilibrium cloud condensate fraction in the
+/// calibrated pressure-coordinate column. This connects the retained volatile
+/// inventory to the existing saturation model instead of silently assuming a
+/// permanently cloud-free atmosphere.
+fn estimate_equilibrium_cloud_condensate_fraction(
+    atmosphere: &AtmosphereEvolutionSnapshot,
+    calibration: &crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
+    body_mass_kg: f64,
+    body_radius_m: f64,
+) -> Result<f64, String> {
+    if atmosphere.atmospheric_mass_kg <= 0.0 || calibration.layers.is_empty() {
+        return Ok(0.0);
+    }
+    let inventory = &atmosphere.species_mass_kg;
+    let species_total = inventory.hydrogen_helium_kg
+        + inventory.water_vapour_kg
+        + inventory.carbon_dioxide_kg
+        + inventory.nitrogen_kg;
+    if !species_total.is_finite() || species_total <= 0.0 {
+        return Ok(0.0);
+    }
+
+    let water_fraction = (inventory.water_vapour_kg / species_total).clamp(0.0, 1.0);
+    let co2_fraction = (inventory.carbon_dioxide_kg / species_total).clamp(0.0, 1.0);
+    if water_fraction + co2_fraction <= 0.0 {
+        return Ok(0.0);
+    }
+    let hhe_fraction = (inventory.hydrogen_helium_kg / species_total).clamp(0.0, 1.0);
+    let nitrogen_fraction = (inventory.nitrogen_kg / species_total).clamp(0.0, 1.0);
+    let gravity = GRAVITATIONAL_CONSTANT * body_mass_kg / body_radius_m.powi(2);
+    let area = 4.0 * std::f64::consts::PI * body_radius_m.powi(2);
+    if !gravity.is_finite() || gravity <= 0.0 || !area.is_finite() || area <= 0.0 {
+        return Err("Cloud calibration requires finite positive gravity and surface area.".into());
+    }
+
+    let mut condensation_layers = Vec::with_capacity(calibration.layers.len());
+    let mut total_column_mass = 0.0;
+    for layer in &calibration.layers {
+        let layer_mass = area * (layer.bottom_pressure_pa - layer.top_pressure_pa) / gravity;
+        if !layer_mass.is_finite() || layer_mass <= 0.0 {
+            return Err(format!("Cloud calibration produced an invalid pressure-column mass in layer {}.", layer.index));
+        }
+        let water_mass = layer_mass * water_fraction;
+        let co2_mass = layer_mass * co2_fraction;
+        let dry_mass = (layer_mass - water_mass - co2_mass).max(0.0);
+        let dry_moles = layer_mass * (
+            0.75 * hhe_fraction / 2.016e-3
+                + 0.25 * hhe_fraction / 4.0026e-3
+                + nitrogen_fraction / 28.0134e-3
+        );
+        let dry_mean_molecular_mass = if dry_mass > 0.0 && dry_moles > 0.0 {
+            dry_mass / dry_moles
+        } else {
+            0.029
+        };
+        condensation_layers.push(crate::planetary_atmosphere::AtmosphericCondensationLayerInput {
+            id: format!("cloud-calibration-layer-{}", layer.index),
+            pressure_pa: (layer.top_pressure_pa * layer.bottom_pressure_pa).sqrt(),
+            temperature_k: 0.5 * (layer.top_temperature_k + layer.bottom_temperature_k),
+            dry_gas_mass_kg: dry_mass,
+            dry_gas_mean_molecular_mass_kg_per_mol: dry_mean_molecular_mass,
+            condensables: vec![
+                crate::planetary_atmosphere::CondensableInventoryInput {
+                    species: crate::planetary_atmosphere::CondensableSpecies::Water,
+                    total_mass_kg: water_mass,
+                    initial_vapour_mass_kg: water_mass,
+                },
+                crate::planetary_atmosphere::CondensableInventoryInput {
+                    species: crate::planetary_atmosphere::CondensableSpecies::CarbonDioxide,
+                    total_mass_kg: co2_mass,
+                    initial_vapour_mass_kg: co2_mass,
+                },
+            ],
+        });
+        total_column_mass += layer_mass;
+    }
+
+    let condensation = crate::planetary_atmosphere::evaluate_atmospheric_condensation(
+        &crate::planetary_atmosphere::AtmosphericCondensationInput {
+            body_id: atmosphere.id.clone(),
+            layers: condensation_layers,
+        },
+    )?;
+    let condensed_mass = condensation.total_condensate_mass_kg;
+    if !condensed_mass.is_finite() || condensed_mass < 0.0 || total_column_mass <= 0.0 {
+        return Err("Cloud calibration produced an invalid condensate mass ledger.".into());
+    }
+    Ok((condensed_mass / total_column_mass).clamp(0.0, 1.0))
+}
+
 fn assess_surface_environment(
     classification: &PlanetClassificationResult,
     atmosphere: &AtmosphereEvolutionSnapshot,
@@ -413,15 +503,26 @@ fn assess_surface_environment(
     ] {
         if mass_fraction > 0.0 { calibrated_composition.push(AtmosphericConstituentFraction { constituent, mass_fraction }); }
     }
-    let atmospheric_calibration = crate::planetary_atmosphere_calibration::calibrate_atmosphere(
-        &crate::planetary_atmosphere_calibration::AtmosphericCalibrationInput {
-            body_id: classification.id.clone(), body_mass_kg: total_mass_kg, body_radius_m: radius_m,
-            atmosphere_mass_kg: atmosphere_mass, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-            surface_boundary_available: has_solid_surface, composition: calibrated_composition,
-            cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
-            cloud_particle_density_kg_m3: None, layer_count: Some(16),
-        },
+    let calibration_input = crate::planetary_atmosphere_calibration::AtmosphericCalibrationInput {
+        body_id: classification.id.clone(), body_mass_kg: total_mass_kg, body_radius_m: radius_m,
+        atmosphere_mass_kg: atmosphere_mass, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
+        surface_boundary_available: has_solid_surface, composition: calibrated_composition,
+        cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
+        cloud_particle_density_kg_m3: None, layer_count: Some(16),
+    };
+    // First resolve the gas-only thermal profile, then evaluate water/CO2 saturation
+    // against its actual pressure and temperature layers. Recalibrate once with the
+    // resulting column-mean condensate fraction so cloud extinction affects the
+    // greenhouse estimate without inventing cloud mass.
+    let clear_sky_calibration =
+        crate::planetary_atmosphere_calibration::calibrate_atmosphere(&calibration_input)?;
+    let cloud_fraction = estimate_equilibrium_cloud_condensate_fraction(
+        atmosphere, &clear_sky_calibration, total_mass_kg, radius_m,
     )?;
+    let mut cloudy_input = calibration_input;
+    cloudy_input.cloud_condensate_mass_fraction = Some(cloud_fraction);
+    let atmospheric_calibration =
+        crate::planetary_atmosphere_calibration::calibrate_atmosphere(&cloudy_input)?;
     let optical_depth = atmospheric_calibration.total_optical_depth;
     let surface_temperature = atmospheric_calibration.estimated_surface_temperature_k;
     let temperature = surface_temperature.unwrap_or(atmosphere.equilibrium_temperature_k);
@@ -466,7 +567,12 @@ fn assess_surface_environment(
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
             if pressure_boundary_is_reference { "Gas and ice giants report pressure at a 1-bar reference level because they have no solid surface; total envelope mass is not treated as a surface column.".into() } else { "Solid-surface pressure is derived hydrostatically from retained atmospheric mass and surface gravity.".into() },
-            "Surface temperature uses composition-weighted grey opacity, pressure broadening and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
+            "Surface temperature uses composition-weighted grey opacity, pressure broadening, equilibrium water/CO2 cloud condensate and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
+            if atmospheric_calibration.cloud_optical_depth > 0.0 {
+                "Cloud optical depth is derived from equilibrium water/CO2 condensate in the calibrated pressure-temperature layers; particle-size distributions and cloud coverage remain unresolved.".into()
+            } else {
+                "The supplied retained volatile inventory and resolved temperature profile produced no equilibrium water/CO2 condensate; cloud optical depth is therefore zero rather than synthetically populated.".into()
+            },
             "Liquid-water compatibility uses pure-water IAPWS P-T phase boundaries; it indicates thermodynamic compatibility, not proof of an exposed ocean or habitable conditions.".into(),
             "Water-layer depth, crustal sealing, salinity, water activity, high-pressure fluid mixtures and geochemical accessibility are not resolved.".into(),
             if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }
