@@ -33,6 +33,26 @@ pub struct MolecularCloudHydrodynamicsInput {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct MolecularCloudHydrodynamicsParticleSnapshot {
+    pub index: usize,
+    pub source_cloud: usize,
+    pub mass_kg: f64,
+    pub position_m: [f64; 3],
+    pub velocity_m_s: [f64; 3],
+    pub density_kg_m3: f64,
+    pub smoothing_length_m: f64,
+    pub isothermal_sound_speed_m_s: f64,
+    pub local_jeans_length_m: f64,
+    pub local_jeans_mass_kg: f64,
+    pub sph_kernel_mass_kg: f64,
+    /// Jeans mass divided by the conservative 64-particle resolution mass.
+    pub jeans_resolution_ratio: f64,
+    pub locally_jeans_unstable: bool,
+    pub jeans_fragmentation_resolved: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct MolecularCloudHydrodynamicsSnapshot {
     pub seed: String,
     pub cloud_count: usize,
@@ -54,6 +74,11 @@ pub struct MolecularCloudHydrodynamicsSnapshot {
     pub maximum_density_kg_m3: f64,
     pub maximum_pressure_pa: f64,
     pub maximum_speed_m_s: f64,
+    pub locally_jeans_unstable_particle_count: usize,
+    pub jeans_underresolved_particle_count: usize,
+    pub minimum_jeans_resolution_ratio: f64,
+    /// Final Lagrangian SPH field, exported for the next sink/core-formation stage.
+    pub particle_state: Vec<MolecularCloudHydrodynamicsParticleSnapshot>,
     /// Mean fraction of each particle's SPH density contributed by other source clouds.
     pub mean_cross_cloud_neighbour_density_fraction: f64,
     /// Fraction of particle mass now closer to another source cloud's centre of mass.
@@ -372,6 +397,34 @@ pub fn evolve_molecular_cloud_complex_hydrodynamics(
         .fold(0.0_f64,f64::max);
     let maximum_speed=particles.iter().map(|p|norm(p.velocity_m_s)).fold(0.0_f64,f64::max);
     let final_virial=if final_potential.abs()>0.0{final_kinetic/final_potential.abs()}else{0.0};
+    let particle_state = particles.iter().enumerate().map(|(index, particle)| {
+        let rho = particle.density_kg_m3.max(1.0e-30);
+        let sound_speed = particle.sound_speed_m_s;
+        let jeans_length = sound_speed * (PI / (G * rho)).sqrt();
+        let jeans_mass = (PI.powf(2.5) / 6.0) * sound_speed.powi(3)
+            / (G.powf(1.5) * rho.sqrt());
+        let kernel_radius = 2.0 * particle.smoothing_length_m;
+        let kernel_mass = rho * (4.0 / 3.0) * PI * kernel_radius.powi(3);
+        let resolution_mass = 64.0 * particle.mass_kg;
+        let resolution_ratio = jeans_mass / resolution_mass.max(1.0e-30);
+        MolecularCloudHydrodynamicsParticleSnapshot {
+            index, source_cloud: particle.source_cloud, mass_kg: particle.mass_kg,
+            position_m: particle.position_m, velocity_m_s: particle.velocity_m_s,
+            density_kg_m3: rho, smoothing_length_m: particle.smoothing_length_m,
+            isothermal_sound_speed_m_s: sound_speed,
+            local_jeans_length_m: jeans_length, local_jeans_mass_kg: jeans_mass,
+            sph_kernel_mass_kg: kernel_mass, jeans_resolution_ratio: resolution_ratio,
+            locally_jeans_unstable: kernel_mass > jeans_mass,
+            jeans_fragmentation_resolved: resolution_ratio >= 1.0,
+        }
+    }).collect::<Vec<_>>();
+    let locally_jeans_unstable_particle_count = particle_state.iter()
+        .filter(|particle| particle.locally_jeans_unstable).count();
+    let jeans_underresolved_particle_count = particle_state.iter()
+        .filter(|particle| !particle.jeans_fragmentation_resolved).count();
+    let minimum_jeans_resolution_ratio = particle_state.iter()
+        .map(|particle| particle.jeans_resolution_ratio)
+        .fold(f64::INFINITY, f64::min);
     let _ = initial_cross_fraction;
     Ok(MolecularCloudHydrodynamicsSnapshot {
         seed:input.seed.clone(),cloud_count:complex.initial_clouds.len(),
@@ -386,12 +439,15 @@ pub fn evolve_molecular_cloud_complex_hydrodynamics(
         minimum_density_kg_m3:densities.iter().copied().fold(f64::INFINITY,f64::min),
         maximum_density_kg_m3:densities.iter().copied().fold(0.0_f64,f64::max),
         maximum_pressure_pa:maximum_pressure,maximum_speed_m_s:maximum_speed,
+        locally_jeans_unstable_particle_count,jeans_underresolved_particle_count,
+        minimum_jeans_resolution_ratio,particle_state,
         mean_cross_cloud_neighbour_density_fraction:mean_cross_fraction,
         cross_cloud_material_reassignment_fraction:material_reassignment_fraction(&particles),
         caveats:vec![
             "This is a coarse, isothermal 3-D SPH model of the whole cloud complex; particle masses are too large to resolve individual prestellar cores.".into(),
             "Self-gravity, pressure forces and Monaghan artificial viscosity are included; cooling is represented by the isothermal closure.".into(),
             "Magnetic fields, chemistry, radiative transfer, stellar feedback, sink particles and adaptive particle splitting are not yet included.".into(),
+            "The exported particle field includes local Jeans length/mass and a conservative 64-particle resolution diagnostic. Under-resolved Jeans-unstable regions are diagnostics only and must not be converted directly into stars or sink particles.".into(),
             "Cross-cloud mixing metrics are Lagrangian-origin diagnostics, not a separate sub-grid turbulent-diffusion model.".into(),
             "The current solver is an initial hydrodynamic tier and does not yet replace the higher-resolution PSFE fragmentation/stellar-population generator.".into(),
         ],
@@ -421,6 +477,12 @@ mod tests {
         assert!(result.minimum_density_kg_m3.is_finite()&&result.minimum_density_kg_m3>0.0);
         assert!(result.maximum_pressure_pa.is_finite()&&result.maximum_pressure_pa>0.0);
         assert!(result.artificial_viscosity_dissipation_j.is_finite()&&result.artificial_viscosity_dissipation_j>=0.0);
+        assert_eq!(result.particle_state.len(), result.particle_count);
+        assert!(result.particle_state.iter().all(|particle|
+            particle.local_jeans_length_m.is_finite() && particle.local_jeans_length_m > 0.0
+            && particle.local_jeans_mass_kg.is_finite() && particle.local_jeans_mass_kg > 0.0
+            && particle.jeans_resolution_ratio.is_finite() && particle.jeans_resolution_ratio > 0.0));
+        assert!(result.minimum_jeans_resolution_ratio.is_finite());
         assert!(result.mass_conservation_error_kg.abs()/result.initial_gas_mass_kg<1.0e-12);
     }
 }
