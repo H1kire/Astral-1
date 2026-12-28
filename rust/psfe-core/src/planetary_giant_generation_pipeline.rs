@@ -111,8 +111,8 @@ pub fn run_giant_planet_generation_pipeline(
                     surface_boundary_available: false,
                     composition: reference_layer.composition.clone(),
                     cloud_condensate_mass_fraction: Some(cloud_fraction),
-                    cloud_particle_radius_m: None,
-                    cloud_particle_density_kg_m3: None,
+                    cloud_particle_radius_m: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_RADIUS_M),
+                    cloud_particle_density_kg_m3: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_DENSITY_KG_M3),
                     layer_count: Some(clouds.profile.layers.len().clamp(4, 64)),
                 })?)
             } else {
