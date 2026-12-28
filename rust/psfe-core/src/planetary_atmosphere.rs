@@ -896,6 +896,32 @@ pub struct AtmosphericCloudProfileCouplingSnapshot {
 
 /// Derive cloud mass fractions from the equilibrium condensate calculation and
 /// place them into the static hydrostatic atmosphere profile exported to the game.
+/// Compute the column-mean suspended cloud fraction using hydrostatic mass
+/// weighting. Pressure interval is proportional to layer mass for a fixed body.
+pub fn mass_weighted_cloud_condensate_fraction(
+    profile: &AtmosphericVerticalProfileSnapshot,
+) -> Result<f64, String> {
+    if profile.layers.is_empty() {
+        return Ok(0.0);
+    }
+    let mut weighted_fraction = 0.0;
+    let mut total_pressure_span = 0.0;
+    for layer in &profile.layers {
+        let pressure_span = layer.bottom_pressure_pa - layer.top_pressure_pa;
+        if !pressure_span.is_finite() || pressure_span <= 0.0 {
+            return Err("Cloud-column weighting requires positive finite layer pressure spans.".into());
+        }
+        if !layer.cloud_condensate_mass_fraction.is_finite()
+            || !(0.0..=1.0).contains(&layer.cloud_condensate_mass_fraction)
+        {
+            return Err("Cloud-column weighting requires layer cloud fractions in [0, 1].".into());
+        }
+        weighted_fraction += layer.cloud_condensate_mass_fraction * pressure_span;
+        total_pressure_span += pressure_span;
+    }
+    Ok((weighted_fraction / total_pressure_span).clamp(0.0, 1.0))
+}
+
 pub fn build_atmospheric_cloud_profile_coupling(
     input: &AtmosphericCloudProfileCouplingInput,
 ) -> Result<AtmosphericCloudProfileCouplingSnapshot, String> {
@@ -1019,6 +1045,29 @@ mod cloud_profile_coupling_tests {
                 * CLOUD_SUSPENDED_CONDENSATE_FRACTION;
             assert!((profile_layer.cloud_condensate_mass_fraction - expected).abs() < 1.0e-12);
         }
+    }
+
+    #[test]
+    fn cloud_column_fraction_uses_hydrostatic_mass_weighting() {
+        let mut profile = build_atmospheric_vertical_profile(
+            &vertical_profile_tests::sample(),
+        ).unwrap();
+        profile.layers[0].cloud_condensate_mass_fraction = 0.1;
+        profile.layers[1].cloud_condensate_mass_fraction = 0.9;
+        for layer in profile.layers.iter_mut().skip(2) {
+            layer.cloud_condensate_mass_fraction = 0.0;
+        }
+        let pressure_mass_sum = profile.layers.iter()
+            .map(|layer| layer.bottom_pressure_pa - layer.top_pressure_pa)
+            .sum::<f64>();
+        let expected = profile.layers.iter()
+            .map(|layer| layer.cloud_condensate_mass_fraction
+                * (layer.bottom_pressure_pa - layer.top_pressure_pa))
+            .sum::<f64>() / pressure_mass_sum;
+        let actual = mass_weighted_cloud_condensate_fraction(&profile).unwrap();
+        assert!((actual - expected).abs() < 1.0e-12);
+        assert!((actual - 0.1).abs() > 1.0e-3,
+            "unequal pressure bins must not be averaged as if they contained equal mass");
     }
 
     #[test]
