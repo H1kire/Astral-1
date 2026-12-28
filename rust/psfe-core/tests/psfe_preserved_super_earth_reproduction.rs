@@ -40,8 +40,27 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         .cloned().unwrap_or(Value::Null);
     let water_phase = surface_environment.get("waterPhaseAssessment")
         .cloned().unwrap_or(Value::Null);
+    let water_layer = surface_environment.get("waterLayerAccessibilityAssessment")
+        .cloned().unwrap_or(Value::Null);
     assert!(!solid_composition.is_null(), "candidate must export its solid composition");
     assert!(!water_phase.is_null(), "candidate must export the high-pressure water phase assessment");
+    assert!(!water_layer.is_null(), "candidate must export resolved water-layer accessibility");
+    assert!(solid_composition.get("waterIce").and_then(Value::as_f64).unwrap_or(0.0)>=0.15,
+        "preserved candidate must retain its water-rich solid inventory");
+    assert!(surface_environment.get("surfaceLiquidWaterCompatible").and_then(Value::as_bool).unwrap_or(false),
+        "the coupled atmosphere/interior boundary must expose a liquid-water surface");
+    assert!(water_layer.get("surfaceWaterAccessible").and_then(Value::as_bool).unwrap_or(false),
+        "the outermost water layer must be liquid and accessible");
+    assert!(water_layer.get("liquidWaterSampleCount").and_then(Value::as_u64).unwrap_or(0)>=2,
+        "the liquid phase must span multiple resolved radial samples");
+    assert!(water_layer.get("maximumContiguousLiquidSamples").and_then(Value::as_u64).unwrap_or(0)>=2,
+        "the liquid phase must be radially contiguous");
+    assert!(water_layer.get("liquidWaterLayerThicknessM").and_then(Value::as_f64).unwrap_or(0.0)>100_000.0,
+        "the candidate must retain a substantial liquid-water layer");
+    assert!(water_layer.get("liquidWaterLayerMassKg").and_then(Value::as_f64).unwrap_or(0.0)>1.0e23,
+        "the candidate must retain a substantial liquid-water mass");
+    assert!(water_layer.get("liquidWaterInventoryMassFraction").and_then(Value::as_f64).unwrap_or(0.0)>0.10,
+        "a meaningful fraction of its water inventory must be liquid");
 
     let report = json!({
         "reportType": "preserved-super-earth-reproduction",
