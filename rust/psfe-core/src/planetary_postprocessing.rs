@@ -1633,8 +1633,8 @@ mod tests {
     #[test]
     fn buried_contiguous_liquid_water_is_reported_as_subsurface_not_surface() {
         let composition=PostProcessingComposition{iron:0.25,silicates:0.45,water_ice:0.22,carbonaceous:0.08};
-        let atmosphere=make_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
-        let class=make_classification(atmosphere.final_planet_mass_kg);
+        let atmosphere=test_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
+        let class=test_classification(5.0e18,&composition);
         let mut surface=assess_surface_environment(&class,&atmosphere,
             atmosphere.final_planet_mass_kg,6.371e6,&composition).unwrap();
         let profile=phase_profile("subsurface-ocean",vec![
