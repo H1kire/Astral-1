@@ -812,7 +812,6 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
     }
 
     let nfreq = input.frequency_grid_hz.len();
-    let applied_line_count=applied_line_ids.len();
     let mut total_tau = vec![0.0; nfreq];
     let mut layer_results = Vec::with_capacity(input.layers.len());
     let mut previous_bottom: Option<f64> = None;
@@ -912,6 +911,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         });
     }
 
+    let applied_line_count=applied_line_ids.len();
     let transmission = total_tau.iter().map(|tau| (-tau).exp()).collect::<Vec<_>>();
     let mut incident_band_flux = 0.0;
     let mut absorbed_band_flux = 0.0;
@@ -967,7 +967,8 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         integrated_absorbed_fraction: if incident_band_flux > 0.0 {
             (absorbed_band_flux / incident_band_flux).clamp(0.0, 1.0)
         } else { 0.0 },
-        line_count: input.catalogue.lines.len(), used_foreign_broadening_fallback: used_fallback,
+        line_count: input.catalogue.lines.len(), applied_line_count,
+        used_foreign_broadening_fallback: used_fallback,
         caveats: vec![
             "Line strengths use tabulated partition functions, lower-state Boltzmann populations, stimulated-emission correction and explicit isotopologue abundance scaling.".into(),
             "Spectral line shapes use a normalized pseudo-Voigt approximation; speed-dependent Voigt/Hartmann-Tran profiles and line mixing are not yet included.".into(),
