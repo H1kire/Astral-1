@@ -1,4 +1,5 @@
 use psfe_core::molecular_cloud_complex::{generate_molecular_cloud_complex,MolecularCloudComplexConfig};
+use psfe_core::molecular_cloud_hydrodynamics::{evolve_molecular_cloud_complex_hydrodynamics,MolecularCloudHydrodynamicsInput};
 use psfe_core::stellar_population::{generate_stellar_population_systems_with_gas_parameters,PopulationBatchConfig,PopulationScenario};
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
@@ -20,6 +21,16 @@ fn generate_ten_cloud_complex_and_component_population() {
         complex_radius_pc:20.0,target_virial_ratio:0.5,integration_duration_myr:5.0,integration_steps:5_000
     }).expect("ten-cloud complex must assemble");
     assert!(complex.audit.relative_energy_error<0.05);
+    // The gas complex is evolved once, not redundantly in all ten component jobs.
+    let hydrodynamics=if index==1 {
+        Some(evolve_molecular_cloud_complex_hydrodynamics(&complex,&MolecularCloudHydrodynamicsInput{
+            seed:format!("{seed}-complex-sph"),particles_per_cloud:32,
+            duration_seconds:5.0e6*365.25*86400.0,maximum_steps:256,
+            target_internal_virial_ratio:0.5,mean_molecular_weight:2.33,
+            smoothing_length_factor:1.2,artificial_viscosity_alpha:1.0,
+            artificial_viscosity_beta:2.0,gravitational_softening_factor:0.05,
+        }).expect("3-D cloud-complex SPH hydrodynamics must complete"))
+    } else { None };
     let config=PopulationBatchConfig{
         seed:seed.clone(),scenario:PopulationScenario::MolecularCloud,star_count:0,parallelism:4,
         cluster_half_mass_radius_pc:3.0,mean_metallicity_dex:0.0,metallicity_scatter_dex:0.12,
@@ -199,8 +210,9 @@ fn generate_ten_cloud_complex_and_component_population() {
         "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"resolvedPlanetAtmospheres":resolved_planet_atmospheres,"referencePressurePlanetPassports":reference_pressure_planets,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"withCalibratedAtmosphere":moon_calibrated_atmospheres,"oceanCandidates":ocean_candidates},
-        "satelliteFormationDiagnostics":satellite_formation_diagnostics,
-        "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","Cloud-cloud hydrodynamics, shocks, turbulence, magnetic fields, radiation feedback and gas mass exchange are not modelled.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
+        "satelliteFormationDiagnostics":satellite_formation_diagnostics,"hydrodynamics":hydrodynamics,
+        "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","The complex hydrodynamics field contains one coarse isothermal 3-D SPH run from component job 1; its output is not yet fed back into the independent stellar-population generator.",
+            "The SPH tier includes self-gravity, pressure forces and artificial viscosity, but not sink-particle formation, adaptive refinement, magnetic fields, chemistry or radiative feedback.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
     });
     let path=std::env::var_os("PSFE_REPORT_PATH").map(std::path::PathBuf::from).unwrap_or_else(||std::env::temp_dir().join(format!("psfe-complex-cloud-{index}.json")));
     let bytes=serde_json::to_vec(&report).expect("report serialization");
