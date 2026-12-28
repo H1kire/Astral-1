@@ -209,9 +209,27 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         let top_temperature = radiative_top.max(convective_top).max(10.0);
         let bottom_temperature = radiative_bottom.max(convective_bottom).max(10.0);
         let mean_temperature = 0.5 * (top_temperature + bottom_temperature);
-        let scale_height = specific_gas_constant * mean_temperature / gravity;
-        let thickness = scale_height * (bottom_pressure / top_pressure).ln();
-        let log_mean_pressure = (bottom_pressure - top_pressure) / (bottom_pressure / top_pressure).ln();
+        // Integrate hydrostatic thickness using the body's spherical gravity field.
+        // A constant surface-g approximation underestimates the height of extended,
+        // low-gravity atmospheres (especially H/He envelopes and large moons).
+        let log_pressure_ratio = (bottom_pressure / top_pressure).ln();
+        let mut thickness = specific_gas_constant * mean_temperature / gravity * log_pressure_ratio;
+        let mut local_gravity = gravity;
+        for _ in 0..24 {
+            let midpoint_radius = input.body_radius_m + altitude + 0.5 * thickness;
+            local_gravity = G * input.body_mass_kg / midpoint_radius.powi(2);
+            let updated_thickness = specific_gas_constant * mean_temperature
+                / local_gravity * log_pressure_ratio;
+            if !updated_thickness.is_finite() || updated_thickness <= 0.0 {
+                return Err(format!("Atmospheric calibration produced an invalid spherical hydrostatic layer {index}."));
+            }
+            let relative_change = (updated_thickness - thickness).abs()
+                / updated_thickness.abs().max(1.0);
+            thickness = updated_thickness;
+            if relative_change < 1.0e-11 { break; }
+        }
+        let scale_height = specific_gas_constant * mean_temperature / local_gravity;
+        let log_mean_pressure = (bottom_pressure - top_pressure) / log_pressure_ratio;
         let density = log_mean_pressure / (specific_gas_constant * mean_temperature);
         if !thickness.is_finite() || thickness <= 0.0 || !density.is_finite() || density <= 0.0 {
             return Err(format!("Atmospheric calibration produced an invalid hydrostatic layer {index}."));
@@ -242,6 +260,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         caveats: vec![
             "Greenhouse calibration uses composition-weighted grey broadband opacity, pressure broadening, dense-gas collision-induced absorption and a hydrostatic pressure column; it is not wavelength-resolved line-by-line radiative transfer.".into(),
             "Vertical temperatures use a grey radiative profile constrained by a dry adiabat. Moist convection, latent-heat transport, circulation and seasonal/cloud feedback are not solved.".into(),
+            "Hydrostatic layer thickness integrates the spherical inverse-square gravity field iteratively at each layer midpoint; atmospheric self-gravity is negligible in this column closure.".into(),
             if pressure_boundary_is_reference { "Bodies without a solid lower boundary use a 1-bar reference level; the entire gas envelope mass is not interpreted as a solid-surface pressure column.".into() } else { "For solid-surface bodies, the hydrostatic column is derived from the retained atmospheric mass and surface gravity.".into() },
             "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are not resolved.".into(),
             "The model is calibrated for static procedural classification. It does not evolve weather or atmospheric chemistry during gameplay.".into(),
@@ -452,5 +471,32 @@ mod tests {
             - resolved_temperatures.iter().copied().fold(f64::INFINITY, f64::min);
         assert!(spread > 100.0, "distinct surface classes collapsed to one thermal result");
     }
+
+    #[test]
+    fn extended_atmosphere_uses_spherical_gravity_instead_of_constant_surface_g() {
+        let mut input = earth();
+        input.body_id = "extended-low-gravity-world".into();
+        input.body_mass_kg = 2.0e24;
+        input.body_radius_m = 3.0e6;
+        input.atmosphere_mass_kg = 2.0e20;
+        input.equilibrium_temperature_k = 420.0;
+        input.composition = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.75 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25 },
+        ];
+        let result = calibrate_atmosphere(&input).unwrap();
+        let surface_gravity = G * input.body_mass_kg / input.body_radius_m.powi(2);
+        let gas_constant = R_UNIVERSAL / result.mean_molecular_mass_kg_per_mol;
+        let constant_gravity_height = result.layers.iter().map(|layer| {
+            let mean_temperature = 0.5 * (layer.top_temperature_k + layer.bottom_temperature_k);
+            gas_constant * mean_temperature / surface_gravity
+                * (layer.bottom_pressure_pa / layer.top_pressure_pa).ln()
+        }).sum::<f64>();
+        let spherical_height = result.layers.last().unwrap().top_altitude_m;
+        assert!(spherical_height > constant_gravity_height,
+            "spherical height {spherical_height} should exceed constant-g height {constant_gravity_height}");
+        assert!(result.layers.iter().all(|layer| layer.scale_height_m.is_finite() && layer.scale_height_m > 0.0));
+    }
+
 
 }
