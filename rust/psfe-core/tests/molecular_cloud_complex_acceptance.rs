@@ -200,6 +200,75 @@ fn generate_ten_cloud_complex_and_component_population() {
         "remainingDiskSolidMassKg":satellite_diag.get("remainingDiskSolidMassKg").copied().unwrap_or(0.0),
         "massConservationErrorKg":satellite_diag.get("massConservationErrorKg").copied().unwrap_or(0.0)
     });
+    let mut satellite_atmosphere_records: Vec<(f64,f64,serde_json::Value)> = Vec::new();
+    let mut satellite_moon_count=0usize;
+    let mut satellite_moons_with_volatile_inventory=0usize;
+    let mut satellite_moons_with_outgassing=0usize;
+    let mut satellite_moons_with_retained_atmosphere=0usize;
+    let mut satellite_moons_with_escape=0usize;
+    let mut total_satellite_volatile_reservoir_kg=0.0;
+    let mut total_satellite_outgassed_volatile_mass_kg=0.0;
+    let mut total_satellite_escaped_mass_kg=0.0;
+    let mut total_satellite_retained_atmosphere_kg=0.0;
+    let mut maximum_satellite_surface_pressure_pa=0.0_f64;
+    for system in &result.systems {
+        for planet in &system.planets {
+            if let Some(passports)=planet.game_data.get("satellitePassports").and_then(Value::as_object) {
+                for (moon_id,passport) in passports {
+                    satellite_moon_count+=1;
+                    let atmosphere=passport.get("atmosphere");
+                    let atmosphere_mass=atmosphere.and_then(|v|v.get("atmosphericMassKg")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let outgassed=atmosphere.and_then(|v|v.get("outgassedVolatileMassKg")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let escaped=atmosphere.and_then(|v|v.get("massEscapedKg")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let solid_mass=atmosphere.and_then(|v|v.get("solidMassKg")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let composition=passport.get("solidComposition");
+                    let water_ice=composition.and_then(|v|v.get("waterIce")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let carbonaceous=composition.and_then(|v|v.get("carbonaceous")).and_then(Value::as_f64).unwrap_or(0.0);
+                    let volatile_fraction=(water_ice+carbonaceous).clamp(0.0,1.0);
+                    let volatile_reservoir=solid_mass*volatile_fraction;
+                    let surface=passport.get("surfaceEnvironment");
+                    let pressure=surface.and_then(|v|v.get("surfacePressurePa")).and_then(Value::as_f64).unwrap_or(0.0);
+                    maximum_satellite_surface_pressure_pa=maximum_satellite_surface_pressure_pa.max(pressure);
+                    if volatile_fraction>=0.01 && volatile_reservoir>0.0 { satellite_moons_with_volatile_inventory+=1; }
+                    if outgassed>0.0 { satellite_moons_with_outgassing+=1; }
+                    if atmosphere_mass>0.0 { satellite_moons_with_retained_atmosphere+=1; }
+                    if escaped>0.0 { satellite_moons_with_escape+=1; }
+                    total_satellite_volatile_reservoir_kg+=volatile_reservoir;
+                    total_satellite_outgassed_volatile_mass_kg+=outgassed;
+                    total_satellite_escaped_mass_kg+=escaped;
+                    total_satellite_retained_atmosphere_kg+=atmosphere_mass;
+                    satellite_atmosphere_records.push((atmosphere_mass,volatile_reservoir,json!({
+                        "moonId":moon_id,"parentPlanetId":planet.id,"starId":system.star_id,
+                        "atmosphericMassKg":atmosphere_mass,"outgassedVolatileMassKg":outgassed,
+                        "massEscapedKg":escaped,"solidMassKg":solid_mass,
+                        "waterIceMassFraction":water_ice,"carbonaceousMassFraction":carbonaceous,
+                        "volatileReservoirMassKg":volatile_reservoir,"surfacePressurePa":pressure,
+                        "surfaceEnvironment":surface.cloned().unwrap_or(Value::Null),
+                        "atmosphere":atmosphere.cloned().unwrap_or(Value::Null)
+                    })));
+                }
+            }
+        }
+    }
+    satellite_atmosphere_records.sort_by(|a,b|b.0.total_cmp(&a.0));
+    let top_atmosphere_moons=satellite_atmosphere_records.iter().take(5).map(|x|x.2.clone()).collect::<Vec<_>>();
+    satellite_atmosphere_records.sort_by(|a,b|b.1.total_cmp(&a.1));
+    let top_volatile_moons=satellite_atmosphere_records.iter().take(5).map(|x|x.2.clone()).collect::<Vec<_>>();
+    let satellite_atmosphere_diagnostics=json!({
+        "moonCount":satellite_moon_count,
+        "moonsWithVolatileInventory":satellite_moons_with_volatile_inventory,
+        "moonsWithOutgassing":satellite_moons_with_outgassing,
+        "moonsWithRetainedAtmosphere":satellite_moons_with_retained_atmosphere,
+        "moonsWithEscapedAtmosphericMass":satellite_moons_with_escape,
+        "totalSolidVolatileReservoirKg":total_satellite_volatile_reservoir_kg,
+        "totalOutgassedVolatileMassKg":total_satellite_outgassed_volatile_mass_kg,
+        "totalEscapedAtmosphericMassKg":total_satellite_escaped_mass_kg,
+        "totalRetainedAtmosphereMassKg":total_satellite_retained_atmosphere_kg,
+        "retainedToOutgassedMassFraction":if total_satellite_outgassed_volatile_mass_kg>0.0 {total_satellite_retained_atmosphere_kg/total_satellite_outgassed_volatile_mass_kg} else {0.0},
+        "maximumSurfacePressurePa":maximum_satellite_surface_pressure_pa,
+        "topAtmosphereMoons":top_atmosphere_moons,
+        "topVolatileInventoryMoons":top_volatile_moons
+    });
     let report=json!({
         "reportType":"ten-cloud-molecular-complex-acceptance","seed":seed,"cloudIndex":index,"runawayAccretionExponent":runaway_exponent,"maximumEnvelopeToCoreMassRatio":maximum_envelope_ratio,
         "complexAudit":complex.audit,"cloudComponent":complex.initial_clouds[index-1],"cloudAudit":result.cloud_audit,
@@ -210,7 +279,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"resolvedPlanetAtmospheres":resolved_planet_atmospheres,"referencePressurePlanetPassports":reference_pressure_planets,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"withCalibratedAtmosphere":moon_calibrated_atmospheres,"oceanCandidates":ocean_candidates},
-        "satelliteFormationDiagnostics":satellite_formation_diagnostics,"hydrodynamics":hydrodynamics,
+        "satelliteFormationDiagnostics":satellite_formation_diagnostics,"satelliteAtmosphereDiagnostics":satellite_atmosphere_diagnostics,"hydrodynamics":hydrodynamics,
         "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","The complex hydrodynamics field contains one coarse isothermal 3-D SPH run from component job 1; its output is not yet fed back into the independent stellar-population generator.",
             "The SPH tier includes self-gravity, pressure forces and artificial viscosity, but not sink-particle formation, adaptive refinement, magnetic fields, chemistry or radiative feedback.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
     });
