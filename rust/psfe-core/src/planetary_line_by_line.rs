@@ -88,6 +88,8 @@ pub struct LineByLineLayerInput {
     pub gravity_m_s2: f64,
     /// Atmospheric mass fractions; each layer must sum to one.
     pub composition: Vec<crate::planetary_atmosphere::AtmosphericConstituentFraction>,
+    /// Non-line continuum optical depth on the same frequency grid (e.g. CIA/clouds).
+    pub continuum_optical_depth_by_frequency: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -130,6 +132,7 @@ pub struct LineByLineSnapshot {
     pub downward_thermal_spectrum_w_m2_hz: Vec<f64>,
     pub integrated_absorbed_fraction: f64,
     pub line_count: usize,
+    pub applied_line_count: usize,
     pub used_foreign_broadening_fallback: bool,
     pub caveats: Vec<String>,
 }
@@ -412,6 +415,7 @@ pub fn build_line_by_line_input_from_calibration(
             top_pressure_pa:layer.top_pressure_pa,bottom_pressure_pa:layer.bottom_pressure_pa,
             temperature_k:0.5*(layer.top_temperature_k+layer.bottom_temperature_k),
             gravity_m_s2:calibration.surface_gravity_m_s2,composition:composition.clone(),
+            continuum_optical_depth_by_frequency:vec![0.0;frequency_grid_hz.len()],
         }).collect()
     }else{Vec::new()};
     Ok(LineByLineInput{
@@ -716,7 +720,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             outgoing_thermal_band_flux_w_m2:outgoing_band_flux,downward_thermal_band_flux_w_m2:0.0,
             outgoing_thermal_spectrum_w_m2_hz:outgoing_spectrum,
             downward_thermal_spectrum_w_m2_hz:vec![0.0;input.frequency_grid_hz.len()],
-            integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(),
+            integrated_absorbed_fraction: 0.0, line_count: input.catalogue.lines.len(), applied_line_count:0,
             used_foreign_broadening_fallback: false,
             caveats: vec!["Airless body: no atmospheric line absorption is applied; only the surface Planck spectrum is returned over the supplied band.".into()],
         });
@@ -766,6 +770,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
     let mut total_tau = vec![0.0; nfreq];
     let mut layer_results = Vec::with_capacity(input.layers.len());
     let mut previous_bottom: Option<f64> = None;
+    let mut applied_line_count=0usize;
     let mut used_fallback = false;
 
     for layer in &input.layers {
@@ -801,7 +806,16 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
         let column_mass_kg_m2 = (layer.bottom_pressure_pa - layer.top_pressure_pa) / layer.gravity_m_s2;
         let total_molecule_column = column_mass_kg_m2 / mean_molar_mass * AVOGADRO;
         let mean_pressure_pa = (layer.top_pressure_pa * layer.bottom_pressure_pa).sqrt();
-        let mut layer_tau = vec![0.0; nfreq];
+        if !layer.continuum_optical_depth_by_frequency.is_empty()
+            && layer.continuum_optical_depth_by_frequency.len()!=nfreq {
+            return Err("Continuum optical-depth grid must match the line-by-line frequency grid.".into());
+        }
+        if layer.continuum_optical_depth_by_frequency.iter().any(|tau|!tau.is_finite()||*tau<0.0) {
+            return Err("Continuum optical depth must be finite and non-negative.".into());
+        }
+        let mut layer_tau = if layer.continuum_optical_depth_by_frequency.is_empty() {
+            vec![0.0;nfreq]
+        } else {layer.continuum_optical_depth_by_frequency.clone()};
         let mut species_tau = Vec::new();
 
         for line in &input.catalogue.lines {
@@ -823,17 +837,26 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
                 * mean_pressure_pa / STANDARD_ATMOSPHERE_PA;
             let shifted_centre = line.centre_frequency_hz + pressure_shift;
             if shifted_centre <= 0.0 { return Err("Pressure-shifted line centre is non-positive.".into()); }
-            let mut species_line_tau = 0.0;
-            for (index, frequency) in input.frequency_grid_hz.iter().enumerate() {
-                let profile = pseudo_voigt_profile(
-                    *frequency, shifted_centre, layer.temperature_k,
-                    metadata.molecular_mass_kg, lorentz_hwhm,
+            let doppler_sigma_hz=shifted_centre/C*(K_B*layer.temperature_k/metadata.molecular_mass_kg).sqrt();
+            let wing_cutoff=(50.0*lorentz_hwhm).max(10.0*doppler_sigma_hz).max(1.0e3);
+            let start=input.frequency_grid_hz.partition_point(|frequency|*frequency<shifted_centre-wing_cutoff);
+            let end=input.frequency_grid_hz.partition_point(|frequency|*frequency<=shifted_centre+wing_cutoff);
+            if start>=end {continue;}
+            applied_line_count+=1;
+            let mut species_line_tau=0.0;
+            for index in start..end {
+                let profile=pseudo_voigt_profile(
+                    input.frequency_grid_hz[index],shifted_centre,layer.temperature_k,
+                    metadata.molecular_mass_kg,lorentz_hwhm,
                 );
-                let contribution = number_column * strength * profile;
-                layer_tau[index] += contribution;
-                species_line_tau += contribution;
+                let contribution=number_column*strength*profile;
+                layer_tau[index]+=contribution;
+                species_line_tau+=contribution;
             }
-            species_tau.push((line.species, species_line_tau / nfreq as f64));
+            let mean_line_tau=species_line_tau/nfreq as f64;
+            if let Some((_,total))=species_tau.iter_mut().find(|(species,_)|*species==line.species) {
+                *total+=mean_line_tau;
+            }else{species_tau.push((line.species,mean_line_tau));}
         }
         let transmission = layer_tau.iter().map(|tau| (-tau).exp()).collect::<Vec<_>>();
         for i in 0..nfreq { total_tau[i] += layer_tau[i]; }
