@@ -1019,6 +1019,43 @@ mod tests {
     }
 
     #[test]
+    fn imports_a_hitran_text_segment_into_a_versioned_catalogue() {
+        let record=format!("{:>2}{:>1}{:>12.6}{:>10.3E}{:>10.3E}{:>5.3}{:>5.3}{:>10.3}{:>4.2}{:>8.4}",
+            1,1,1000.0,1.0e-20,1.0,0.07,0.10,50.0,0.70,-0.01);
+        let template=sample();
+        let context=HitranIsotopologueContext{
+            record_context:HitranRecordContext{
+                molecule_id:1,isotopologue_number:1,species:AtmosphericConstituent::WaterVapour,
+                reference_isotopic_abundance_fraction:0.997,
+            },
+            isotopologue_id:"H2O-161".into(),
+        };
+        let catalogue=parse_hitran_160_character_catalogue(
+            &record,"hitemp-water-smoke","HITEMP","2010","1000 cm-1","single-line parser smoke",
+            template.catalogue.species.clone(),&[context],
+        ).unwrap();
+        assert_eq!(catalogue.lines.len(),1);
+        assert_eq!(catalogue.lines[0].isotopologue_id,"H2O-161");
+        assert_eq!(catalogue.source_version,"2010");
+    }
+
+    #[test]
+    fn builds_exomol_catalogue_from_states_transitions_and_pf_text() {
+        let metadata=sample().catalogue.species[0].clone();
+        let catalogue=build_exomol_catalogue_from_text(
+            "exomol-water-smoke","POKAZATEL-test","999-1001 cm-1","synthetic parser fixture",
+            AtmosphericConstituent::WaterVapour,"H2O-161",metadata,
+            "1 0.0 1\n2 1000.0 3\n","2 1 1.0e-4\n","# T Q\n70 100\n296 300\n1000 1000\n",
+            296.0,0.0,0.0,0.7,Vec::new(),
+            ExomolLineFilter{minimum_wavenumber_cm:999.0,maximum_wavenumber_cm:1001.0,
+                minimum_integrated_strength_m2_hz_per_molecule:0.0,maximum_lines:None},
+        ).unwrap();
+        assert_eq!(catalogue.lines.len(),1);
+        assert_eq!(catalogue.lines[0].isotopologue_id,"H2O-161");
+        assert_eq!(catalogue.species[0].partition_function.len(),3);
+    }
+
+    #[test]
     fn parses_exomol_states_transitions_and_partition_functions() {
         let state=parse_exomol_state_record("200 1000.250 3 1 0 0").unwrap();
         assert_eq!(state.state_id,200);
