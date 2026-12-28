@@ -158,7 +158,8 @@ pub fn run_planetary_generation_pipeline(
                 equilibrium_temperature_k: atmosphere_input.profile.surface_temperature_k,
                 surface_boundary_available: true, composition,
                 cloud_condensate_mass_fraction: Some(cloud_fraction),
-                cloud_particle_radius_m: None, cloud_particle_density_kg_m3: None,
+                cloud_particle_radius_m: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_RADIUS_M),
+                cloud_particle_density_kg_m3: Some(crate::planetary_atmosphere::EFFECTIVE_CLOUD_PARTICLE_DENSITY_KG_M3),
                 layer_count: Some(result.profile.layers.len().clamp(4, 64)),
             })?;
             for (layer, calibrated) in result.profile.layers.iter_mut().zip(&calibration.layers) {
