@@ -131,6 +131,8 @@ pub struct LineByLineSnapshot {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HitranRecordContext {
+    pub molecule_id: u8,
+    pub isotopologue_number: u8,
     pub species: AtmosphericConstituent,
     pub reference_isotopic_abundance_fraction: f64,
 }
@@ -159,6 +161,14 @@ pub fn parse_hitran_160_character_record(
     fraction(context.reference_isotopic_abundance_fraction, "referenceIsotopicAbundanceFraction")?;
     if context.reference_isotopic_abundance_fraction <= 0.0 {
         return Err("HITRAN reference isotopic abundance must be positive.".into());
+    }
+    let molecule_id = record.get(0..2).ok_or("HITRAN molecule ID is missing.")?
+        .trim().parse::<u8>().map_err(|_|"HITRAN molecule ID is invalid.")?;
+    let isotopologue_number = record.get(2..3).ok_or("HITRAN isotopologue number is missing.")?
+        .trim().parse::<u8>().map_err(|_|"HITRAN isotopologue number is invalid.")?;
+    if molecule_id != context.molecule_id || isotopologue_number != context.isotopologue_number {
+        return Err(format!("HITRAN record molecule/isotope {molecule_id}/{isotopologue_number} does not match requested {}/{}.",
+            context.molecule_id,context.isotopologue_number));
     }
     let parse = |start: usize, end: usize, name: &str| -> Result<f64, String> {
         record.get(start..end).ok_or_else(|| format!("HITRAN record is missing {name}."))?
@@ -197,6 +207,124 @@ pub fn parse_hitran_160_character_record(
         temperature_broadening_exponent: temperature_exponent,
         pressure_shift_hz_atm: Some(pressure_shift_cm_atm * 100.0 * C),
         perturber_broadening: Vec::new(),
+    })
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExomolStateRecord {
+    pub state_id: u64,
+    pub energy_wavenumber_cm: f64,
+    pub degeneracy: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExomolTransitionRecord {
+    pub upper_state_id: u64,
+    pub lower_state_id: u64,
+    pub einstein_a_s: f64,
+}
+
+/// Parse the first three whitespace-delimited columns of an ExoMol .states record.
+pub fn parse_exomol_state_record(record: &str) -> Result<ExomolStateRecord,String> {
+    let fields=record.split_whitespace().collect::<Vec<_>>();
+    if fields.len()<3 { return Err("ExoMol .states record needs state ID, energy and degeneracy.".into()); }
+    let state_id=fields[0].parse::<u64>().map_err(|_|"ExoMol state ID is invalid.")?;
+    let energy=fields[1].parse::<f64>().map_err(|_|"ExoMol state energy is invalid.")?;
+    let degeneracy=fields[2].parse::<f64>().map_err(|_|"ExoMol state degeneracy is invalid.")?;
+    if !energy.is_finite() || energy<0.0 || !degeneracy.is_finite() || degeneracy<=0.0 {
+        return Err("ExoMol state energy/degeneracy is outside its physical domain.".into());
+    }
+    Ok(ExomolStateRecord{state_id,energy_wavenumber_cm:energy,degeneracy})
+}
+
+/// Parse the first three whitespace-delimited columns of an ExoMol .trans record.
+pub fn parse_exomol_transition_record(record: &str) -> Result<ExomolTransitionRecord,String> {
+    let fields=record.split_whitespace().collect::<Vec<_>>();
+    if fields.len()<3 { return Err("ExoMol .trans record needs upper ID, lower ID and Einstein A.".into()); }
+    let upper=fields[0].parse::<u64>().map_err(|_|"ExoMol upper-state ID is invalid.")?;
+    let lower=fields[1].parse::<u64>().map_err(|_|"ExoMol lower-state ID is invalid.")?;
+    let einstein_a=fields[2].parse::<f64>().map_err(|_|"ExoMol Einstein A is invalid.")?;
+    positive(einstein_a,"exomol.einsteinA")?;
+    if upper==lower { return Err("ExoMol transition upper and lower state IDs must differ.".into()); }
+    Ok(ExomolTransitionRecord{upper_state_id:upper,lower_state_id:lower,einstein_a_s:einstein_a})
+}
+
+/// Parse a two-column ExoMol .pf partition-function table.
+pub fn parse_exomol_partition_function(text: &str) -> Result<Vec<PartitionFunctionSample>,String> {
+    let mut samples=Vec::new();
+    for (line_index,line) in text.lines().enumerate() {
+        let trimmed=line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') { continue; }
+        let fields=trimmed.split_whitespace().collect::<Vec<_>>();
+        if fields.len()<2 { continue; }
+        let temperature=match fields[0].parse::<f64>() {
+            Ok(value)=>value,
+            Err(_) if samples.is_empty()=>continue,
+            Err(_)=>return Err(format!("ExoMol .pf line {} has an invalid temperature.",line_index+1)),
+        };
+        let q=fields[1].parse::<f64>().map_err(|_|format!("ExoMol .pf line {} has an invalid Q(T).",line_index+1))?;
+        positive(temperature,"exomol.partitionFunction.temperatureK")?;
+        positive(q,"exomol.partitionFunction.Q")?;
+        if samples.last().map(|sample:&PartitionFunctionSample|temperature<=sample.temperature_k).unwrap_or(false) {
+            return Err("ExoMol .pf temperatures must be strictly increasing.".into());
+        }
+        samples.push(PartitionFunctionSample{temperature_k:temperature,partition_function:q});
+    }
+    if samples.len()<2 { return Err("ExoMol .pf file must contain at least two numeric samples.".into()); }
+    Ok(samples)
+}
+
+/// Convert an ExoMol transition (A coefficient plus upper/lower states) into the
+/// integrated SI line strength used by the common line-by-line solver.
+pub fn exomol_transition_to_spectroscopic_line(
+    species: AtmosphericConstituent,
+    isotopologue_id: &str,
+    upper: ExomolStateRecord,
+    lower: ExomolStateRecord,
+    einstein_a_s: f64,
+    metadata: &SpectroscopicSpeciesMetadata,
+    reference_temperature_k: f64,
+    air_broadening_hwhm_hz_atm: f64,
+    self_broadening_hwhm_hz_atm: f64,
+    temperature_broadening_exponent: f64,
+    perturber_broadening: Vec<PerturberBroadeningCoefficient>,
+) -> Result<SpectroscopicLine,String> {
+    if metadata.species!=species || metadata.isotopologue_id!=isotopologue_id {
+        return Err("ExoMol transition metadata does not match the requested species/isotopologue.".into());
+    }
+    positive(einstein_a_s,"exomol.einsteinA")?;
+    positive(reference_temperature_k,"exomol.referenceTemperatureK")?;
+    if !upper.degeneracy.is_finite() || upper.degeneracy<=0.0
+        || !lower.energy_wavenumber_cm.is_finite() || lower.energy_wavenumber_cm<0.0
+        || !upper.energy_wavenumber_cm.is_finite() || upper.energy_wavenumber_cm<=lower.energy_wavenumber_cm {
+        return Err("ExoMol transition state energies or degeneracy are invalid.".into());
+    }
+    if !air_broadening_hwhm_hz_atm.is_finite() || air_broadening_hwhm_hz_atm<0.0
+        || !self_broadening_hwhm_hz_atm.is_finite() || self_broadening_hwhm_hz_atm<0.0
+        || !temperature_broadening_exponent.is_finite() {
+        return Err("ExoMol broadening metadata is invalid.".into());
+    }
+    let wavenumber_cm=upper.energy_wavenumber_cm-lower.energy_wavenumber_cm;
+    let q_ref=partition_function_at(metadata,reference_temperature_k)?;
+    let c2_cm_k=H*C*100.0/K_B;
+    let c_cm_s=C*100.0;
+    let boltzmann=(-c2_cm_k*lower.energy_wavenumber_cm/reference_temperature_k).exp();
+    let stimulated=1.0-(-c2_cm_k*wavenumber_cm/reference_temperature_k).exp();
+    let strength_cm_per_molecule=einstein_a_s*upper.degeneracy*boltzmann*stimulated
+        /(8.0*PI*c_cm_s*wavenumber_cm.powi(2)*q_ref);
+    positive(strength_cm_per_molecule,"exomol.integratedLineStrength")?;
+    Ok(SpectroscopicLine{
+        species,isotopologue_id:isotopologue_id.to_owned(),
+        centre_frequency_hz:wavenumber_cm*100.0*C,
+        reference_integrated_cross_section_m2_hz_per_molecule:strength_cm_per_molecule*1.0e-2*C,
+        reference_temperature_k,lower_state_energy_j:lower.energy_wavenumber_cm*100.0*H*C,
+        // ExoMol line strengths are per isotopologue; natural abundance is applied
+        // later through SpectroscopicSpeciesMetadata.targetIsotopicAbundanceFraction.
+        reference_isotopic_abundance_fraction:1.0,
+        air_broadening_hwhm_hz_atm,self_broadening_hwhm_hz_atm,
+        temperature_broadening_exponent,pressure_shift_hz_atm:None,perturber_broadening,
     })
 }
 
@@ -547,6 +675,44 @@ mod tests {
     }
 
     #[test]
+    fn parses_exomol_states_transitions_and_partition_functions() {
+        let state=parse_exomol_state_record("200 1000.250 3 1 0 0").unwrap();
+        assert_eq!(state.state_id,200);
+        assert!((state.energy_wavenumber_cm-1000.25).abs()<1.0e-12);
+        let transition=parse_exomol_transition_record("200 100 1.25e-4").unwrap();
+        assert_eq!(transition.upper_state_id,200);
+        assert_eq!(transition.lower_state_id,100);
+        assert!((transition.einstein_a_s-1.25e-4).abs()<1.0e-15);
+        let pf=parse_exomol_partition_function("# T Q\n70 100\n296 300\n1000 1000\n").unwrap();
+        assert_eq!(pf.len(),3);
+        assert_eq!(pf[1].temperature_k,296.0);
+    }
+
+    #[test]
+    fn converts_exomol_transition_using_partition_function_and_isotope_scaling() {
+        let metadata=sample().catalogue.species[0].clone();
+        let line=exomol_transition_to_spectroscopic_line(
+            AtmosphericConstituent::WaterVapour,"H2O-161",
+            ExomolStateRecord{state_id:2,energy_wavenumber_cm:1000.0,degeneracy:3.0},
+            ExomolStateRecord{state_id:1,energy_wavenumber_cm:0.0,degeneracy:1.0},
+            1.0e-4,&metadata,296.0,0.0,0.0,0.7,Vec::new(),
+        ).unwrap();
+        assert!(line.centre_frequency_hz>0.0);
+        assert!(line.reference_integrated_cross_section_m2_hz_per_molecule>0.0);
+        assert_eq!(line.reference_isotopic_abundance_fraction,1.0);
+        assert_eq!(line.isotopologue_id,"H2O-161");
+    }
+
+    #[test]
+    fn hitran_parser_rejects_wrong_molecule_or_isotope_number() {
+        let fields=format!("{:>2}{:>1}{:>12.6}{:>10.3E}{:>10.3E}{:>5.3}{:>5.3}{:>10.3}{:>4.2}{:>8.4}",
+            2,1,1000.0,1.0e-20,1.0,0.07,0.10,50.0,0.70,-0.01);
+        let context=HitranRecordContext{molecule_id:1,isotopologue_number:1,
+            species:AtmosphericConstituent::WaterVapour,reference_isotopic_abundance_fraction:0.997};
+        assert!(parse_hitran_160_character_record(&fields,"H2O-161",context).is_err());
+    }
+
+    #[test]
     fn line_by_line_returns_finite_transmission_and_flux_budget() {
         let result = solve_line_by_line_transmission(&sample()).unwrap();
         assert_eq!(result.line_count, 1);
@@ -595,7 +761,7 @@ mod tests {
         );
         let line = parse_hitran_160_character_record(
             &fields, "H2O-161",
-            HitranRecordContext { species: AtmosphericConstituent::WaterVapour, reference_isotopic_abundance_fraction: 0.997 },
+            HitranRecordContext { molecule_id:1, isotopologue_number:1, species: AtmosphericConstituent::WaterVapour, reference_isotopic_abundance_fraction: 0.997 },
         ).unwrap();
         assert!((line.centre_frequency_hz - 1000.0 * 100.0 * C).abs() < 1.0);
         assert!((line.reference_integrated_cross_section_m2_hz_per_molecule - 1.0e-20 * 1.0e-2 * C).abs() < 1.0e-18);
