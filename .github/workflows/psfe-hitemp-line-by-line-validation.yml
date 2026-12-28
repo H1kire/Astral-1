@@ -1,0 +1,73 @@
+name: PSFE HITEMP line-by-line atmosphere validation
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-hitemp-line-by-line-validation.yml"
+      - "rust/psfe-core/src/planetary_line_by_line.rs"
+      - "rust/psfe-core/tests/psfe_hitemp_line_by_line_acceptance.rs"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-hitemp-line-by-line-validation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  spectral-transfer:
+    name: HITEMP H2O/CO2 lines plus HITRAN CIA
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download selected HITEMP2010 spectral windows
+        run: |
+          mkdir -p "${RUNNER_TEMP}/psfe-hitemp/h2o" "${RUNNER_TEMP}/psfe-hitemp/co2"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://hitran.org/files/HITEMP/HITEMP-2010/H2O_line_list/01_01500-01750_HITEMP2010.zip \
+            --output "${RUNNER_TEMP}/psfe-hitemp/h2o/h2o.zip"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://hitran.org/files/HITEMP/HITEMP-2010/CO2_line_list/02_00500-00625_HITEMP2010.zip \
+            --output "${RUNNER_TEMP}/psfe-hitemp/co2/co2-500-625.zip"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://hitran.org/files/HITEMP/HITEMP-2010/CO2_line_list/02_00625-00750_HITEMP2010.zip \
+            --output "${RUNNER_TEMP}/psfe-hitemp/co2/co2-625-750.zip"
+          unzip -o "${RUNNER_TEMP}/psfe-hitemp/h2o/h2o.zip" -d "${RUNNER_TEMP}/psfe-hitemp/h2o/extracted"
+          unzip -o "${RUNNER_TEMP}/psfe-hitemp/co2/co2-500-625.zip" -d "${RUNNER_TEMP}/psfe-hitemp/co2/extracted"
+          unzip -o "${RUNNER_TEMP}/psfe-hitemp/co2/co2-625-750.zip" -d "${RUNNER_TEMP}/psfe-hitemp/co2/extracted"
+          find "${RUNNER_TEMP}/psfe-hitemp/h2o/extracted" -type f -name '*.par' -print0 | sort -z | xargs -0 cat > "${RUNNER_TEMP}/psfe-hitemp/H2O.par"
+          find "${RUNNER_TEMP}/psfe-hitemp/co2/extracted" -type f -name '*.par' -print0 | sort -z | xargs -0 cat > "${RUNNER_TEMP}/psfe-hitemp/CO2.par"
+          test -s "${RUNNER_TEMP}/psfe-hitemp/H2O.par"
+          test -s "${RUNNER_TEMP}/psfe-hitemp/CO2.par"
+      - name: Download ExoMol partition functions and HITRAN CIA data
+        run: |
+          curl --fail --location --retry 3 \
+            https://www.exomol.com/db/H2O/1H2-16O/POKAZATEL/1H2-16O__POKAZATEL.pf \
+            --output "${RUNNER_TEMP}/psfe-hitemp/H2O.pf"
+          curl --fail --location --retry 3 \
+            https://www.exomol.com/db/CO2/12C-16O2/UCL-4000/12C-16O2__UCL-4000.pf \
+            --output "${RUNNER_TEMP}/psfe-hitemp/CO2.pf"
+          curl --fail --location --retry 3 \
+            https://hitran.org/data/CIA/main/H2-H2_2011.cia \
+            --output "${RUNNER_TEMP}/psfe-hitemp/H2-H2.cia"
+          curl --fail --location --retry 3 \
+            https://hitran.org/data/CIA/main/H2-He_2011.cia \
+            --output "${RUNNER_TEMP}/psfe-hitemp/H2-He.cia"
+      - name: Run real line-by-line and CIA transfer
+        env:
+          PSFE_HITEMP_H2O_PAR: ${{ runner.temp }}/psfe-hitemp/H2O.par
+          PSFE_HITEMP_CO2_PAR: ${{ runner.temp }}/psfe-hitemp/CO2.par
+          PSFE_H2O_PF_PATH: ${{ runner.temp }}/psfe-hitemp/H2O.pf
+          PSFE_CO2_PF_PATH: ${{ runner.temp }}/psfe-hitemp/CO2.pf
+          PSFE_H2_H2_CIA_PATH: ${{ runner.temp }}/psfe-hitemp/H2-H2.cia
+          PSFE_H2_HE_CIA_PATH: ${{ runner.temp }}/psfe-hitemp/H2-He.cia
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-hitemp-line-by-line-report.json
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test psfe_hitemp_line_by_line_acceptance -- --nocapture
+      - name: Upload line-by-line report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psfe-hitemp-line-by-line-report
+          path: ${{ runner.temp }}/psfe-hitemp-line-by-line-report.json
+          if-no-files-found: warn
+          retention-days: 30
