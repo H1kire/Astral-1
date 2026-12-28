@@ -473,6 +473,68 @@ fn assess_surface_environment(
     })
 }
 
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct LineByLineBatchDiagnostics {
+    pub body_count:usize,
+    pub resolved_atmosphere_count:usize,
+    pub trace_atmosphere_count:usize,
+    pub airless_count:usize,
+    pub total_catalogue_line_count:usize,
+    pub total_incident_band_flux_w_m2:f64,
+    pub total_absorbed_band_flux_w_m2:f64,
+    pub total_outgoing_thermal_band_flux_w_m2:f64,
+    pub total_downward_thermal_band_flux_w_m2:f64,
+}
+
+/// Apply the same real spectroscopic catalogue to every body in a post-processing
+/// snapshot. Callers provide each body's stellar orbital distance (satellites use
+/// their parent system's star distance, not their local satellite orbit).
+pub fn apply_line_by_line_spectroscopy_to_snapshot(
+    snapshot:&mut PlanetaryPostProcessingSnapshot,
+    stellar:crate::planetary_line_by_line::StellarBlackbodyBoundary,
+    orbital_distances_m_by_body_id:&std::collections::BTreeMap<String,f64>,
+    catalogue:&crate::planetary_line_by_line::SpectroscopicLineCatalog,
+    grid:crate::planetary_line_by_line::LineByLineSpectralGridSpec,
+)->Result<LineByLineBatchDiagnostics,String>{
+    let mut diagnostics=LineByLineBatchDiagnostics{
+        body_count:0,resolved_atmosphere_count:0,trace_atmosphere_count:0,airless_count:0,
+        total_catalogue_line_count:0,total_incident_band_flux_w_m2:0.0,
+        total_absorbed_band_flux_w_m2:0.0,total_outgoing_thermal_band_flux_w_m2:0.0,
+        total_downward_thermal_band_flux_w_m2:0.0,
+    };
+    for body in &mut snapshot.bodies {
+        diagnostics.body_count+=1;
+        let Some(surface)=body.surface_environment.as_mut() else {
+            diagnostics.airless_count+=1;
+            continue;
+        };
+        let orbital_distance=orbital_distances_m_by_body_id.get(&body.id)
+            .copied().unwrap_or(body.semi_major_axis_m);
+        let surface_temperature=surface.estimated_surface_temperature_k
+            .unwrap_or(body.atmosphere.equilibrium_temperature_k);
+        let input=crate::planetary_line_by_line::build_line_by_line_input_from_calibration(
+            &body.id,&surface.atmospheric_calibration,&body.atmosphere,surface_temperature,
+            stellar,orbital_distance,catalogue,grid,
+        )?;
+        let result=crate::planetary_line_by_line::solve_line_by_line_transmission(&input)?;
+        if surface.atmospheric_calibration.atmosphere_present {
+            diagnostics.resolved_atmosphere_count+=1;
+        } else if body.atmosphere.atmospheric_mass_kg>0.0 {
+            diagnostics.trace_atmosphere_count+=1;
+        } else {
+            diagnostics.airless_count+=1;
+        }
+        diagnostics.total_catalogue_line_count+=result.line_count;
+        diagnostics.total_incident_band_flux_w_m2+=result.incident_band_flux_w_m2;
+        diagnostics.total_absorbed_band_flux_w_m2+=result.absorbed_band_flux_w_m2;
+        diagnostics.total_outgoing_thermal_band_flux_w_m2+=result.outgoing_thermal_band_flux_w_m2;
+        diagnostics.total_downward_thermal_band_flux_w_m2+=result.downward_thermal_band_flux_w_m2;
+        surface.line_by_line=Some(result);
+    }
+    Ok(diagnostics)
+}
+
 /// Attach the resolved interior water-layer geometry and phase state to the
 /// surface assessment. Bulk water inventory alone must never imply an exposed ocean.
 fn apply_water_layer_accessibility_assessment(
