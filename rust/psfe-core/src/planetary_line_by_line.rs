@@ -414,6 +414,131 @@ pub fn build_line_by_line_input_from_calibration(
     })
 }
 
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct HitranIsotopologueContext {
+    pub record_context:HitranRecordContext,
+    pub isotopologue_id:String,
+}
+
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct ExomolLineFilter {
+    pub minimum_wavenumber_cm:f64,
+    pub maximum_wavenumber_cm:f64,
+    pub minimum_integrated_strength_m2_hz_per_molecule:f64,
+    pub maximum_lines:Option<usize>,
+}
+
+pub fn parse_hitran_160_character_catalogue(
+    text:&str,
+    catalogue_id:&str,
+    source:&str,
+    source_version:&str,
+    spectral_domain:&str,
+    completeness_note:&str,
+    species:Vec<SpectroscopicSpeciesMetadata>,
+    contexts:&[HitranIsotopologueContext],
+)->Result<SpectroscopicLineCatalog,String>{
+    let mut lines=Vec::new();
+    for (line_index,record) in text.lines().enumerate(){
+        if record.trim().is_empty() || record.trim_start().starts_with('#'){continue;}
+        if record.len()<3{return Err(format!("HITRAN catalogue line {} is shorter than its molecule/isotope header.",line_index+1));}
+        let molecule_id=record.get(0..2).ok_or("HITRAN molecule ID is missing.")?
+            .trim().parse::<u8>().map_err(|_|format!("HITRAN molecule ID is invalid on line {}.",line_index+1))?;
+        let isotopologue_number=record.get(2..3).ok_or("HITRAN isotope number is missing.")?
+            .trim().parse::<u8>().map_err(|_|format!("HITRAN isotope number is invalid on line {}.",line_index+1))?;
+        let Some(context)=contexts.iter().find(|context|
+            context.record_context.molecule_id==molecule_id
+                && context.record_context.isotopologue_number==isotopologue_number) else {continue;};
+        lines.push(parse_hitran_160_character_record(
+            record,&context.isotopologue_id,context.record_context,
+        ).map_err(|error|format!("HITRAN catalogue line {}: {error}",line_index+1))?);
+    }
+    if lines.is_empty(){return Err("HITRAN catalogue import produced no matching lines.".into());}
+    lines.sort_by(|a,b|a.centre_frequency_hz.total_cmp(&b.centre_frequency_hz));
+    Ok(SpectroscopicLineCatalog{
+        catalogue_id:catalogue_id.to_owned(),source:source.to_owned(),source_version:source_version.to_owned(),
+        spectral_domain:spectral_domain.to_owned(),completeness_note:completeness_note.to_owned(),species,lines,
+    })
+}
+
+/// Build an ExoMol catalogue from one or more already range-filtered .trans
+/// segments plus the matching .states and .pf files.
+pub fn build_exomol_catalogue_from_text(
+    catalogue_id:&str,
+    source_version:&str,
+    spectral_domain:&str,
+    completeness_note:&str,
+    species:AtmosphericConstituent,
+    isotopologue_id:&str,
+    mut metadata:SpectroscopicSpeciesMetadata,
+    states_text:&str,
+    transitions_text:&str,
+    partition_function_text:&str,
+    reference_temperature_k:f64,
+    air_broadening_hwhm_hz_atm:f64,
+    self_broadening_hwhm_hz_atm:f64,
+    temperature_broadening_exponent:f64,
+    perturber_broadening:Vec<PerturberBroadeningCoefficient>,
+    filter:ExomolLineFilter,
+)->Result<SpectroscopicLineCatalog,String>{
+    positive(filter.minimum_wavenumber_cm,"exomol.filter.minimumWavenumberCm")?;
+    positive(filter.maximum_wavenumber_cm,"exomol.filter.maximumWavenumberCm")?;
+    if filter.maximum_wavenumber_cm<=filter.minimum_wavenumber_cm {
+        return Err("ExoMol line filter maximum wavenumber must exceed its minimum.".into());
+    }
+    non_negative(filter.minimum_integrated_strength_m2_hz_per_molecule,"exomol.filter.minimumStrength")?;
+    positive(reference_temperature_k,"exomol.referenceTemperatureK")?;
+    if metadata.species!=species || metadata.isotopologue_id!=isotopologue_id {
+        return Err("ExoMol species metadata does not match the requested isotopologue.".into());
+    }
+    metadata.partition_function=parse_exomol_partition_function(partition_function_text)?;
+    let mut transitions=Vec::new();
+    let mut required_states=std::collections::HashSet::new();
+    for (line_index,line) in transitions_text.lines().enumerate(){
+        let trimmed=line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!'){continue;}
+        let transition=parse_exomol_transition_record(trimmed)
+            .map_err(|error|format!("ExoMol transition line {}: {error}",line_index+1))?;
+        required_states.insert(transition.upper_state_id);
+        required_states.insert(transition.lower_state_id);
+        transitions.push(transition);
+    }
+    if transitions.is_empty(){return Err("ExoMol transition segment contains no transitions.".into());}
+    let mut states=std::collections::HashMap::new();
+    for (line_index,line) in states_text.lines().enumerate(){
+        let trimmed=line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!'){continue;}
+        let state=parse_exomol_state_record(trimmed)
+            .map_err(|error|format!("ExoMol state line {}: {error}",line_index+1))?;
+        if required_states.contains(&state.state_id){states.insert(state.state_id,state);}
+    }
+    let mut lines=Vec::new();
+    for transition in transitions {
+        let Some(upper)=states.get(&transition.upper_state_id).copied() else {continue;};
+        let Some(lower)=states.get(&transition.lower_state_id).copied() else {continue;};
+        let wavenumber=upper.energy_wavenumber_cm-lower.energy_wavenumber_cm;
+        if wavenumber<filter.minimum_wavenumber_cm || wavenumber>filter.maximum_wavenumber_cm {continue;}
+        let line=exomol_transition_to_spectroscopic_line(
+            species,isotopologue_id,upper,lower,transition.einstein_a_s,&metadata,
+            reference_temperature_k,air_broadening_hwhm_hz_atm,self_broadening_hwhm_hz_atm,
+            temperature_broadening_exponent,perturber_broadening.clone(),
+        )?;
+        if line.reference_integrated_cross_section_m2_hz_per_molecule
+            < filter.minimum_integrated_strength_m2_hz_per_molecule {continue;}
+        lines.push(line);
+        if filter.maximum_lines.map(|limit|lines.len()>=limit).unwrap_or(false){break;}
+    }
+    if lines.is_empty(){return Err("ExoMol catalogue import produced no lines in the requested spectral window.".into());}
+    lines.sort_by(|a,b|a.centre_frequency_hz.total_cmp(&b.centre_frequency_hz));
+    Ok(SpectroscopicLineCatalog{
+        catalogue_id:catalogue_id.to_owned(),source:"ExoMol".into(),source_version:source_version.to_owned(),
+        spectral_domain:spectral_domain.to_owned(),completeness_note:completeness_note.to_owned(),
+        species:vec![metadata],lines,
+    })
+}
+
 fn partition_function_at(metadata: &SpectroscopicSpeciesMetadata, temperature_k: f64) -> Result<f64, String> {
     positive(temperature_k, "partitionFunction.temperatureK")?;
     if metadata.partition_function.len() < 2 {
