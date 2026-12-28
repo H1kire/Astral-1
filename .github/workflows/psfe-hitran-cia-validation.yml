@@ -1,0 +1,47 @@
+name: PSFE HITRAN CIA data validation
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-hitran-cia-validation.yml"
+      - "rust/psfe-core/src/planetary_line_by_line.rs"
+      - "rust/psfe-core/tests/psfe_hitran_cia_data_acceptance.rs"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psfe-hitran-cia-validation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  hydrogen-cia:
+    name: Parse real H2-H2 and H2-He CIA tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download HITRAN collision-induced absorption tables
+        run: |
+          mkdir -p "${RUNNER_TEMP}/psfe-cia"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://hitran.org/data/CIA/main/H2-H2_2011.cia \
+            --output "${RUNNER_TEMP}/psfe-cia/H2-H2_2011.cia"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            https://hitran.org/data/CIA/main/H2-He_2011.cia \
+            --output "${RUNNER_TEMP}/psfe-cia/H2-He_2011.cia"
+          test -s "${RUNNER_TEMP}/psfe-cia/H2-H2_2011.cia"
+          test -s "${RUNNER_TEMP}/psfe-cia/H2-He_2011.cia"
+      - name: Parse CIA data and validate continuum opacity
+        env:
+          PSFE_H2_H2_CIA_PATH: ${{ runner.temp }}/psfe-cia/H2-H2_2011.cia
+          PSFE_H2_HE_CIA_PATH: ${{ runner.temp }}/psfe-cia/H2-He_2011.cia
+          PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-hitran-cia-report.json
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test psfe_hitran_cia_data_acceptance -- --nocapture
+      - name: Upload HITRAN CIA report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psfe-hitran-cia-report
+          path: ${{ runner.temp }}/psfe-hitran-cia-report.json
+          if-no-files-found: warn
+          retention-days: 30
