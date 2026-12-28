@@ -101,6 +101,7 @@ pub struct LineByLineInput {
     /// Incident stellar spectral flux at the top of the modeled column, W m⁻² Hz⁻¹.
     pub incident_spectral_flux_w_m2_hz: Vec<f64>,
     pub surface_temperature_k: Option<f64>,
+    pub additional_caveats: Vec<String>,
     pub layers: Vec<LineByLineLayerInput>,
     pub catalogue: SpectroscopicLineCatalog,
 }
@@ -421,7 +422,7 @@ pub fn build_line_by_line_input_from_calibration(
     Ok(LineByLineInput{
         body_id:body_id.to_owned(),frequency_grid_hz,
         incident_spectral_flux_w_m2_hz,surface_temperature_k:Some(surface_temperature_k),
-        layers,catalogue:catalogue.clone(),
+        additional_caveats:Vec::new(),layers,catalogue:catalogue.clone(),
     })
 }
 
@@ -439,6 +440,34 @@ pub struct ExomolLineFilter {
     pub maximum_wavenumber_cm:f64,
     pub minimum_integrated_strength_m2_hz_per_molecule:f64,
     pub maximum_lines:Option<usize>,
+}
+
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="kebab-case")]
+pub struct CiaPair {
+    pub first:crate::planetary_atmosphere::AtmosphericConstituent,
+    pub second:crate::planetary_atmosphere::AtmosphericConstituent,
+}
+
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct CollisionInducedAbsorptionDataset {
+    pub pair_label:String,
+    pub pair:CiaPair,
+    pub minimum_wavenumber_cm:f64,
+    pub maximum_wavenumber_cm:f64,
+    pub temperature_k:f64,
+    pub resolution_cm:f64,
+    pub wavenumber_cm:Vec<f64>,
+    pub coefficient_cm5_per_molecule2:Vec<f64>,
+}
+
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct CollisionInducedAbsorptionCatalog {
+    pub source:String,
+    pub source_version:String,
+    pub datasets:Vec<CollisionInducedAbsorptionDataset>,
 }
 
 pub fn parse_hitran_160_character_catalogue(
@@ -1020,7 +1049,7 @@ mod tests {
             body_id: "spectral-test".into(),
             frequency_grid_hz: (0..=200).map(|i| 1.0e12 + i as f64 * 1.0e8).collect(),
             incident_spectral_flux_w_m2_hz: vec![1.0; 201],
-            surface_temperature_k:Some(296.0),
+            surface_temperature_k:Some(296.0),additional_caveats:Vec::new(),
             layers: vec![LineByLineLayerInput {
                 id: "lower".into(), top_pressure_pa: 5.0e4, bottom_pressure_pa: 1.0e5,
                 temperature_k: 296.0, gravity_m_s2: 9.81,
