@@ -1331,6 +1331,35 @@ mod tests {
             body_id:body_id.into(),samples,phase_counts:Vec::new(),caveats:Vec::new(),
         }
     }
+    fn test_atmosphere(atmosphere_mass:f64,water:f64,co2:f64,nitrogen:f64)->AtmosphereEvolutionSnapshot {
+        AtmosphereEvolutionSnapshot {
+            id:"surface-test".into(),final_age_seconds:1.0e9,solid_mass_kg:EARTH_MASS_KG,
+            final_planet_mass_kg:EARTH_MASS_KG+atmosphere_mass,atmospheric_mass_kg:atmosphere_mass,
+            gas_envelope_mass_kg:0.0,secondary_atmosphere_mass_kg:atmosphere_mass,
+            species_mass_kg:crate::planetary_atmosphere::AtmosphericMassInventory {
+                hydrogen_helium_kg:0.0,water_vapour_kg:water,carbon_dioxide_kg:co2,nitrogen_kg:nitrogen,
+            },
+            gas_captured_kg:0.0,runaway_gas_captured_kg:0.0,runaway_accretion_started:false,
+            critical_core_mass_kg:8.0*EARTH_MASS_KG,runaway_start_time_seconds:None,
+            final_envelope_opacity_factor:1.0,outgassing_fraction:0.0,outgassed_volatile_mass_kg:0.0,
+            mass_escaped_kg:0.0,mass_stripped_by_impact_kg:0.0,mass_conservation_error_kg:0.0,
+            equilibrium_temperature_k:255.0,surface_pressure_pa:0.0,atmospheric_scale_height_m:0.0,
+            mean_molecular_mass_kg:0.0,jeans_parameter:AtmosphericSpeciesFractions {
+                hydrogen_helium:0.0,water_vapour:0.0,carbon_dioxide:0.0,nitrogen:0.0,
+            },history:Vec::new(),integration_step_count:1,caveats:Vec::new(),
+        }
+    }
+    fn test_classification(
+        atmosphere_mass:f64,composition:&PostProcessingComposition,
+    )->PlanetClassificationResult {
+        classify_planet(&PlanetClassificationInput {
+            id:"surface-test".into(),mass_kg:EARTH_MASS_KG+atmosphere_mass,
+            physical_radius_m:6.371e6,semi_major_axis_m:1.495978707e11,
+            equilibrium_temperature_k:255.0,gas_envelope_mass_fraction:0.0,
+            solid_composition:ClassificationComposition::from(composition),
+            hydrostatic_equilibrium_likely:None,
+        }).unwrap()
+    }
     fn sample() -> PlanetaryPostProcessingInput {
         let au = 1.495978707e11;
         let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
@@ -1581,8 +1610,8 @@ mod tests {
     #[test]
     fn buried_high_pressure_ice_does_not_create_a_surface_ocean() {
         let composition=PostProcessingComposition{iron:0.25,silicates:0.45,water_ice:0.22,carbonaceous:0.08};
-        let atmosphere=make_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
-        let class=make_classification(atmosphere.final_planet_mass_kg);
+        let atmosphere=test_atmosphere(5.0e18,1.0e17,1.0e17,4.8e18);
+        let class=test_classification(5.0e18,&composition);
         let mut surface=assess_surface_environment(&class,&atmosphere,
             atmosphere.final_planet_mass_kg,6.371e6,&composition).unwrap();
         let profile=phase_profile("buried-water",vec![
