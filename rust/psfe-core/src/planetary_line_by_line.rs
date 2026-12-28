@@ -234,7 +234,7 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
             let foreign_fraction = (1.0 - self_fraction).max(0.0);
             let mut species_total = 0.0;
             for line in species_lines {
-                let mass = *species.molar_mass_kg_per_mol() / AVOGADRO;
+                let mass = species.molar_mass_kg_per_mol() / AVOGADRO;
                 let strength = temperature_scaled_strength(line, layer.temperature_k);
                 let pressure_atm = layer.bottom_pressure_pa / STANDARD_ATMOSPHERE_PA;
                 let broadening = (line.air_broadening_hwhm_hz_atm * foreign_fraction
