@@ -579,6 +579,206 @@ pub fn build_exomol_catalogue_from_text(
     })
 }
 
+fn parse_cia_pair(label:&str)->Result<CiaPair,String>{
+    use crate::planetary_atmosphere::AtmosphericConstituent as A;
+    let normalized=label.trim().replace('−',"-").replace(' ',"");
+    let (first,second)=match normalized.as_str(){
+        "H2-H2"=>(A::Hydrogen,A::Hydrogen),
+        "H2-He"=>(A::Hydrogen,A::Helium),
+        "H2-N2"=>(A::Hydrogen,A::Nitrogen),
+        "N2-H2"=>(A::Nitrogen,A::Hydrogen),
+        "H2-CH4"=>(A::Hydrogen,A::Methane),
+        "CO2-H2"=>(A::CarbonDioxide,A::Hydrogen),
+        "CO2-CO2"=>(A::CarbonDioxide,A::CarbonDioxide),
+        "CO2-He"=>(A::CarbonDioxide,A::Helium),
+        "N2-N2"=>(A::Nitrogen,A::Nitrogen),
+        "N2-H2O"=>(A::Nitrogen,A::WaterVapour),
+        "CO2-H2O"=>(A::CarbonDioxide,A::WaterVapour),
+        _=>return Err(format!("Unsupported HITRAN CIA collision pair '{label}'.")),
+    };
+    Ok(CiaPair{first,second})
+}
+
+fn parse_cia_float(value:&str)->Result<f64,String>{
+    value.trim().replace('D',"E").replace('d',"e").parse::<f64>()
+        .map_err(|_|format!("Invalid HITRAN CIA numeric field '{value}'."))
+}
+
+pub fn parse_hitran_cia_catalogue(text:&str,source_version:&str)->Result<CollisionInducedAbsorptionCatalog,String>{
+    let mut iterator=text.lines().peekable();
+    let mut datasets=Vec::new();
+    while let Some(header)=iterator.next(){
+        if header.trim().is_empty() || header.trim_start().starts_with('#'){continue;}
+        if header.len()<70{continue;}
+        let pair_label=header.get(0..20).unwrap_or("").trim();
+        let parsed_header=(||->Option<(f64,f64,usize,f64,f64)>{
+            Some((
+                parse_cia_float(header.get(20..30)?).ok()?,
+                parse_cia_float(header.get(30..40)?).ok()?,
+                header.get(40..47)?.trim().parse().ok()?,
+                parse_cia_float(header.get(47..54)?).ok()?,
+                parse_cia_float(header.get(64..70)?).ok()?,
+            ))
+        })();
+        let Some((minimum,maximum,point_count,temperature,resolution))=parsed_header else {continue;};
+        if point_count<2 || maximum<=minimum || temperature<=0.0 {
+            return Err(format!("Invalid HITRAN CIA header for pair '{pair_label}'."));
+        }
+        let pair=parse_cia_pair(pair_label)?;
+        let mut wavenumber_cm=Vec::with_capacity(point_count);
+        let mut coefficient=Vec::with_capacity(point_count);
+        while wavenumber_cm.len()<point_count {
+            let data_line=iterator.next().ok_or_else(||format!(
+                "HITRAN CIA dataset '{pair_label}' ended before all {point_count} points were read."
+            ))?;
+            let values=data_line.split_whitespace().take(2).collect::<Vec<_>>();
+            if values.len()!=2{continue;}
+            let wave=parse_cia_float(values[0])?;
+            let value=parse_cia_float(values[1])?;
+            if !wave.is_finite() || !value.is_finite() || value<0.0 {
+                return Err("HITRAN CIA data contain non-finite or negative values.".into());
+            }
+            if wavenumber_cm.last().map(|previous|wave<=*previous).unwrap_or(false) {
+                return Err("HITRAN CIA wavenumber samples must be strictly increasing.".into());
+            }
+            wavenumber_cm.push(wave);coefficient.push(value);
+        }
+        datasets.push(CollisionInducedAbsorptionDataset{
+            pair_label:pair_label.to_owned(),pair,minimum_wavenumber_cm:minimum,
+            maximum_wavenumber_cm:maximum,temperature_k:temperature,resolution_cm:resolution,
+            wavenumber_cm,coefficient_cm5_per_molecule2:coefficient,
+        });
+    }
+    if datasets.is_empty(){return Err("HITRAN CIA parser found no valid temperature/spectral datasets.".into());}
+    Ok(CollisionInducedAbsorptionCatalog{source:"HITRAN CIA".into(),source_version:source_version.into(),datasets})
+}
+
+fn interpolate_cia_spectral(dataset:&CollisionInducedAbsorptionDataset,wavenumber_cm:f64)->Option<f64>{
+    if wavenumber_cm<dataset.minimum_wavenumber_cm || wavenumber_cm>dataset.maximum_wavenumber_cm{return None;}
+    let index=dataset.wavenumber_cm.partition_point(|value|*value<wavenumber_cm);
+    if index==0{return dataset.coefficient_cm5_per_molecule2.first().copied();}
+    if index>=dataset.wavenumber_cm.len(){return dataset.coefficient_cm5_per_molecule2.last().copied();}
+    let x0=dataset.wavenumber_cm[index-1];let x1=dataset.wavenumber_cm[index];
+    let y0=dataset.coefficient_cm5_per_molecule2[index-1];let y1=dataset.coefficient_cm5_per_molecule2[index];
+    let fraction=(wavenumber_cm-x0)/(x1-x0);
+    Some(y0+(y1-y0)*fraction)
+}
+
+fn interpolate_cia_coefficient(
+    catalogue:&CollisionInducedAbsorptionCatalog,pair:CiaPair,temperature_k:f64,wavenumber_cm:f64,
+)->Option<(f64,bool)>{
+    let mut samples=catalogue.datasets.iter().filter(|dataset|dataset.pair==pair)
+        .filter_map(|dataset|interpolate_cia_spectral(dataset,wavenumber_cm)
+            .map(|coefficient|(dataset.temperature_k,coefficient,dataset.resolution_cm)))
+        .collect::<Vec<_>>();
+    if samples.is_empty(){return None;}
+    samples.sort_by(|a,b|a.0.total_cmp(&b.0));
+    let mut unique:Vec<(f64,f64,f64)>=Vec::new();
+    for sample in samples{
+        if let Some(last)=unique.last_mut(){
+            if (last.0-sample.0).abs()<1.0e-9 {
+                if sample.2<last.2{*last=sample;}
+                continue;
+            }
+        }
+        unique.push(sample);
+    }
+    let lower=unique.iter().filter(|sample|sample.0<=temperature_k).last().copied();
+    let upper=unique.iter().find(|sample|sample.0>=temperature_k).copied();
+    match (lower,upper){
+        (Some(low),Some(high)) if (high.0-low.0).abs()>1.0e-9=>{
+            let fraction=((temperature_k-low.0)/(high.0-low.0)).clamp(0.0,1.0);
+            Some((low.1+(high.1-low.1)*fraction,false))
+        },
+        (Some(exact),_) if (exact.0-temperature_k).abs()<1.0e-9=>Some((exact.1,false)),
+        (_,Some(exact)) if (exact.0-temperature_k).abs()<1.0e-9=>Some((exact.1,false)),
+        (Some(nearest),None)=>Some((nearest.1,true)),
+        (None,Some(nearest))=>Some((nearest.1,true)),
+        _=>None,
+    }
+}
+
+/// Convert HITRAN CIA coefficients (cm^5 molecule^-2) into per-layer optical depth.
+pub fn build_cia_continuum_optical_depth(
+    catalogue:&CollisionInducedAbsorptionCatalog,
+    frequency_grid_hz:&[f64],
+    layer:&LineByLineLayerInput,
+)->Result<(Vec<f64>,Vec<String>),String>{
+    positive(layer.top_pressure_pa,"cia.layer.topPressurePa")?;
+    positive(layer.bottom_pressure_pa,"cia.layer.bottomPressurePa")?;
+    positive(layer.temperature_k,"cia.layer.temperatureK")?;
+    positive(layer.gravity_m_s2,"cia.layer.gravityMS2")?;
+    if layer.bottom_pressure_pa<=layer.top_pressure_pa{return Err("CIA layer pressure thickness must be positive.".into());}
+    let mut mass_sum=0.0;let mut inverse_mu=0.0;
+    for item in &layer.composition{
+        fraction(item.mass_fraction,"cia.layer.composition.massFraction")?;
+        mass_sum+=item.mass_fraction;
+        inverse_mu+=item.mass_fraction/item.constituent.molar_mass_kg_per_mol();
+    }
+    if (mass_sum-1.0).abs()>1.0e-6 || inverse_mu<=0.0{return Err("CIA layer mass fractions must sum to one.".into());}
+    let mole_fractions=layer.composition.iter().map(|item|(
+        item.constituent,item.mass_fraction/item.constituent.molar_mass_kg_per_mol()/inverse_mu
+    )).collect::<Vec<_>>();
+    let mole_fraction=|species:crate::planetary_atmosphere::AtmosphericConstituent|{
+        mole_fractions.iter().find(|(candidate,_)|*candidate==species).map(|(_,fraction)|*fraction).unwrap_or(0.0)
+    };
+    let mean_molar_mass=1.0/inverse_mu;
+    let mean_particle_mass=mean_molar_mass/AVOGADRO;
+    let mean_pressure=(layer.top_pressure_pa*layer.bottom_pressure_pa).sqrt();
+    let total_number_density_cm3=mean_pressure/(K_B*layer.temperature_k)/1.0e6;
+    let scale_height_m=K_B*layer.temperature_k/(mean_particle_mass*layer.gravity_m_s2);
+    let thickness_cm=scale_height_m*(layer.bottom_pressure_pa/layer.top_pressure_pa).ln()*100.0;
+    let mut tau=vec![0.0;frequency_grid_hz.len()];
+    let mut caveats=Vec::new();
+    if mean_pressure>1.0e8{caveats.push("CIA number densities use an ideal-gas layer closure above 100 MPa; a non-ideal H2/He/volatile EOS is still required.".into());}
+    let mut pairs=Vec::new();
+    for dataset in &catalogue.datasets{if !pairs.contains(&dataset.pair){pairs.push(dataset.pair);}}
+    for (index,frequency) in frequency_grid_hz.iter().enumerate(){
+        let wavenumber=*frequency/(100.0*C);
+        for pair in &pairs{
+            let x_first=mole_fraction(pair.first);let x_second=mole_fraction(pair.second);
+            if x_first<=0.0 || x_second<=0.0{continue;}
+            let Some((coefficient,extrapolated))=interpolate_cia_coefficient(
+                catalogue,*pair,layer.temperature_k,wavenumber,
+            ) else {continue;};
+            if extrapolated{
+                caveats.push(format!("CIA pair {:?}-{:?} used nearest-temperature extrapolation outside its tabulated range.",pair.first,pair.second));
+            }
+            tau[index]+=coefficient*(total_number_density_cm3*x_first)
+                *(total_number_density_cm3*x_second)*thickness_cm;
+        }
+    }
+    caveats.sort();caveats.dedup();
+    Ok((tau,caveats))
+}
+
+pub fn build_line_by_line_input_from_calibration_with_cia(
+    body_id:&str,
+    calibration:&crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
+    atmosphere:&crate::planetary_atmosphere::AtmosphereEvolutionSnapshot,
+    surface_temperature_k:f64,
+    stellar:StellarBlackbodyBoundary,
+    orbital_distance_m:f64,
+    catalogue:&SpectroscopicLineCatalog,
+    cia_catalogue:&CollisionInducedAbsorptionCatalog,
+    grid:LineByLineSpectralGridSpec,
+)->Result<LineByLineInput,String>{
+    let mut input=build_line_by_line_input_from_calibration(
+        body_id,calibration,atmosphere,surface_temperature_k,stellar,orbital_distance_m,catalogue,grid,
+    )?;
+    let frequency_grid=input.frequency_grid_hz.clone();
+    for layer in &mut input.layers{
+        let (continuum,caveats)=build_cia_continuum_optical_depth(cia_catalogue,&frequency_grid,layer)?;
+        layer.continuum_optical_depth_by_frequency=continuum;
+        input.additional_caveats.extend(caveats);
+    }
+    input.additional_caveats.push(format!(
+        "HITRAN CIA {} continuum opacity was applied to this spectral band.",cia_catalogue.source_version
+    ));
+    input.additional_caveats.sort();input.additional_caveats.dedup();
+    Ok(input)
+}
+
 fn partition_function_at(metadata: &SpectroscopicSpeciesMetadata, temperature_k: f64) -> Result<f64, String> {
     positive(temperature_k, "partitionFunction.temperatureK")?;
     if metadata.partition_function.len() < 2 {
