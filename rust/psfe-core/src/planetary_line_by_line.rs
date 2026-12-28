@@ -148,6 +148,11 @@ fn positive(v: f64, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn non_negative(v:f64,name:&str)->Result<(),String>{
+    if !v.is_finite() || v<0.0 {return Err(format!("{name} must be finite and non-negative."));}
+    Ok(())
+}
+
 fn fraction(v: f64, name: &str) -> Result<(), String> {
     if !v.is_finite() || !(0.0..=1.0).contains(&v) {
         return Err(format!("{name} must be finite and in [0,1]."));
@@ -483,7 +488,7 @@ pub fn build_exomol_catalogue_from_text(
     perturber_broadening:Vec<PerturberBroadeningCoefficient>,
     filter:ExomolLineFilter,
 )->Result<SpectroscopicLineCatalog,String>{
-    positive(filter.minimum_wavenumber_cm,"exomol.filter.minimumWavenumberCm")?;
+    non_negative(filter.minimum_wavenumber_cm,"exomol.filter.minimumWavenumberCm")?;
     positive(filter.maximum_wavenumber_cm,"exomol.filter.maximumWavenumberCm")?;
     if filter.maximum_wavenumber_cm<=filter.minimum_wavenumber_cm {
         return Err("ExoMol line filter maximum wavenumber must exceed its minimum.".into());
