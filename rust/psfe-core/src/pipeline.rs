@@ -2089,8 +2089,13 @@ fn run_formation_pipeline_internal(
                 } else {
                     None
                 };
-                let atmosphere_regime = if model.atmosphere.atmospheric_mass_kg > 0.0 {
+                let calibrated_atmosphere_present = model.surface_environment.as_ref()
+                    .map(|surface| surface.atmospheric_calibration.atmosphere_present)
+                    .unwrap_or(false);
+                let atmosphere_regime = if calibrated_atmosphere_present {
                     "profiled"
+                } else if model.atmosphere.atmospheric_mass_kg > 0.0 {
+                    "trace"
                 } else {
                     "airless"
                 };
