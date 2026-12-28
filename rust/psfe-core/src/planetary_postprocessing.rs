@@ -116,6 +116,14 @@ pub struct WaterLayerAccessibilityAssessmentSnapshot {
     pub outermost_water_layer_pressure_pa: Option<f64>,
     pub outermost_water_layer_temperature_k: Option<f64>,
     pub outermost_water_layer_phase: Option<crate::planetary_interior_phases::InteriorPhaseKind>,
+    pub liquid_water_layer_thickness_m: f64,
+    pub liquid_water_layer_mass_kg: f64,
+    pub water_inventory_mass_kg: f64,
+    pub liquid_water_inventory_mass_fraction: f64,
+    pub liquid_water_layer_top_pressure_pa: Option<f64>,
+    pub liquid_water_layer_base_pressure_pa: Option<f64>,
+    pub liquid_water_layer_top_temperature_k: Option<f64>,
+    pub liquid_water_layer_base_temperature_k: Option<f64>,
     pub surface_water_accessible: bool,
     pub subsurface_liquid_water_candidate: bool,
     pub caveats: Vec<String>,
@@ -471,14 +479,16 @@ fn apply_water_layer_accessibility_assessment(
     surface: &mut PlanetSurfaceEnvironmentSnapshot,
     interior_profile: &crate::planetary_interior_phases::PlanetaryInteriorPhaseProfile,
     solid_surface_radius_m: f64,
+    solid_mass_kg: f64,
     water_ice_mass_fraction: f64,
 ) {
     use crate::planetary_interior_phases::InteriorPhaseKind;
     use crate::planetary_physics::InteriorLayerKind;
-    let water_samples = interior_profile.samples.iter()
+    let mut water_samples = interior_profile.samples.iter()
         .enumerate()
         .filter(|(_, sample)| sample.layer == InteriorLayerKind::VolatileRichLayer)
         .collect::<Vec<_>>();
+    water_samples.sort_by(|(_,a),(_,b)|a.radius_m.total_cmp(&b.radius_m));
     let mut liquid_count = 0usize;
     let mut max_contiguous_liquid = 0usize;
     let mut current_contiguous_liquid = 0usize;
@@ -507,24 +517,71 @@ fn apply_water_layer_accessibility_assessment(
             _ => current_contiguous_liquid = 0,
         }
     }
-    let outermost = water_samples.iter().max_by(|(_,a),(_,b)|a.radius_m.total_cmp(&b.radius_m));
-    let (outer_radius, outer_pressure, outer_temperature, outer_phase, shell_thickness) =
+    let outermost = water_samples.last();
+    let (outer_radius, outer_pressure, outer_temperature, outer_phase, shell_thickness, water_layer_outer_boundary_radius) =
         if let Some((outer_index, sample)) = outermost {
-            let next_non_water = interior_profile.samples.iter().enumerate()
-                .filter(|(index, candidate)| *index > *outer_index
+            let next_non_water = interior_profile.samples.iter()
+                .filter(|candidate| candidate.radius_m > sample.radius_m
                     && candidate.layer != InteriorLayerKind::VolatileRichLayer)
-                .min_by(|(_,a),(_,b)|a.radius_m.total_cmp(&b.radius_m));
-            let thickness = if let Some((_, next_sample)) = next_non_water {
-                let boundary_radius = 0.5*(sample.radius_m+next_sample.radius_m);
-                Some((solid_surface_radius_m-boundary_radius).max(0.0))
-            } else {
-                Some(0.0)
-            };
+                .min_by(|a,b|a.radius_m.total_cmp(&b.radius_m));
+            let boundary_radius = if let Some(next_sample)=next_non_water {
+                0.5*(sample.radius_m+next_sample.radius_m)
+            } else { solid_surface_radius_m };
+            let thickness=(solid_surface_radius_m-boundary_radius).max(0.0);
             (Some(sample.radius_m),Some(sample.pressure_pa),Some(sample.temperature_k),
-                Some(sample.dominant_phase),thickness)
+                Some(sample.dominant_phase),Some(thickness),Some(boundary_radius))
         } else {
-            (None,None,None,None,None)
+            (None,None,None,None,None,None)
         };
+    let mut liquid_segment: Vec<(usize,&crate::planetary_interior_phases::InteriorPhaseSample)> = Vec::new();
+    let mut segments: Vec<Vec<(usize,&crate::planetary_interior_phases::InteriorPhaseSample)>> = Vec::new();
+    for (index,(_,sample)) in water_samples.iter().enumerate() {
+        if sample.dominant_phase==InteriorPhaseKind::LiquidWater {
+            liquid_segment.push((index,*sample));
+        } else if !liquid_segment.is_empty() {
+            segments.push(std::mem::take(&mut liquid_segment));
+        }
+    }
+    if !liquid_segment.is_empty() { segments.push(liquid_segment); }
+    let outer_liquid_segment=segments.into_iter().max_by(|a,b|
+        a.last().unwrap().1.radius_m.total_cmp(&b.last().unwrap().1.radius_m));
+    let mut liquid_thickness=0.0;
+    let mut liquid_mass=0.0;
+    let mut liquid_top_pressure=None;
+    let mut liquid_base_pressure=None;
+    let mut liquid_top_temperature=None;
+    let mut liquid_base_temperature=None;
+    if let Some(segment)=outer_liquid_segment {
+        let first_index=segment.first().unwrap().0;
+        let last_index=segment.last().unwrap().0;
+        let first_sample=segment.first().unwrap().1;
+        let last_sample=segment.last().unwrap().1;
+        let inner_boundary=if first_index>0 {
+            0.5*(water_samples[first_index-1].1.radius_m+first_sample.radius_m)
+        } else { first_sample.radius_m };
+        let outer_boundary=if last_index+1<water_samples.len() {
+            0.5*(last_sample.radius_m+water_samples[last_index+1].1.radius_m)
+        } else { water_layer_outer_boundary_radius.unwrap_or(solid_surface_radius_m) };
+        liquid_thickness=(outer_boundary-inner_boundary).max(0.0);
+        liquid_top_pressure=Some(last_sample.pressure_pa);
+        liquid_base_pressure=Some(first_sample.pressure_pa);
+        liquid_top_temperature=Some(last_sample.temperature_k);
+        liquid_base_temperature=Some(first_sample.temperature_k);
+        for (index,sample) in segment {
+            let inner=if index>0 {
+                0.5*(water_samples[index-1].1.radius_m+sample.radius_m)
+            } else { inner_boundary };
+            let outer=if index+1<water_samples.len() {
+                0.5*(sample.radius_m+water_samples[index+1].1.radius_m)
+            } else { water_layer_outer_boundary_radius.unwrap_or(solid_surface_radius_m) };
+            let shell_volume=(4.0/3.0)*std::f64::consts::PI*(outer.powi(3)-inner.powi(3)).max(0.0);
+            liquid_mass+=shell_volume*sample.phase_adjusted_density_kg_m3;
+        }
+    }
+    let water_inventory_mass=solid_mass_kg*water_ice_mass_fraction.max(0.0);
+    let liquid_inventory_fraction=if water_inventory_mass>0.0 {
+        (liquid_mass/water_inventory_mass).clamp(0.0,1.0)
+    } else {0.0};
     let has_water_layer = !water_samples.is_empty() && water_ice_mass_fraction >= 0.01;
     let subsurface_liquid_candidate = has_water_layer && max_contiguous_liquid >= 2;
     let surface_water_accessible = has_water_layer
@@ -546,6 +603,14 @@ fn apply_water_layer_accessibility_assessment(
         outermost_water_layer_pressure_pa:outer_pressure,
         outermost_water_layer_temperature_k:outer_temperature,
         outermost_water_layer_phase:outer_phase,
+        liquid_water_layer_thickness_m:liquid_thickness,
+        liquid_water_layer_mass_kg:liquid_mass,
+        water_inventory_mass_kg:water_inventory_mass,
+        liquid_water_inventory_mass_fraction:liquid_inventory_fraction,
+        liquid_water_layer_top_pressure_pa:liquid_top_pressure,
+        liquid_water_layer_base_pressure_pa:liquid_base_pressure,
+        liquid_water_layer_top_temperature_k:liquid_top_temperature,
+        liquid_water_layer_base_temperature_k:liquid_base_temperature,
         surface_water_accessible,
         subsurface_liquid_water_candidate:subsurface_liquid_candidate,
         caveats:vec![
@@ -1107,7 +1172,7 @@ pub fn apply_circumplanetary_gas_accretion(
         }
         apply_water_layer_accessibility_assessment(
             &mut surface_environment,&interior_phase_profile,interior.physical_radius_m,
-            body.solid_composition.water_ice,
+            atmosphere.solid_mass_kg,body.solid_composition.water_ice,
         );
         body.interior=interior;
         body.interior_phase_profile=interior_phase_profile;
@@ -1339,7 +1404,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         }
         apply_water_layer_accessibility_assessment(
             &mut surface_environment, &interior_phase_profile, interior.physical_radius_m,
-            composition.water_ice,
+            atmosphere.solid_mass_kg, composition.water_ice,
         );
         let giant_architecture = matches!(
             &classification.classification,
