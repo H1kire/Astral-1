@@ -290,7 +290,7 @@ mod tests {
         let profile = InteriorModelSnapshot {
             id: "test".into(), total_mass_kg: 1.0e24, solid_mass_kg: 1.0e24,
             gas_envelope_mass_kg: 0.0, physical_radius_m: 1.0e6, bulk_density_kg_m3: 1000.0,
-            central_pressure_pa: 1.0e10, central_temperature_k: 2000.0, layers: Vec::new(),
+            surface_pressure_pa: 0.0, central_pressure_pa: 1.0e10, central_temperature_k: 2000.0, layers: Vec::new(),
             radial_profile: vec![sample(InteriorLayerKind::SilicateMantle, 20.0, 2000.0),
                 sample(InteriorLayerKind::IronCore, 10.0, 1000.0)],
             mass_conservation_error_kg: 0.0, compression_iterations: 1, caveats: Vec::new(),
