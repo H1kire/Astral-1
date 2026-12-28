@@ -149,9 +149,8 @@ pub fn run_planetary_generation_pipeline(
         let mut result = build_atmospheric_cloud_profile_coupling(atmosphere_input)?;
         if let Some(reference_layer) = result.profile.layers.first() {
             let composition = reference_layer.composition.clone();
-            let cloud_fraction = result.profile.layers.iter()
-                .map(|layer| layer.cloud_condensate_mass_fraction).sum::<f64>()
-                / result.profile.layers.len() as f64;
+            let cloud_fraction =
+                crate::planetary_atmosphere::mass_weighted_cloud_condensate_fraction(&result.profile)?;
             let calibration = calibrate_atmosphere(&AtmosphericCalibrationInput {
                 body_id: body_id.clone(), body_mass_kg, body_radius_m,
                 atmosphere_mass_kg: result.profile.atmospheric_mass_kg,
