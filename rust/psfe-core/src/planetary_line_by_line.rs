@@ -1328,6 +1328,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_hitran_cia_headers_and_interpolates_temperature_sets() {
+        let header=format!("{:<20}{:>10.3}{:>10.3}{:>7}{:>7.1}{:>10.3E}{:>6.2}{:<27}{:>3}",
+            "H2-H2",20.0,40.0,3,300.0,2.0e-46,10.0,"synthetic CIA",1);
+        assert_eq!(header.len(),100);
+        let text=format!("{header}\n20.0 1.0e-46\n30.0 2.0e-46\n40.0 1.0e-46\n");
+        let catalogue=parse_hitran_cia_catalogue(&text,"test-2024").unwrap();
+        assert_eq!(catalogue.datasets.len(),1);
+        assert_eq!(catalogue.datasets[0].pair.first,AtmosphericConstituent::Hydrogen);
+        let value=interpolate_cia_coefficient(
+            &catalogue,catalogue.datasets[0].pair,300.0,30.0,
+        ).unwrap();
+        assert!((value.0-2.0e-46).abs()/2.0e-46<1.0e-12);
+        assert!(!value.1);
+    }
+
+    #[test]
+    fn hitran_cia_generates_nonzero_hydrogen_pair_continuum_depth() {
+        let header=format!("{:<20}{:>10.3}{:>10.3}{:>7}{:>7.1}{:>10.3E}{:>6.2}{:<27}{:>3}",
+            "H2-H2",20.0,40.0,3,300.0,2.0e-46,10.0,"synthetic CIA",1);
+        let text=format!("{header}\n20.0 1.0e-46\n30.0 2.0e-46\n40.0 1.0e-46\n");
+        let catalogue=parse_hitran_cia_catalogue(&text,"test-2024").unwrap();
+        let layer=LineByLineLayerInput{
+            id:"cia-layer".into(),top_pressure_pa:1.0e5,bottom_pressure_pa:2.0e5,
+            temperature_k:300.0,gravity_m_s2:9.81,
+            composition:vec![
+                AtmosphericConstituentFraction{constituent:AtmosphericConstituent::Hydrogen,mass_fraction:0.9},
+                AtmosphericConstituentFraction{constituent:AtmosphericConstituent::Helium,mass_fraction:0.1},
+            ],
+            continuum_optical_depth_by_frequency:vec![0.0;3],
+        };
+        let frequency=vec![30.0*100.0*C;3];
+        let (tau,caveats)=build_cia_continuum_optical_depth(&catalogue,&frequency,&layer).unwrap();
+        assert!(tau.iter().all(|value|value.is_finite()&&*value>0.0));
+        assert!(caveats.is_empty());
+    }
+
+    #[test]
     fn imports_a_hitran_text_segment_into_a_versioned_catalogue() {
         let record=format!("{:>2}{:>1}{:>12.6}{:>10.3E}{:>10.3E}{:>5.3}{:>5.3}{:>10.3}{:>4.2}{:>8.4}",
             1,1,1000.0,1.0e-20,1.0,0.07,0.10,50.0,0.70,-0.01);
