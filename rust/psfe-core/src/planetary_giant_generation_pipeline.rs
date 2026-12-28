@@ -1,8 +1,8 @@
 //! Generation-time assembly and export of gas/ice giant internal structure.
- //!
- //! Unlike terrestrial bodies, giants are not routed through a fabricated silicate
- //! crust/mantle assembly. Their condensed interior and H/He envelope are solved
- //! together by the unified hydrostatic model and exported in the shared passport.
+//!
+//! Unlike terrestrial bodies, giants are not routed through a fabricated silicate
+//! crust/mantle assembly. Their condensed interior and H/He envelope are solved
+//! together by the unified hydrostatic model and exported in the shared passport.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,9 @@ use crate::planetary_structure::PlanetaryBodyArchetype;
 use crate::planetary_atmosphere::{
     build_atmospheric_cloud_profile_coupling, AtmosphericCloudProfileCouplingInput,
     AtmosphericCloudProfileCouplingSnapshot,
+};
+use crate::planetary_atmosphere_calibration::{
+    calibrate_atmosphere, AtmosphericCalibrationInput, AtmosphericCalibrationSnapshot,
 };
 use crate::planetary_radiative_convective_column::{
     evolve_radiative_convective_column, RadiativeConvectiveColumnInput,
@@ -42,6 +45,7 @@ pub struct GiantPlanetGenerationPipelineSnapshot {
     pub completed_stages: Vec<String>,
     pub giant_structure: UnifiedGiantStructureSnapshot,
     pub atmosphere_clouds: Option<AtmosphericCloudProfileCouplingSnapshot>,
+    pub atmosphere_calibration: Option<AtmosphericCalibrationSnapshot>,
     pub atmosphere_radiative: Option<RadiativeConvectiveColumnSnapshot>,
     pub export: PlanetaryGenerationExportSnapshot,
     pub caveats: Vec<String>,
@@ -85,6 +89,39 @@ pub fn run_giant_planet_generation_pipeline(
         None
     };
 
+    // Giant planets have no solid surface. Calibrate their atmospheric column at
+    // the conventional 1-bar reference level instead of treating the entire H/He
+    // envelope mass as a surface-pressure column. Keep this diagnostic distinct
+    // from the total envelope inventory exported by the hydrostatic EOS model.
+    let atmosphere_calibration = if let Some(clouds) = &atmosphere_clouds {
+        if let Some(reference_layer) = clouds.profile.layers.first() {
+            if clouds.profile.atmospheric_mass_kg > 0.0 {
+                let cloud_fraction = clouds.profile.layers.iter()
+                    .map(|layer| layer.cloud_condensate_mass_fraction)
+                    .sum::<f64>() / clouds.profile.layers.len() as f64;
+                Some(calibrate_atmosphere(&AtmosphericCalibrationInput {
+                    body_id: giant_structure.body_id.clone(),
+                    body_mass_kg: giant_structure.total_mass_kg,
+                    body_radius_m: giant_structure.physical_radius_m,
+                    atmosphere_mass_kg: clouds.profile.atmospheric_mass_kg,
+                    equilibrium_temperature_k: clouds.profile.surface_temperature_k.max(10.0),
+                    surface_boundary_available: false,
+                    composition: reference_layer.composition.clone(),
+                    cloud_condensate_mass_fraction: Some(cloud_fraction),
+                    cloud_particle_radius_m: None,
+                    cloud_particle_density_kg_m3: None,
+                    layer_count: Some(clouds.profile.layers.len().clamp(4, 64)),
+                })?)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let atmosphere_radiative = if let Some(radiative_input) = &input.atmosphere_radiative {
         if radiative_input.radiative.body_id != giant_structure.body_id
             || radiative_input.convection.body_id != giant_structure.body_id
@@ -92,22 +129,19 @@ pub fn run_giant_planet_generation_pipeline(
             return Err("Giant radiative and convective atmosphere body IDs must match the unified structure.".into());
         }
         if let Some(clouds) = &atmosphere_clouds {
-            let surface_temperature = input.atmosphere_clouds.as_ref()
-                .map(|value| value.profile.surface_temperature_k)
-                .unwrap_or(0.0);
+            let surface_temperature = clouds.profile.surface_temperature_k;
             if (radiative_input.radiative.surface_temperature_k - surface_temperature).abs()
                 > 1.0e-5 * surface_temperature.abs().max(1.0)
             {
                 return Err("Giant radiative-column surface temperature must match its hydrostatic atmosphere profile.".into());
             }
-            let _ = clouds;
         }
         Some(evolve_radiative_convective_column(radiative_input)?)
     } else {
         None
     };
 
-    let export = build_planetary_generation_export(&PlanetaryGenerationExportInput {
+    let mut export = build_planetary_generation_export(&PlanetaryGenerationExportInput {
         body_id: giant_structure.body_id.clone(),
         body_mass_kg: giant_structure.total_mass_kg,
         body_radius_m: giant_structure.physical_radius_m,
@@ -119,6 +153,11 @@ pub fn run_giant_planet_generation_pipeline(
         volatile_inventory: None,
         volatile_geology: None,
     })?;
+    export.atmosphere_calibration = atmosphere_calibration.clone();
+    if let Some(calibration) = &atmosphere_calibration {
+        export.caveats.extend(calibration.caveats.clone());
+    }
+
     let mut completed_stages = vec![
         "unified-condensed-interior-and-hhe-hydrostatic-solution".into(),
         "mass-radius-and-density-closure-validation".into(),
@@ -126,12 +165,16 @@ pub fn run_giant_planet_generation_pipeline(
     if atmosphere_clouds.is_some() {
         completed_stages.push("giant-hydrostatic-atmosphere-and-cloud-condensation".into());
     }
+    if atmosphere_calibration.is_some() {
+        completed_stages.push("giant-one-bar-reference-atmospheric-calibration".into());
+    }
     if atmosphere_radiative.is_some() {
         completed_stages.push("giant-atmospheric-radiative-transfer-and-convection".into());
     }
     completed_stages.push("shared-static-planetary-passport-export".into());
     let mut caveats = export.caveats.clone();
     if let Some(value) = &atmosphere_clouds { caveats.extend(value.caveats.clone()); }
+    if let Some(value) = &atmosphere_calibration { caveats.extend(value.caveats.clone()); }
     if let Some(value) = &atmosphere_radiative { caveats.extend(value.caveats.clone()); }
     Ok(GiantPlanetGenerationPipelineSnapshot {
         body_id: giant_structure.body_id.clone(),
@@ -139,6 +182,7 @@ pub fn run_giant_planet_generation_pipeline(
         completed_stages,
         giant_structure,
         atmosphere_clouds,
+        atmosphere_calibration,
         atmosphere_radiative,
         export,
         caveats,
@@ -257,7 +301,13 @@ mod tests {
         assert!(result.atmosphere_clouds.is_some());
         assert!(result.export.atmosphere_profile.is_some());
         assert!(result.export.cloud_condensation.is_some());
-        assert!(result.completed_stages.iter().any(|stage| stage.contains("atmosphere-and-cloud")));
+        assert!(result.atmosphere_calibration.is_some());
+        let calibration = result.atmosphere_calibration.as_ref().unwrap();
+        assert!(calibration.pressure_boundary_is_reference);
+        assert!((calibration.surface_pressure_pa - 1.0e5).abs() < 1.0e-8);
+        assert!(calibration.estimated_surface_temperature_k.is_none());
+        assert!(result.export.atmosphere_calibration.is_some());
+        assert!(result.completed_stages.iter().any(|stage| stage.contains("one-bar-reference")));
     }
 
     #[test]
