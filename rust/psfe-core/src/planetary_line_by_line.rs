@@ -334,6 +334,86 @@ pub fn exomol_transition_to_spectroscopic_line(
     })
 }
 
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct LineByLineSpectralGridSpec {
+    pub minimum_wavenumber_cm: f64,
+    pub maximum_wavenumber_cm: f64,
+    pub sample_count: usize,
+}
+
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct StellarBlackbodyBoundary {
+    pub effective_temperature_k: f64,
+    pub radius_m: f64,
+}
+
+pub fn build_line_by_line_input_from_calibration(
+    body_id:&str,
+    calibration:&crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
+    atmosphere:&crate::planetary_atmosphere::AtmosphereEvolutionSnapshot,
+    surface_temperature_k:f64,
+    stellar:StellarBlackbodyBoundary,
+    orbital_distance_m:f64,
+    catalogue:&SpectroscopicLineCatalog,
+    grid:LineByLineSpectralGridSpec,
+)->Result<LineByLineInput,String>{
+    if body_id.trim().is_empty(){return Err("Line-by-line body ID must not be empty.".into());}
+    positive(surface_temperature_k,"surfaceTemperatureK")?;
+    positive(stellar.effective_temperature_k,"stellar.effectiveTemperatureK")?;
+    positive(stellar.radius_m,"stellar.radiusM")?;
+    positive(orbital_distance_m,"orbitalDistanceM")?;
+    positive(grid.minimum_wavenumber_cm,"spectralGrid.minimumWavenumberCm")?;
+    positive(grid.maximum_wavenumber_cm,"spectralGrid.maximumWavenumberCm")?;
+    if grid.maximum_wavenumber_cm<=grid.minimum_wavenumber_cm || grid.sample_count<2 {
+        return Err("Line-by-line spectral grid requires increasing wavenumber bounds and at least two samples.".into());
+    }
+    let frequency_grid_hz=(0..grid.sample_count).map(|index|{
+        let fraction=index as f64/(grid.sample_count-1) as f64;
+        (grid.minimum_wavenumber_cm
+            +(grid.maximum_wavenumber_cm-grid.minimum_wavenumber_cm)*fraction)*100.0*C
+    }).collect::<Vec<_>>();
+    let geometric_dilution=(stellar.radius_m/orbital_distance_m).powi(2);
+    let incident_spectral_flux_w_m2_hz=frequency_grid_hz.iter().map(|frequency|
+        planck_hemispheric_flux_w_m2_hz(*frequency,stellar.effective_temperature_k)*geometric_dilution
+    ).collect::<Vec<_>>();
+    let inventory=&atmosphere.species_mass_kg;
+    let total=atmosphere.atmospheric_mass_kg;
+    let mut composition=Vec::new();
+    if total>0.0 {
+        let raw=[
+            (crate::planetary_atmosphere::AtmosphericConstituent::Hydrogen,0.75*inventory.hydrogen_helium_kg/total),
+            (crate::planetary_atmosphere::AtmosphericConstituent::Helium,0.25*inventory.hydrogen_helium_kg/total),
+            (crate::planetary_atmosphere::AtmosphericConstituent::WaterVapour,inventory.water_vapour_kg/total),
+            (crate::planetary_atmosphere::AtmosphericConstituent::CarbonDioxide,inventory.carbon_dioxide_kg/total),
+            (crate::planetary_atmosphere::AtmosphericConstituent::Nitrogen,inventory.nitrogen_kg/total),
+        ];
+        let sum=raw.iter().map(|(_,fraction)|fraction.max(0.0)).sum::<f64>();
+        if sum>0.0 {
+            composition=raw.into_iter().filter_map(|(constituent,mass_fraction)|{
+                let normalized=mass_fraction.max(0.0)/sum;
+                (normalized>0.0).then_some(crate::planetary_atmosphere::AtmosphericConstituentFraction{
+                    constituent,mass_fraction:normalized,
+                })
+            }).collect();
+        }
+    }
+    let layers=if calibration.atmosphere_present {
+        calibration.layers.iter().map(|layer|LineByLineLayerInput{
+            id:format!("{body_id}-layer-{}",layer.index),
+            top_pressure_pa:layer.top_pressure_pa,bottom_pressure_pa:layer.bottom_pressure_pa,
+            temperature_k:0.5*(layer.top_temperature_k+layer.bottom_temperature_k),
+            gravity_m_s2:calibration.surface_gravity_m_s2,composition:composition.clone(),
+        }).collect()
+    }else{Vec::new()};
+    Ok(LineByLineInput{
+        body_id:body_id.to_owned(),frequency_grid_hz,
+        incident_spectral_flux_w_m2_hz,surface_temperature_k:Some(surface_temperature_k),
+        layers,catalogue:catalogue.clone(),
+    })
+}
+
 fn partition_function_at(metadata: &SpectroscopicSpeciesMetadata, temperature_k: f64) -> Result<f64, String> {
     positive(temperature_k, "partitionFunction.temperatureK")?;
     if metadata.partition_function.len() < 2 {
