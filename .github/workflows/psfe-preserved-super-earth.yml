@@ -1,0 +1,40 @@
+name: PSFE preserved super-Earth reproduction
+
+on:
+  push:
+    branches: ["тест"]
+    paths:
+      - ".github/workflows/psfe-preserved-super-earth.yml"
+      - "rust/psfe-core/tests/psfe_preserved_super_earth_reproduction.rs"
+      - "rust/psfe-core/src/planetary_postprocessing.rs"
+      - "rust/psfe-core/src/planetary_atmosphere.rs"
+      - "rust/psfe-core/src/planetary_line_by_line.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psfe-preserved-super-earth-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reproduce:
+    name: Reproduce saved super-Earth and export full passport
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Reproduce the original cloud seed and export the candidate passport
+        env:
+          PSFE_CANDIDATE_REPORT_PATH: \${{ runner.temp }}/psfe-preserved-super-earth.json
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test psfe_preserved_super_earth_reproduction -- --nocapture
+      - name: Upload preserved super-Earth passport
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: psfe-preserved-super-earth-passport
+          path: \${{ runner.temp }}/psfe-preserved-super-earth.json
+          if-no-files-found: warn
+          retention-days: 30
