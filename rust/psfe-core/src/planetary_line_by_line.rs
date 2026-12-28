@@ -1669,4 +1669,100 @@ pub fn run_line_by_line_body_batch(
             },
         }
     }).collect()
+
+    #[test]
+    fn generated_vertical_profile_runs_through_batch_line_by_line_and_cia_pipeline() {
+        let profile = crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot {
+            body_id: "batch-world".into(),
+            atmosphere_regime: "substantial".into(),
+            surface_pressure_pa: 1.0e5,
+            atmospheric_mass_kg: 1.0e18,
+            surface_gravity_m_per_s2: 10.0,
+            mean_molecular_mass_kg_per_mol: 18.01528e-3,
+            total_profile_thickness_m: 1.0e4,
+            layers: vec![crate::planetary_atmosphere::AtmosphericVerticalLayerSnapshot {
+                id: "batch-world-layer-0".into(),
+                top_pressure_pa: 1.0e4,
+                bottom_pressure_pa: 1.0e5,
+                top_temperature_k: 250.0,
+                bottom_temperature_k: 300.0,
+                top_altitude_m: 1.0e4,
+                bottom_altitude_m: 0.0,
+                mean_temperature_k: 275.0,
+                mean_molecular_mass_kg_per_mol: 18.01528e-3,
+                mean_density_kg_m3: 0.5,
+                scale_height_m: 8.0e3,
+                cloud_condensate_mass_fraction: 0.0,
+                composition: vec![crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                    constituent: AtmosphericConstituent::WaterVapour,
+                    mass_fraction: 1.0,
+                }],
+            }],
+            caveats: Vec::new(),
+        };
+        let request = LineByLineBodyRequest {
+            body_id: "batch-world".into(),
+            atmospheric_profile: Some(profile),
+            surface_temperature_k: Some(300.0),
+            stellar: StellarBlackbodyBoundary { effective_temperature_k: 5772.0, radius_m: 6.957e8 },
+            orbital_distance_m: 1.495978707e11,
+            spectral_grid: LineByLineSpectralGridSpec {
+                minimum_wavenumber_cm: 999.0,
+                maximum_wavenumber_cm: 1001.0,
+                sample_count: 128,
+            },
+        };
+        let cia = CollisionInducedAbsorptionCatalog {
+            source: "HITRAN-CIA-test".into(),
+            source_version: "test".into(),
+            datasets: Vec::new(),
+        };
+        let results = run_line_by_line_body_batch(&[request], &sample().catalogue, &cia);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, "line-by-line-complete-for-catalogue-band");
+        let spectrum = results[0].snapshot.as_ref().unwrap();
+        assert_eq!(spectrum.body_id, "batch-world");
+        assert_eq!(spectrum.layers.len(), 1);
+        assert!(spectrum.applied_line_count > 0);
+        assert!(spectrum.total_optical_depth_by_frequency.iter().all(|value| value.is_finite() && *value >= 0.0));
+    }
+
+    #[test]
+    fn line_by_line_batch_keeps_airless_bodies_and_reports_invalid_profiles_individually() {
+        let catalogue = sample().catalogue;
+        let cia = CollisionInducedAbsorptionCatalog {
+            source: "HITRAN-CIA-test".into(),
+            source_version: "test".into(),
+            datasets: Vec::new(),
+        };
+        let make_request = |body_id: &str, profile: Option<crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot>| {
+            LineByLineBodyRequest {
+                body_id: body_id.into(),
+                atmospheric_profile: profile,
+                surface_temperature_k: Some(288.0),
+                stellar: StellarBlackbodyBoundary { effective_temperature_k: 5772.0, radius_m: 6.957e8 },
+                orbital_distance_m: 1.495978707e11,
+                spectral_grid: LineByLineSpectralGridSpec {
+                    minimum_wavenumber_cm: 999.0,
+                    maximum_wavenumber_cm: 1001.0,
+                    sample_count: 16,
+                },
+            }
+        };
+        let invalid_profile = crate::planetary_atmosphere::AtmosphericVerticalProfileSnapshot {
+            body_id: "different-id".into(), atmosphere_regime: "airless".into(),
+            surface_pressure_pa: 0.0, atmospheric_mass_kg: 0.0,
+            surface_gravity_m_per_s2: 1.0, mean_molecular_mass_kg_per_mol: 0.0,
+            total_profile_thickness_m: 0.0, layers: Vec::new(), caveats: Vec::new(),
+        };
+        let results = run_line_by_line_body_batch(
+            &[make_request("airless-world", None), make_request("broken-world", Some(invalid_profile))],
+            &catalogue, &cia,
+        );
+        assert_eq!(results[0].status, "transparent-or-airless");
+        assert!(results[0].snapshot.is_some());
+        assert_eq!(results[1].status, "failed");
+        assert!(results[1].error.as_ref().unwrap().contains("body ID"));
+    }
+
 }
