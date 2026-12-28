@@ -786,7 +786,32 @@ pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineBy
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planetary_atmosphere::AtmosphericConstituentFraction;
+    use crate::planetary_atmosphere::{
+        AtmosphericConstituent, AtmosphericConstituentFraction, AtmosphericMassInventory,
+        AtmosphericSpeciesFractions, AtmosphereEvolutionSnapshot,
+    };
+    use crate::planetary_atmosphere_calibration::{calibrate_atmosphere,AtmosphericCalibrationInput};
+
+    fn test_atmosphere_snapshot()->AtmosphereEvolutionSnapshot {
+        AtmosphereEvolutionSnapshot{
+            id:"line-by-line-adapter-test".into(),final_age_seconds:1.0e9,
+            solid_mass_kg:5.9722e24,final_planet_mass_kg:5.97735e24,
+            atmospheric_mass_kg:5.15e18,gas_envelope_mass_kg:0.0,secondary_atmosphere_mass_kg:5.15e18,
+            species_mass_kg:AtmosphericMassInventory{
+                hydrogen_helium_kg:0.0,water_vapour_kg:5.15e16,
+                carbon_dioxide_kg:3.09e15,nitrogen_kg:5.08541e18,
+            },
+            gas_captured_kg:0.0,runaway_gas_captured_kg:0.0,runaway_accretion_started:false,
+            critical_core_mass_kg:8.0*5.9722e24,runaway_start_time_seconds:None,
+            final_envelope_opacity_factor:1.0,outgassing_fraction:0.0,outgassed_volatile_mass_kg:0.0,
+            mass_escaped_kg:0.0,mass_stripped_by_impact_kg:0.0,mass_conservation_error_kg:0.0,
+            equilibrium_temperature_k:255.0,surface_pressure_pa:1.0e5,atmospheric_scale_height_m:8.0e3,
+            mean_molecular_mass_kg:28.0/1000.0/6.02214076e23,
+            jeans_parameter:AtmosphericSpeciesFractions{hydrogen_helium:0.0,water_vapour:0.01,
+                carbon_dioxide:0.0006,nitrogen:0.9894},
+            history:Vec::new(),integration_step_count:1,caveats:Vec::new(),
+        }
+    }
 
     fn sample() -> LineByLineInput {
         LineByLineInput {
@@ -827,6 +852,40 @@ mod tests {
                 }],
             },
         }
+    }
+
+    #[test]
+    fn builds_body_specific_layers_and_stellar_blackbody_spectrum_from_calibration() {
+        let atmosphere=test_atmosphere_snapshot();
+        let calibration=calibrate_atmosphere(&AtmosphericCalibrationInput{
+            body_id:atmosphere.id.clone(),body_mass_kg:5.9722e24,body_radius_m:6.371e6,
+            atmosphere_mass_kg:atmosphere.atmospheric_mass_kg,equilibrium_temperature_k:255.0,
+            surface_boundary_available:true,
+            composition:vec![
+                AtmosphericConstituentFraction{constituent:AtmosphericConstituent::Nitrogen,mass_fraction:0.9894},
+                AtmosphericConstituentFraction{constituent:AtmosphericConstituent::WaterVapour,mass_fraction:0.01},
+                AtmosphericConstituentFraction{constituent:AtmosphericConstituent::CarbonDioxide,mass_fraction:0.0006},
+            ],
+            cloud_condensate_mass_fraction:Some(0.0),cloud_particle_radius_m:None,
+            cloud_particle_density_kg_m3:None,layer_count:Some(16),
+        }).unwrap();
+        let template=sample();
+        let input=build_line_by_line_input_from_calibration(
+            "adapter-earth",&calibration,&atmosphere,288.0,
+            StellarBlackbodyBoundary{effective_temperature_k:5772.0,radius_m:6.957e8},
+            1.495978707e11,&template.catalogue,
+            LineByLineSpectralGridSpec{minimum_wavenumber_cm:30.0,maximum_wavenumber_cm:40.0,sample_count:201},
+        ).unwrap();
+        assert_eq!(input.layers.len(),16);
+        assert_eq!(input.frequency_grid_hz.len(),201);
+        assert!(input.incident_spectral_flux_w_m2_hz.iter().all(|flux|*flux>0.0));
+        for layer in &input.layers {
+            let sum=layer.composition.iter().map(|item|item.mass_fraction).sum::<f64>();
+            assert!((sum-1.0).abs()<1.0e-9);
+        }
+        let result=solve_line_by_line_transmission(&input).unwrap();
+        assert!(result.absorbed_band_flux_w_m2>0.0);
+        assert!(result.outgoing_thermal_band_flux_w_m2>0.0);
     }
 
     #[test]
