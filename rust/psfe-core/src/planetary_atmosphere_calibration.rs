@@ -285,7 +285,12 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
             "Hydrostatic layer thickness integrates the spherical inverse-square gravity field iteratively at each layer midpoint; atmospheric self-gravity is negligible in this column closure.".into(),
             if spherical_hydrostatic_fallback_used { "At least one layer was too extended or weakly bound for the spherical hydrostatic iteration to converge; that layer retains a finite surface-gravity approximation and should be interpreted together with atmospheric escape diagnostics.".into() } else { "Spherical hydrostatic integration converged for all resolved layers.".into() },
             if pressure_boundary_is_reference { "Bodies without a solid lower boundary use a 1-bar reference level; the entire gas envelope mass is not interpreted as a solid-surface pressure column.".into() } else { "For solid-surface bodies, the hydrostatic column is derived from the retained atmospheric mass and surface gravity.".into() },
-            "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are not resolved.".into(),
+            if pressure > 1.0e8 || collision_induced_depth >= 199.999 {
+                "The lower-boundary pressure exceeds 100 MPa or collision-induced opacity reached its reduced-order ceiling; non-ideal dense-fluid equations of state, pressure-induced phase changes and high-pressure CIA spectroscopy are unresolved, so deep-boundary temperature is diagnostic rather than a precision prediction.".into()
+            } else {
+                "The pressure column remains within the current reduced-order dense-gas calibration range; non-ideal high-pressure fluid effects may still matter for unusually massive envelopes.".into()
+            },
+            "Cloud extinction uses geometric-optics spherical-particle cross sections with explicit effective radius and density; particle-size distributions, sedimentation and cloud coverage are represented only by the provisional bulk rainout closure.".into(),
             "The model is calibrated for static procedural classification. It does not evolve weather or atmospheric chemistry during gameplay.".into(),
         ],
     })
@@ -375,6 +380,29 @@ mod tests {
         assert!((650.0..=800.0).contains(&surface), "Venus-like reference surface temperature was {surface} K");
         assert!(result.collision_induced_optical_depth > 100.0);
     }
+    #[test]
+    fn high_pressure_dense_atmosphere_reports_non_ideal_eos_limit() {
+        let result = calibrate_atmosphere(&AtmosphericCalibrationInput {
+            body_id: "dense-envelope".into(),
+            body_mass_kg: 5.9722e24,
+            body_radius_m: 6.371e6,
+            atmosphere_mass_kg: 6.0e21,
+            equilibrium_temperature_k: 200.0,
+            surface_boundary_available: true,
+            composition: vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.75 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25 },
+            ],
+            cloud_condensate_mass_fraction: Some(0.0),
+            cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None,
+            layer_count: Some(16),
+        }).unwrap();
+        assert!(result.surface_pressure_pa > 1.0e8);
+        assert!(result.collision_induced_optical_depth >= 199.999);
+        assert!(result.caveats.iter().any(|c| c.contains("non-ideal dense-fluid equations of state")));
+    }
+
     #[test]
     fn composition_changes_opacity_and_cloud_particles_add_extinction() {
         let mut input = earth();
