@@ -1729,7 +1729,7 @@ mod tests {
         let composition = PostProcessingComposition {
             iron: 0.32, silicates: 0.48, water_ice: 0.15, carbonaceous: 0.05,
         };
-        let atmosphere = test_atmosphere(5.15e18, 5.0e16, 1.0e15, 5.10e18);
+        let atmosphere = test_atmosphere(5.15e18, 5.0e16, 1.0e15, 5.099e18);
         let classification = test_classification(atmosphere.atmospheric_mass_kg, &composition);
         let result = assess_surface_environment(
             &classification, &atmosphere, EARTH_MASS_KG + atmosphere.atmospheric_mass_kg,
