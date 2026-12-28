@@ -1018,58 +1018,105 @@ pub fn apply_circumplanetary_gas_accretion(
         body.circumplanetary_gas_accreted_kg += added;
         body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
         body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
-        body.interior = model_planetary_interior(&InteriorModelInput {
-            id: body.id.clone(), total_mass_kg: total_mass,
-            gas_envelope_mass_fraction: total_atmosphere / total_mass,
-            solid_composition: SolidCompositionFractions::from(&body.solid_composition),
-            surface_temperature_k: atmosphere.equilibrium_temperature_k,
-            mean_geothermal_gradient_k_per_m: None, radial_shell_count_per_layer: None,
-            maximum_compression_iterations: None,
-        })?;
-        body.interior_phase_profile = crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&body.interior)?;
-        body.structure = build_structure(&body.id, &body.interior, atmosphere, &body.solid_composition)?;
-        let (density, radius) = estimate_bulk_density_and_radius(
-            total_mass,
-            atmosphere.solid_mass_kg,
-            atmosphere.atmospheric_mass_kg,
-            body.interior.bulk_density_kg_m3,
-            atmosphere.equilibrium_temperature_k,
+        let interior_input=InteriorModelInput{
+            id:body.id.clone(),total_mass_kg:total_mass,
+            gas_envelope_mass_fraction:total_atmosphere/total_mass,
+            solid_composition:SolidCompositionFractions::from(&body.solid_composition),
+            surface_temperature_k:atmosphere.equilibrium_temperature_k,
+            mean_geothermal_gradient_k_per_m:None,radial_shell_count_per_layer:None,
+            maximum_compression_iterations:None,
+        };
+        let mut interior=model_planetary_interior(&interior_input)?;
+        let mut interior_phase_profile=crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&interior)?;
+        let mut structure=build_structure(&body.id,&interior,atmosphere,&body.solid_composition)?;
+        let (mut density,mut radius)=estimate_bulk_density_and_radius(
+            total_mass,atmosphere.solid_mass_kg,atmosphere.atmospheric_mass_kg,
+            interior.bulk_density_kg_m3,atmosphere.equilibrium_temperature_k,
         )?;
-        body.bulk_density_kg_m3 = density;
-        body.physical_radius_m = radius;
-        body.classification = classify_planet(&PlanetClassificationInput {
-            id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
-            semi_major_axis_m: body.semi_major_axis_m,
-            equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-            gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
-            solid_composition: ClassificationComposition::from(&body.solid_composition),
-            hydrostatic_equilibrium_likely: None,
+        let mut classification=classify_planet(&PlanetClassificationInput{
+            id:body.id.clone(),mass_kg:total_mass,physical_radius_m:radius,
+            semi_major_axis_m:body.semi_major_axis_m,equilibrium_temperature_k:atmosphere.equilibrium_temperature_k,
+            gas_envelope_mass_fraction:atmosphere.gas_envelope_mass_kg/total_mass,
+            solid_composition:ClassificationComposition::from(&body.solid_composition),
+            hydrostatic_equilibrium_likely:None,
         })?;
-        let mut giant_structure = build_unified_giant_structure_snapshot(
-            &body.id, &body.classification, total_mass, atmosphere.solid_mass_kg,
-            &body.solid_composition, atmosphere,
+        let mut giant_structure=build_unified_giant_structure_snapshot(
+            &body.id,&classification,total_mass,atmosphere.solid_mass_kg,&body.solid_composition,atmosphere,
         )?;
-        if let Some(giant) = &giant_structure {
-            body.physical_radius_m = giant.physical_radius_m;
-            body.bulk_density_kg_m3 = giant.bulk_density_kg_m3;
-            body.classification = classify_planet(&PlanetClassificationInput {
-                id: body.id.clone(), mass_kg: total_mass, physical_radius_m: body.physical_radius_m,
-                semi_major_axis_m: body.semi_major_axis_m,
-                equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
-                gas_envelope_mass_fraction: atmosphere.gas_envelope_mass_kg / total_mass,
-                solid_composition: ClassificationComposition::from(&body.solid_composition),
-                hydrostatic_equilibrium_likely: None,
+        if let Some(giant)=&giant_structure {
+            density=giant.bulk_density_kg_m3;radius=giant.physical_radius_m;
+            classification=classify_planet(&PlanetClassificationInput{
+                id:body.id.clone(),mass_kg:total_mass,physical_radius_m:radius,
+                semi_major_axis_m:body.semi_major_axis_m,equilibrium_temperature_k:atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction:atmosphere.gas_envelope_mass_kg/total_mass,
+                solid_composition:ClassificationComposition::from(&body.solid_composition),
+                hydrostatic_equilibrium_likely:None,
             })?;
         }
-        body.giant_structure = giant_structure.take();
-        let mut surface_environment = assess_surface_environment(
-            &body.classification, atmosphere, total_mass, body.interior.physical_radius_m, &body.solid_composition,
+        let mut surface_environment=assess_surface_environment(
+            &classification,atmosphere,total_mass,interior.physical_radius_m,&body.solid_composition,
         )?;
+        for _ in 0..4 {
+            let boundary_pressure=if surface_environment.has_accessible_solid_surface
+                && !surface_environment.pressure_boundary_is_reference {
+                surface_environment.surface_pressure_pa.max(0.0)
+            } else {0.0};
+            let boundary_temperature=if surface_environment.has_accessible_solid_surface {
+                surface_environment.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k)
+            } else {atmosphere.equilibrium_temperature_k};
+            let coupled_input=InteriorModelInput{surface_temperature_k:boundary_temperature,..interior_input.clone()};
+            let next_interior=crate::planetary_physics::model_planetary_interior_with_surface_pressure(&coupled_input,boundary_pressure)?;
+            let next_profile=crate::planetary_interior_phases::resolve_planetary_interior_phase_profile(&next_interior)?;
+            let next_structure=build_structure(&body.id,&next_interior,atmosphere,&body.solid_composition)?;
+            let (mut next_density,mut next_radius)=estimate_bulk_density_and_radius(
+                total_mass,atmosphere.solid_mass_kg,atmosphere.atmospheric_mass_kg,
+                next_interior.bulk_density_kg_m3,atmosphere.equilibrium_temperature_k,
+            )?;
+            let mut next_classification=classify_planet(&PlanetClassificationInput{
+                id:body.id.clone(),mass_kg:total_mass,physical_radius_m:next_radius,
+                semi_major_axis_m:body.semi_major_axis_m,equilibrium_temperature_k:atmosphere.equilibrium_temperature_k,
+                gas_envelope_mass_fraction:atmosphere.gas_envelope_mass_kg/total_mass,
+                solid_composition:ClassificationComposition::from(&body.solid_composition),
+                hydrostatic_equilibrium_likely:None,
+            })?;
+            let next_giant_structure=build_unified_giant_structure_snapshot(
+                &body.id,&next_classification,total_mass,atmosphere.solid_mass_kg,&body.solid_composition,atmosphere,
+            )?;
+            if let Some(giant)=&next_giant_structure {
+                next_density=giant.bulk_density_kg_m3;next_radius=giant.physical_radius_m;
+                next_classification=classify_planet(&PlanetClassificationInput{
+                    id:body.id.clone(),mass_kg:total_mass,physical_radius_m:next_radius,
+                    semi_major_axis_m:body.semi_major_axis_m,equilibrium_temperature_k:atmosphere.equilibrium_temperature_k,
+                    gas_envelope_mass_fraction:atmosphere.gas_envelope_mass_kg/total_mass,
+                    solid_composition:ClassificationComposition::from(&body.solid_composition),
+                    hydrostatic_equilibrium_likely:None,
+                })?;
+            }
+            let next_surface=assess_surface_environment(
+                &next_classification,atmosphere,total_mass,next_interior.physical_radius_m,&body.solid_composition,
+            )?;
+            let pressure_delta=(next_surface.surface_pressure_pa-surface_environment.surface_pressure_pa).abs()
+                /surface_environment.surface_pressure_pa.abs().max(1.0e5);
+            let old_temp=surface_environment.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k);
+            let next_temp=next_surface.estimated_surface_temperature_k.unwrap_or(atmosphere.equilibrium_temperature_k);
+            let temperature_delta=(next_temp-old_temp).abs();
+            interior=next_interior;interior_phase_profile=next_profile;structure=next_structure;
+            density=next_density;radius=next_radius;classification=next_classification;
+            giant_structure=next_giant_structure;surface_environment=next_surface;
+            if pressure_delta<1.0e-3 && temperature_delta<0.5 {break;}
+        }
         apply_water_layer_accessibility_assessment(
-            &mut surface_environment, &body.interior_phase_profile, body.interior.physical_radius_m,
+            &mut surface_environment,&interior_phase_profile,interior.physical_radius_m,
             body.solid_composition.water_ice,
         );
-        body.surface_environment = Some(surface_environment);
+        body.interior=interior;
+        body.interior_phase_profile=interior_phase_profile;
+        body.structure=structure;
+        body.bulk_density_kg_m3=density;
+        body.physical_radius_m=radius;
+        body.classification=classification;
+        body.giant_structure=giant_structure.take();
+        body.surface_environment=Some(surface_environment);
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, &body.solid_composition);
         body.giant_envelope = build_giant_envelope_snapshot(
             &body.id, &body.classification, total_mass, body.physical_radius_m, atmosphere.solid_mass_kg, &body.solid_composition, atmosphere,
