@@ -2038,8 +2038,61 @@ mod body_batch_tests {
             std::fs::write(output, serde_json::to_vec_pretty(&catalogue).unwrap())
                 .expect("write generated spectral catalogue");
         }
-        eprintln!("Imported {} real ExoMolHR H2O transitions; high-J fallback count is recorded in catalogue metadata.",
-            catalogue.lines.len());
+
+        // Exercise the imported lines in an H2/He-dominated atmosphere at 0.1-1 bar,
+        // where the ExoMol collider broadening reference data are applicable.
+        let spectral_grid = (0..1024).map(|index| {
+            let wavenumber = 450.0 + 150.0 * index as f64 / 1023.0;
+            wavenumber * 100.0 * C
+        }).collect::<Vec<_>>();
+        let stellar_dilution = (6.957e8_f64 / 1.495978707e11_f64).powi(2);
+        let incident = spectral_grid.iter().map(|frequency|
+            planck_hemispheric_flux_w_m2_hz(*frequency, 5772.0) * stellar_dilution
+        ).collect::<Vec<_>>();
+        let layer = LineByLineLayerInput {
+            id: "exomolhr-h2o-h2-he-validation-layer".into(),
+            top_pressure_pa: 1.0e4,
+            bottom_pressure_pa: 1.0e5,
+            temperature_k: 500.0,
+            gravity_m_s2: 10.0,
+            composition: vec![
+                crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                    constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.74,
+                },
+                crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                    constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25,
+                },
+                crate::planetary_atmosphere::AtmosphericConstituentFraction {
+                    constituent: AtmosphericConstituent::WaterVapour, mass_fraction: 0.01,
+                },
+            ],
+            continuum_optical_depth_by_frequency: vec![0.0; spectral_grid.len()],
+        };
+        let input = LineByLineInput {
+            body_id: "exomolhr-h2o-h2-he-validation".into(),
+            frequency_grid_hz: spectral_grid,
+            incident_spectral_flux_w_m2_hz: incident,
+            surface_temperature_k: Some(500.0),
+            additional_caveats: vec![
+                "Validation covers the 450-600 cm-1 H2O band only.".into(),
+                "HITRAN CIA is tested in a separate workflow; this run isolates line-by-line H2O absorption and ExoMol H2/He broadening.".into(),
+                "This 0.1-1 bar validation column is not the high-pressure preserved super-Earth atmosphere.".into(),
+            ],
+            layers: vec![layer],
+            catalogue: catalogue.clone(),
+        };
+        let spectrum = solve_line_by_line_transmission(&input)
+            .expect("real ExoMolHR lines must pass through the spectral transfer solver");
+        assert!(spectrum.applied_line_count > 0);
+        assert!(spectrum.total_optical_depth_by_frequency.iter().any(|tau| *tau > 0.0));
+        assert!(spectrum.top_of_atmosphere_transmission_by_frequency.iter().all(|value| value.is_finite() && *value >= 0.0 && *value <= 1.0));
+        assert!(spectrum.absorbed_band_flux_w_m2.is_finite() && spectrum.absorbed_band_flux_w_m2 > 0.0);
+        if let Ok(output) = std::env::var("PSFE_EXOMOLHR_SPECTRUM_OUTPUT") {
+            std::fs::write(output, serde_json::to_vec_pretty(&spectrum).unwrap())
+                .expect("write real ExoMolHR line-by-line spectrum");
+        }
+        eprintln!("Imported {} real ExoMolHR H2O transitions and applied {} lines in the 0.1-1 bar H2/He validation column.",
+            catalogue.lines.len(), spectrum.applied_line_count);
     }
 
 }
