@@ -73,6 +73,33 @@ impl From<&PostProcessingComposition> for ClassificationComposition {
 #[serde(rename_all = "kebab-case")]
 pub enum PlanetAtmospherePressureRegime { Airless, Tenuous, Thin, Moderate, Dense, Extreme }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurfaceWaterPhaseRegime {
+    NoWaterInventory,
+    NoAccessibleSurface,
+    Vapour,
+    IceIh,
+    Liquid,
+    HighPressureIce,
+    Supercritical,
+    OutsideReferenceRange,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceWaterPhaseAssessmentSnapshot {
+    pub phase: SurfaceWaterPhaseRegime,
+    pub liquid_phase_stable: bool,
+    pub water_ice_mass_fraction: f64,
+    pub surface_temperature_k: f64,
+    pub surface_pressure_pa: f64,
+    pub liquid_pressure_lower_bound_pa: Option<f64>,
+    pub liquid_pressure_upper_bound_pa: Option<f64>,
+    pub reference_model: String,
+    pub caveats: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanetSurfaceEnvironmentSnapshot {
@@ -93,6 +120,7 @@ pub struct PlanetSurfaceEnvironmentSnapshot {
     pub has_accessible_solid_surface: bool,
     pub temperate_surface_candidate: bool,
     pub surface_liquid_water_compatible: bool,
+    pub water_phase_assessment: SurfaceWaterPhaseAssessmentSnapshot,
     pub earth_like_surface_candidate: bool,
     pub caveats: Vec<String>,
 }
@@ -185,6 +213,129 @@ fn estimate_outgassing_fraction(solid_mass_kg: f64, equilibrium_temperature_k: f
         .clamp(1.0e-7, 5.0e-4)
 }
 
+/// Pure-water equilibrium phase screening based on the IAPWS melting/sublimation
+/// curves. This is a phase-boundary test, not a claim that an exposed ocean exists.
+fn assess_surface_water_phase(
+    water_ice_mass_fraction: f64,
+    has_accessible_solid_surface: bool,
+    temperature_k: f64,
+    pressure_pa: f64,
+) -> SurfaceWaterPhaseAssessmentSnapshot {
+    let source = "IAPWS R14-08(2011) melting/sublimation curves; IAPWS-95 critical point".to_owned();
+    let mut result = SurfaceWaterPhaseAssessmentSnapshot {
+        phase: SurfaceWaterPhaseRegime::NoWaterInventory,
+        liquid_phase_stable: false,
+        water_ice_mass_fraction,
+        surface_temperature_k: temperature_k,
+        surface_pressure_pa: pressure_pa,
+        liquid_pressure_lower_bound_pa: None,
+        liquid_pressure_upper_bound_pa: None,
+        reference_model: source,
+        caveats: vec![
+            "Pure-water equilibrium screening only; dissolved salts, antifreeze species, water activity and mixed volatile phases are not resolved.".into(),
+            "A liquid-compatible P-T point does not prove an exposed ocean; water-layer depth, crustal sealing, porosity and geochemical accessibility require separate interior evidence.".into(),
+            "The surface temperature and pressure are inherited from the current atmospheric model; their uncertainty propagates directly into this phase assessment.".into(),
+        ],
+    };
+    if !water_ice_mass_fraction.is_finite() || water_ice_mass_fraction < 0.01 {
+        return result;
+    }
+    if !has_accessible_solid_surface {
+        result.phase = SurfaceWaterPhaseRegime::NoAccessibleSurface;
+        return result;
+    }
+    if !temperature_k.is_finite() || !pressure_pa.is_finite() || temperature_k <= 0.0 || pressure_pa <= 0.0 {
+        result.phase = SurfaceWaterPhaseRegime::OutsideReferenceRange;
+        return result;
+    }
+    const TRIPLE_T: f64 = 273.16;
+    const TRIPLE_P_PA: f64 = 611.657;
+    const CRITICAL_T: f64 = 647.096;
+    const CRITICAL_P_PA: f64 = 22.064e6;
+    if temperature_k > 715.0 || temperature_k < 130.0 {
+        result.phase = SurfaceWaterPhaseRegime::OutsideReferenceRange;
+        return result;
+    }
+    if temperature_k >= CRITICAL_T {
+        result.phase = if pressure_pa >= CRITICAL_P_PA {
+            SurfaceWaterPhaseRegime::Supercritical
+        } else {
+            SurfaceWaterPhaseRegime::Vapour
+        };
+        return result;
+    }
+
+    // IAPWS saturation pressure for ordinary liquid water, 273.16 K to Tc.
+    let saturation_pressure = if temperature_k >= TRIPLE_T {
+        let theta = 1.0 - temperature_k / CRITICAL_T;
+        let ln_ratio = CRITICAL_T / temperature_k * (
+            -7.85951783 * theta
+            + 1.84408259 * theta.powf(1.5)
+            - 11.7866497 * theta.powi(3)
+            + 22.6807411 * theta.powf(3.5)
+            - 15.9618719 * theta.powi(4)
+            + 1.80122502 * theta.powf(7.5)
+        );
+        CRITICAL_P_PA * ln_ratio.exp()
+    } else {
+        let theta = temperature_k / TRIPLE_T;
+        TRIPLE_P_PA * (
+            -13.928169 * (1.0 - theta.powf(-1.5))
+            + 34.7078238 * (1.0 - theta.powf(-1.25))
+        ).exp()
+    };
+
+    // Reference-quality IAPWS melting-pressure equations. For 251.165–273.16 K,
+    // liquid water occupies the high-pressure interval between the ice-Ih lower
+    // boundary and the ice-III/V upper boundary.
+    let (lower, upper) = if (251.165..TRIPLE_T).contains(&temperature_k) {
+        let theta_i = temperature_k / TRIPLE_T;
+        let p_ice_i_mpa = 0.000611657 * (
+            1.0
+            - 0.626e6 * (1.0 - theta_i.powf(-3.0))
+            + 0.197135e6 * (1.0 - theta_i.powf(21.2))
+        );
+        let p_upper_mpa = if temperature_k <= 256.164 {
+            let theta = temperature_k / 251.165;
+            209.9 * (1.0 - 0.295252 * (1.0 - theta.powf(60.0)))
+        } else {
+            let theta = temperature_k / 256.164;
+            350.1 * (1.0 - 1.18721 * (1.0 - theta.powf(8.0)))
+        };
+        (p_ice_i_mpa * 1.0e6, p_upper_mpa * 1.0e6)
+    } else if temperature_k < 273.31 {
+        let theta = temperature_k / 256.164;
+        (saturation_pressure, 350.1 * (1.0 - 1.18721 * (1.0 - theta.powf(8.0))) * 1.0e6)
+    } else if temperature_k < 355.0 {
+        let theta = temperature_k / 273.31;
+        (saturation_pressure, 632.4 * (1.0 - 1.07476 * (1.0 - theta.powf(4.6))) * 1.0e6)
+    } else {
+        let theta = temperature_k / 355.0;
+        let ln_ratio = 1.73683 * (1.0 - theta.powf(-1.0))
+            - 0.0544606 * (1.0 - theta.powf(5.0))
+            + 0.806106e-7 * (1.0 - theta.powf(22.0));
+        (saturation_pressure, 2216.0e6 * ln_ratio.exp())
+    };
+    result.liquid_pressure_lower_bound_pa = Some(lower);
+    result.liquid_pressure_upper_bound_pa = Some(upper);
+
+    result.phase = if pressure_pa < saturation_pressure {
+        SurfaceWaterPhaseRegime::Vapour
+    } else if temperature_k < 251.165 {
+        SurfaceWaterPhaseRegime::IceIh
+    } else if temperature_k < TRIPLE_T && pressure_pa < lower {
+        SurfaceWaterPhaseRegime::IceIh
+    } else if pressure_pa <= upper && pressure_pa >= lower {
+        SurfaceWaterPhaseRegime::Liquid
+    } else if pressure_pa > upper {
+        SurfaceWaterPhaseRegime::HighPressureIce
+    } else {
+        SurfaceWaterPhaseRegime::Vapour
+    };
+    result.liquid_phase_stable = result.phase == SurfaceWaterPhaseRegime::Liquid;
+    result
+}
+
 fn assess_surface_environment(
     classification: &PlanetClassificationResult,
     atmosphere: &AtmosphereEvolutionSnapshot,
@@ -247,8 +398,10 @@ fn assess_surface_environment(
     let radius_earth = radius_m / 6.371e6;
     let temperate = has_solid_surface && has_atmosphere && pressure >= 1.0e4
         && (250.0..=340.0).contains(&temperature);
-    let water_compatible = has_solid_surface && has_atmosphere && composition.water_ice >= 0.01
-        && temperature >= 273.0 && temperature <= 373.0 && pressure >= 611.0;
+    let water_phase_assessment = assess_surface_water_phase(
+        composition.water_ice, has_solid_surface, temperature, pressure,
+    );
+    let water_compatible = water_phase_assessment.liquid_phase_stable;
     let earth_like = has_solid_surface && (0.5..=2.0).contains(&mass_earth)
         && (0.8..=1.25).contains(&radius_earth)
         && (3.0e4..=3.0e5).contains(&pressure)
@@ -273,12 +426,14 @@ fn assess_surface_environment(
         has_accessible_solid_surface: has_solid_surface,
         temperate_surface_candidate: temperate,
         surface_liquid_water_compatible: water_compatible,
+        water_phase_assessment,
         earth_like_surface_candidate: earth_like,
         caveats: vec![
             "Planet class is based on bulk composition and H/He envelope; atmosphere presence and pressure are independent properties.".into(),
             if pressure_boundary_is_reference { "Gas and ice giants report pressure at a 1-bar reference level because they have no solid surface; total envelope mass is not treated as a surface column.".into() } else { "Solid-surface pressure is derived hydrostatically from retained atmospheric mass and surface gravity.".into() },
             "Surface temperature uses composition-weighted grey opacity, pressure broadening and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
-            "Liquid-water compatibility and Earth-like status are candidate flags only; oceans, surface chemistry, clouds, photochemistry, magnetic shielding and long-term climate stability are not resolved.".into(),
+            "Liquid-water compatibility uses pure-water IAPWS P-T phase boundaries; it indicates thermodynamic compatibility, not proof of an exposed ocean or habitable conditions.".into(),
+            "Water-layer depth, crustal sealing, salinity, water activity, high-pressure fluid mixtures and geochemical accessibility are not resolved.".into(),
             if has_solid_surface { "A solid surface is treated as accessible for this bulk class; topography, pressure-dependent phase changes and local surface weather are not resolved.".into() }
             else { "A deep volatile/H/He envelope has no accessible solid surface in this assessment; equilibrium temperature is reported instead of a solid-surface temperature.".into() },
         ],
@@ -1272,6 +1427,34 @@ mod tests {
         assert_eq!(effectively_airless.pressure_regime, PlanetAtmospherePressureRegime::Airless);
         assert!(!effectively_airless.atmosphere_present);
         assert!(effectively_airless.atmospheric_calibration.layers.is_empty());
+    }
+
+    #[test]
+    fn high_pressure_super_earth_conditions_can_support_liquid_water() {
+        let assessment = assess_surface_water_phase(0.15, true, 493.6566389870146, 1.6567196265e9);
+        assert_eq!(assessment.phase, SurfaceWaterPhaseRegime::Liquid);
+        assert!(assessment.liquid_phase_stable);
+        assert!(assessment.liquid_pressure_lower_bound_pa.unwrap() < 1.6567196265e9);
+        assert!(assessment.liquid_pressure_upper_bound_pa.unwrap() > 1.6567196265e9);
+        assert!((assessment.liquid_pressure_upper_bound_pa.unwrap() / 1.0e9 - 4.54).abs() < 0.03);
+    }
+
+    #[test]
+    fn high_pressure_ice_and_supercritical_water_are_not_marked_liquid() {
+        let ice = assess_surface_water_phase(0.15, true, 493.6566389870146, 6.0e9);
+        assert_eq!(ice.phase, SurfaceWaterPhaseRegime::HighPressureIce);
+        assert!(!ice.liquid_phase_stable);
+        let supercritical = assess_surface_water_phase(0.15, true, 700.0, 30.0e6);
+        assert_eq!(supercritical.phase, SurfaceWaterPhaseRegime::Supercritical);
+        assert!(!supercritical.liquid_phase_stable);
+    }
+
+    #[test]
+    fn water_inventory_and_accessible_surface_are_required() {
+        let dry = assess_surface_water_phase(0.001, true, 300.0, 1.0e5);
+        assert_eq!(dry.phase, SurfaceWaterPhaseRegime::NoWaterInventory);
+        let buried = assess_surface_water_phase(0.15, false, 300.0, 1.0e5);
+        assert_eq!(buried.phase, SurfaceWaterPhaseRegime::NoAccessibleSurface);
     }
 
     #[test]
