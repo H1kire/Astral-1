@@ -11,6 +11,7 @@ use crate::planetary_atmosphere::AtmosphericConstituent;
 const K_B: f64 = 1.380649e-23;
 const H: f64 = 6.62607015e-34;
 const C: f64 = 299_792_458.0;
+const PI: f64 = std::f64::consts::PI;
 const AVOGADRO: f64 = 6.02214076e23;
 const STANDARD_ATMOSPHERE_PA: f64 = 101_325.0;
 const SQRT_2_LN_2: f64 = 1.1774100225154747;
