@@ -367,6 +367,11 @@ fn assess_surface_water_phase(
     result
 }
 
+/// Only a small fraction of equilibrium condensate remains suspended after
+/// sedimentation; the rest is treated as rainout in this reduced-order closure.
+const SUSPENDED_CLOUD_CONDENSATE_FRACTION: f64 = 1.0e-3;
+const EFFECTIVE_CLOUD_PARTICLE_RADIUS_M: f64 = 1.0e-4;
+
 /// Estimate the mass-weighted equilibrium cloud condensate fraction in the
 /// calibrated pressure-coordinate column. This connects the retained volatile
 /// inventory to the existing saturation model instead of silently assuming a
@@ -454,7 +459,7 @@ fn estimate_equilibrium_cloud_condensate_fraction(
     if !condensed_mass.is_finite() || condensed_mass < 0.0 || total_column_mass <= 0.0 {
         return Err("Cloud calibration produced an invalid condensate mass ledger.".into());
     }
-    Ok((condensed_mass / total_column_mass).clamp(0.0, 1.0))
+    Ok((condensed_mass / total_column_mass * SUSPENDED_CLOUD_CONDENSATE_FRACTION).clamp(0.0, 1.0))
 }
 
 fn assess_surface_environment(
@@ -507,8 +512,9 @@ fn assess_surface_environment(
         body_id: classification.id.clone(), body_mass_kg: total_mass_kg, body_radius_m: radius_m,
         atmosphere_mass_kg: atmosphere_mass, equilibrium_temperature_k: atmosphere.equilibrium_temperature_k,
         surface_boundary_available: has_solid_surface, composition: calibrated_composition,
-        cloud_condensate_mass_fraction: Some(0.0), cloud_particle_radius_m: None,
-        cloud_particle_density_kg_m3: None, layer_count: Some(16),
+        cloud_condensate_mass_fraction: Some(0.0),
+        cloud_particle_radius_m: Some(EFFECTIVE_CLOUD_PARTICLE_RADIUS_M),
+        cloud_particle_density_kg_m3: Some(1_000.0), layer_count: Some(16),
     };
     // First resolve the gas-only thermal profile, then evaluate water/CO2 saturation
     // against its actual pressure and temperature layers. Recalibrate once with the
@@ -569,7 +575,7 @@ fn assess_surface_environment(
             if pressure_boundary_is_reference { "Gas and ice giants report pressure at a 1-bar reference level because they have no solid surface; total envelope mass is not treated as a surface column.".into() } else { "Solid-surface pressure is derived hydrostatically from retained atmospheric mass and surface gravity.".into() },
             "Surface temperature uses composition-weighted grey opacity, pressure broadening, equilibrium water/CO2 cloud condensate and a dry-adiabatic vertical closure; line-by-line transfer and moist convection remain outside this model.".into(),
             if atmospheric_calibration.cloud_optical_depth > 0.0 {
-                "Cloud optical depth is derived from equilibrium water/CO2 condensate in the calibrated pressure-temperature layers; particle-size distributions and cloud coverage remain unresolved.".into()
+                "Cloud optical depth is derived from equilibrium water/CO2 condensate; only 0.1% is retained in the optically active suspended column as a provisional sedimentation/rainout closure, while particle-size distributions and cloud coverage remain unresolved.".into()
             } else {
                 "The supplied retained volatile inventory and resolved temperature profile produced no equilibrium water/CO2 condensate; cloud optical depth is therefore zero rather than synthetically populated.".into()
             },
@@ -1740,6 +1746,8 @@ mod tests {
             "a cool water-bearing atmospheric column should form equilibrium condensate");
         assert!(result.atmospheric_calibration.total_optical_depth
             > result.atmospheric_calibration.gas_optical_depth);
+        assert!(result.atmospheric_calibration.cloud_optical_depth < 5.0,
+            "the provisional rainout closure must prevent the equilibrium condensate inventory from becoming an optically opaque whole-column cloud");
     }
 
     #[test]
