@@ -558,10 +558,17 @@ pub struct StellarBlackbodyBoundary {
     pub radius_m: f64,
 }
 
-pub fn build_line_by_line_input_from_calibration(
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LineByLineAtmosphereInventory {
+    pub atmospheric_mass_kg: f64,
+    pub species_mass_kg: crate::planetary_atmosphere::AtmosphericMassInventory,
+}
+
+pub fn build_line_by_line_input_from_calibration_inventory(
     body_id:&str,
     calibration:&crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
-    atmosphere:&crate::planetary_atmosphere::AtmosphereEvolutionSnapshot,
+    atmosphere:&LineByLineAtmosphereInventory,
     surface_temperature_k:f64,
     stellar:StellarBlackbodyBoundary,
     orbital_distance_m:f64,
@@ -624,6 +631,26 @@ pub fn build_line_by_line_input_from_calibration(
         incident_spectral_flux_w_m2_hz,surface_temperature_k:Some(surface_temperature_k),
         additional_caveats:Vec::new(),layers,catalogue:catalogue.clone(),
     })
+}
+
+pub fn build_line_by_line_input_from_calibration(
+    body_id:&str,
+    calibration:&crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
+    atmosphere:&crate::planetary_atmosphere::AtmosphereEvolutionSnapshot,
+    surface_temperature_k:f64,
+    stellar:StellarBlackbodyBoundary,
+    orbital_distance_m:f64,
+    catalogue:&SpectroscopicLineCatalog,
+    grid:LineByLineSpectralGridSpec,
+)->Result<LineByLineInput,String>{
+    let inventory = LineByLineAtmosphereInventory {
+        atmospheric_mass_kg: atmosphere.atmospheric_mass_kg,
+        species_mass_kg: atmosphere.species_mass_kg.clone(),
+    };
+    build_line_by_line_input_from_calibration_inventory(
+        body_id, calibration, &inventory, surface_temperature_k,
+        stellar, orbital_distance_m, catalogue, grid,
+    )
 }
 
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
@@ -1711,6 +1738,76 @@ mod tests {
     }
 }
 
+
+/// Calibration-backed request used by persisted planet and satellite passports.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LineByLineCalibratedBodyRequest {
+    pub body_id: String,
+    pub calibration: crate::planetary_atmosphere_calibration::AtmosphericCalibrationSnapshot,
+    pub atmosphere: LineByLineAtmosphereInventory,
+    pub surface_temperature_k: Option<f64>,
+    pub stellar: StellarBlackbodyBoundary,
+    pub orbital_distance_m: f64,
+    pub spectral_grid: LineByLineSpectralGridSpec,
+}
+
+/// Run line-by-line transfer directly from exported planet/moon atmospheric passports.
+pub fn run_line_by_line_calibrated_body_batch(
+    requests: &[LineByLineCalibratedBodyRequest],
+    catalogue: &SpectroscopicLineCatalog,
+) -> Vec<LineByLineBodyResult> {
+    requests.iter().map(|request| {
+        let surface_temperature = request.surface_temperature_k
+            .or(request.calibration.estimated_surface_temperature_k)
+            .unwrap_or(request.calibration.equilibrium_temperature_k);
+        let built = build_line_by_line_input_from_calibration_inventory(
+            &request.body_id, &request.calibration, &request.atmosphere,
+            surface_temperature, request.stellar, request.orbital_distance_m,
+            catalogue, request.spectral_grid,
+        ).map(|mut input| {
+            if request.calibration.atmosphere_present
+                && request.calibration.surface_pressure_pa > 100.0 * STANDARD_ATMOSPHERE_PA {
+                input.additional_caveats.push(
+                    "Collider broadening is referenced near 1 bar and is extrapolated far beyond that reference in this high-pressure atmosphere; this spectrum is a screening result, not a validated dense-fluid line shape.".into()
+                );
+            }
+            let represented = catalogue.species.iter().map(|item| item.species)
+                .collect::<std::collections::BTreeSet<_>>();
+            let missing = input.layers.iter().flat_map(|layer| layer.composition.iter())
+                .filter(|item| item.mass_fraction > 1.0e-8
+                    && !represented.contains(&item.constituent)
+                    && item.constituent != crate::planetary_atmosphere::AtmosphericConstituent::Hydrogen
+                    && item.constituent != crate::planetary_atmosphere::AtmosphericConstituent::Helium)
+                .map(|item| format!("{:?}", item.constituent))
+                .collect::<std::collections::BTreeSet<_>>();
+            if !missing.is_empty() {
+                input.additional_caveats.push(format!(
+                    "Atmospheric absorbers not represented in this catalogue and omitted from line absorption: {}.",
+                    missing.into_iter().collect::<Vec<_>>().join(", ")
+                ));
+            }
+            input
+        });
+        match built.and_then(|input| solve_line_by_line_transmission(&input)) {
+            Ok(snapshot) => {
+                let status = if snapshot.layers.is_empty() {
+                    "transparent-or-airless"
+                } else {
+                    "line-by-line-complete-for-catalogue-band"
+                };
+                LineByLineBodyResult {
+                    body_id: request.body_id.clone(), status: status.into(),
+                    caveats: snapshot.caveats.clone(), snapshot: Some(snapshot), error: None,
+                }
+            }
+            Err(error) => LineByLineBodyResult {
+                body_id: request.body_id.clone(), status: "failed".into(),
+                snapshot: None, error: Some(error.clone()), caveats: vec![error],
+            },
+        }
+    }).collect()
+}
 
 /// One generated body's irradiation and atmospheric passport for the shared spectral batch.
 /// A missing/airless profile is still processed as a transparent body.
