@@ -36,8 +36,8 @@ fn metadata(
 
 fn stellar_blackbody_flux(frequency_hz:f64)->f64{
     let temperature=5772.0;
-    let radius=6.957e8;
-    let distance=1.495978707e11;
+    let radius: f64 = 6.957e8;
+    let distance: f64 = 1.495978707e11;
     let x=H*frequency_hz/(K_B*temperature);
     let planck=PI*(2.0*H*frequency_hz.powi(3)/C.powi(2))/(x.exp()-1.0);
     planck*(radius/distance).powi(2)
