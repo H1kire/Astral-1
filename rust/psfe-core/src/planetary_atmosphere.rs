@@ -2,6 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 const G:f64=6.67430e-11;
+/// Provisional fraction of equilibrium condensate retained in the optically active
+/// cloud column after rapid sedimentation/rainout.
+pub const CLOUD_SUSPENDED_CONDENSATE_FRACTION: f64 = 1.0e-3;
+/// Effective grey-cloud particle radius used by the static atmospheric calibration.
+pub const EFFECTIVE_CLOUD_PARTICLE_RADIUS_M: f64 = 1.0e-4;
+pub const EFFECTIVE_CLOUD_PARTICLE_DENSITY_KG_M3: f64 = 1_000.0;
 const K_B:f64=1.380649e-23;
 const M_P:f64=1.67262192369e-27;
 const SIGMA:f64=5.670374419e-8;
@@ -944,7 +950,8 @@ pub fn build_atmospheric_cloud_profile_coupling(
             return Err("Atmospheric profile layer has invalid hydrostatic mass.".into());
         }
         profile_layer.cloud_condensate_mass_fraction =
-            condensation_layer.total_condensate_mass_kg / layer_mass;
+            condensation_layer.total_condensate_mass_kg / layer_mass
+                * CLOUD_SUSPENDED_CONDENSATE_FRACTION;
         if !profile_layer.cloud_condensate_mass_fraction.is_finite()
             || !(0.0..=1.0).contains(&profile_layer.cloud_condensate_mass_fraction)
         {
@@ -956,7 +963,7 @@ pub fn build_atmospheric_cloud_profile_coupling(
         profile,
         condensation,
         caveats: vec![
-            "Cloud condensate fractions are derived from the supplied equilibrium layer inventories and embedded in the static vertical profile.".into(),
+            "Cloud condensate fractions are derived from equilibrium layer inventories; 0.1% is retained in the optically active suspended column and the remainder is treated as rapid sedimentation/rainout in this provisional static closure.".into(),
             "Gas composition fractions remain caller-supplied; the coupling does not perform atmospheric chemistry or vertical resupply after condensation.".into(),
             "Condensation remains a reduced-order equilibrium closure, not time-dependent cloud microphysics, precipitation or radiative feedback.".into(),
             "The resulting profile is generation data for rendering. Astral-1 does not evolve clouds or atmospheric layers at runtime.".into(),
@@ -1008,7 +1015,8 @@ mod cloud_profile_coupling_tests {
             let expected = condensation_layer.total_condensate_mass_kg
                 / (profile_layer.bottom_pressure_pa - profile_layer.top_pressure_pa)
                 * result.profile.surface_gravity_m_per_s2
-                / (4.0 * PI * super::vertical_profile_tests::sample().body_radius_m.powi(2));
+                / (4.0 * PI * super::vertical_profile_tests::sample().body_radius_m.powi(2))
+                * CLOUD_SUSPENDED_CONDENSATE_FRACTION;
             assert!((profile_layer.cloud_condensate_mass_fraction - expected).abs() < 1.0e-12);
         }
     }
