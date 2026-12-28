@@ -104,7 +104,10 @@ pub fn run_giant_planet_generation_pipeline(
                     body_mass_kg: giant_structure.total_mass_kg,
                     body_radius_m: giant_structure.physical_radius_m,
                     atmosphere_mass_kg: clouds.profile.atmospheric_mass_kg,
-                    equilibrium_temperature_k: clouds.profile.surface_temperature_k.max(10.0),
+                    equilibrium_temperature_k: input.atmosphere_clouds.as_ref()
+                        .map(|value| value.profile.surface_temperature_k)
+                        .unwrap_or(input.structure.equilibrium_temperature_k)
+                        .max(10.0),
                     surface_boundary_available: false,
                     composition: reference_layer.composition.clone(),
                     cloud_condensate_mass_fraction: Some(cloud_fraction),
@@ -129,7 +132,9 @@ pub fn run_giant_planet_generation_pipeline(
             return Err("Giant radiative and convective atmosphere body IDs must match the unified structure.".into());
         }
         if let Some(clouds) = &atmosphere_clouds {
-            let surface_temperature = clouds.profile.surface_temperature_k;
+            let surface_temperature = input.atmosphere_clouds.as_ref()
+                .map(|value| value.profile.surface_temperature_k)
+                .unwrap_or(input.structure.equilibrium_temperature_k);
             if (radiative_input.radiative.surface_temperature_k - surface_temperature).abs()
                 > 1.0e-5 * surface_temperature.abs().max(1.0)
             {
