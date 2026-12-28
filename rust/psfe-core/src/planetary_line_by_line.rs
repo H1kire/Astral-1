@@ -672,6 +672,51 @@ fn line_broadening_hwhm(
 }
 
 /// Resolve monochromatic absorption transition-by-transition in each hydrostatic layer.
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="camelCase")]
+pub struct LineByLineSummarySnapshot {
+    pub body_id:String,
+    pub catalogue_id:String,
+    pub catalogue_source:String,
+    pub spectral_band_minimum_wavenumber_cm:f64,
+    pub spectral_band_maximum_wavenumber_cm:f64,
+    pub line_count:usize,
+    pub applied_line_count:usize,
+    pub mean_transmission:f64,
+    pub maximum_optical_depth:f64,
+    pub absorbed_band_flux_w_m2:f64,
+    pub outgoing_thermal_band_flux_w_m2:f64,
+    pub downward_thermal_band_flux_w_m2:f64,
+    pub integrated_absorbed_fraction:f64,
+    pub used_foreign_broadening_fallback:bool,
+    pub caveats:Vec<String>,
+}
+
+impl LineByLineSnapshot {
+    pub fn summary(&self)->LineByLineSummarySnapshot {
+        let minimum=self.frequency_grid_hz.first().copied().unwrap_or(0.0)/(100.0*C);
+        let maximum=self.frequency_grid_hz.last().copied().unwrap_or(0.0)/(100.0*C);
+        let mean_transmission=if self.top_of_atmosphere_transmission_by_frequency.is_empty(){1.0}
+            else{self.top_of_atmosphere_transmission_by_frequency.iter().sum::<f64>()
+                /self.top_of_atmosphere_transmission_by_frequency.len() as f64};
+        let maximum_optical_depth=self.total_optical_depth_by_frequency.iter().copied()
+            .fold(0.0_f64,f64::max);
+        LineByLineSummarySnapshot{
+            body_id:self.body_id.clone(),catalogue_id:self.catalogue_id.clone(),
+            catalogue_source:self.catalogue_source.clone(),
+            spectral_band_minimum_wavenumber_cm:minimum,spectral_band_maximum_wavenumber_cm:maximum,
+            line_count:self.line_count,applied_line_count:self.applied_line_count,
+            mean_transmission,maximum_optical_depth,
+            absorbed_band_flux_w_m2:self.absorbed_band_flux_w_m2,
+            outgoing_thermal_band_flux_w_m2:self.outgoing_thermal_band_flux_w_m2,
+            downward_thermal_band_flux_w_m2:self.downward_thermal_band_flux_w_m2,
+            integrated_absorbed_fraction:self.integrated_absorbed_fraction,
+            used_foreign_broadening_fallback:self.used_foreign_broadening_fallback,
+            caveats:self.caveats.clone(),
+        }
+    }
+}
+
 pub fn solve_line_by_line_transmission(input: &LineByLineInput) -> Result<LineByLineSnapshot, String> {
     if input.body_id.trim().is_empty() { return Err("bodyId must not be empty.".into()); }
     if input.catalogue.catalogue_id.trim().is_empty() || input.catalogue.source.trim().is_empty()
