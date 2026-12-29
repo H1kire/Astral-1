@@ -19,7 +19,9 @@ const M_SUN:f64=1.98847e30;
 /// Solar-like stars: 100 Myr; early M dwarfs: ~470-500 Myr; mid/late M dwarfs: ~2.3 Gyr.
 /// M-dwarf anchors follow the broad X-UV activity-age relation in Engle,
 /// "Living with a Red Dwarf" (doi:10.3847/1538-4357/ad0840).
-/// The interpolation is deliberately coarse and does not resolve initial rotation.
+/// The mid/late-M value is a population-level nominal timescale, not a per-star
+/// prediction: fully convective late-M stars can remain active substantially longer.
+/// Initial rotation dispersion, activity cycles and flares are not resolved.
 pub fn estimate_xuv_saturation_duration_seconds(stellar_mass_kg:f64)->f64{
  let mass_solar=(stellar_mass_kg/M_SUN).clamp(0.01,3.0);
  let log_interpolate=|mass:f64,mass_low:f64,mass_high:f64,years_low:f64,years_high:f64|{
@@ -255,7 +257,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  Ok(AtmosphereEvolutionSnapshot{id:i.id.clone(),final_age_seconds:i.stellar_age_at_start_seconds+i.evolution_duration_seconds,solid_mass_kg:solid,final_planet_mass_kg:pm,atmospheric_mass_kg:am,gas_envelope_mass_kg:a.hydrogen_helium_kg,secondary_atmosphere_mass_kg:secondary,species_mass_kg:a.clone(),gas_captured_kg:captured,runaway_gas_captured_kg:runaway_captured,runaway_accretion_started:runaway_start.is_some(),critical_core_mass_kg,runaway_start_time_seconds:runaway_start,final_envelope_opacity_factor:final_opacity_factor,outgassing_fraction:i.outgassing_fraction,outgassed_volatile_mass_kg:outgas,mass_escaped_kg:escaped,mass_stripped_by_impact_kg:stripped,mass_conservation_error_kg:accounted-(solid+am),equilibrium_temperature_k:eq,surface_pressure_pa:pressure,atmospheric_scale_height_m:scale,mean_molecular_mass_kg:mean,xuv_saturation_duration_seconds:sat,jeans_parameter:jeans,history:hist,integration_step_count:steps,caveats:vec![
  "The configured envelope/core ratio is the pre-runaway crossover threshold. Cores above the temperature-dependent critical mass may enter self-gravitating runaway growth, limited by local disk supply and the finite allocated gas reservoir.".into(),
  "Runaway cooling uses envelope-mass and volatile-opacity feedback; gas supply is additionally reduced as the growing planet deepens its disk gap. These are reduced-order closures, not a radiation-hydrodynamic or wavelength-resolved opacity solver.".into(),
- "XUV luminosity uses a saturated bolometric fraction and a coarse stellar-mass-dependent saturation lifetime; initial rotation dispersion, flares and separate X-ray/UV activity histories are not resolved. The post-saturation decline remains a power-law approximation.".into(),
+ "XUV luminosity uses a saturated bolometric fraction and a coarse stellar-mass-dependent saturation lifetime. The ~2.3 Gyr mid/late-M value is a population-level nominal timescale; some fully convective late-M stars may remain active substantially longer. Initial rotation dispersion, activity cycles, flares and separate X-ray/UV histories are not resolved. The post-saturation decline remains a power-law approximation.".into(),
  "The energy-limited rate sets the total escape ceiling, while species selectivity uses relative Jeans particle fluxes at the equilibrium temperature as an exobase proxy. Hydrodynamic crossover, diffusion-limited escape and an independently resolved upper-atmosphere temperature are not modeled; heavy-species retention is therefore a reduced-order screen.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
@@ -338,6 +340,15 @@ mod tests{
   evolution.xuv_saturation_duration_seconds=Some(mid_late_m);
   let snapshot=evolve_planetary_atmosphere(&evolution).unwrap();
   assert_eq!(snapshot.xuv_saturation_duration_seconds,mid_late_m);
+ }
+ #[test]fn xuv_saturation_lifetime_is_continuous_at_empirical_mass_bin_boundaries(){
+  for boundary in [0.35*M_SUN,0.6*M_SUN]{
+   let below=estimate_xuv_saturation_duration_seconds(boundary*(1.0-1.0e-9));
+   let at=estimate_xuv_saturation_duration_seconds(boundary);
+   let above=estimate_xuv_saturation_duration_seconds(boundary*(1.0+1.0e-9));
+   assert!((below/at-1.0).abs()<1.0e-7,"below boundary {boundary}: {below} vs {at}");
+   assert!((above/at-1.0).abs()<1.0e-7,"above boundary {boundary}: {above} vs {at}");
+  }
  }
  #[test]fn mid_late_m_dwarf_remains_xuv_saturated_after_solar_like_activity_declines(){
   let age=500.0e6*YEAR;
