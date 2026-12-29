@@ -527,13 +527,30 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     // Replace fixed post-MS mass-loss fractions with integrated, phase-specific
     // wind budgets. The phase durations and L/R shapes remain game-scale fits.
     let post_ms_base_mass_solar = m0 * (1.0 - ms_wind_fraction);
+    // Winds remove the envelope, not the degenerate core. Reserve a small
+    // residual envelope for the final WD ejection / core-collapse event.
+    let remnant_mass_solar = if m0 < 7.0 {
+        wd_mass(m0).min(post_ms_base_mass_solar)
+    } else if m0 < 25.0 {
+        clamp(1.25 + 0.035 * (m0 - 8.0), 1.25, 2.2)
+    } else {
+        0.0
+    };
+    let envelope_ejection_reserve_solar = if m0 < 7.0 { 0.01 }
+        else if m0 < 25.0 { 0.05 } else { 0.0 };
+    let maximum_post_ms_wind_loss_solar = if remnant_mass_solar > 0.0 {
+        (post_ms_base_mass_solar - remnant_mass_solar - envelope_ejection_reserve_solar)
+            .max(0.0)
+    } else {
+        post_ms_base_mass_solar * 0.95
+    };
     let mut remaining_post_ms_mass_solar = post_ms_base_mass_solar;
     let mut cumulative_post_ms_loss_fraction = 0.0_f64;
     for phase in &mut phases {
         let integrated_loss = integrate_post_ms_phase_wind_loss_solar(
             phase, remaining_post_ms_mass_solar, lms_solar, rms_solar, z,
         );
-        let remaining_budget = (post_ms_base_mass_solar * 0.95
+        let remaining_budget = (maximum_post_ms_wind_loss_solar
             - cumulative_post_ms_loss_fraction * post_ms_base_mass_solar).max(0.0);
         let applied_loss = integrated_loss.min(remaining_budget);
         phase.mass_loss_fraction = if post_ms_base_mass_solar > 0.0 {
