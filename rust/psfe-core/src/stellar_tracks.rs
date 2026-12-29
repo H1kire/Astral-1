@@ -544,8 +544,10 @@ pub fn stellar_kick_orbit_response(
     planet_id: &str,
     semi_major_axis_m: f64,
     eccentricity: f64,
+    stellar_mass_at_orbit_epoch_kg: f64,
 ) -> Result<serde_json::Value, String> {
     positive(semi_major_axis_m, "semiMajorAxisM")?;
+    positive(stellar_mass_at_orbit_epoch_kg, "stellarMassAtOrbitEpochKg")?;
     if !eccentricity.is_finite() || !(0.0..1.0).contains(&eccentricity) {
         return Err("eccentricity must be finite and in [0, 1).".into());
     }
@@ -556,7 +558,8 @@ pub fn stellar_kick_orbit_response(
         .ok_or_else(|| "Neutron-star track is missing its generated natal kick.".to_string())?;
     let pre_collapse_mass = track.pre_collapse_mass_kg
         .ok_or_else(|| "Neutron-star track is missing pre-collapse mass.".to_string())?;
-    let wind_expansion = track.initial_mass_kg / pre_collapse_mass;
+    // Орбіта вже сформована на вказаній епосі: не застосовуємо втрату маси, що сталася до її формування.
+    let wind_expansion = stellar_mass_at_orbit_epoch_kg / pre_collapse_mass;
     let a = semi_major_axis_m * wind_expansion;
     let mu_pre = G * pre_collapse_mass;
     let p = a * (1.0 - eccentricity * eccentricity);
@@ -597,6 +600,7 @@ pub fn stellar_kick_orbit_response(
         "inclinationRad": if inclination.is_finite() { serde_json::json!(inclination) } else { serde_json::Value::Null },
         "natalKickVelocityMS": kick,
         "adiabaticWindExpansionFactor": wind_expansion,
+        "stellarMassAtOrbitEpochKg": stellar_mass_at_orbit_epoch_kg,
         "preCollapseMassKg": pre_collapse_mass,
         "postCollapseMassKg": track.current_mass_kg,
         "orbitalPhaseRad": phase,
@@ -838,8 +842,8 @@ mod natal_kick_orbit_tests {
             neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
         }).unwrap();
-        let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1).unwrap();
-        let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1).unwrap();
+        let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 15.0 * M_SUN).unwrap();
+        let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 15.0 * M_SUN).unwrap();
         assert_eq!(first, second);
         assert_eq!(first["regime"], "impulsive-core-collapse-with-natal-kick");
         assert!(first["natalKickVelocityMS"].is_array());
