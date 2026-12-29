@@ -13,6 +13,22 @@ const M_P:f64=1.67262192369e-27;
 const SIGMA:f64=5.670374419e-8;
 const YEAR:f64=31_557_600.0;
 const M_EARTH:f64=5.9722e24;
+const M_SUN:f64=1.98847e30;
+
+/// Approximate XUV saturation lifetime from observed stellar-mass activity bins.
+/// Solar-like stars: 100 Myr; early M dwarfs: 470 Myr; mid/late M dwarfs: 2.1 Gyr.
+/// The interpolation is deliberately coarse and does not resolve initial rotation.
+pub fn estimate_xuv_saturation_duration_seconds(stellar_mass_kg:f64)->f64{
+ let mass_solar=(stellar_mass_kg/M_SUN).clamp(0.01,3.0);
+ let log_interpolate=|mass:f64,mass_low:f64,mass_high:f64,years_low:f64,years_high:f64|{
+  let t=(mass/mass_low).ln()/(mass_high/mass_low).ln();
+  years_low*(years_high/years_low).powf(t.clamp(0.0,1.0))*1.0e6*YEAR
+ };
+ if mass_solar>=1.0{100.0e6*YEAR}
+ else if mass_solar>=0.6{log_interpolate(mass_solar,0.6,1.0,470.0,100.0)}
+ else if mass_solar>=0.35{log_interpolate(mass_solar,0.35,0.6,2100.0,470.0)}
+ else{2100.0e6*YEAR}
+}
 const SPECIES:[f64;4]=[2.3*M_P,18.0*M_P,44.0*M_P,28.0*M_P];
 
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
@@ -101,7 +117,8 @@ fn remove_escaped(a:&mut AtmosphericMassInventory,amount:f64,jeans:[f64;4])->f64
   a.hydrogen_helium_kg-=take[0];a.water_vapour_kg-=take[1];a.carbon_dioxide_kg-=take[2];a.nitrogen_kg-=take[3];
   remaining=(remaining-take.iter().sum::<f64>()).max(0.0);
  }
- if remaining>before*1.0e-14{remove(a,remaining);}
+ // Do not force-remove the residual: if all remaining species have negligible
+ // Jeans susceptibility, that mass is retained rather than silently stripped.
  before-total(a)
 }
 fn xuv(l:f64,age:f64,sat:f64,exp:f64)->f64{if age<=sat{l}else{l*(age/sat).powf(-exp)}}
@@ -291,6 +308,26 @@ mod tests{
   assert!(x.atmospheric_mass_kg>0.99*x.outgassed_volatile_mass_kg,
    "retained {} of outgassed {}",x.atmospheric_mass_kg,x.outgassed_volatile_mass_kg);
   assert!(x.surface_pressure_pa>0.0);
+ }
+ #[test]fn exhausted_light_gas_does_not_force_remove_jeans_suppressed_heavy_gas(){
+  let mut atmosphere=AtmosphericMassInventory{
+   hydrogen_helium_kg:1.0,water_vapour_kg:0.0,carbon_dioxide_kg:99.0,nitrogen_kg:0.0
+  };
+  let removed=remove_escaped(&mut atmosphere,10.0,[1.0,1000.0,2000.0,3000.0]);
+  assert!((removed-1.0).abs()<1.0e-12);
+  assert_eq!(atmosphere.hydrogen_helium_kg,0.0);
+  assert_eq!(atmosphere.carbon_dioxide_kg,99.0);
+ }
+ #[test]fn stellar_mass_controls_the_empirical_xuv_saturation_lifetime(){
+  let solar=estimate_xuv_saturation_duration_seconds(M_SUN);
+  let early_m=estimate_xuv_saturation_duration_seconds(0.6*M_SUN);
+  let mid_late_m=estimate_xuv_saturation_duration_seconds(0.35*M_SUN);
+  let late_m=estimate_xuv_saturation_duration_seconds(0.2*M_SUN);
+  assert!((solar/(100.0e6*YEAR)-1.0).abs()<1.0e-12);
+  assert!((early_m/(470.0e6*YEAR)-1.0).abs()<1.0e-12);
+  assert!((mid_late_m/(2100.0e6*YEAR)-1.0).abs()<1.0e-12);
+  assert_eq!(late_m,mid_late_m);
+  assert!(solar<early_m&&early_m<mid_late_m);
  }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
