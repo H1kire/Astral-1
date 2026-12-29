@@ -53,9 +53,22 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
     assert!(audit.cloud_to_jeans_mass_ratio > 1.0);
     assert!(audit.free_fall_time_years.is_finite() && audit.free_fall_time_years > 0.0);
     assert!(result.generated_star_count > 0);
-    assert_eq!(result.completed_system_count, result.generated_star_count,
-        "every formed star must finish its planetary-system and stellar-evolution pipeline");
-    assert_eq!(result.incomplete_system_count, 0);
+
+    let incomplete_systems = result.systems.iter()
+        .filter(|system| !system.completed)
+        .map(|system| json!({
+            "ordinal": system.ordinal,
+            "id": system.star_id,
+            "status": system.status,
+            "error": system.error,
+            "stellarMassSolar": system.stellar_mass_solar,
+            "metallicityDex": system.metallicity_dex,
+            "diskMassSolar": system.disk_mass_solar,
+            "diskLifetimeMyr": system.disk_lifetime_myr,
+            "hasStellarEvolution": system.stellar_evolution.is_some(),
+            "hasSmallBodyPopulation": system.small_body_population.is_some()
+        }))
+        .collect::<Vec<_>>();
 
     let mut spectral_classes = std::collections::BTreeMap::<String, usize>::new();
     let mut evolutionary_stages = std::collections::BTreeMap::<String, usize>::new();
@@ -65,6 +78,9 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
     let mut total_satellites = 0usize;
 
     for system in &result.systems {
+        if !system.completed {
+            continue;
+        }
         *spectral_classes.entry(system.spectral_class.clone()).or_default() += 1;
         let evolution = system.stellar_evolution.as_ref()
             .expect("every completed star must export its final stellar evolution track");
@@ -148,6 +164,7 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
         "population": {
             "generatedStars": result.generated_star_count,
             "completedSystems": result.completed_system_count,
+            "incompleteSystems": result.incomplete_system_count,
             "totalPlanets": total_planets,
             "totalSatellites": total_satellites,
             "actualStarFormationEfficiency": audit.global_star_formation_efficiency,
@@ -158,6 +175,7 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             "diskPopulationAudit": result.disk_population_audit
         },
         "stars": stars,
+        "incompleteSystemDetails": incomplete_systems,
         "caveats": result.caveats
     });
 
@@ -176,5 +194,10 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
         total_satellites,
         result.total_wall_time_milliseconds
     );
+    println!("PSFE_SINGLE_CLOUD_INCOMPLETE={}", serde_json::to_string(&incomplete_systems).unwrap());
     println!("PSFE_SINGLE_CLOUD_REPORT=target/psfe-single-cloud-150000msun-30pc-13gyr.json");
+
+    assert_eq!(result.completed_system_count, result.generated_star_count,
+        "every formed star must finish; incomplete details were written to the report above");
+    assert_eq!(result.incomplete_system_count, 0);
 }
