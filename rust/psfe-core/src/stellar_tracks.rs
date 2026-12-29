@@ -599,8 +599,9 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         progress = fraction;
         // Неперервна інтерполяція від ZAMS до TMS та інтегрований зоряний вітер.
         stage = StellarTrackStage::MainSequence;
-        luminosity = lzams + (lms - lzams) * fraction;
-        radius = rzams + (rms - rzams) * fraction;
+        let structural_progress = fraction.sqrt();
+        luminosity = lzams + (lms - lzams) * structural_progress;
+        radius = rzams + (rms - rzams) * structural_progress;
         mass = m0 * (1.0 - ms_wind_fraction * smooth);
         wind_rate = m0 * M_SUN * ms_wind_fraction
             * 6.0 * fraction * (1.0 - fraction) / tms;
@@ -1164,11 +1165,12 @@ mod tests {
     #[test] fn solar_mass_track_resolves_rgb_clump_agb_and_white_dwarf() {
         let mut i=input(1.0,0.0);
         let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(1.0,1.0);
-        i.age_seconds=t_bgb+0.040*tms;
+        let pms = pre_main_sequence_lifetime_seconds(1.0);
+        i.age_seconds=pms+t_bgb+0.040*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedGiantBranch);
-        i.age_seconds=t_bgb+0.080*tms+0.005*tms;
+        i.age_seconds=pms+t_bgb+0.080*tms+0.005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedClump);
-        i.age_seconds=t_bgb+0.080*tms+0.010*tms+0.0005*tms;
+        i.age_seconds=pms+t_bgb+0.080*tms+0.010*tms+0.0005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::AsymptoticGiantBranch);
         i.age_seconds=13.0*GYR;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WhiteDwarf);
@@ -1176,10 +1178,11 @@ mod tests {
     #[test] fn massive_track_resolves_supergiant_wolf_rayet_and_neutron_star() {
         let mut i=input(15.0,0.0);
         let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(15.0,1.0);
+        let pms = pre_main_sequence_lifetime_seconds(15.0);
         let blue = t_bgb - tms;
-        i.age_seconds=tms+0.006*blue;
+        i.age_seconds=pms+tms+0.006*blue;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::BlueSupergiant);
-        i.age_seconds=t_bgb+0.018*tms+0.006*tms;
+        i.age_seconds=pms+t_bgb+0.018*tms+0.006*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WolfRayet);
         i.age_seconds=13.0*GYR;
         assert!(matches!(evolve_stellar_track(&i).unwrap().stage, StellarTrackStage::NeutronStar | StellarTrackStage::Pulsar | StellarTrackStage::Magnetar));
@@ -1316,8 +1319,8 @@ mod metallicity_dependent_phase_tests {
         let tms_metal_rich = hpt_main_sequence_lifetime_seconds(2.0, 3.0);
         let (_, t_bgb_solar) = hpt_main_sequence_timescales_seconds(2.0, 1.0);
         let (_, t_bgb_metal_rich) = hpt_main_sequence_timescales_seconds(2.0, 3.0);
-        let age_solar = t_bgb_solar + 0.080 * tms_solar + 1.0e-6 * tms_solar;
-        let age_metal_rich = t_bgb_metal_rich + 0.080 * tms_metal_rich + 1.0e-6 * tms_metal_rich;
+        let age_solar = pre_main_sequence_lifetime_seconds(2.0) + t_bgb_solar + 0.080 * tms_solar + 1.0e-6 * tms_solar;
+        let age_metal_rich = pre_main_sequence_lifetime_seconds(2.0) + t_bgb_metal_rich + 0.080 * tms_metal_rich + 1.0e-6 * tms_metal_rich;
         let solar = evolve_stellar_track(&StellarTrackInput {
             id: "he-flash-solar".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_solar,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
@@ -1338,8 +1341,8 @@ mod metallicity_dependent_phase_tests {
         let high_mass_tms = hpt_main_sequence_lifetime_seconds(14.0, 1.0);
         let (_, intermediate_t_bgb) = hpt_main_sequence_timescales_seconds(12.0, 1.0);
         let (_, high_mass_t_bgb) = hpt_main_sequence_timescales_seconds(14.0, 1.0);
-        let intermediate_age = intermediate_t_bgb + 0.001 * intermediate_tms;
-        let high_mass_age = high_mass_tms + 0.001 * (high_mass_t_bgb - high_mass_tms);
+        let intermediate_age = pre_main_sequence_lifetime_seconds(12.0) + intermediate_t_bgb + 0.001 * intermediate_tms;
+        let high_mass_age = pre_main_sequence_lifetime_seconds(14.0) + high_mass_tms + 0.001 * (high_mass_t_bgb - high_mass_tms);
         let intermediate = evolve_stellar_track(&StellarTrackInput {
             id: "intermediate-mass".into(), initial_mass_kg: 12.0 * M_SUN, age_seconds: intermediate_age,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
