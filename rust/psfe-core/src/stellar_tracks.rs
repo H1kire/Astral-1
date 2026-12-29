@@ -802,7 +802,8 @@ mod stellar_disk_irradiation_tests {
         assert_eq!(history.samples[0].stage, StellarTrackStage::PreMainSequence);
         assert!(history.average_luminosity_w > 0.0);
         assert!(history.initial_luminosity_w > history.final_luminosity_w);
-        assert!(history.average_luminosity_w < history.initial_luminosity_w);
+        assert!(history.average_accretion_luminosity_w > 0.0);
+        assert!(history.average_luminosity_w > history.average_photospheric_luminosity_w);
     }
 
     #[test]
