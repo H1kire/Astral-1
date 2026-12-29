@@ -424,11 +424,16 @@ impl RadialDiskEvolution {
             self.disk.characteristic_radius_m,
             self.disk.surface_density_exponent,
         );
-        // In the exponentially depleted outer tail the analytic surface
-        // density can underflow to zero. Pressure support is then undefined
-        // numerically but dynamically irrelevant; use the local Keplerian
-        // limit instead of failing an otherwise valid stellar system.
-        if !local_shape.is_finite() || local_shape <= 1.0e-14 {
+        // The exponential taper can enter a very low-density outer tail
+        // where the thin-disk circular-orbit approximation ceases to be valid:
+        // its formal pressure correction may become zero or negative even
+        // though the residual gas is dynamically negligible. The 2-D hydro
+        // solver applies its density floor there, so initialize these cells
+        // with the Keplerian limit rather than rejecting the whole star system.
+        // The cutoff is relative to the characteristic surface-density scale,
+        // not an absolute density, and leaves the dynamically important disk
+        // (Sigma/Sigma_c >= 1e-6) on the full pressure-supported calculation.
+        if !local_shape.is_finite() || local_shape <= 1.0e-6 {
             return Ok(keplerian);
         }
         // Work in log-pressure space so very low, but still dynamically
@@ -872,9 +877,17 @@ mod tests {
     #[test]
     fn gas_orbital_velocity_uses_keplerian_limit_in_depleted_outer_tail() {
         let mut value = input();
-        value.disk.characteristic_radius_m = 0.1 * 1.495978707e11;
+        // Keep the entire initialized profile representable while placing the
+        // outermost annuli in the low-density exponential taper.
+        value.disk.characteristic_radius_m = 6.7 * 1.495978707e11;
         let disk = RadialDiskEvolution::new(value).unwrap();
         let radius = 99.0 * 1.495978707e11;
+        let relative_surface_density = shape(
+            radius,
+            disk.disk.characteristic_radius_m,
+            disk.disk.surface_density_exponent,
+        );
+        assert!(relative_surface_density > 0.0 && relative_surface_density <= 1.0e-6);
         let velocity = disk.gas_orbital_velocity_at(radius).unwrap();
         let keplerian = (G * disk.disk.stellar_mass_kg / radius).sqrt();
         assert!(velocity.is_finite() && velocity > 0.0);
