@@ -86,15 +86,16 @@ struct ParentWork {
     gas_mass_by_cell: Vec<f64>, solid_mass_by_cell: Vec<f64>,
 }
 fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
-    solid_mass: f64, omega: f64) -> (Vec<f64>, Vec<f64>, f64) {
-    // Data-adaptive Freedman-Diaconis radial histogram. The number of annuli
-    // follows the actual spread and sample count; no fixed radial-cell ceiling
-    // and no one-sample-per-cell quantile mesh are used.
-    const SAMPLE_COUNT: usize = 4096;
-    let portion = solid_mass / SAMPLE_COUNT as f64;
-    let mut radii = Vec::with_capacity(SAMPLE_COUNT);
-    for sample in 0..SAMPLE_COUNT {
-        let impact = hill * (((sample as f64 + 0.5) / SAMPLE_COUNT as f64).sqrt());
+    solid_mass: f64, omega: f64, source_radial_cells: usize) -> (Vec<f64>, Vec<f64>, f64) {
+    // Adaptive-FD source sampling scales with the resolved circumstellar-disk
+    // grid. The 4096-sample floor preserves baseline smoothness, while every
+    // additional source annulus contributes 64 deterministic impact samples.
+    // There is deliberately no fixed upper sample or radial-cell ceiling.
+    let sample_count = source_radial_cells.saturating_mul(64).max(4096);
+    let portion = solid_mass / sample_count as f64;
+    let mut radii = Vec::with_capacity(sample_count);
+    for sample in 0..sample_count {
+        let impact = hill * (((sample as f64 + 0.5) / sample_count as f64).sqrt());
         let specific = omega * impact.powi(2);
         let radius = specific.powi(2) / (G * parent_mass);
         if radius.is_finite() && radius >= inner && radius < outer {
@@ -250,7 +251,7 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
                 satellite_count:0,satellites:vec![],formation:None,assumptions:common_assumptions});
             continue;
         }
-        let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.hill,inner,outer,captured_solid,omega);
+        let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.hill,inner,outer,captured_solid,omega,n-1);
         if circularized<=0.0 {
             systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:"no-captured-solids".into(),
                 feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
@@ -264,7 +265,7 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
             parent_semi_major_axis_m:p.parent.semi_major_axis_m,stellar_mass_kg:i.stellar_mass_kg,
             satellite_bulk_density_kg_m3:satellite_density,radial_edges_m:edges,solid_surface_density_kg_m2:sigma,
             disk_lifetime_seconds:i.disk_lifetime_seconds,evolution_duration_seconds:i.disk_lifetime_seconds,
-            satellite_accretion_efficiency:Some(0.35),minimum_satellite_mass_kg:Some(i.minimum_satellite_mass_kg.unwrap_or(1e16)),
+            satellite_accretion_efficiency:Some(0.35),minimum_satellite_mass_kg:i.minimum_satellite_mass_kg,
             mutual_hill_spacing_factor:Some(5.0),migration_timescale_seconds:None
         })?;
         let count=formation.satellites.len();
