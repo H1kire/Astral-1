@@ -2348,9 +2348,11 @@ fn run_formation_pipeline_internal(
         // Для кожної планети окремо розраховуємо фазу орбіти та реакцію на натальний kick.
         let pre_stellar_eccentricity = final_orbit.map(|orbit| orbit.eccentricity)
             .unwrap_or(body.eccentricity).clamp(0.0, 0.999_999);
+        let pre_stellar_inclination = final_orbit.map(|orbit| orbit.inclination_rad)
+            .unwrap_or(body.inclination_rad);
         let body_stellar_orbit_response = stellar_kick_orbit_response(
             &stellar_track, &body.id, pre_stellar_axis, pre_stellar_eccentricity,
-            body.inclination_rad,
+            pre_stellar_inclination,
             stellar_track_at_planetary_start.current_mass_kg,
         )?;
         let orbit_unbound = body_stellar_orbit_response.get("bound")
