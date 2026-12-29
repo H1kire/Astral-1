@@ -308,6 +308,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
     let dt = (end_age_seconds - start_age_seconds) / integration_steps as f64;
     let area = 4.0 * PI * solid_radius_m.powi(2);
     let mut escaped_total = 0.0_f64;
+    let mut condensed_temperature_capped = false;
     let mut endpoint_track = initial_track;
 
     for step in 0..integration_steps {
@@ -331,10 +332,16 @@ pub fn apply_stellar_track_atmospheric_evolution(
         let age_decay = if age <= saturation_seconds { 1.0 }
             else { (age / saturation_seconds).powf(-1.3) };
         let xuv_luminosity = xuv_saturation_luminosity_w * age_decay * stage_xuv_factor;
-        let equilibrium_temperature = (
+        let radiative_equilibrium_temperature_k = (
             track.luminosity_w * 0.7
                 / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
         ).max(0.0).powf(0.25);
+        // The condensed-material EOS is not valid for vaporized-rock regimes.
+        // Keep the radiative value for escape, but bound the solid/interior
+        // boundary temperature to the calibrated condensed-EOS domain.
+        let escape_temperature_k = radiative_equilibrium_temperature_k.max(1.0);
+        let equilibrium_temperature = radiative_equilibrium_temperature_k.clamp(1.0, 6_000.0);
+        condensed_temperature_capped |= radiative_equilibrium_temperature_k > 6_000.0;
         let xuv_flux = xuv_luminosity / (4.0 * PI * semi_major_axis_m.powi(2));
         let xuv_radius = solid_radius_m * 1.1;
         let xuv_rate = if xuv_flux > 0.0 {
@@ -358,7 +365,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
             / (G * planet_mass);
         let jeans = SPECIES.map(|molecular_mass| {
             G * planet_mass * molecular_mass
-                / (K_B * equilibrium_temperature.max(1.0) * solid_radius_m)
+                / (K_B * escape_temperature_k * solid_radius_m)
         });
         let removed = remove_escaped(
             &mut atmosphere.species_mass_kg, (xuv_rate + wind_rate).max(0.0) * dt, jeans,
@@ -404,6 +411,11 @@ pub fn apply_stellar_track_atmospheric_evolution(
         "Time-dependent stellar-track XUV/wind erosion applied over {:.6e} s with {} substeps; additional escaped mass {:.6e} kg. Wind coupling is a reduced-order energy budget, not an MHD or hydrodynamic escape calculation.",
         end_age_seconds - start_age_seconds, integration_steps, escaped_total
     ));
+    if condensed_temperature_capped {
+        atmosphere.caveats.push(
+            "At least one stellar-irradiation sample exceeded 6000 K; radiative temperature was retained for escape, while the condensed/interior boundary was capped at 6000 K because the condensed EOS does not represent rock-vapor regimes.".into()
+        );
+    }
     atmosphere.caveats.push(format!(
         "Stellar-atmosphere endpoint sample: {:?}, luminosity {:.6e} W, wind rate {:.6e} kg/s.",
         endpoint_track.stage, endpoint_track.luminosity_w,
