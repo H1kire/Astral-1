@@ -1509,8 +1509,8 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             bond_albedo: None, integration_steps: Some(1024),
         })?;
         crate::planetary_atmosphere::apply_stellar_track_atmospheric_evolution(
-            &mut atmosphere, input.stellar_mass_kg, body.semi_major_axis_m,
-            core.physical_radius_m, input.stellar_age_at_start_seconds,
+            &mut atmosphere, input.stellar_mass_kg, input.stellar_luminosity_w,
+            body.semi_major_axis_m, core.physical_radius_m, input.stellar_age_at_start_seconds,
             input.endpoint_age_seconds, 1.0, 256,
         )?;
         let final_mass = atmosphere.final_planet_mass_kg;
