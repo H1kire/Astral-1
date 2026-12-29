@@ -293,8 +293,9 @@ pub fn apply_stellar_track_atmospheric_evolution(
     }
 
     use crate::stellar_tracks::{evolve_stellar_track, StellarTrackInput, StellarTrackStage};
+    let track_id = format!("{}-stellar-atmosphere", atmosphere.id);
     let track_at = |age_seconds: f64| evolve_stellar_track(&StellarTrackInput {
-        id: format!("{}-stellar-atmosphere", atmosphere.id),
+        id: track_id.clone(),
         initial_mass_kg: stellar_initial_mass_kg,
         age_seconds,
         metallicity_solar: Some(metallicity_solar),
