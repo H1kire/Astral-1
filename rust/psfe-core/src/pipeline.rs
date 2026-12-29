@@ -462,6 +462,9 @@ fn run_formation_pipeline_internal(
     request.validate()?;
 
     // The star evolves while its protoplanetary disk is still present.
+    // The disk-era gravitational parameter uses the time-averaged assembled
+    // stellar mass; endpoint stellar/planetary evolution below returns to the
+    // final assembled mass and then applies the stellar mass-loss response.
     // Integrate the pre-main-sequence/MS track over the disk lifetime and use
     // its time-averaged luminosity as the irradiation boundary for this
     // stationary 1D/2D disk solver.
@@ -475,7 +478,7 @@ fn run_formation_pipeline_internal(
 
     let disk_input = RadialDiskEvolutionInput {
         disk: DiskModelParameters {
-            stellar_mass_kg: request.star.mass_kg,
+            stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
             stellar_luminosity_w: stellar_disk_irradiation.average_luminosity_w,
             disk_mass_kg: request.disk.mass_kg,
             inner_radius_m: request.disk.inner_radius_m,
@@ -546,7 +549,7 @@ fn run_formation_pipeline_internal(
         let total_temperature = temperature_components.iter().map(|profile| profile.1).collect::<Vec<_>>();
         let inner_orbital_period = 2.0 * std::f64::consts::PI
             * (request.disk.inner_radius_m.powi(3)
-                / (6.67430e-11 * request.star.mass_kg)).sqrt();
+                / (6.67430e-11 * stellar_disk_irradiation.average_stellar_mass_kg)).sqrt();
         let hydro_duration = request.scenario.solid_growth_duration_seconds
             .min(inner_orbital_period);
 
@@ -555,7 +558,7 @@ fn run_formation_pipeline_internal(
             azimuthal_cells,
             inner_radius_m: request.disk.inner_radius_m,
             outer_radius_m: request.disk.outer_radius_m,
-            stellar_mass_kg: request.star.mass_kg,
+            stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
             adiabatic_index: 1.4,
             cfl: request.solvers.cfl.min(0.25),
             density_floor_kg_m2: 1e-12,
@@ -679,7 +682,7 @@ fn run_formation_pipeline_internal(
         temperature_k: initial_snapshot.temperature_k.clone(),
         pressure_gradient: initial_snapshot.pressure_gradient.clone(),
         initial_stokes_number: initial_snapshot.dust_stokes_number.clone(),
-        stellar_mass_kg: request.star.mass_kg,
+        stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
         mean_molecular_weight: DEFAULT_MEAN_MOLECULAR_WEIGHT,
         alpha_viscosity: request.disk.alpha_viscosity,
         duration_seconds: request.scenario.solid_growth_duration_seconds,
@@ -771,7 +774,7 @@ fn run_formation_pipeline_internal(
         target_seed_mass_kg: default_target_seed_mass_kg(),
         maximum_cell_mass_fraction: 0.2,
         minimum_spacing_mutual_hill_radii: 8.0,
-        stellar_mass_kg: request.star.mass_kg,
+        stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
     })?;
     let embryo_elapsed_ms = embryo_started.elapsed().as_secs_f64() * 1000.0;
     let embryo_diagnostics = StageDiagnostics {
@@ -804,7 +807,7 @@ fn run_formation_pipeline_internal(
             orbital_radius_m: embryo.orbital_radius_m,
             mass_kg: embryo.mass_kg,
         }).collect(),
-        stellar_mass_kg: request.star.mass_kg,
+        stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
         duration_seconds: request.scenario.embryo_accretion_duration_seconds,
         capture_timescale_seconds: default_capture_timescale_seconds(),
         feeding_zone_hill_radii: default_feeding_zone_hill_radii(),
@@ -850,7 +853,7 @@ fn run_formation_pipeline_internal(
     let mut pebble_accretion_result: Option<PebbleAccretionPipelineResult> =
         if remaining_disk_lifetime_seconds > 0.0 {
             Some(evolve_pebble_accretion_with_migration_and_options(
-                &mut disk, request.star.mass_kg, request.disk.alpha_viscosity,
+                &mut disk, stellar_disk_irradiation.average_stellar_mass_kg, request.disk.alpha_viscosity,
                 DEFAULT_MEAN_MOLECULAR_WEIGHT,
                 &solid_accretion.embryos.iter().map(|embryo| PebbleAccretionBodyInput {
                     id: embryo.id.clone(), semi_major_axis_m: embryo.orbital_radius_m,
@@ -1055,7 +1058,7 @@ fn run_formation_pipeline_internal(
             }).collect::<Result<Vec<_>, String>>()?;
             let migration_duration_seconds = request.scenario.disk_lifetime_seconds;
             let migration = evolve_orbital_migration(&OrbitalMigrationInput {
-                stellar_mass_kg: request.star.mass_kg,
+                stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
                 alpha_viscosity: request.disk.alpha_viscosity,
                 // The evolved finite-volume mesh is authoritative: logarithmic
                 // edge construction can differ from requested radii by rounding.
@@ -1105,7 +1108,7 @@ fn run_formation_pipeline_internal(
             let migration_maximum_step_seconds = request.solvers.maximum_time_step_seconds
                 .min(migration_duration_seconds / DEFAULT_MIGRATION_STEP_COUNT);
             let migration = evolve_orbital_migration(&OrbitalMigrationInput {
-                stellar_mass_kg: request.star.mass_kg,
+                stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
                 alpha_viscosity: request.disk.alpha_viscosity,
                 // Use the actual finite-volume boundaries rather than nominal
                 // input radii, which can differ by floating-point mesh construction.
@@ -1179,7 +1182,7 @@ fn run_formation_pipeline_internal(
             let mut encounter = integrate_migrated_system(
                 &migration_snapshot,
                 &request.star.id,
-                request.star.mass_kg,
+                stellar_disk_irradiation.average_stellar_mass_kg,
                 &request.seed,
                 request.scenario.encounter_integration_seconds,
                 1.0e6,
@@ -1229,7 +1232,7 @@ fn run_formation_pipeline_internal(
                                     target_body_id: settings.target_body_id.clone(),
                                     disruption_specific_energy_j_per_kg: settings.disruption_specific_energy_j_per_kg,
                                     parent_semi_major_axis_m: settings.parent_semi_major_axis_m,
-                                    stellar_mass_kg: request.star.mass_kg,
+                                    stellar_mass_kg: stellar_disk_irradiation.average_stellar_mass_kg,
                                     debris_bulk_density_kg_m3: settings.debris_bulk_density_kg_m3,
                                     ejecta_speed_fraction_of_escape: settings.ejecta_speed_fraction_of_escape,
                                 },
