@@ -380,7 +380,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
     let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(m0, z);
     let t_pms = pre_main_sequence_lifetime_seconds(m0);
-    let t_zams = t_pms + tms;
+    let t_zams = t_pms;
+    let t_end_ms = t_zams + tms;
     let (lzams_solar, rzams_solar) = tout_zams_luminosity_radius(m0, z);
     let lzams = lzams_solar * L_SUN;
     let rzams = rzams_solar * R_SUN;
@@ -394,7 +395,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut events = Vec::new();
     let mut phases: Vec<Phase> = Vec::new();
     // Post-main-sequence phases begin only after the pre-MS contraction and MS lifetime.
-    let mut t = t_zams;
+    let mut t = t_end_ms;
 
     let helium_flash_limit = helium_flash_mass_solar(z);
     let first_giant_branch_limit = first_giant_branch_limit_solar(z);
@@ -592,7 +593,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         mass = m0 * M_SUN;
         wind_rate = 0.0;
         wind_regime = "pre-main-sequence-accretion-and-contraction-not-resolved".into();
-    } else if current_phase.is_none() && input.age_seconds < t_zams + tms {
+    } else if current_phase.is_none() && input.age_seconds < t_end_ms {
         let fraction = ((input.age_seconds - t_zams) / tms).clamp(0.0, 1.0);
         let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
         // Неперервна інтерполяція від ZAMS до TMS та інтегрований зоряний вітер.
@@ -1256,6 +1257,52 @@ mod carbon_ignition_boundary_tests {
     }
 }
 
+
+#[cfg(test)]
+mod pre_main_sequence_tests {
+    use super::*;
+
+    fn input(mass_solar: f64, age_seconds: f64) -> StellarTrackInput {
+        StellarTrackInput {
+            id: format!("pms-{mass_solar}"),
+            initial_mass_kg: mass_solar * M_SUN,
+            age_seconds,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }
+    }
+
+    #[test]
+    fn solar_mass_star_contracts_before_zero_age_main_sequence() {
+        let pms_duration = pre_main_sequence_lifetime_seconds(1.0);
+        let young = evolve_stellar_track(&input(1.0, 0.5 * pms_duration)).unwrap();
+        let zams = evolve_stellar_track(&input(1.0, pms_duration)).unwrap();
+        assert_eq!(young.stage, StellarTrackStage::PreMainSequence);
+        assert_eq!(zams.stage, StellarTrackStage::MainSequence);
+        assert!(young.radius_m.unwrap() > zams.radius_m.unwrap());
+        assert!(young.luminosity_w > zams.luminosity_w);
+        assert_eq!(young.zero_age_main_sequence_age_seconds, pms_duration);
+    }
+
+    #[test]
+    fn pre_main_sequence_duration_scales_down_for_massive_stars() {
+        assert!(pre_main_sequence_lifetime_seconds(0.2)
+            > pre_main_sequence_lifetime_seconds(1.0));
+        assert!(pre_main_sequence_lifetime_seconds(10.0)
+            < pre_main_sequence_lifetime_seconds(1.0));
+    }
+
+    #[test]
+    fn post_main_sequence_does_not_begin_before_full_ms_lifetime() {
+        let pms = pre_main_sequence_lifetime_seconds(1.0);
+        let tms = hpt_main_sequence_lifetime_seconds(1.0, 1.0);
+        let late_ms = evolve_stellar_track(&input(1.0, pms + 0.99 * tms)).unwrap();
+        let post_ms = evolve_stellar_track(&input(1.0, pms + tms + 1.0)).unwrap();
+        assert_eq!(late_ms.stage, StellarTrackStage::MainSequence);
+        assert_ne!(post_ms.stage, StellarTrackStage::MainSequence);
+    }
+}
 
 #[cfg(test)]
 mod main_sequence_wind_tests {
