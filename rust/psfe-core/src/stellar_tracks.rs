@@ -660,6 +660,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
 pub struct StellarDiskIrradiationSample {
     pub age_seconds: f64,
     pub stage: StellarTrackStage,
+    pub protostellar_accretion_active: bool,
+    pub pre_main_sequence_active: bool,
     pub photospheric_luminosity_w: f64,
     pub accretion_luminosity_w: f64,
     pub total_irradiating_luminosity_w: f64,
@@ -673,8 +675,10 @@ pub struct StellarDiskIrradiationSample {
 pub struct StellarDiskIrradiationHistory {
     pub star_id: String,
     pub disk_lifetime_seconds: f64,
+    pub formation_time_origin: String,
     pub prestellar_collapse_duration_seconds: f64,
     pub protostellar_accretion_duration_seconds: f64,
+    pub pre_main_sequence_duration_seconds: f64,
     pub average_photospheric_luminosity_w: f64,
     pub average_accretion_luminosity_w: f64,
     pub average_luminosity_w: f64,
@@ -708,6 +712,7 @@ pub fn build_stellar_disk_irradiation_history(
     let mass_solar = initial_mass_kg / M_SUN;
     let accretion_duration = (0.5e6 * YEAR * mass_solar.max(0.08).powf(-0.5))
         .clamp(0.05e6 * YEAR, 2.0e6 * YEAR);
+    let pms_duration = pre_main_sequence_lifetime_seconds(mass_solar);
     let prestellar_collapse_duration = (0.1e6 * YEAR * mass_solar.max(0.08).powf(-0.25))
         .clamp(0.03e6 * YEAR, 0.5e6 * YEAR);
     let mut samples = Vec::with_capacity(sample_intervals + 1);
@@ -752,6 +757,8 @@ pub fn build_stellar_disk_irradiation_history(
         samples.push(StellarDiskIrradiationSample {
             age_seconds: age,
             stage: track.stage,
+            protostellar_accretion_active: age < accretion_duration,
+            pre_main_sequence_active: track.stage == StellarTrackStage::PreMainSequence,
             photospheric_luminosity_w: track.luminosity_w,
             accretion_luminosity_w: accretion_luminosity,
             total_irradiating_luminosity_w: total_luminosity,
@@ -771,8 +778,10 @@ pub fn build_stellar_disk_irradiation_history(
     Ok(StellarDiskIrradiationHistory {
         star_id: star_id.into(),
         disk_lifetime_seconds,
+        formation_time_origin: "onset-of-protostellar-collapse".into(),
         prestellar_collapse_duration_seconds: prestellar_collapse_duration,
         protostellar_accretion_duration_seconds: accretion_duration,
+        pre_main_sequence_duration_seconds: pms_duration,
         average_photospheric_luminosity_w: average_photospheric,
         average_accretion_luminosity_w: average_accretion,
         average_luminosity_w: average_luminosity,
@@ -800,6 +809,9 @@ mod stellar_disk_irradiation_tests {
         ).unwrap();
         assert_eq!(history.samples.len(), 33);
         assert_eq!(history.samples[0].stage, StellarTrackStage::PreMainSequence);
+        assert!(history.samples[0].protostellar_accretion_active);
+        assert!(history.samples[0].pre_main_sequence_active);
+        assert!(history.pre_main_sequence_duration_seconds > history.protostellar_accretion_duration_seconds);
         assert!(history.average_luminosity_w > 0.0);
         assert!(history.initial_luminosity_w > history.final_luminosity_w);
         assert!(history.average_accretion_luminosity_w > 0.0);
