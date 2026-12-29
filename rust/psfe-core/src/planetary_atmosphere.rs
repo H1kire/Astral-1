@@ -337,6 +337,15 @@ mod tests{
   let snapshot=evolve_planetary_atmosphere(&evolution).unwrap();
   assert_eq!(snapshot.xuv_saturation_duration_seconds,mid_late_m);
  }
+ #[test]fn mid_late_m_dwarf_remains_xuv_saturated_after_solar_like_activity_declines(){
+  let age=500.0e6*YEAR;
+  let luminosity=1.0e22;
+  let solar_like=xuv(luminosity,age,estimate_xuv_saturation_duration_seconds(M_SUN),1.3);
+  let mid_late_m=xuv(luminosity,age,estimate_xuv_saturation_duration_seconds(0.2*M_SUN),1.3);
+  assert!(solar_like<luminosity);
+  assert_eq!(mid_late_m,luminosity);
+  assert!(mid_late_m>solar_like);
+ }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
 
