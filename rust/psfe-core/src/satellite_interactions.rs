@@ -126,6 +126,7 @@ pub fn evolve_planetary_ring(i:&RingEvolutionInput)->Result<RingEvolutionSnapsho
   let result=capture_asteroid_as_satellite(&input).unwrap();
   assert!(result.asteroid_mass_kg>0.0);
   assert_eq!(result.asteroid_diameter_m,10_000.0);
+  assert!(result.capture.captured, "a valid dissipative encounter inside the stable region must be capturable");
   let mut too_small=input.clone();too_small.asteroid_diameter_m=9_999.0;
   assert!(capture_asteroid_as_satellite(&too_small).is_err());
   let mut too_large=input;too_large.asteroid_diameter_m=100_001.0;
