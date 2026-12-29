@@ -523,7 +523,7 @@ mod tests{
  fn adaptive_histogram_mesh_preserves_mass_and_resolves_radial_density() {
   let solid_mass = 8.0e20;
   let (edges, sigma, circularized) =
-   angular_momentum_profile(1.0e27, 1.0e9, 1.0e-6, 1.0e12, solid_mass, 1.0e-6);
+   angular_momentum_profile(1.0e27, 1.0e9, 1.0e-6, 1.0e12, solid_mass, 1.0e-6, 64);
   assert_eq!(edges.len(), sigma.len() + 1);
   assert!(sigma.len() > 1);
   assert!(sigma.windows(2).any(|pair| (pair[0] - pair[1]).abs() > 1.0e-18));
@@ -531,6 +531,10 @@ mod tests{
   let reconstructed: f64 = sigma.iter().enumerate().map(|(index, value)|
    annular_mass(*value, edges[index], edges[index + 1])).sum();
   assert!((reconstructed - circularized).abs() / circularized < 1.0e-12);
+  let (fine_edges, _, _) =
+   angular_momentum_profile(1.0e27, 1.0e9, 1.0e-6, 1.0e12, solid_mass, 1.0e-6, 256);
+  assert!(fine_edges.len() > edges.len(),
+   "Adaptive-FD radial resolution must increase with the source disk grid");
  }
 
 }
