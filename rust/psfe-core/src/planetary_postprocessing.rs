@@ -2402,8 +2402,13 @@ mod tests {
         assert!(body.circumplanetary_accretion_energy_j > 0.0);
         assert!((body.thermal.accretion_energy_added_j - body.circumplanetary_accretion_energy_j).abs()
             / body.circumplanetary_accretion_energy_j < 1.0e-12);
-        assert!((body.thermal.accretion_energy_radiated_j - body.circumplanetary_accretion_energy_j).abs()
+        assert!((body.thermal.accretion_energy_radiated_j
+            - body.circumplanetary_accretion_energy_j * (1.0 - CPD_ACCRETION_INTERIOR_RETENTION_FRACTION)).abs()
             / body.circumplanetary_accretion_energy_j < 1.0e-12);
+        assert!(body.thermal.thermal_energy_change_j > 0.0);
+        assert!(body.thermal.final_interior_temperature_k > body.thermal.initial_interior_temperature_k
+            || body.thermal.history.last().unwrap().interior_temperature_k
+                > body.thermal.history.first().unwrap().interior_temperature_k);
         assert!(body.thermal.energy_conservation_error_j.abs()
             / body.thermal.accretion_energy_added_j.max(1.0) < 1.0e-10);
         assert!(body.circumplanetary_gas_accretion_history.iter().all(|frame| frame.accretion_luminosity_w.is_finite()));
