@@ -50,7 +50,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
-use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_environment, StellarTrackInput};
+use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, StellarTrackInput};
 use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
@@ -2477,9 +2477,10 @@ fn run_formation_pipeline_internal(
             "stellarTrack": stellar_track,
             "planetaryEnvironmentImpacts": final_planets.iter().filter_map(|planet| {
                 let id = planet.get("id").and_then(serde_json::Value::as_str)?;
-                let orbit = planet.get("semiMajorAxisM").or_else(|| planet.get("orbitalRadiusM"))
+                planet.get("orbital").and_then(|v| v.get("semiMajorAxisM"))
+                    .or_else(|| planet.get("semiMajorAxisM")).or_else(|| planet.get("orbitalRadiusM"))
                     .and_then(serde_json::Value::as_f64)?;
-                assess_planetary_environment(&stellar_track, orbit).ok()
+                assess_planetary_body_environment(&stellar_track, planet).ok()
                     .map(|impact| serde_json::json!({"planetId": id, "environment": impact}))
             }).collect::<Vec<_>>(),
             "planetaryPostProcessing": planetary_post_processing,

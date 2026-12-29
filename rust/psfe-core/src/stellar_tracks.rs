@@ -232,7 +232,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             remnant = StellarTrackRemnant::WhiteDwarf;
             stage = StellarTrackStage::WhiteDwarf;
             mass = wd_mass(m0);
-            radius = wd_radius(mass) * R_SUN;
+            radius = wd_radius(mass);
             let cooling = (input.age_seconds - end_life).max(0.0);
             luminosity = 0.02 * L_SUN * (1.0 + cooling / (100.0e6 * YEAR)).powf(-1.18);
             wind_regime = "white-dwarf-cooling".into();
@@ -316,6 +316,22 @@ pub fn assess_planetary_environment(track: &StellarTrackSnapshot, semi_major_axi
     let earth_flux = L_SUN / (4.0 * std::f64::consts::PI * 1.495978707e11_f64.powi(2));
     let ratio = flux / earth_flux;
     let engulfed = track.radius_m.is_some_and(|r| semi_major_axis_m <= 1.2 * r);
+    let remaining_mass_fraction = track.current_mass_kg / track.initial_mass_kg;
+    let orbital_response = if matches!(track.remnant, StellarTrackRemnant::NeutronStar | StellarTrackRemnant::ExcludedCompactRemnant) {
+        if remaining_mass_fraction <= 0.5 {
+            serde_json::json!({"regime":"impulsive-isotropic-mass-loss","bound":false,"eccentricity":null,"semiMajorAxisFactor":null,"assumption":"initially-circular-orbit-no-natal-kick"})
+        } else {
+            serde_json::json!({"regime":"impulsive-isotropic-mass-loss","bound":true,
+                "eccentricity":(1.0-remaining_mass_fraction)/remaining_mass_fraction,
+                "semiMajorAxisFactor":remaining_mass_fraction/(2.0*remaining_mass_fraction-1.0),
+                "assumption":"initially-circular-orbit-no-natal-kick"})
+        }
+    } else {
+        serde_json::json!({"regime":"adiabatic-isotropic-mass-loss","bound":true,
+            "eccentricityChange":"approximately-zero-for-slow-symmetric-loss",
+            "semiMajorAxisFactor":1.0/remaining_mass_fraction,
+            "assumption":"mass-loss-timescale-longer-than-orbital-period"})
+    };
     let xuv_fraction = match track.stage {
         StellarTrackStage::MainSequence => 1.0e-3,
         StellarTrackStage::Subgiant | StellarTrackStage::RedGiantBranch | StellarTrackStage::HorizontalBranch | StellarTrackStage::RedClump | StellarTrackStage::AsymptoticGiantBranch => 1.0e-4,
@@ -332,9 +348,59 @@ pub fn assess_planetary_environment(track: &StellarTrackSnapshot, semi_major_axi
         "stellarWindMassLossRateKgPerSecond": track.wind_mass_loss_rate_kg_per_second,
         "engulfmentStatus": if engulfed { "inside-expanded-stellar-envelope" } else { "outside-expanded-stellar-envelope" },
         "irradiationStatus": if ratio >= 1000.0 { "extreme-irradiation" } else if ratio >= 10.0 { "elevated-irradiation" } else { "ordinary-irradiation" },
+        "orbitalResponse": orbital_response,
+        "stellarWindDynamicPressurePa": track.wind_mass_loss_rate_kg_per_second * 4.0e5 / (4.0 * std::f64::consts::PI * semi_major_axis_m.powi(2)),
         "atmosphericEscape": "screening-only-no-atmospheric-mass-is-removed",
         "caveat": "Energy-limited escape requires an atmosphere inventory, absorption radius, heating efficiency and integrated XUV history; this record is an irradiation/wind screen only."
     }))
+}
+
+/// Extend the stellar environment screen with an energy-limited upper-bound estimate
+/// when the planet record contains a resolved atmosphere inventory.
+pub fn assess_planetary_body_environment(track: &StellarTrackSnapshot, planet: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let orbit = planet.get("orbital").and_then(|v| v.get("semiMajorAxisM"))
+        .or_else(|| planet.get("semiMajorAxisM"))
+        .and_then(serde_json::Value::as_f64)
+        .ok_or_else(|| "Planet record is missing orbital.semiMajorAxisM.".to_string())?;
+    let mut result = assess_planetary_environment(track, orbit)?;
+    let mass = planet.get("massKg").and_then(serde_json::Value::as_f64);
+    let radius = planet.get("physicalRadiusM").and_then(serde_json::Value::as_f64);
+    let atmosphere = planet.get("atmosphere");
+    let atmospheric_mass = atmosphere.and_then(|v| v.get("atmosphericMassKg"))
+        .and_then(serde_json::Value::as_f64);
+    let gas_envelope_mass = atmosphere.and_then(|v| v.get("gasEnvelopeMassKg"))
+        .and_then(serde_json::Value::as_f64);
+    if let (Some(pm), Some(pr), Some(am)) = (mass, radius, atmospheric_mass) {
+        if pm.is_finite() && pm > 0.0 && pr.is_finite() && pr > 0.0 && am.is_finite() && am >= 0.0 {
+            let flux = result.get("estimatedXuvFluxWPerM2").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let efficiency = 0.15;
+            let xuv_radius = 1.1 * pr;
+            let rate = efficiency * std::f64::consts::PI * xuv_radius.powi(3) * flux / (G * pm);
+            let saturation = atmosphere.and_then(|v| v.get("xuvSaturationDurationSeconds"))
+                .and_then(serde_json::Value::as_f64).filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(100.0e6 * YEAR);
+            let exposed_time = track.age_seconds.min(saturation).max(0.0);
+            let potential_loss = (rate * exposed_time).min(am);
+            result["atmosphericEscape"] = serde_json::json!({
+                "model":"energy-limited-upper-bound-screen",
+                "heatingEfficiency":efficiency,
+                "xuvAbsorptionRadiusM":xuv_radius,
+                "estimatedEscapeRateKgPerSecond":rate,
+                "integratedExposureSeconds":exposed_time,
+                "potentialMassLossKg":potential_loss,
+                "initialAtmosphericMassKg":am,
+                "remainingAtmosphericMassAfterScreeningKg":(am-potential_loss).max(0.0),
+                "fractionAtRisk":if am>0.0 {potential_loss/am} else {0.0},
+                "gasEnvelopeMassKg":gas_envelope_mass,
+                "note":"Upper-bound screening only; not applied to the canonical planet mass ledger."
+            });
+        } else {
+            result["atmosphericEscape"] = serde_json::json!("not-evaluated-invalid-atmosphere-inventory");
+        }
+    } else {
+        result["atmosphericEscape"] = serde_json::json!("not-evaluated-atmosphere-inventory-unavailable");
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -359,7 +425,7 @@ mod tests {
         let mut i=input(15.0,0.0); let tms=10.0*GYR*15.0_f64.powf(-2.5);
         i.age_seconds=tms+0.006*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::BlueSupergiant);
-        i.age_seconds=tms+0.012*tms+0.009*tms;
+        i.age_seconds=tms+0.012*tms+0.018*tms+0.006*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WolfRayet);
         i.age_seconds=13.0*GYR;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::NeutronStar);
@@ -385,6 +451,7 @@ mod tests {
         let r=assess_planetary_environment(&t,1.0*1.495978707e11).unwrap();
         assert_eq!(r["engulfmentStatus"],"inside-expanded-stellar-envelope");
         assert!(r["earthFluxRatio"].as_f64().unwrap()>0.0);
+        assert!(r["orbitalResponse"]["semiMajorAxisFactor"].as_f64().unwrap()>1.0);
         i.age_seconds=0.0;
     }
 }
