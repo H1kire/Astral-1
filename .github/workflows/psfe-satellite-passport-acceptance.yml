@@ -16,6 +16,12 @@ on:
       - "rust/psfe-core/src/satellite_system_pipeline.rs"
       - "rust/psfe-core/tests/molecular_cloud_complex_acceptance.rs"
   workflow_dispatch:
+    inputs:
+      seed_prefix:
+        description: "Stable seed prefix for repeatable ten-cloud acceptance runs"
+        required: false
+        default: "astral1-ten-cloud-complex-regression-v1"
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -34,11 +40,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve reproducible component seed
+        env:
+          SEED_PREFIX: ${{ github.event.inputs.seed_prefix }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          CLOUD_INDEX: ${{ matrix.cloud_index }}
+        run: |
+          if [[ -n "$SEED_PREFIX" ]]; then
+            if [[ ! "$SEED_PREFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "seed_prefix may contain only letters, digits, dots, underscores and hyphens" >&2
+              exit 1
+            fi
+            seed="${SEED_PREFIX}-${CLOUD_INDEX}"
+          else
+            seed="astral1-ten-cloud-complex-${RUN_ID}-${RUN_ATTEMPT}-${CLOUD_INDEX}"
+          fi
+          echo "PSFE_CLOUD_SEED=$seed" >> "$GITHUB_ENV"
       - name: Assemble the complex and generate this component's ordinary PSFE population
         env:
           PSFE_REPORT_PATH: ${{ runner.temp }}/psfe-complex-cloud-${{ matrix.cloud_index }}-report.json
           PSFE_CLOUD_INDEX: ${{ matrix.cloud_index }}
-          PSFE_CLOUD_SEED: astral1-ten-cloud-complex-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.cloud_index }}
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test molecular_cloud_complex_acceptance -- --nocapture
       - name: Upload component report
         if: always()
