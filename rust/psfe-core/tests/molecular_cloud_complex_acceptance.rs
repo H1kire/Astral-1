@@ -126,6 +126,30 @@ fn generate_ten_cloud_complex_and_component_population() {
     }
     let mut e=envelope.clone(); let env_p10=quantile(&mut e,0.1); let mut e=envelope.clone(); let env_med=quantile(&mut e,0.5); let mut e=envelope.clone(); let env_p90=quantile(&mut e,0.9); let env_max=envelope.iter().copied().fold(0.0_f64,f64::max);
     let mut d=disk_ratios.clone(); let disk_p10=quantile(&mut d,0.1); let mut d=disk_ratios.clone(); let disk_med=quantile(&mut d,0.5); let mut d=disk_ratios.clone(); let disk_p90=quantile(&mut d,0.9);
+    // Every completed system must expose the stellar-mass XUV calibration that
+    // was actually propagated into its planetary and satellite atmosphere snapshots.
+    for system in &result.systems {
+        if !system.completed { continue; }
+        let activity = system.gas_accretion_audit.as_ref()
+            .and_then(|audit| audit.get("stellarActivityAudit"))
+            .expect("completed systems must include a stellar activity audit");
+        let expected = activity.get("estimatedXuvSaturationDurationSeconds")
+            .and_then(Value::as_f64)
+            .expect("stellar activity audit must include the estimated XUV saturation duration");
+        assert!(expected.is_finite() && expected > 0.0);
+        assert_eq!(activity.get("matchesStellarMassEstimate").and_then(Value::as_bool), Some(true),
+            "system {} must propagate its stellar-mass XUV lifetime to all atmospheres", system.star_id);
+        let resolved_count = activity.get("resolvedAtmosphereCount").and_then(Value::as_u64)
+            .expect("stellar activity audit must include the resolved atmosphere count");
+        if resolved_count > 0 {
+            let minimum = activity.get("minimumResolvedXuvSaturationDurationSeconds")
+                .and_then(Value::as_f64).expect("minimum resolved XUV lifetime");
+            let maximum = activity.get("maximumResolvedXuvSaturationDurationSeconds")
+                .and_then(Value::as_f64).expect("maximum resolved XUV lifetime");
+            assert!((minimum - expected).abs() <= expected * 1.0e-12);
+            assert!((maximum - expected).abs() <= expected * 1.0e-12);
+        }
+    }
     let gas_accretion_audits=result.systems.iter().filter_map(|system| {
         system.gas_accretion_audit.as_ref().map(|audit| json!({
             "starId":system.star_id,
