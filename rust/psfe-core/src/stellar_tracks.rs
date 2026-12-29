@@ -707,7 +707,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         stage = StellarTrackStage::PreMainSequence;
         radius = rzams * (initial_radius_factor - (initial_radius_factor - 1.0) * contraction_progress);
         luminosity = lzams * (initial_luminosity_factor - (initial_luminosity_factor - 1.0) * contraction_progress);
-        mass = m0 * M_SUN;
+        // `mass` is stored in solar masses until final conversion below.
+        mass = m0;
         wind_rate = 0.0;
         wind_regime = "pre-main-sequence-accretion-and-contraction-not-resolved".into();
     } else if current_phase.is_none() && input.age_seconds < t_end_ms {
