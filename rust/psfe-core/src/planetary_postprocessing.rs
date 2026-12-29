@@ -1232,6 +1232,62 @@ pub fn apply_circumplanetary_gas_accretion_history(
 }
 
 /// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
+fn cpd_gas_survival_fraction(
+    history: &[crate::planetary_atmosphere::AtmosphericHistoryFrame],
+    accretion_time_seconds: f64,
+) -> f64 {
+    if history.len() < 2 {
+        return 1.0;
+    }
+    let mut survival = 1.0_f64;
+    for pair in history.windows(2) {
+        let start = pair[0].elapsed_time_seconds;
+        let end = pair[1].elapsed_time_seconds;
+        if end <= start || end <= accretion_time_seconds {
+            continue;
+        }
+        let exposed_fraction = (end - accretion_time_seconds.max(start)) / (end - start);
+        let escaped_delta = (pair[1].mass_escaped_kg - pair[0].mass_escaped_kg)
+            .max(0.0) * exposed_fraction.clamp(0.0, 1.0);
+        let atmosphere_mass = pair[0].atmospheric_mass_kg.max(1.0);
+        let interval_survival = (1.0 - escaped_delta / atmosphere_mass).clamp(0.0, 1.0);
+        survival *= interval_survival;
+    }
+    survival.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod cpd_gas_stellar_escape_tests {
+    use super::*;
+    use crate::planetary_atmosphere::AtmosphericHistoryFrame;
+
+    fn frame(time: f64, mass: f64, escaped: f64) -> AtmosphericHistoryFrame {
+        AtmosphericHistoryFrame {
+            elapsed_time_seconds: time,
+            atmospheric_mass_kg: mass,
+            surface_pressure_pa: 1.0e5,
+            xuv_luminosity_w: 1.0e20,
+            gas_captured_kg: 0.0,
+            mass_escaped_kg: escaped,
+            mass_stripped_by_impact_kg: 0.0,
+            envelope_to_core_mass_ratio: 0.1,
+            runaway_active: false,
+        }
+    }
+
+    #[test]
+    fn cpd_parcels_experience_only_escape_after_their_accretion_epoch() {
+        let history = vec![frame(0.0, 100.0, 0.0), frame(10.0, 90.0, 10.0), frame(20.0, 80.0, 20.0)];
+        let early = cpd_gas_survival_fraction(&history, 0.0);
+        let late = cpd_gas_survival_fraction(&history, 10.0);
+        let terminal = cpd_gas_survival_fraction(&history, 20.0);
+        assert!((early - 0.8).abs() < 1.0e-12);
+        assert!((late - (8.0 / 9.0)).abs() < 1.0e-12);
+        assert_eq!(terminal, 1.0);
+        assert!(early < late && late < terminal);
+    }
+}
+
 pub fn apply_circumplanetary_gas_accretion(
     snapshot: &mut PlanetaryPostProcessingSnapshot,
     accreted_by_body: &BTreeMap<String, f64>,
@@ -1245,15 +1301,43 @@ pub fn apply_circumplanetary_gas_accretion(
     for body in &mut snapshot.bodies {
         let Some(&added) = accreted_by_body.get(&body.id) else { continue; };
         if added == 0.0 { continue; }
+        // CPD-приток не обходить атмосферну ерозію: кожна порція газу проходить
+        // через залишкову частину вже розрахованої історії XUV-втечі.
+        let mut retained_cpd_mass = 0.0_f64;
+        let mut previous_cumulative = 0.0_f64;
+        let mut last_accretion_time = 0.0_f64;
+        for frame in &body.circumplanetary_gas_accretion_history {
+            let cumulative = frame.cumulative_accreted_mass_kg.min(added);
+            let parcel = (cumulative - previous_cumulative).max(0.0);
+            retained_cpd_mass += parcel * cpd_gas_survival_fraction(
+                &body.atmosphere.history, frame.elapsed_time_seconds,
+            );
+            previous_cumulative = cumulative;
+            last_accretion_time = frame.elapsed_time_seconds;
+        }
+        if body.circumplanetary_gas_accretion_history.is_empty() {
+            retained_cpd_mass = added * cpd_gas_survival_fraction(&body.atmosphere.history, 0.0);
+        } else if previous_cumulative < added {
+            let remainder = added - previous_cumulative;
+            retained_cpd_mass += remainder * cpd_gas_survival_fraction(
+                &body.atmosphere.history, last_accretion_time,
+            );
+        }
+        retained_cpd_mass = retained_cpd_mass.clamp(0.0, added);
+        let escaped_cpd_mass = added - retained_cpd_mass;
         let atmosphere = &mut body.atmosphere;
         let old_atmosphere_mass = atmosphere.atmospheric_mass_kg;
         let old_planet_mass = atmosphere.final_planet_mass_kg;
         let old_mean_molecular_mass = atmosphere.mean_molecular_mass_kg;
-        atmosphere.atmospheric_mass_kg += added;
-        atmosphere.gas_envelope_mass_kg += added;
-        atmosphere.species_mass_kg.hydrogen_helium_kg += added;
-        atmosphere.final_planet_mass_kg += added;
+        atmosphere.atmospheric_mass_kg += retained_cpd_mass;
+        atmosphere.gas_envelope_mass_kg += retained_cpd_mass;
+        atmosphere.species_mass_kg.hydrogen_helium_kg += retained_cpd_mass;
+        atmosphere.final_planet_mass_kg += retained_cpd_mass;
+        // Повний CPD-притік є джерелом маси; втрачена після акреції частина
+        // записується окремо, тому баланс не приховує повторну ерозію.
         atmosphere.gas_captured_kg += added;
+        atmosphere.mass_escaped_kg += escaped_cpd_mass;
+        atmosphere.mass_conservation_error_kg += added - retained_cpd_mass - escaped_cpd_mass;
         let total_atmosphere = atmosphere.atmospheric_mass_kg;
         let total_mass = atmosphere.solid_mass_kg + total_atmosphere;
         if old_atmosphere_mass > 0.0 && old_planet_mass > 0.0 {
@@ -1288,10 +1372,17 @@ pub fn apply_circumplanetary_gas_accretion(
             last.atmospheric_mass_kg = total_atmosphere;
             last.surface_pressure_pa = atmosphere.surface_pressure_pa;
             last.gas_captured_kg += added;
+            last.mass_escaped_kg += escaped_cpd_mass;
         }
         body.final_mass_kg = total_mass;
         body.gas_envelope_mass_fraction = atmosphere.gas_envelope_mass_kg / total_mass;
         body.circumplanetary_gas_accreted_kg += added;
+        if escaped_cpd_mass > 0.0 {
+            atmosphere.caveats.push(format!(
+                "CPD gas accretion: {:.6e} kg retained and {:.6e} kg escaped under the remaining stellar-XUV history.",
+                retained_cpd_mass, escaped_cpd_mass
+            ));
+        }
         body.material_inventory = material_inventory(&body.id, atmosphere, &body.solid_composition)?;
         body.atmospheric_elemental_inventory = atmospheric_elemental_inventory(&body.id, atmosphere)?;
         let interior_input=InteriorModelInput{
@@ -2182,8 +2273,13 @@ mod tests {
         let mut result = post_process_planetary_system(&sample()).unwrap();
         let before_mass = result.bodies[0].final_mass_kg;
         let before_atmosphere = result.bodies[0].atmosphere.atmospheric_mass_kg;
+        let before_escaped = result.bodies[0].atmosphere.mass_escaped_kg;
+        let before_captured = result.bodies[0].atmosphere.gas_captured_kg;
         let before_radius = result.bodies[0].physical_radius_m;
         let added = 2.5e20;
+        let survival = cpd_gas_survival_fraction(&result.bodies[0].atmosphere.history, 0.0);
+        let retained = added * survival;
+        let escaped = added - retained;
         apply_circumplanetary_gas_accretion(
             &mut result,
             &BTreeMap::from([("embryo-test".into(), added)]),
@@ -2195,8 +2291,10 @@ mod tests {
         // parcel alone (which would incorrectly demand sub-ULP accuracy).
         let planet_roundoff = 4.0 * f64::EPSILON * before_mass.max(added);
         let atmosphere_roundoff = 4.0 * f64::EPSILON * before_atmosphere.max(added);
-        assert!((body.final_mass_kg - before_mass - added).abs() <= planet_roundoff);
-        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - added).abs() <= atmosphere_roundoff);
+        assert!((body.final_mass_kg - before_mass - retained).abs() <= planet_roundoff);
+        assert!((body.atmosphere.atmospheric_mass_kg - before_atmosphere - retained).abs() <= atmosphere_roundoff);
+        assert!((body.atmosphere.mass_escaped_kg - before_escaped - escaped).abs() <= atmosphere_roundoff);
+        assert!((body.atmosphere.gas_captured_kg - before_captured - added).abs() <= planet_roundoff);
         assert_eq!(body.circumplanetary_gas_accreted_kg, added);
         assert!((body.material_inventory.mass_conservation_error_kg).abs() / body.final_mass_kg < 1e-10);
         assert!((body.atmospheric_elemental_inventory.total_atmospheric_mass_kg - body.atmosphere.atmospheric_mass_kg).abs()
