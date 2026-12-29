@@ -21,6 +21,7 @@ use crate::satellite_formation::{
 };
 use crate::satellite_interactions::{
     capture_satellite_with_dissipation, evaluate_encounter_capture, evolve_planetary_ring,
+    capture_asteroid_as_satellite, AsteroidSatelliteCaptureInput, AsteroidSatelliteCaptureSnapshot,
     CapturedSatellite, EncounterCaptureInput, EncounterCaptureResult, RingEvolutionInput,
     RingEvolutionSnapshot, SatelliteCaptureInput, SatelliteCaptureSnapshot,
 };
@@ -36,6 +37,12 @@ use crate::satellite_dynamics::{
 pub struct SatelliteCaptureRequest {
     pub parent_id: String,
     pub input: SatelliteCaptureInput,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AsteroidCaptureRequest {
+    pub parent_id: String,
+    pub input: AsteroidSatelliteCaptureInput,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +114,9 @@ pub struct SatelliteSystemPipelineInput {
     pub circumplanetary_formation: Option<CircumplanetaryFormationInput>,
     #[serde(default)]
     pub satellite_captures: Vec<SatelliteCaptureRequest>,
+    /// Resolved 10–100 km asteroids; smaller bodies remain in the small-body reservoir.
+    #[serde(default)]
+    pub asteroid_captures: Vec<AsteroidCaptureRequest>,
     #[serde(default)]
     pub encounter_captures: Vec<EncounterCaptureRequest>,
     #[serde(default)]
@@ -152,6 +162,7 @@ pub struct SatelliteLifecycleRecord {
 pub struct SatelliteSystemMassLedger {
     pub circumplanetary_formed_satellite_mass_kg: f64,
     pub dissipative_capture_mass_kg: f64,
+    pub asteroid_capture_mass_kg: f64,
     pub encounter_capture_mass_kg: f64,
     pub ring_accreted_satellite_mass_kg: f64,
     pub solid_accreted_satellite_mass_kg: f64,
@@ -165,6 +176,7 @@ pub struct SatelliteSystemPipelineResult {
     pub status: String,
     pub circumplanetary_formation: Option<CircumplanetaryFormationResult>,
     pub satellite_captures: Vec<SatelliteCaptureSnapshot>,
+    pub asteroid_captures: Vec<AsteroidSatelliteCaptureSnapshot>,
     pub encounter_captures: Vec<EncounterCaptureResult>,
     pub ring_evolutions: Vec<RingEvolutionSnapshot>,
     pub tidal_evolutions: Vec<SatelliteTidalEvolutionSnapshot>,
@@ -260,6 +272,20 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             dissipative_capture_mass += moon.mass_kg;
         }
         satellite_captures.push(result);
+    }
+
+    let mut asteroid_captures = Vec::with_capacity(input.asteroid_captures.len());
+    let mut asteroid_capture_mass = 0.0;
+    for request in &input.asteroid_captures {
+        if request.parent_id.trim().is_empty() {
+            return Err("Asteroid-capture parentId must not be empty.".into());
+        }
+        let result = capture_asteroid_as_satellite(&request.input)?;
+        if let Some(moon) = &result.capture.satellite {
+            insert_captured(&mut satellites, &request.parent_id, moon)?;
+            asteroid_capture_mass += moon.mass_kg;
+        }
+        asteroid_captures.push(result);
     }
 
     let mut encounter_captures = Vec::with_capacity(input.encounter_captures.len());
@@ -536,10 +562,11 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         None
     };
 
-    let total_satellite_mass = cpd_mass + dissipative_capture_mass + encounter_capture_mass + ring_mass + solid_accreted_mass;
+    let total_satellite_mass = cpd_mass + dissipative_capture_mass + asteroid_capture_mass + encounter_capture_mass + ring_mass + solid_accreted_mass;
     let mass_ledger = SatelliteSystemMassLedger {
         circumplanetary_formed_satellite_mass_kg: cpd_mass,
         dissipative_capture_mass_kg: dissipative_capture_mass,
+        asteroid_capture_mass_kg: asteroid_capture_mass,
         encounter_capture_mass_kg: encounter_capture_mass,
         ring_accreted_satellite_mass_kg: ring_mass,
         solid_accreted_satellite_mass_kg: solid_accreted_mass,
@@ -552,7 +579,7 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
         else { "formed-and-tidally-evolved" };
     Ok(SatelliteSystemPipelineResult {
         status: status.into(), circumplanetary_formation: cpd,
-        satellite_captures, encounter_captures, ring_evolutions, tidal_evolutions,
+        satellite_captures, asteroid_captures, encounter_captures, ring_evolutions, tidal_evolutions,
         circumplanetary_accretion, circumplanetary_disk_evolution,
         circumplanetary_hydrodynamics_2d, circumplanetary_dust_2d,
         circumplanetary_solid_accretion, satellites, mass_ledger,
@@ -623,7 +650,7 @@ mod tests {
 
     fn empty_input() -> SatelliteSystemPipelineInput {
         SatelliteSystemPipelineInput {
-            circumplanetary_formation: None, satellite_captures: vec![],
+            circumplanetary_formation: None, satellite_captures: vec![], asteroid_captures: vec![],
             encounter_captures: vec![], ring_evolutions: vec![], tidal_evolutions: vec![],
             circumplanetary_accretion: vec![], circumplanetary_disk_evolution: vec![],
             circumplanetary_hydrodynamics_2d: vec![], circumplanetary_dust_2d: vec![],
@@ -875,6 +902,30 @@ mod tests {
         assert_eq!(result.status, "no-satellites");
         assert_eq!(result.mass_ledger.satellite_count, 0);
         assert_eq!(result.mass_ledger.total_satellite_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn asteroid_capture_is_integrated_into_the_satellite_lifecycle() {
+        let mut input = empty_input();
+        input.asteroid_captures.push(AsteroidCaptureRequest {
+            parent_id: "saturn".into(),
+            input: AsteroidSatelliteCaptureInput {
+                id: "asteroid-100km".into(), parent_mass_kg: 5.683e26,
+                parent_radius_m: 5.823e7, parent_semi_major_axis_m: 1.43e12,
+                stellar_mass_kg: 1.989e30, asteroid_diameter_m: 100_000.0,
+                asteroid_bulk_density_kg_m3: 1500.0, incoming_pericenter_m: 1.5e8,
+                hyperbolic_excess_speed_m_per_second: 100.0,
+                dissipated_specific_energy_j_per_kg: 1.0e7,
+            },
+        });
+        let result = run_satellite_system_pipeline(&input).unwrap();
+        assert_eq!(result.asteroid_captures.len(), 1);
+        assert!(result.asteroid_captures[0].asteroid_mass_kg > 0.0);
+        assert_eq!(result.mass_ledger.asteroid_capture_mass_kg,
+            if result.asteroid_captures[0].capture.captured {
+                result.asteroid_captures[0].asteroid_mass_kg
+            } else { 0.0 });
+        assert_eq!(result.mass_ledger.satellite_count, result.satellites.len());
     }
 
     #[test]
