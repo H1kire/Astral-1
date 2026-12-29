@@ -205,6 +205,18 @@ fn neutron_star_birth_properties(id: &str, progenitor_mass_solar: f64, metallici
     let log10_field_tesla = 7.5 + 2.5 * unit_b;
     (birth_period_seconds, 10.0_f64.powf(log10_field_tesla))
 }
+/// Критична початкова маса для дегенеративного спалаху гелію (Hurley, Pols & Tout 2000).
+fn helium_flash_mass_solar(metallicity_solar: f64) -> f64 {
+    let zeta = metallicity_solar.max(1.0e-6).log10();
+    1.995 + 0.25 * zeta + 0.087 * zeta * zeta
+}
+
+/// Межа маси, вище якої гелій запалюється ще на Hertzsprung gap (HPT2000).
+fn first_giant_branch_limit_solar(metallicity_solar: f64) -> f64 {
+    let z = metallicity_solar.max(1.0e-6);
+    13.048 * z.powf(0.06) / (1.0 + 0.0012 * (1.0 / z).powf(1.27))
+}
+
 fn wd_radius(m_solar: f64) -> f64 {
     let x = clamp(m_solar / 1.44, 1.0e-6, 0.999_999);
     0.0112 * R_SUN * ((1.0 / x).powf(2.0 / 3.0) - x.powf(2.0 / 3.0)).sqrt()
@@ -229,20 +241,39 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut phases: Vec<Phase> = Vec::new();
     let mut t = tms;
 
-    if m0 < 8.0 {
+    let helium_flash_limit = helium_flash_mass_solar(z);
+    let first_giant_branch_limit = first_giant_branch_limit_solar(z);
+    if m0 < 7.0 {
         let sub = 0.020 * tms;
         let rgb = 0.080 * tms;
         let helium = 0.010 * tms;
         let agb = 0.001 * tms;
         phases.push(Phase { stage: StellarTrackStage::Subgiant, start: t, end: t + sub, radius_factor: 3.0, luminosity_factor: 4.0, mass_loss_fraction: 0.0 }); t += sub;
         phases.push(Phase { stage: StellarTrackStage::RedGiantBranch, start: t, end: t + rgb, radius_factor: 100.0, luminosity_factor: 220.0, mass_loss_fraction: 0.08 }); t += rgb;
-        events.push(StellarTrackEvent { kind: StellarTrackEventKind::HeliumIgnition, age_seconds: t, description: "Helium ignition in the degenerate or weakly degenerate core; transition to core-helium burning.".into() });
-        let helium_stage = if m0 < 2.0 { StellarTrackStage::RedClump } else { StellarTrackStage::HorizontalBranch };
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::HeliumIgnition, age_seconds: t, description: "Helium ignition; degeneracy of the helium core is selected by the metallicity-dependent HPT critical mass.".into() });
+        let helium_stage = if m0 < helium_flash_limit { StellarTrackStage::RedClump } else { StellarTrackStage::HorizontalBranch };
         phases.push(Phase { stage: helium_stage, start: t, end: t + helium, radius_factor: 12.0, luminosity_factor: 55.0, mass_loss_fraction: 0.01 }); t += helium;
         phases.push(Phase { stage: StellarTrackStage::AsymptoticGiantBranch, start: t, end: t + agb, radius_factor: 180.0, luminosity_factor: 1200.0, mass_loss_fraction: 0.35 }); t += agb;
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::ThermalPulse, age_seconds: t - 0.5 * agb, description: "Thermally pulsing AGB envelope phase with strong, composition-dependent stellar winds.".into() });
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::WhiteDwarfFormation, age_seconds: t, description: "Envelope ejection leaves a cooling carbon-oxygen or oxygen-neon white dwarf (composition depends on progenitor mass).".into() });
+    } else if m0 < first_giant_branch_limit {
+        // Проміжні маси проходять гілку гігантів до негайного/не-дегенеративного запалювання He.
+        let sub = 0.006 * tms;
+        let rgb = 0.012 * tms;
+        let helium = 0.006 * tms;
+        let red = 0.010 * tms;
+        phases.push(Phase { stage: StellarTrackStage::Subgiant, start: t, end: t + sub, radius_factor: 4.0, luminosity_factor: 5.0, mass_loss_fraction: 0.005 }); t += sub;
+        phases.push(Phase { stage: StellarTrackStage::RedGiantBranch, start: t, end: t + rgb, radius_factor: 65.0, luminosity_factor: 90.0, mass_loss_fraction: 0.05 }); t += rgb;
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::HeliumIgnition, age_seconds: t, description: "Non-degenerate core-helium ignition near the top of the first giant branch.".into() });
+        phases.push(Phase { stage: StellarTrackStage::HorizontalBranch, start: t, end: t + helium, radius_factor: 10.0, luminosity_factor: 45.0, mass_loss_fraction: 0.015 }); t += helium;
+        phases.push(Phase { stage: StellarTrackStage::RedSupergiant, start: t, end: t + red, radius_factor: 100.0, luminosity_factor: 4.0, mass_loss_fraction: 0.12 }); t += red;
+        phases.push(Phase { stage: StellarTrackStage::CoreCollapse, start: t, end: t + 100.0 * 86400.0, radius_factor: 0.01, luminosity_factor: 1.0e7, mass_loss_fraction: 0.0 });
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::CoreCollapseSupernova, age_seconds: t, description: "Core-collapse endpoint after intermediate-mass giant and core-helium-burning phases.".into() });
+        if m0 < 25.0 {
+            events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Neutron-star remnant with deterministic birth spin, magnetic field and natal-kick population properties.".into() });
+        }
     } else {
+        // Для мас вище M_FGB гелій запалюється ще на Hertzsprung gap; далі — надгігант і WR.
         let blue = 0.012 * tms;
         let red = 0.018 * tms;
         let wr = (0.012 * tms * z.powf(-0.2)).max(0.004 * tms);
@@ -253,7 +284,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         phases.push(Phase { stage: StellarTrackStage::CoreCollapse, start: t, end: t + 100.0 * 86400.0, radius_factor: 0.01, luminosity_factor: 1.0e7, mass_loss_fraction: 0.0 });
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::CoreCollapseSupernova, age_seconds: t, description: "Core-collapse supernova / collapse endpoint. Explosion energy is an order-of-magnitude canonical value, not a resolved explosion calculation.".into() });
         if m0 < 25.0 {
-            events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Compact neutron-star remnant; pulsar or magnetar label requires spin and magnetic-field information.".into() });
+            events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Neutron-star remnant with deterministic birth spin, magnetic field and natal-kick population properties.".into() });
         }
     }
     let end_life = phases.last().map(|p| p.end).unwrap_or(tms);
@@ -365,7 +396,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             let cooling = (input.age_seconds - end_life).max(0.0);
             luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
             collapse_energy = Some(1.0e44);
-            pre_collapse_mass_kg = Some(m0 * 0.56 * M_SUN);
+            pre_collapse_mass_kg = Some(m0 * (1.0 - phases.iter().map(|phase| phase.mass_loss_fraction).sum::<f64>()) * M_SUN);
             natal_kick_velocity_m_s = Some(neutron_star_natal_kick(&input.id));
             let generated = neutron_star_birth_properties(&input.id, m0, z);
             ns_birth_period = Some(input.neutron_star_birth_period_seconds.unwrap_or(generated.0));
@@ -881,6 +912,48 @@ mod engulfment_mass_feedback_tests {
         assert!(residual.abs() <= track.initial_mass_kg * 1.0e-12);
         assert!(track.radius_m.unwrap() > 0.0);
         assert!(track.surface_gravity_m_per_s2.unwrap() > 0.0);
+    }
+}
+
+
+#[cfg(test)]
+mod metallicity_dependent_phase_tests {
+    use super::*;
+
+    #[test]
+    fn helium_flash_transition_depends_on_metallicity() {
+        let age_solar = main_sequence_lifetime(2.0, 1.0) * (1.0 + 0.020 + 0.080 + 1.0e-6);
+        let age_metal_rich = main_sequence_lifetime(2.0, 3.0) * (1.0 + 0.020 + 0.080 + 1.0e-6);
+        let solar = evolve_stellar_track(&StellarTrackInput {
+            id: "he-flash-solar".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_solar,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let metal_rich = evolve_stellar_track(&StellarTrackInput {
+            id: "he-flash-rich".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_metal_rich,
+            metallicity_solar: Some(3.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(solar.stage, StellarTrackStage::HorizontalBranch);
+        assert_eq!(metal_rich.stage, StellarTrackStage::RedClump);
+    }
+
+    #[test]
+    fn first_giant_branch_limit_selects_intermediate_and_high_mass_paths() {
+        let intermediate_age = main_sequence_lifetime(12.0, 1.0) * 1.007;
+        let high_mass_age = main_sequence_lifetime(14.0, 1.0) * 1.001;
+        let intermediate = evolve_stellar_track(&StellarTrackInput {
+            id: "intermediate-mass".into(), initial_mass_kg: 12.0 * M_SUN, age_seconds: intermediate_age,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let high_mass = evolve_stellar_track(&StellarTrackInput {
+            id: "high-mass".into(), initial_mass_kg: 14.0 * M_SUN, age_seconds: high_mass_age,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(intermediate.stage, StellarTrackStage::RedGiantBranch);
+        assert_eq!(high_mass.stage, StellarTrackStage::BlueSupergiant);
     }
 }
 
