@@ -1476,6 +1476,7 @@ mod tests {
             mass_escaped_kg:0.0,mass_stripped_by_impact_kg:0.0,mass_conservation_error_kg:0.0,
             equilibrium_temperature_k:255.0,surface_pressure_pa:1.0e5,atmospheric_scale_height_m:8.0e3,
             mean_molecular_mass_kg:28.0/1000.0/6.02214076e23,
+            xuv_saturation_duration_seconds:100.0e6*31_557_600.0,
             jeans_parameter:AtmosphericSpeciesFractions{hydrogen_helium:0.0,water_vapour:0.01,
                 carbon_dioxide:0.0006,nitrogen:0.9894},
             history:Vec::new(),integration_step_count:1,caveats:Vec::new(),
