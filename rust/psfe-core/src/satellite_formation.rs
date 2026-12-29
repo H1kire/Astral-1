@@ -243,10 +243,10 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         non_negative(*density, &format!("solidSurfaceDensityKgM2[{index}]"))?;
     }
     let efficiency = i.satellite_accretion_efficiency.unwrap_or(0.35);
-    let minimum_mass = i.minimum_satellite_mass_kg.unwrap_or(1e16);
+    let minimum_mass = i.minimum_satellite_mass_kg;
     let spacing = i.mutual_hill_spacing_factor.unwrap_or(5.0);
     fraction(efficiency, "satelliteAccretionEfficiency")?;
-    positive(minimum_mass, "minimumSatelliteMassKg")?;
+    if let Some(limit) = minimum_mass { positive(limit, "minimumSatelliteMassKg")?; }
     positive(spacing, "mutualHillSpacingFactor")?;
     if let Some(t) = i.migration_timescale_seconds { positive(t, "migrationTimescaleSeconds")?; }
 
@@ -295,7 +295,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         let is_local_peak = mass + tolerance >= previous && mass > next + tolerance;
         if !is_local_peak { continue; }
         local_peak_indices.push(index);
-        if mass * efficiency < minimum_mass {
+        if minimum_mass.map(|limit| mass * efficiency < limit).unwrap_or(false) {
             rejected_by_minimum_mass_count += 1;
             rejected_by_minimum_mass_kg += mass;
             continue;
