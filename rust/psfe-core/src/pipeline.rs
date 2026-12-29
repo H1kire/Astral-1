@@ -50,7 +50,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
-use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, StellarTrackInput};
+use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, stellar_mass_loss_orbit_response, StellarTrackInput};
 use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
@@ -1419,6 +1419,7 @@ fn run_formation_pipeline_internal(
         .map_err(|error| format!("Could not serialize legacy stellar endpoint record: {error}"))?;
     stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
         .map_err(|error| format!("Could not serialize extended stellar track: {error}"))?;
+    let stellar_orbit_response = stellar_mass_loss_orbit_response(&stellar_track);
     let mut final_disk_snapshot = disk.snapshot();
     let migration_bodies = migration_stage_snapshot.as_ref()
         .and_then(|stage| stage.get("snapshot"))
@@ -1914,10 +1915,12 @@ fn run_formation_pipeline_internal(
 
     let adiabatic_orbit_expansion_factor = stellar_evolution
         .adiabatic_orbit_expansion_factor;
-    let orbital_mass_loss_status = match stellar_evolution.mass_loss_regime {
-        crate::stellar_evolution::StellarMassLossRegime::None => "no-stellar-mass-loss",
-        crate::stellar_evolution::StellarMassLossRegime::Adiabatic => "adiabatic-expansion-applied",
-        crate::stellar_evolution::StellarMassLossRegime::Impulsive => "impulsive-mass-loss-orbit-not-resolved",
+    let orbital_mass_loss_status = match stellar_orbit_response.get("regime").and_then(serde_json::Value::as_str) {
+        Some("adiabatic-isotropic-mass-loss") => "adiabatic-expansion-applied",
+        Some("impulsive-core-collapse") if stellar_orbit_response.get("bound").and_then(serde_json::Value::as_bool) == Some(false) => "planetary-orbit-unbound-after-core-collapse",
+        Some("impulsive-core-collapse") => "impulsive-core-collapse-orbit-adjusted",
+        Some("compact-remnant-excluded") => "compact-remnant-excluded-orbit-unresolved",
+        _ => "no-stellar-mass-loss",
     };
     // The TypeScript encounter solver starts from post-processed final planet
     // masses, not the earlier gas-coupling masses. Re-run the deterministic
@@ -2234,10 +2237,17 @@ fn run_formation_pipeline_internal(
         // Always retain the last physically resolved bound orbit. With no stellar
         // mass loss this is the final orbit; for impulsive loss the explicit status
         // above marks it as pre-loss because the post-impulse orbit is not resolved.
-        let final_semi_major_axis_m = Some(
-            pre_stellar_axis * adiabatic_orbit_expansion_factor.unwrap_or(1.0)
-        );
-        let final_eccentricity = final_orbit.map(|orbit| orbit.eccentricity)
+        let orbit_unbound = stellar_orbit_response.get("bound")
+            .and_then(serde_json::Value::as_bool) == Some(false);
+        let orbit_expansion_factor = stellar_orbit_response.get("semiMajorAxisFactor")
+            .and_then(serde_json::Value::as_f64)
+            .or(adiabatic_orbit_expansion_factor)
+            .unwrap_or(1.0);
+        let final_semi_major_axis_m = if orbit_unbound { None }
+            else { Some(pre_stellar_axis * orbit_expansion_factor) };
+        let final_eccentricity = stellar_orbit_response.get("eccentricity")
+            .and_then(serde_json::Value::as_f64)
+            .or_else(|| final_orbit.map(|orbit| orbit.eccentricity))
             .unwrap_or(body.eccentricity);
         let final_inclination_rad = final_orbit.map(|orbit| orbit.inclination_rad)
             .unwrap_or(body.inclination_rad);
@@ -2271,6 +2281,8 @@ fn run_formation_pipeline_internal(
                 "preStellarMassLossSemiMajorAxisM": pre_stellar_axis,
                 "semiMajorAxisM": final_semi_major_axis_m,
                 "stellarMassLossResponse": orbital_mass_loss_status,
+                "stellarMassLossOrbitResponse": stellar_orbit_response,
+                "bound": !orbit_unbound,
                 "eccentricity": final_eccentricity,
                 "inclinationRad": final_inclination_rad
             },

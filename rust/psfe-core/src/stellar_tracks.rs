@@ -97,6 +97,7 @@ pub struct StellarTrackSnapshot {
     pub main_sequence_lifetime_seconds: f64,
     pub estimated_lifetime_seconds: f64,
     pub mass_lost_kg: f64,
+    pub pre_collapse_mass_kg: Option<f64>,
     pub wind_mass_loss_rate_kg_per_second: f64,
     pub wind_regime: String,
     pub core_collapse_energy_j: Option<f64>,
@@ -160,10 +161,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut t = tms;
 
     if m0 < 8.0 {
-        let sub = 0.012 * tms;
-        let rgb = 0.075 * tms;
-        let helium = 0.095 * tms;
-        let agb = 0.012 * tms;
+        let sub = 0.020 * tms;
+        let rgb = 0.080 * tms;
+        let helium = 0.010 * tms;
+        let agb = 0.001 * tms;
         phases.push(Phase { stage: StellarTrackStage::Subgiant, start: t, end: t + sub, radius_factor: 3.0, luminosity_factor: 4.0, mass_loss_fraction: 0.0 }); t += sub;
         phases.push(Phase { stage: StellarTrackStage::RedGiantBranch, start: t, end: t + rgb, radius_factor: 100.0, luminosity_factor: 220.0, mass_loss_fraction: 0.08 }); t += rgb;
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::HeliumIgnition, age_seconds: t, description: "Helium ignition in the degenerate or weakly degenerate core; transition to core-helium burning.".into() });
@@ -201,6 +202,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut spin_down = None;
     let mut ns_field = None;
     let mut ns_birth_period = None;
+    let mut pre_collapse_mass_kg = None;
 
     if let Some(p) = current_phase {
         stage = p.stage;
@@ -210,16 +212,20 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         let target_lum = lms * p.luminosity_factor;
         radius = rms * (1.0 + (p.radius_factor - 1.0) * smooth);
         luminosity = lms * (1.0 + (p.luminosity_factor - 1.0) * smooth);
-        let wind_fraction = p.mass_loss_fraction * smooth;
+        let completed_wind_fraction = phases.iter()
+            .filter(|phase| input.age_seconds >= phase.end)
+            .map(|phase| phase.mass_loss_fraction)
+            .sum::<f64>();
+        let wind_fraction = completed_wind_fraction + p.mass_loss_fraction * smooth;
         mass = m0 * (1.0 - wind_fraction);
         let duration = p.end - p.start;
-        let z_wind = z.powf(0.7);
-        let base_rate = if matches!(p.stage, StellarTrackStage::WolfRayet | StellarTrackStage::RedSupergiant) {
-            1.0e-5 * M_SUN / YEAR * (m0 / 20.0).powf(1.5) * z_wind
-        } else if matches!(p.stage, StellarTrackStage::AsymptoticGiantBranch) {
-            2.0e-6 * M_SUN / YEAR * (m0 / 2.0).powf(1.2)
-        } else { 1.0e-8 * M_SUN / YEAR * (m0 / 10.0).powf(1.5) * z_wind };
-        wind_rate = base_rate * (0.2 + 1.6 * x.powi(2));
+        // The smoothstep derivative integrates to one over the phase, so the
+        // instantaneous wind rate is consistent with the phase's mass-loss budget.
+        wind_rate = m0 * M_SUN * p.mass_loss_fraction
+            * 6.0 * x * (1.0 - x) / duration;
+        if p.stage == StellarTrackStage::CoreCollapse {
+            pre_collapse_mass_kg = Some(mass * M_SUN);
+        }
         wind_regime = match p.stage {
             StellarTrackStage::AsymptoticGiantBranch => "dust-driven-superwind",
             StellarTrackStage::WolfRayet => "wolf-rayet-line-driven-wind",
@@ -243,6 +249,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             let cooling = (input.age_seconds - end_life).max(0.0);
             luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
             collapse_energy = Some(1.0e44);
+            pre_collapse_mass_kg = Some(m0 * 0.56 * M_SUN);
             ns_birth_period = input.neutron_star_birth_period_seconds;
             ns_field = input.neutron_star_surface_field_tesla;
             if let (Some(p0), Some(b)) = (ns_birth_period, ns_field) {
@@ -261,7 +268,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             // Black-hole formation is deliberately outside the current game scope.
             remnant = StellarTrackRemnant::ExcludedCompactRemnant;
             stage = StellarTrackStage::CompactRemnantExcluded;
-            mass = m0 * 0.5;
+            mass = m0 * 0.56;
             radius = 0.0;
             luminosity = 1.0e-12 * L_SUN;
             wind_regime = "excluded-from-current-scope".into();
@@ -292,6 +299,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         remnant, radius_m, luminosity_w: luminosity * L_SUN, effective_temperature_k: teff,
         surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
         estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
+        pre_collapse_mass_kg,
         wind_mass_loss_rate_kg_per_second: wind_rate, wind_regime,
         core_collapse_energy_j: collapse_energy, neutron_star_birth_period_seconds: ns_birth_period,
         neutron_star_current_period_seconds: current_period, neutron_star_surface_field_tesla: ns_field,
@@ -308,30 +316,68 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     })
 }
 
+/// Calculate the first-order response of an initially bound planetary orbit to
+/// isotropic stellar mass loss. Core-collapse assumes a circular orbit at the
+/// instant of mass ejection and no natal kick.
+pub fn stellar_mass_loss_orbit_response(track: &StellarTrackSnapshot) -> serde_json::Value {
+    match track.remnant {
+        StellarTrackRemnant::NeutronStar => {
+            let pre_collapse = track.pre_collapse_mass_kg.unwrap_or(track.initial_mass_kg);
+            let q = track.current_mass_kg / pre_collapse;
+            let wind_factor = track.initial_mass_kg / pre_collapse;
+            if q <= 0.5 {
+                serde_json::json!({
+                    "regime":"impulsive-core-collapse",
+                    "bound":false,
+                    "eccentricity":(1.0-q)/q,
+                    "semiMajorAxisFactor":null,
+                    "adiabaticWindExpansionFactor":wind_factor,
+                    "retainedMassFractionAtCollapse":q,
+                    "assumption":"initially-circular-orbit-isotropic-ejection-no-natal-kick"
+                })
+            } else {
+                let impulse_factor = q / (2.0*q - 1.0);
+                serde_json::json!({
+                    "regime":"impulsive-core-collapse",
+                    "bound":true,
+                    "eccentricity":(1.0-q)/q,
+                    "semiMajorAxisFactor":wind_factor*impulse_factor,
+                    "adiabaticWindExpansionFactor":wind_factor,
+                    "impulsiveExpansionFactor":impulse_factor,
+                    "retainedMassFractionAtCollapse":q,
+                    "assumption":"initially-circular-orbit-isotropic-ejection-no-natal-kick"
+                })
+            }
+        }
+        StellarTrackRemnant::ExcludedCompactRemnant => serde_json::json!({
+            "regime":"compact-remnant-excluded",
+            "bound":null,
+            "eccentricity":null,
+            "semiMajorAxisFactor":null,
+            "assumption":"orbital-response-not-modelled-for-excluded-remnant"
+        }),
+        StellarTrackRemnant::WhiteDwarf | StellarTrackRemnant::None => {
+            let factor = track.initial_mass_kg / track.current_mass_kg;
+            serde_json::json!({
+                "regime":"adiabatic-isotropic-mass-loss",
+                "bound":true,
+                "eccentricity":null,
+                "semiMajorAxisFactor":factor,
+                "assumption":"mass-loss-timescale-longer-than-orbital-period"
+            })
+        }
+    }
+}
+
 /// Estimate the present stellar irradiation at a planet and flag geometric engulfment.
-/// This is an environment screen; it never silently changes the planet's orbit or atmosphere.
+/// Planetary atmosphere escape is an energy-limited upper-bound screen, not a hydrodynamic solve.
 pub fn assess_planetary_environment(track: &StellarTrackSnapshot, semi_major_axis_m: f64) -> Result<serde_json::Value, String> {
     positive(semi_major_axis_m, "semiMajorAxisM")?;
     let flux = track.luminosity_w / (4.0 * std::f64::consts::PI * semi_major_axis_m.powi(2));
     let earth_flux = L_SUN / (4.0 * std::f64::consts::PI * 1.495978707e11_f64.powi(2));
     let ratio = flux / earth_flux;
     let engulfed = track.radius_m.is_some_and(|r| semi_major_axis_m <= 1.2 * r);
-    let remaining_mass_fraction = track.current_mass_kg / track.initial_mass_kg;
-    let orbital_response = if matches!(track.remnant, StellarTrackRemnant::NeutronStar | StellarTrackRemnant::ExcludedCompactRemnant) {
-        if remaining_mass_fraction <= 0.5 {
-            serde_json::json!({"regime":"impulsive-isotropic-mass-loss","bound":false,"eccentricity":null,"semiMajorAxisFactor":null,"assumption":"initially-circular-orbit-no-natal-kick"})
-        } else {
-            serde_json::json!({"regime":"impulsive-isotropic-mass-loss","bound":true,
-                "eccentricity":(1.0-remaining_mass_fraction)/remaining_mass_fraction,
-                "semiMajorAxisFactor":remaining_mass_fraction/(2.0*remaining_mass_fraction-1.0),
-                "assumption":"initially-circular-orbit-no-natal-kick"})
-        }
-    } else {
-        serde_json::json!({"regime":"adiabatic-isotropic-mass-loss","bound":true,
-            "eccentricityChange":"approximately-zero-for-slow-symmetric-loss",
-            "semiMajorAxisFactor":1.0/remaining_mass_fraction,
-            "assumption":"mass-loss-timescale-longer-than-orbital-period"})
-    };
+    let orbital_response = stellar_mass_loss_orbit_response(track);
     let xuv_fraction = match track.stage {
         StellarTrackStage::MainSequence => 1.0e-3,
         StellarTrackStage::Subgiant | StellarTrackStage::RedGiantBranch | StellarTrackStage::HorizontalBranch | StellarTrackStage::RedClump | StellarTrackStage::AsymptoticGiantBranch => 1.0e-4,
@@ -412,11 +458,11 @@ mod tests {
     }
     #[test] fn solar_mass_track_resolves_rgb_clump_agb_and_white_dwarf() {
         let mut i=input(1.0,0.0); let tms=10.0*GYR;
-        i.age_seconds=tms+0.012* tms+0.04*tms;
+        i.age_seconds=tms+0.020*tms+0.040*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedGiantBranch);
-        i.age_seconds=tms+0.012*tms+0.075*tms+0.04*tms;
+        i.age_seconds=tms+0.020*tms+0.080*tms+0.005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedClump);
-        i.age_seconds=tms+0.012*tms+0.075*tms+0.095*tms+0.006*tms;
+        i.age_seconds=tms+0.020*tms+0.080*tms+0.010*tms+0.0005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::AsymptoticGiantBranch);
         i.age_seconds=13.0*GYR;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WhiteDwarf);
@@ -437,6 +483,15 @@ mod tests {
         assert!(result.neutron_star_current_period_seconds.unwrap()>=0.02);
         i.neutron_star_surface_field_tesla=Some(1.0e8);
         assert!(matches!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::Pulsar|StellarTrackStage::NeutronStar));
+    }
+
+    #[test] fn core_collapse_mass_loss_can_unbind_planetary_orbits() {
+        let result = evolve_stellar_track(&input(15.0,13.0)).unwrap();
+        let response = stellar_mass_loss_orbit_response(&result);
+        assert_eq!(response["regime"], "impulsive-core-collapse");
+        assert_eq!(response["bound"], false);
+        assert!(response["eccentricity"].as_f64().unwrap() > 1.0);
+        assert!(result.pre_collapse_mass_kg.unwrap() > result.current_mass_kg);
     }
     #[test] fn high_mass_collapse_is_explicitly_excluded_not_modelled_as_black_hole() {
         let r=evolve_stellar_track(&input(40.0,13.0)).unwrap();
