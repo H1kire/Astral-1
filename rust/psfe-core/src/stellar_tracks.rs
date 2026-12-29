@@ -1339,7 +1339,12 @@ mod stellar_historical_radius_tests {
         assert_eq!(track.stage, StellarTrackStage::WhiteDwarf);
         assert!(track.maximum_radius_m > 100.0 * 6.957e8);
         assert!(track.maximum_radius_age_seconds < track.age_seconds);
-        assert!(track.stellar_mass_at_maximum_radius_kg > track.current_mass_kg);
+        assert!(
+            track.stellar_mass_at_maximum_radius_kg > track.current_mass_kg,
+            "historical giant mass {:.6} M_sun is not above WD mass {:.6} M_sun",
+            track.stellar_mass_at_maximum_radius_kg / M_SUN,
+            track.current_mass_kg / M_SUN,
+        );
         assert!(track.maximum_engulfment_radius_m > 100.0 * 6.957e8);
         assert!(track.maximum_engulfment_age_seconds < track.age_seconds);
         assert!(track.stellar_mass_at_maximum_engulfment_radius_kg > track.current_mass_kg);
