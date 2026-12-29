@@ -1115,7 +1115,9 @@ mod tests {
         let second = build_star_specs(&cluster, &config).unwrap();
         let offsets = first.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>();
         assert!(offsets.iter().all(|offset| *offset >= 0.0));
-        assert!(offsets.iter().copied().max().unwrap() > offsets.iter().copied().min().unwrap());
+        let maximum_offset = offsets.iter().copied().max_by(f64::total_cmp).unwrap();
+        let minimum_offset = offsets.iter().copied().min_by(f64::total_cmp).unwrap();
+        assert!(maximum_offset > minimum_offset);
         assert_eq!(first.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>(),
             second.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>());
         let maximum_window = formation_time_window_seconds(&cluster, &config);
