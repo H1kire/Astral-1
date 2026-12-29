@@ -1140,6 +1140,93 @@ fn material_inventory(
     })
 }
 
+const CPD_ACCRETION_INTERIOR_RETENTION_FRACTION: f64 = 0.10;
+const PLANETARY_THERMAL_RELAXATION_SECONDS: f64 = 1.0e9 * YEAR_SECONDS;
+
+/// Deposits the retained fraction of CPD accretion energy at its actual epoch,
+/// then lets the existing one-zone thermal reservoir radiate that energy away.
+fn apply_cpd_accretion_heating(
+    thermal: &mut crate::planetary_physics::PlanetaryThermalEvolutionSnapshot,
+    solid_mass_kg: f64,
+    accretion_history: &[CircumplanetaryAccretionHistoryFrame],
+) -> Result<(), String> {
+    if accretion_history.is_empty() { return Ok(()); }
+    positive(solid_mass_kg, "cpdThermalSolidMassKg")?;
+    let heat_capacity = solid_mass_kg * 1_000.0;
+    let duration = thermal.final_age_interval_seconds;
+    positive(duration, "thermalEvolutionDurationSeconds")?;
+    if thermal.history.len() < 2 {
+        return Err("Thermal history must contain at least two frames for CPD heating.".into());
+    }
+    let total_energy = accretion_history.last()
+        .map(|frame| frame.cumulative_gravitational_energy_j)
+        .unwrap_or(0.0);
+    non_negative(total_energy, "cpdAccretionEnergyJ")?;
+    let mut previous_time = -1.0_f64;
+    let mut previous_energy = 0.0_f64;
+    for (index, frame) in accretion_history.iter().enumerate() {
+        non_negative(frame.elapsed_time_seconds, &format!("cpdThermalHistory[{index}].elapsedTimeSeconds"))?;
+        non_negative(frame.cumulative_gravitational_energy_j, &format!("cpdThermalHistory[{index}].cumulativeEnergyJ"))?;
+        if frame.elapsed_time_seconds <= previous_time
+            || frame.elapsed_time_seconds > duration * (1.0 + 1.0e-9)
+            || frame.cumulative_gravitational_energy_j + 1.0e-10 * previous_energy.max(1.0) < previous_energy {
+            return Err(format!("CPD thermal history is non-monotonic or outside the thermal interval at frame {index}."));
+        }
+        previous_time = frame.elapsed_time_seconds;
+        previous_energy = frame.cumulative_gravitational_energy_j;
+    }
+
+    let retention = CPD_ACCRETION_INTERIOR_RETENTION_FRACTION;
+    let mut deposited_energy_final = 0.0_f64;
+    for thermal_frame in &mut thermal.history {
+        let mut temperature_increment = 0.0_f64;
+        let elapsed = thermal_frame.elapsed_time_seconds;
+        for (index, frame) in accretion_history.iter().enumerate() {
+            if frame.elapsed_time_seconds > elapsed { break; }
+            let energy_before = if index == 0 { 0.0 }
+                else { accretion_history[index - 1].cumulative_gravitational_energy_j };
+            let delta_energy = (frame.cumulative_gravitational_energy_j - energy_before).max(0.0);
+            let retained = delta_energy * retention;
+            let decay = (-(elapsed - frame.elapsed_time_seconds)
+                / PLANETARY_THERMAL_RELAXATION_SECONDS).exp();
+            temperature_increment += retained * decay / heat_capacity;
+        }
+        thermal_frame.interior_temperature_k += temperature_increment;
+        thermal_frame.cooling_power_w = heat_capacity
+            * (thermal_frame.interior_temperature_k - thermal.equilibrium_temperature_k)
+            / PLANETARY_THERMAL_RELAXATION_SECONDS;
+        thermal_frame.surface_heat_flux_wm2 = thermal_frame.cooling_power_w.max(0.0)
+            / (4.0 * std::f64::consts::PI * 1.0_f64.max(1.0));
+    }
+    let final_elapsed = thermal.history.last().unwrap().elapsed_time_seconds;
+    for (index, frame) in accretion_history.iter().enumerate() {
+        let energy_before = if index == 0 { 0.0 }
+            else { accretion_history[index - 1].cumulative_gravitational_energy_j };
+        let delta_energy = (frame.cumulative_gravitational_energy_j - energy_before).max(0.0);
+        deposited_energy_final += delta_energy * retention
+            * (-(final_elapsed - frame.elapsed_time_seconds)
+                / PLANETARY_THERMAL_RELAXATION_SECONDS).exp();
+    }
+    let shock_radiated = total_energy * (1.0 - retention);
+    let cooled_retained = (total_energy * retention - deposited_energy_final).max(0.0);
+    thermal.accretion_energy_added_j += total_energy;
+    thermal.accretion_energy_radiated_j += shock_radiated;
+    thermal.energy_radiated_j += shock_radiated + cooled_retained;
+    thermal.thermal_energy_change_j += deposited_energy_final;
+    thermal.energy_conservation_error_j = thermal.radiogenic_energy_added_j
+        + thermal.accretion_energy_added_j - thermal.energy_radiated_j
+        - thermal.thermal_energy_change_j;
+    thermal.final_interior_temperature_k = thermal.history.last().unwrap().interior_temperature_k;
+    let last = thermal.history.last().unwrap();
+    let final_radius_area = 4.0 * std::f64::consts::PI;
+    thermal.final_surface_heat_flux_wm2 = last.cooling_power_w.max(0.0) / final_radius_area;
+    thermal.caveats.push(format!(
+        "CPD accretion heating was coupled chronologically using a {:.0}% interior-retention / {:.0}% prompt-shock-radiation closure; retained energy subsequently cools with the one-zone thermal relaxation time. This is a reduced-order cold-accretion boundary condition.",
+        retention * 100.0, (1.0 - retention) * 100.0
+    ));
+    Ok(())
+}
+
 /// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
 /// Сохраняет временной профиль CPD-притока и рассчитывает гравитационную
 /// энергию аккреции. Энергия остаётся диагностикой: тепловой резервуар планеты
@@ -1222,8 +1309,12 @@ pub fn apply_circumplanetary_gas_accretion_history(
         }
         body.circumplanetary_accretion_energy_j = cumulative_energy;
         body.circumplanetary_gas_accretion_history = converted;
+        apply_cpd_accretion_heating(
+            &mut body.thermal, body.solid_mass_kg,
+            &body.circumplanetary_gas_accretion_history,
+        )?;
         body.caveats.push(
-            "The CPD inflow time series and first-order gravitational accretion luminosity/energy are reported. This energy diagnostic is not yet deposited into the one-zone interior thermal model or fed back into atmospheric cooling/escape.".into()
+            "The CPD inflow time series drives a chronological one-zone interior heating response; atmospheric escape still uses the independently resolved stellar XUV/wind energy budget, so direct CPD-heating-driven hydrodynamic escape is not claimed.".into()
         );
     }
     snapshot.total_circumplanetary_accretion_energy_j = snapshot.bodies.iter()
