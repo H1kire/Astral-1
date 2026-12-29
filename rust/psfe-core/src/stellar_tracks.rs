@@ -95,10 +95,13 @@ pub struct StellarTrackSnapshot {
     pub remnant: StellarTrackRemnant,
     pub radius_m: Option<f64>,
     /// Максимальний радіус фотосфери від початку еволюції до поточного віку.
+    #[serde(default)]
     pub maximum_radius_m: f64,
     /// Вік зорі, у якому було досягнуто максимального радіуса.
+    #[serde(default)]
     pub maximum_radius_age_seconds: f64,
     /// Маса зорі в епоху досягнення максимального радіуса.
+    #[serde(default)]
     pub stellar_mass_at_maximum_radius_kg: f64,
     pub luminosity_w: f64,
     pub effective_temperature_k: Option<f64>,
