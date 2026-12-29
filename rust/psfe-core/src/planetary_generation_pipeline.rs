@@ -35,6 +35,45 @@ use crate::planetary_volatile_geology_coupling::{
 const G: f64 = 6.67430e-11;
 const REL_TOL: f64 = 1.0e-8;
 const SATELLITE_ATMOSPHERE_PROFILE_LAYER_COUNT: usize = 16;
+
+fn satellite_atmospheric_layer_composition(
+    hydrogen_helium_mass_kg: f64,
+    water_mass_kg: f64,
+    carbon_dioxide_mass_kg: f64,
+    nitrogen_mass_kg: f64,
+) -> Vec<crate::planetary_atmosphere::AtmosphericConstituentFraction> {
+    use crate::planetary_atmosphere::{AtmosphericConstituent, AtmosphericConstituentFraction};
+    let total_mass_kg = hydrogen_helium_mass_kg + water_mass_kg
+        + carbon_dioxide_mass_kg + nitrogen_mass_kg;
+    if !total_mass_kg.is_finite() || total_mass_kg <= 0.0 {
+        return Vec::new();
+    }
+    let mut composition = Vec::with_capacity(5);
+    if hydrogen_helium_mass_kg > 0.0 {
+        let fraction = hydrogen_helium_mass_kg / total_mass_kg;
+        composition.push(AtmosphericConstituentFraction {
+            constituent: AtmosphericConstituent::Hydrogen,
+            mass_fraction: 0.75 * fraction,
+        });
+        composition.push(AtmosphericConstituentFraction {
+            constituent: AtmosphericConstituent::Helium,
+            mass_fraction: 0.25 * fraction,
+        });
+    }
+    for (constituent, mass_kg) in [
+        (AtmosphericConstituent::WaterVapour, water_mass_kg),
+        (AtmosphericConstituent::CarbonDioxide, carbon_dioxide_mass_kg),
+        (AtmosphericConstituent::Nitrogen, nitrogen_mass_kg),
+    ] {
+        if mass_kg > 0.0 {
+            composition.push(AtmosphericConstituentFraction {
+                constituent,
+                mass_fraction: mass_kg / total_mass_kg,
+            });
+        }
+    }
+    composition
+}
 const SATELLITE_CRUST_SILICATE_MASS_FRACTION: f64 = 0.01;
 const SATELLITE_CRUST_REFERENCE_DENSITY_KG_M3: f64 = 3_600.0;
 
@@ -461,35 +500,12 @@ pub fn run_satellite_planetary_generation_pipeline(
             } else {
                 2.3e-3
             };
-            let mut composition = Vec::with_capacity(5);
-            if hhe_mass > 0.0 {
-                composition.push(AtmosphericConstituentFraction {
-                    constituent: AtmosphericConstituent::Hydrogen,
-                    mass_fraction: 0.75 * hhe_mass / hydrostatic_mass_kg,
-                });
-                composition.push(AtmosphericConstituentFraction {
-                    constituent: AtmosphericConstituent::Helium,
-                    mass_fraction: 0.25 * hhe_mass / hydrostatic_mass_kg,
-                });
-            }
-            if water_mass > 0.0 {
-                composition.push(AtmosphericConstituentFraction {
-                    constituent: AtmosphericConstituent::WaterVapour,
-                    mass_fraction: water_mass / hydrostatic_mass_kg,
-                });
-            }
-            if co2_mass > 0.0 {
-                composition.push(AtmosphericConstituentFraction {
-                    constituent: AtmosphericConstituent::CarbonDioxide,
-                    mass_fraction: co2_mass / hydrostatic_mass_kg,
-                });
-            }
-            if nitrogen_mass > 0.0 {
-                composition.push(AtmosphericConstituentFraction {
-                    constituent: AtmosphericConstituent::Nitrogen,
-                    mass_fraction: nitrogen_mass / hydrostatic_mass_kg,
-                });
-            }
+            // Normalize by the actual post-closure species sum, not the target
+            // hydrostatic layer mass. The two are equal within rounding, but using
+            // the target can make a single dominant constituent exceed 1.0 by one ULP.
+            let composition = satellite_atmospheric_layer_composition(
+                hhe_mass, water_mass, co2_mass, nitrogen_mass,
+            );
             let top_temperature_k = temperature_at_pressure_fraction(top_fraction);
             let bottom_temperature_k = temperature_at_pressure_fraction(bottom_fraction);
             let layer_id = format!("satellite-atmosphere-layer-{index}");
@@ -644,6 +660,21 @@ mod tests {
         };
         crate::planetary_postprocessing::post_process_planetary_system(&input)
             .unwrap().bodies.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn satellite_layer_composition_normalizes_single_species_after_rounding() {
+        let hydrostatic_mass_kg = 1.0e12;
+        let water_mass_kg = f64::from_bits(hydrostatic_mass_kg.to_bits() + 1);
+        assert!(water_mass_kg / hydrostatic_mass_kg > 1.0,
+            "fixture must reproduce a one-ULP overshoot against the target layer mass");
+        let composition = satellite_atmospheric_layer_composition(
+            0.0, water_mass_kg, 0.0, 0.0,
+        );
+        assert_eq!(composition.len(), 1);
+        assert_eq!(composition[0].mass_fraction, 1.0);
+        assert!((composition.iter().map(|item| item.mass_fraction).sum::<f64>() - 1.0).abs() < 1.0e-12);
+        assert!(composition.iter().all(|item| (0.0..=1.0).contains(&item.mass_fraction)));
     }
 
     #[test]
