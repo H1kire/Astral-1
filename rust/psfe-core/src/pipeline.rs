@@ -2029,6 +2029,11 @@ fn run_formation_pipeline_internal(
             // volatile inventory and the existing atmosphere-evolution model.
             input.pre_accreted_envelope_mass_kg_by_body =
                 Some(std::collections::BTreeMap::new());
+            // Satellite secondary atmospheres may use only their own volatile
+            // inventory. The cloned circumstellar disk snapshot belongs to the
+            // parent planets; leaving it populated here would silently allocate
+            // stellar-nebula gas to moons at the parent's stellar orbital radius.
+            input.gas_surface_density_kg_m2 = vec![0.0; input.gas_surface_density_kg_m2.len()];
             let snapshot = post_process_planetary_system(&input)?;
             let mut passports = std::collections::BTreeMap::new();
             for satellite in &lifecycle.satellites {
