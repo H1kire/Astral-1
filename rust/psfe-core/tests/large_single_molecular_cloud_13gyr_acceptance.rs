@@ -1,0 +1,150 @@
+use psfe_core::stellar_population::{
+    generate_stellar_population_systems, PopulationBatchConfig, PopulationScenario,
+};
+use serde_json::json;
+
+#[test]
+fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
+    const ENDPOINT_AGE_YEARS: f64 = 13.0e9;
+    let config = PopulationBatchConfig {
+        seed: std::env::var("PSFE_CLOUD_SEED")
+            .unwrap_or_else(|_| "astral1-single-cloud-30pc-150000msun-13gyr-v1".into()),
+        scenario: PopulationScenario::MolecularCloud,
+        star_count: 0,
+        parallelism: 4,
+        // A diffuse, cloud-scale stellar birth environment; the cloud radius
+        // and gas mass are the requested values, not a 10-cloud surrogate.
+        cluster_half_mass_radius_pc: 8.0,
+        mean_metallicity_dex: 0.0,
+        metallicity_scatter_dex: 0.12,
+        virial_ratio: 0.5,
+        molecular_cloud_radius_pc: 30.0,
+        molecular_cloud_temperature_k: 12.0,
+        // Keep the same deliberately conservative efficiency used by the
+        // ordinary 10,000 Msun cloud baseline; the IMF determines the members.
+        global_star_formation_efficiency: 0.002,
+        cloud_mass_solar: 150_000.0,
+        nebula_clump_count: 6,
+    };
+
+    let result = generate_stellar_population_systems(&config)
+        .expect("the single massive molecular cloud should generate successfully");
+    let audit = result.cloud_audit.as_ref().expect("molecular cloud audit");
+    assert_eq!(audit.cloud_mass_solar, 150_000.0);
+    assert_eq!(audit.cloud_radius_pc, 30.0);
+    assert_eq!(audit.cloud_temperature_k, 12.0);
+    assert!(audit.gravitationally_unstable);
+    assert!(audit.jeans_mass_solar.is_finite() && audit.jeans_mass_solar > 0.0);
+    assert!(audit.cloud_to_jeans_mass_ratio > 1.0);
+    assert!(audit.free_fall_time_years.is_finite() && audit.free_fall_time_years > 0.0);
+    assert!(result.generated_star_count > 0);
+    assert_eq!(result.completed_system_count, result.generated_star_count,
+        "every formed star must finish its planetary-system and stellar-evolution pipeline");
+    assert_eq!(result.incomplete_system_count, 0);
+
+    let mut spectral_classes = std::collections::BTreeMap::<String, usize>::new();
+    let mut evolutionary_stages = std::collections::BTreeMap::<String, usize>::new();
+    let mut planet_classes = std::collections::BTreeMap::<String, usize>::new();
+    let mut stars = Vec::with_capacity(result.systems.len());
+    let mut total_planets = 0usize;
+    let mut total_satellites = 0usize;
+
+    for system in &result.systems {
+        *spectral_classes.entry(system.spectral_class.clone()).or_default() += 1;
+        let evolution = system.stellar_evolution.as_ref()
+            .expect("every completed star must export its final stellar evolution track");
+        if let Some(stage) = evolution.get("stage").and_then(serde_json::Value::as_str) {
+            *evolutionary_stages.entry(stage.to_owned()).or_default() += 1;
+        } else if let Some(stage) = evolution.get("evolutionaryStage").and_then(serde_json::Value::as_str) {
+            *evolutionary_stages.entry(stage.to_owned()).or_default() += 1;
+        }
+
+        total_planets += system.planet_count;
+        total_satellites += system.satellite_count;
+        let planets = system.planets.iter().map(|planet| {
+            let class = planet.game_data.get("classification")
+                .and_then(|value| value.get("classification"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unclassified");
+            *planet_classes.entry(class.to_owned()).or_default() += 1;
+            json!({
+                "id": planet.id,
+                "massKg": planet.mass_kg,
+                "radiusM": planet.radius_m,
+                "semiMajorAxisM": planet.semi_major_axis_m,
+                "classification": class,
+                "satelliteCount": planet.satellite_count,
+                "satellites": planet.satellites.iter().map(|moon| json!({
+                    "id": moon.id,
+                    "massKg": moon.mass_kg,
+                    "radiusM": moon.radius_m,
+                    "semiMajorAxisM": moon.semi_major_axis_m
+                })).collect::<Vec<_>>()
+            })
+        }).collect::<Vec<_>>();
+
+        stars.push(json!({
+            "ordinal": system.ordinal,
+            "id": system.star_id,
+            "spectralClass": system.spectral_class,
+            "initialMassSolar": system.stellar_mass_solar,
+            "metallicityDex": system.metallicity_dex,
+            "formationTimeOffsetMyr": system.stellar_formation_time_offset_myr,
+            "endpointAgeYears": ENDPOINT_AGE_YEARS - system.stellar_formation_time_offset_myr * 1.0e6,
+            "stellarEvolution": evolution,
+            "planetCount": system.planet_count,
+            "satelliteCount": system.satellite_count,
+            "planets": planets
+        }));
+    }
+
+    let report = json!({
+        "schemaVersion": 1,
+        "experiment": "single-molecular-cloud-30pc-150000msun-13gyr",
+        "seed": result.seed,
+        "requested": {
+            "cloudCount": 1,
+            "cloudMassSolar": 150_000.0,
+            "cloudRadiusPc": 30.0,
+            "cloudTemperatureK": 12.0,
+            "globalStarFormationEfficiencyTarget": 0.002,
+            "stellarPopulationEndpointAgeYears": ENDPOINT_AGE_YEARS,
+            "meanMetallicityDex": 0.0,
+            "metallicityScatterDex": 0.12,
+            "virialRatio": 0.5,
+            "clusterHalfMassRadiusPc": 8.0
+        },
+        "cloudAudit": audit,
+        "population": {
+            "generatedStars": result.generated_star_count,
+            "completedSystems": result.completed_system_count,
+            "totalPlanets": total_planets,
+            "totalSatellites": total_satellites,
+            "actualStarFormationEfficiency": audit.global_star_formation_efficiency,
+            "spectralClassCounts": spectral_classes,
+            "finalEvolutionaryStageCounts": evolutionary_stages,
+            "planetClassCounts": planet_classes,
+            "wallTimeMilliseconds": result.total_wall_time_milliseconds,
+            "diskPopulationAudit": result.disk_population_audit
+        },
+        "stars": stars,
+        "caveats": result.caveats
+    });
+
+    std::fs::create_dir_all("target").expect("create target output directory");
+    std::fs::write(
+        "target/psfe-single-cloud-150000msun-30pc-13gyr.json",
+        serde_json::to_vec_pretty(&report).expect("serialize experiment report"),
+    ).expect("write complete experiment report");
+
+    println!("PSFE_SINGLE_CLOUD_AUDIT={}", serde_json::to_string(audit).unwrap());
+    println!(
+        "PSFE_SINGLE_CLOUD_RESULT stars={} completed={} planets={} satellites={} elapsed_ms={:.0}",
+        result.generated_star_count,
+        result.completed_system_count,
+        total_planets,
+        total_satellites,
+        result.total_wall_time_milliseconds
+    );
+    println!("PSFE_SINGLE_CLOUD_REPORT=target/psfe-single-cloud-150000msun-30pc-13gyr.json");
+}
