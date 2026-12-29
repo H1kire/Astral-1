@@ -1406,13 +1406,15 @@ mod tout_zams_calibration_tests {
     fn main_sequence_luminosity_interpolates_from_zams_to_tms() {
         let (zams_luminosity, _) = tout_zams_luminosity_radius(1.0, 1.0);
         let early = evolve_stellar_track(&StellarTrackInput {
-            id: "zams-anchor".into(), initial_mass_kg: M_SUN, age_seconds: 0.0,
+            id: "zams-anchor".into(), initial_mass_kg: M_SUN,
+            age_seconds: pre_main_sequence_lifetime_seconds(1.0),
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
         }).unwrap();
         let late = evolve_stellar_track(&StellarTrackInput {
             id: "tms-anchor".into(), initial_mass_kg: M_SUN,
-            age_seconds: hpt_main_sequence_lifetime_seconds(1.0, 1.0) * 0.999999,
+            age_seconds: pre_main_sequence_lifetime_seconds(1.0)
+                + hpt_main_sequence_lifetime_seconds(1.0, 1.0) * 0.999999,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
         }).unwrap();
