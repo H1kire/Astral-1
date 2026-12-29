@@ -2761,6 +2761,7 @@ mod tests {
         value.satellite_lifecycle = Some(crate::satellite_system_pipeline::SatelliteSystemPipelineInput {
             circumplanetary_formation: None,
             satellite_captures: Vec::new(),
+            asteroid_captures: Vec::new(),
             encounter_captures: Vec::new(),
             ring_evolutions: vec![crate::satellite_system_pipeline::RingEvolutionRequest {
                 parent_id: "saturn".into(),
@@ -3022,6 +3023,7 @@ mod tests {
             status: "formed-and-tidally-evolved".into(),
             circumplanetary_formation: None,
             satellite_captures: vec![],
+            asteroid_captures: vec![],
             encounter_captures: vec![],
             ring_evolutions: vec![],
             tidal_evolutions: vec![],
@@ -3046,6 +3048,7 @@ mod tests {
             mass_ledger: crate::satellite_system_pipeline::SatelliteSystemMassLedger {
                 circumplanetary_formed_satellite_mass_kg: 1.0e22,
                 dissipative_capture_mass_kg: 0.0,
+                asteroid_capture_mass_kg: 0.0,
                 encounter_capture_mass_kg: 0.0,
                 ring_accreted_satellite_mass_kg: 0.0,
                 solid_accreted_satellite_mass_kg: 0.0,
