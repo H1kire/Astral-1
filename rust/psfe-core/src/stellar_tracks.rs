@@ -1,0 +1,390 @@
+//! Calibrated, game-scale stellar evolution tracks.
+//!
+//! This is a deterministic semi-analytic track model, not a replacement for
+//! MESA/BPASS. It resolves the principal evolutionary branches and exposes
+//! explicit uncertainty/caveat metadata rather than pretending to solve
+//! stellar interiors with a full 1-D structure code.
+
+use serde::{Deserialize, Serialize};
+
+const G: f64 = 6.67430e-11;
+const C: f64 = 299_792_458.0;
+const SIGMA: f64 = 5.670374419e-8;
+const M_SUN: f64 = 1.98847e30;
+const R_SUN: f64 = 6.957e8;
+const L_SUN: f64 = 3.828e26;
+const YEAR: f64 = 365.25 * 86400.0;
+const GYR: f64 = 1.0e9 * YEAR;
+const I_NS: f64 = 1.0e38;
+const R_NS: f64 = 12_000.0;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StellarTrackStage {
+    MainSequence,
+    Subgiant,
+    RedGiantBranch,
+    HorizontalBranch,
+    RedClump,
+    AsymptoticGiantBranch,
+    BlueSupergiant,
+    RedSupergiant,
+    WolfRayet,
+    CoreCollapse,
+    WhiteDwarf,
+    NeutronStar,
+    Pulsar,
+    Magnetar,
+    CompactRemnantExcluded,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StellarTrackRemnant {
+    None,
+    WhiteDwarf,
+    NeutronStar,
+    ExcludedCompactRemnant,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StellarTrackEventKind {
+    HeliumIgnition,
+    ThermalPulse,
+    WolfRayetOnset,
+    CoreCollapseSupernova,
+    WhiteDwarfFormation,
+    NeutronStarFormation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarTrackInput {
+    pub id: String,
+    pub initial_mass_kg: f64,
+    pub age_seconds: f64,
+    pub metallicity_solar: Option<f64>,
+    /// Optional birth spin for the compact remnant. Null means unknown.
+    pub neutron_star_birth_period_seconds: Option<f64>,
+    /// Optional neutron-star surface dipole field in tesla. Null means unknown.
+    pub neutron_star_surface_field_tesla: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarTrackEvent {
+    pub kind: StellarTrackEventKind,
+    pub age_seconds: f64,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarTrackSnapshot {
+    pub id: String,
+    pub initial_mass_kg: f64,
+    pub current_mass_kg: f64,
+    pub age_seconds: f64,
+    pub metallicity_solar: f64,
+    pub stage: StellarTrackStage,
+    pub stage_progress: f64,
+    pub remnant: StellarTrackRemnant,
+    pub radius_m: Option<f64>,
+    pub luminosity_w: f64,
+    pub effective_temperature_k: Option<f64>,
+    pub surface_gravity_m_per_s2: Option<f64>,
+    pub main_sequence_lifetime_seconds: f64,
+    pub estimated_lifetime_seconds: f64,
+    pub mass_lost_kg: f64,
+    pub wind_mass_loss_rate_kg_per_second: f64,
+    pub wind_regime: String,
+    pub core_collapse_energy_j: Option<f64>,
+    pub neutron_star_birth_period_seconds: Option<f64>,
+    pub neutron_star_current_period_seconds: Option<f64>,
+    pub neutron_star_surface_field_tesla: Option<f64>,
+    pub spin_down_luminosity_w: Option<f64>,
+    pub events: Vec<StellarTrackEvent>,
+    pub caveats: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Phase {
+    stage: StellarTrackStage,
+    start: f64,
+    end: f64,
+    radius_factor: f64,
+    luminosity_factor: f64,
+    mass_loss_fraction: f64,
+}
+
+fn positive(v: f64, name: &str) -> Result<(), String> {
+    if !v.is_finite() || v <= 0.0 { return Err(format!("{name} must be finite and positive.")); }
+    Ok(())
+}
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 { v.max(lo).min(hi) }
+fn teff(l: f64, r: f64) -> f64 { (l / (4.0 * std::f64::consts::PI * r * r * SIGMA)).powf(0.25) }
+fn ms_luminosity(m: f64, z: f64) -> f64 {
+    let zc = z.powf(-0.08);
+    if m < 0.43 { 0.23 * m.powf(2.3) * zc }
+    else if m < 2.0 { m.powf(4.0) * zc }
+    else if m < 20.0 { 1.5 * m.powf(3.5) * zc }
+    else { 32_000.0 * m * zc }
+}
+fn ms_radius(m: f64) -> f64 {
+    if m < 1.0 { m.powf(0.8) } else if m < 10.0 { m.powf(0.57) } else { 1.33 * m.powf(0.55) }
+}
+fn wd_mass(m: f64) -> f64 { clamp(0.109 * m + 0.394, 0.48, 1.35) }
+fn wd_radius(m_solar: f64) -> f64 {
+    let x = clamp(m_solar / 1.44, 1.0e-6, 0.999_999);
+    0.0112 * R_SUN * ((1.0 / x).powf(2.0 / 3.0) - x.powf(2.0 / 3.0)).sqrt()
+}
+
+pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSnapshot, String> {
+    if input.id.trim().is_empty() { return Err("id must not be empty.".into()); }
+    positive(input.initial_mass_kg, "initialMassKg")?;
+    if !input.age_seconds.is_finite() || input.age_seconds < 0.0 { return Err("ageSeconds must be finite and non-negative.".into()); }
+    let z = input.metallicity_solar.unwrap_or(1.0);
+    positive(z, "metallicitySolar")?;
+    if !(0.05..=3.0).contains(&z) { return Err("metallicitySolar must be between 0.05 and 3.".into()); }
+    if let Some(p) = input.neutron_star_birth_period_seconds { positive(p, "neutronStarBirthPeriodSeconds")?; }
+    if let Some(b) = input.neutron_star_surface_field_tesla { positive(b, "neutronStarSurfaceFieldTesla")?; }
+
+    let m0 = input.initial_mass_kg / M_SUN;
+    if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
+    let tms = 10.0 * GYR * m0.powf(-2.5) * z.powf(0.12);
+    let lms = ms_luminosity(m0, z) * L_SUN;
+    let rms = ms_radius(m0) * R_SUN;
+    let mut events = Vec::new();
+    let mut phases: Vec<Phase> = Vec::new();
+    let mut t = tms;
+
+    if m0 < 8.0 {
+        let sub = 0.012 * tms;
+        let rgb = 0.075 * tms;
+        let helium = 0.095 * tms;
+        let agb = 0.012 * tms;
+        phases.push(Phase { stage: StellarTrackStage::Subgiant, start: t, end: t + sub, radius_factor: 3.0, luminosity_factor: 4.0, mass_loss_fraction: 0.0 }); t += sub;
+        phases.push(Phase { stage: StellarTrackStage::RedGiantBranch, start: t, end: t + rgb, radius_factor: 100.0, luminosity_factor: 220.0, mass_loss_fraction: 0.08 }); t += rgb;
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::HeliumIgnition, age_seconds: t, description: "Helium ignition in the degenerate or weakly degenerate core; transition to core-helium burning.".into() });
+        let helium_stage = if m0 < 2.0 { StellarTrackStage::RedClump } else { StellarTrackStage::HorizontalBranch };
+        phases.push(Phase { stage: helium_stage, start: t, end: t + helium, radius_factor: 12.0, luminosity_factor: 55.0, mass_loss_fraction: 0.01 }); t += helium;
+        phases.push(Phase { stage: StellarTrackStage::AsymptoticGiantBranch, start: t, end: t + agb, radius_factor: 180.0, luminosity_factor: 1200.0, mass_loss_fraction: 0.35 }); t += agb;
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::ThermalPulse, age_seconds: t - 0.5 * agb, description: "Thermally pulsing AGB envelope phase with strong, composition-dependent stellar winds.".into() });
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::WhiteDwarfFormation, age_seconds: t, description: "Envelope ejection leaves a cooling carbon-oxygen or oxygen-neon white dwarf (composition depends on progenitor mass).".into() });
+    } else {
+        let blue = 0.012 * tms;
+        let red = 0.018 * tms;
+        let wr = (0.012 * tms * z.powf(-0.2)).max(0.004 * tms);
+        phases.push(Phase { stage: StellarTrackStage::BlueSupergiant, start: t, end: t + blue, radius_factor: 18.0, luminosity_factor: 25.0, mass_loss_fraction: 0.04 }); t += blue;
+        phases.push(Phase { stage: StellarTrackStage::RedSupergiant, start: t, end: t + red, radius_factor: 700.0, luminosity_factor: 9000.0, mass_loss_fraction: 0.18 }); t += red;
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::WolfRayetOnset, age_seconds: t, description: "Strong winds and/or envelope stripping expose hot helium-rich layers; Wolf-Rayet-like state.".into() });
+        phases.push(Phase { stage: StellarTrackStage::WolfRayet, start: t, end: t + wr, radius_factor: 2.5, luminosity_factor: 12_000.0, mass_loss_fraction: 0.22 }); t += wr;
+        phases.push(Phase { stage: StellarTrackStage::CoreCollapse, start: t, end: t + 0.001 * tms, radius_factor: 0.01, luminosity_factor: 1.0e7, mass_loss_fraction: 0.0 });
+        events.push(StellarTrackEvent { kind: StellarTrackEventKind::CoreCollapseSupernova, age_seconds: t, description: "Core-collapse supernova / collapse endpoint. Explosion energy is an order-of-magnitude canonical value, not a resolved explosion calculation.".into() });
+        if m0 < 25.0 {
+            events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Compact neutron-star remnant; pulsar or magnetar label requires spin and magnetic-field information.".into() });
+        }
+    }
+    let end_life = phases.last().map(|p| p.end).unwrap_or(tms);
+    let current_phase = phases.iter().find(|p| input.age_seconds >= p.start && input.age_seconds < p.end);
+    let progress = current_phase.map(|p| clamp((input.age_seconds - p.start) / (p.end - p.start), 0.0, 1.0)).unwrap_or(0.0);
+    let mut mass = m0;
+    let mut radius = rms;
+    let mut luminosity = lms;
+    let mut stage = StellarTrackStage::MainSequence;
+    let mut remnant = StellarTrackRemnant::None;
+    let mut wind_rate = 0.0;
+    let mut wind_regime = "main-sequence-line-driven-or-coronal".to_string();
+    let mut collapse_energy = None;
+    let mut current_period = None;
+    let mut spin_down = None;
+    let mut ns_field = None;
+    let mut ns_birth_period = None;
+
+    if let Some(p) = current_phase {
+        stage = p.stage;
+        let x = progress;
+        let smooth = x * x * (3.0 - 2.0 * x);
+        let target_radius = rms * p.radius_factor;
+        let target_lum = lms * p.luminosity_factor;
+        radius = rms * (1.0 + (p.radius_factor - 1.0) * smooth);
+        luminosity = lms * (1.0 + (p.luminosity_factor - 1.0) * smooth);
+        let wind_fraction = p.mass_loss_fraction * smooth;
+        mass = m0 * (1.0 - wind_fraction);
+        let duration = p.end - p.start;
+        let z_wind = z.powf(0.7);
+        let base_rate = if matches!(p.stage, StellarTrackStage::WolfRayet | StellarTrackStage::RedSupergiant) {
+            1.0e-5 * M_SUN / YEAR * (m0 / 20.0).powf(1.5) * z_wind
+        } else if matches!(p.stage, StellarTrackStage::AsymptoticGiantBranch) {
+            2.0e-6 * M_SUN / YEAR * (m0 / 2.0).powf(1.2)
+        } else { 1.0e-8 * M_SUN / YEAR * (m0 / 10.0).powf(1.5) * z_wind };
+        wind_rate = base_rate * (0.2 + 1.6 * x.powi(2));
+        wind_regime = match p.stage {
+            StellarTrackStage::AsymptoticGiantBranch => "dust-driven-superwind",
+            StellarTrackStage::WolfRayet => "wolf-rayet-line-driven-wind",
+            StellarTrackStage::RedSupergiant => "cool-supergiant-wind",
+            _ => "stellar-wind",
+        }.into();
+        let _ = (target_radius, target_lum, duration);
+    } else if input.age_seconds >= end_life {
+        if m0 < 8.0 {
+            remnant = StellarTrackRemnant::WhiteDwarf;
+            stage = StellarTrackStage::WhiteDwarf;
+            mass = wd_mass(m0);
+            radius = wd_radius(mass) * R_SUN;
+            let cooling = (input.age_seconds - end_life).max(0.0);
+            luminosity = 0.02 * L_SUN * (1.0 + cooling / (100.0e6 * YEAR)).powf(-1.18);
+            wind_regime = "white-dwarf-cooling".into();
+        } else if m0 < 25.0 {
+            remnant = StellarTrackRemnant::NeutronStar;
+            mass = clamp(1.25 + 0.035 * (m0 - 8.0), 1.25, 2.2);
+            radius = R_NS;
+            let cooling = (input.age_seconds - end_life).max(0.0);
+            luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
+            collapse_energy = Some(1.0e44);
+            ns_birth_period = input.neutron_star_birth_period_seconds;
+            ns_field = input.neutron_star_surface_field_tesla;
+            if let (Some(p0), Some(b)) = (ns_birth_period, ns_field) {
+                let k = b * b * radius.powi(6) / (4.0 * std::f64::consts::PI.powi(2) * I_NS * C.powi(3));
+                let period = (p0 * p0 + 2.0 * k * cooling).sqrt();
+                current_period = Some(period);
+                spin_down = Some(4.0 * std::f64::consts::PI.powi(2) * I_NS * (period - p0).max(0.0) / (period.powi(3) * cooling.max(1.0)));
+                stage = if b >= 1.0e9 { StellarTrackStage::Magnetar }
+                    else if period <= 10.0 { StellarTrackStage::Pulsar }
+                    else { StellarTrackStage::NeutronStar };
+            } else {
+                stage = StellarTrackStage::NeutronStar;
+            }
+            wind_regime = "compact-remnant-negligible-wind".into();
+        } else {
+            // Black-hole formation is deliberately outside the current game scope.
+            remnant = StellarTrackRemnant::ExcludedCompactRemnant;
+            stage = StellarTrackStage::CompactRemnantExcluded;
+            mass = m0 * 0.5;
+            radius = 0.0;
+            luminosity = 1.0e-12 * L_SUN;
+            wind_regime = "excluded-from-current-scope".into();
+        }
+    }
+
+    if current_phase.is_none() && input.age_seconds < tms {
+        let fraction = input.age_seconds / tms;
+        luminosity *= 0.7 + 0.6 * fraction;
+        radius *= 0.9 + 0.2 * fraction;
+    }
+    let final_mass = mass * M_SUN;
+    let radius_m = if radius > 0.0 { Some(radius) } else { None };
+    let teff = radius_m.map(|r| teff(luminosity * L_SUN, r));
+    let gravity = radius_m.map(|r| G * final_mass / (r * r));
+    let elapsed_wind = if input.age_seconds > tms { (input.age_seconds - tms).min((end_life - tms).max(0.0)) } else { 0.0 };
+    let mass_lost = (input.initial_mass_kg - final_mass).max(0.0);
+    let estimated_lifetime = if m0 < 8.0 { end_life } else { phases.last().map(|p| p.start).unwrap_or(end_life) };
+
+    if !final_mass.is_finite() || final_mass <= 0.0 || !luminosity.is_finite() || luminosity <= 0.0
+        || radius_m.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        return Err("Stellar track produced a non-finite or invalid physical state.".into());
+    }
+    let _ = elapsed_wind;
+    Ok(StellarTrackSnapshot {
+        id: input.id.clone(), initial_mass_kg: input.initial_mass_kg, current_mass_kg: final_mass,
+        age_seconds: input.age_seconds, metallicity_solar: z, stage, stage_progress: progress,
+        remnant, radius_m, luminosity_w: luminosity * L_SUN, effective_temperature_k: teff,
+        surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
+        estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
+        wind_mass_loss_rate_kg_per_second: wind_rate, wind_regime,
+        core_collapse_energy_j: collapse_energy, neutron_star_birth_period_seconds: ns_birth_period,
+        neutron_star_current_period_seconds: current_period, neutron_star_surface_field_tesla: ns_field,
+        spin_down_luminosity_w: spin_down, events,
+        caveats: vec![
+            "Semi-analytic game-scale tracks; not a 1-D stellar structure solver or a MESA/BPASS interpolation grid.".into(),
+            "Phase durations, radii, luminosities and wind rates are calibrated-order parameterizations and should be refined against published tracks across mass and metallicity.".into(),
+            "Horizontal-branch versus red-clump naming is selected by progenitor mass; detailed morphology depends on age, helium abundance, mass loss and metallicity.".into(),
+            "Supernova energy is a canonical scale; explosion mechanism, fallback, remnant kicks, nucleosynthesis yields and binary effects are not resolved.".into(),
+            "Pulsar/magnetar classification is only emitted when both birth spin and surface magnetic field are supplied; no magnetic field or rotation is invented.".into(),
+            "Planetary atmosphere escape is exposed as an irradiation/wind risk input to downstream screening; this track does not claim a resolved hydrodynamic escape simulation.".into(),
+            "Black-hole and galactic-centre objects are intentionally excluded from this implementation.".into(),
+        ],
+    })
+}
+
+/// Estimate the present stellar irradiation at a planet and flag geometric engulfment.
+/// This is an environment screen; it never silently changes the planet's orbit or atmosphere.
+pub fn assess_planetary_environment(track: &StellarTrackSnapshot, semi_major_axis_m: f64) -> Result<serde_json::Value, String> {
+    positive(semi_major_axis_m, "semiMajorAxisM")?;
+    let flux = track.luminosity_w / (4.0 * std::f64::consts::PI * semi_major_axis_m.powi(2));
+    let earth_flux = L_SUN / (4.0 * std::f64::consts::PI * 1.495978707e11_f64.powi(2));
+    let ratio = flux / earth_flux;
+    let engulfed = track.radius_m.is_some_and(|r| semi_major_axis_m <= 1.2 * r);
+    let xuv_fraction = match track.stage {
+        StellarTrackStage::MainSequence => 1.0e-3,
+        StellarTrackStage::Subgiant | StellarTrackStage::RedGiantBranch | StellarTrackStage::HorizontalBranch | StellarTrackStage::RedClump | StellarTrackStage::AsymptoticGiantBranch => 1.0e-4,
+        StellarTrackStage::BlueSupergiant | StellarTrackStage::RedSupergiant | StellarTrackStage::WolfRayet | StellarTrackStage::CoreCollapse => 1.0e-2,
+        _ => 1.0e-5,
+    };
+    Ok(serde_json::json!({
+        "stellarStage": track.stage,
+        "semiMajorAxisM": semi_major_axis_m,
+        "bolometricFluxWPerM2": flux,
+        "earthFluxRatio": ratio,
+        "estimatedXuvFluxWPerM2": flux * xuv_fraction,
+        "stellarWindRegime": track.wind_regime,
+        "stellarWindMassLossRateKgPerSecond": track.wind_mass_loss_rate_kg_per_second,
+        "engulfmentStatus": if engulfed { "inside-expanded-stellar-envelope" } else { "outside-expanded-stellar-envelope" },
+        "irradiationStatus": if ratio >= 1000.0 { "extreme-irradiation" } else if ratio >= 10.0 { "elevated-irradiation" } else { "ordinary-irradiation" },
+        "atmosphericEscape": "screening-only-no-atmospheric-mass-is-removed",
+        "caveat": "Energy-limited escape requires an atmosphere inventory, absorption radius, heating efficiency and integrated XUV history; this record is an irradiation/wind screen only."
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn input(m: f64, age_gyr: f64) -> StellarTrackInput {
+        StellarTrackInput { id: "track-test".into(), initial_mass_kg: m*M_SUN, age_seconds: age_gyr*GYR,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None, neutron_star_surface_field_tesla: None }
+    }
+    #[test] fn solar_mass_track_resolves_rgb_clump_agb_and_white_dwarf() {
+        let mut i=input(1.0,0.0); let tms=10.0*GYR;
+        i.age_seconds=tms+0.012* tms+0.04*tms;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedGiantBranch);
+        i.age_seconds=tms+0.012*tms+0.075*tms+0.04*tms;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedClump);
+        i.age_seconds=tms+0.012*tms+0.075*tms+0.095*tms+0.006*tms;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::AsymptoticGiantBranch);
+        i.age_seconds=13.0*GYR;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WhiteDwarf);
+    }
+    #[test] fn massive_track_resolves_supergiant_wolf_rayet_and_neutron_star() {
+        let mut i=input(15.0,0.0); let tms=10.0*GYR*15.0_f64.powf(-2.5);
+        i.age_seconds=tms+0.006*tms;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::BlueSupergiant);
+        i.age_seconds=tms+0.012*tms+0.009*tms;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WolfRayet);
+        i.age_seconds=13.0*GYR;
+        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::NeutronStar);
+    }
+    #[test] fn pulsar_and_magnetar_require_explicit_spin_and_field() {
+        let mut i=input(15.0,13.0); i.neutron_star_birth_period_seconds=Some(0.02); i.neutron_star_surface_field_tesla=Some(1.0e10);
+        let result=evolve_stellar_track(&i).unwrap();
+        assert_eq!(result.stage,StellarTrackStage::Magnetar);
+        assert!(result.neutron_star_current_period_seconds.unwrap()>=0.02);
+        i.neutron_star_surface_field_tesla=Some(1.0e8);
+        assert!(matches!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::Pulsar|StellarTrackStage::NeutronStar));
+    }
+    #[test] fn high_mass_collapse_is_explicitly_excluded_not_modelled_as_black_hole() {
+        let r=evolve_stellar_track(&input(40.0,13.0)).unwrap();
+        assert_eq!(r.stage,StellarTrackStage::CompactRemnantExcluded);
+        assert_eq!(r.remnant,StellarTrackRemnant::ExcludedCompactRemnant);
+        assert!(r.radius_m.is_none());
+    }
+    #[test] fn environment_screen_reports_flux_and_engulfment_without_mutating_planet() {
+        let mut i=input(1.0,13.0);
+        let mut t=evolve_stellar_track(&i).unwrap();
+        t.radius_m=Some(2.0*1.495978707e11);
+        let r=assess_planetary_environment(&t,1.0*1.495978707e11).unwrap();
+        assert_eq!(r["engulfmentStatus"],"inside-expanded-stellar-envelope");
+        assert!(r["earthFluxRatio"].as_f64().unwrap()>0.0);
+        i.age_seconds=0.0;
+    }
+}

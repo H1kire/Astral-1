@@ -50,6 +50,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
+use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_environment, StellarTrackInput};
 use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
@@ -1406,6 +1407,14 @@ fn run_formation_pipeline_internal(
         metallicity_solar: Some(request.star.metallicity_solar),
     })?;
 
+    let stellar_track = evolve_stellar_track(&StellarTrackInput {
+        id: request.star.id.clone(),
+        initial_mass_kg: request.star.mass_kg,
+        age_seconds: request.scenario.endpoint_age_seconds,
+        metallicity_solar: Some(request.star.metallicity_solar),
+        neutron_star_birth_period_seconds: None,
+        neutron_star_surface_field_tesla: None,
+    })?;
     let mut final_disk_snapshot = disk.snapshot();
     let migration_bodies = migration_stage_snapshot.as_ref()
         .and_then(|stage| stage.get("snapshot"))
@@ -2465,6 +2474,14 @@ fn run_formation_pipeline_internal(
             "circumplanetaryMaterialLedger": circumplanetary_material_ledger,
             "smallBodyReservoirs": small_body_reservoirs,
             "stellarEvolution": stellar_evolution,
+            "stellarTrack": stellar_track,
+            "planetaryEnvironmentImpacts": final_planets.iter().filter_map(|planet| {
+                let id = planet.get("id").and_then(serde_json::Value::as_str)?;
+                let orbit = planet.get("semiMajorAxisM").or_else(|| planet.get("orbitalRadiusM"))
+                    .and_then(serde_json::Value::as_f64)?;
+                assess_planetary_environment(&stellar_track, orbit).ok()
+                    .map(|impact| serde_json::json!({"planetId": id, "environment": impact}))
+            }).collect::<Vec<_>>(),
             "planetaryPostProcessing": planetary_post_processing,
             "gasAccretionPopulationAudit": gas_population_audit
     }));

@@ -32,6 +32,7 @@ pub mod gas_reservoir_allocation;
 pub mod pebble_accretion;
 pub mod pebble_accretion_pipeline;
 pub mod stellar_evolution;
+pub mod stellar_tracks;
 pub mod stellar_birth;
 pub mod planetary_materials;
 pub mod planetary_material_composition;
