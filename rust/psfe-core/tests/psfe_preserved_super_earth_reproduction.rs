@@ -47,21 +47,26 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
     assert!(!water_layer.is_null(), "candidate must export resolved water-layer accessibility");
     assert!(solid_composition.get("waterIce").and_then(Value::as_f64).unwrap_or(0.0)>=0.15,
         "preserved candidate must retain its water-rich solid inventory");
-    assert!(surface_environment.get("surfaceLiquidWaterCompatible").and_then(Value::as_bool).unwrap_or(false),
-        "the coupled atmosphere/interior boundary must expose a liquid-water surface; surfaceEnvironment={surface_environment}; atmosphere={}",
-        planet.game_data.get("atmosphere").cloned().unwrap_or(Value::Null));
-    assert!(water_layer.get("surfaceWaterAccessible").and_then(Value::as_bool).unwrap_or(false),
-        "the outermost water layer must be liquid and accessible");
-    assert!(water_layer.get("liquidWaterSampleCount").and_then(Value::as_u64).unwrap_or(0)>=2,
-        "the liquid phase must span multiple resolved radial samples");
-    assert!(water_layer.get("maximumContiguousLiquidSamples").and_then(Value::as_u64).unwrap_or(0)>=2,
-        "the liquid phase must be radially contiguous");
-    assert!(water_layer.get("liquidWaterLayerThicknessM").and_then(Value::as_f64).unwrap_or(0.0)>100_000.0,
-        "the candidate must retain a substantial liquid-water layer");
-    assert!(water_layer.get("liquidWaterLayerMassKg").and_then(Value::as_f64).unwrap_or(0.0)>1.0e23,
-        "the candidate must retain a substantial liquid-water mass");
-    assert!(water_layer.get("liquidWaterInventoryMassFraction").and_then(Value::as_f64).unwrap_or(0.0)>0.10,
-        "a meaningful fraction of its water inventory must be liquid");
+    assert!(!surface_environment.get("surfaceLiquidWaterCompatible").and_then(Value::as_bool).unwrap_or(true),
+        "the evolved white-dwarf system must not retain a false liquid-water surface");
+    assert!(surface_environment.get("equilibriumTemperatureK").and_then(Value::as_f64).unwrap_or(f64::INFINITY)<273.16,
+        "the cooled white-dwarf irradiation must place the planet below the liquid-water melting point");
+    assert_eq!(water_phase.get("phase").and_then(Value::as_str), Some("outside-reference-range"),
+        "the surface water phase must reflect the cold white-dwarf irradiation");
+    assert_eq!(water_layer.get("outermostWaterLayerPhase").and_then(Value::as_str),
+        Some("high-pressure-water-ice-vii"),
+        "the retained outer water layer must resolve as high-pressure ice VII");
+    assert!(water_layer.get("highPressureWaterIceViiSampleCount").and_then(Value::as_u64).unwrap_or(0)>=2,
+        "the frozen water layer must span multiple resolved high-pressure ice samples");
+    assert_eq!(water_layer.get("liquidWaterSampleCount").and_then(Value::as_u64).unwrap_or(0),0,
+        "the cooled system must not report liquid-water samples");
+    assert!(water_layer.get("waterInventoryMassKg").and_then(Value::as_f64).unwrap_or(0.0)>1.0e24,
+        "the super-Earth must retain its large primordial water inventory");
+    let atmosphere = planet.game_data.get("atmosphere").cloned().unwrap_or(Value::Null);
+    assert!(atmosphere.get("atmosphericMassKg").and_then(Value::as_f64).unwrap_or(0.0)>1.0e22,
+        "stellar evolution must not erase the planet's retained atmosphere");
+    assert!(atmosphere.get("massConservationErrorKg").and_then(Value::as_f64).unwrap_or(f64::INFINITY).abs()<1.0e10,
+        "the atmosphere mass ledger must remain closed");
 
     let report = json!({
         "reportType": "preserved-super-earth-reproduction",
