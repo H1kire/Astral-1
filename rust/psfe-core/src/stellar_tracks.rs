@@ -386,7 +386,9 @@ fn post_ms_wind_rate_msun_per_year(
     let luminosity = luminosity_solar.max(1.0e-8);
     let radius = radius_solar.max(1.0e-8);
     match stage {
-        StellarTrackStage::Subgiant => reimers_wind_rate_msun_per_year(mass, luminosity, radius, 0.05),
+        // Subgiants have a long but comparatively weak wind phase; keep this
+        // background well below the calibrated RGB Reimers efficiency.
+        StellarTrackStage::Subgiant => reimers_wind_rate_msun_per_year(mass, luminosity, radius, 0.005),
         StellarTrackStage::RedGiantBranch
         | StellarTrackStage::HorizontalBranch
         | StellarTrackStage::RedClump => reimers_wind_rate_msun_per_year(mass, luminosity, radius, 0.1),
@@ -1813,6 +1815,10 @@ mod post_ms_wind_calibration_tests {
         );
         let expected_reimers = 4.0e-13 * 0.1 * 100.0 * 100.0;
         assert!((rgb / expected_reimers - 1.0).abs() < 1.0e-12);
+        let subgiant = post_ms_wind_rate_msun_per_year(
+            StellarTrackStage::Subgiant, 1.0, 100.0, 100.0, 4000.0, 1.0,
+        );
+        assert!((subgiant / rgb - 0.05).abs() < 1.0e-12);
 
         let agb = post_ms_wind_rate_msun_per_year(
             StellarTrackStage::AsymptoticGiantBranch, 1.0, 1200.0, 180.0, 3500.0, 1.0,
