@@ -372,8 +372,29 @@ mod tests {
             circumplanetary_material_ledger: None, gas_accretion_audit: None,
             small_body_population: None, object_information: None, completed: true,
         };
+        system.stellar_evolution = Some(serde_json::json!({
+            "stellarTrack": {
+                "stage": "red-giant-branch",
+                "stageProgress": 0.42,
+                "remnant": "none",
+                "ageSeconds": 3.0e17,
+                "currentMassKg": 1.8e30,
+                "radiusM": 6.9e10,
+                "luminosityW": 2.0e28,
+                "effectiveTemperatureK": 4100.0,
+                "massLostKg": 1.0e29,
+                "maximumRadiusM": 1.0e11,
+                "maximumRadiusAgeSeconds": 3.1e17,
+                "windRegime": "reimers-rgb"
+            }
+        }));
         let catalog = build_system_object_information(&system);
         assert_eq!(catalog.objects.len(), 3);
+        let star = catalog.get("star-a").unwrap();
+        assert_eq!(star.sections.evolution.get("stage").unwrap().value, "red-giant-branch");
+        assert_eq!(star.sections.evolution.get("windRegime").unwrap().value, "reimers-rgb");
+        assert_eq!(star.sections.physical.get("currentMassKg").unwrap().value.as_f64(), Some(1.8e30));
+        assert_eq!(star.sections.environment.get("maximumRadiusM").unwrap().value.as_f64(), Some(1.0e11));
         assert!(catalog.get("star-a").is_some());
         assert!(catalog.get("planet-a").unwrap().sections.atmosphere.contains_key("atmosphere"));
         assert!(catalog.get("planet-a").unwrap().sections.composition.contains_key("mineralogicalComposition"));
