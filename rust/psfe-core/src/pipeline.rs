@@ -2282,7 +2282,7 @@ fn run_formation_pipeline_internal(
                 "semiMajorAxisM": final_semi_major_axis_m,
                 "stellarMassLossResponse": orbital_mass_loss_status,
                 "stellarMassLossOrbitResponse": stellar_orbit_response,
-                "bound": !orbit_unbound,
+                "bound": stellar_orbit_response.get("bound").cloned().unwrap_or(serde_json::Value::Null),
                 "eccentricity": final_eccentricity,
                 "inclinationRad": final_inclination_rad
             },
