@@ -43,8 +43,6 @@ jobs:
       - name: Resolve reproducible component seed
         env:
           SEED_PREFIX: ${{ github.event.inputs.seed_prefix }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
           CLOUD_INDEX: ${{ matrix.cloud_index }}
         run: |
           if [[ -n "$SEED_PREFIX" ]]; then
@@ -54,7 +52,9 @@ jobs:
             fi
             seed="${SEED_PREFIX}-${CLOUD_INDEX}"
           else
-            seed="astral1-ten-cloud-complex-${RUN_ID}-${RUN_ATTEMPT}-${CLOUD_INDEX}"
+            # Push acceptance uses the same ten component seeds across commits,
+            # so physical changes can be compared without random-population noise.
+            seed="astral1-ten-cloud-complex-regression-v1-${CLOUD_INDEX}"
           fi
           echo "PSFE_CLOUD_SEED=$seed" >> "$GITHUB_ENV"
       - name: Assemble the complex and generate this component's ordinary PSFE population
