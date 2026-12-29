@@ -46,12 +46,13 @@ jobs:
           PSFE_STELLAR_POPULATION_ENDPOINT_AGE_YEARS: "13000000000"
           PSFE_CLOUD_SEED: "astral1-single-cloud-30pc-150000msun-13gyr-v1"
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test large_single_molecular_cloud_13gyr_acceptance -- --nocapture
-      - name: Upload complete single-cloud result
+      - name: Upload single-cloud result and diagnostics
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: psfe-single-cloud-150000msun-30pc-13gyr
-          path: target/psfe-single-cloud-150000msun-30pc-13gyr.json
-          if-no-files-found: error
+          path: rust/psfe-core/target/psfe-single-cloud-150000msun-30pc-13gyr.json
+          if-no-files-found: warn
           compression-level: 6
   small-body-collision-integration:
     name: Small-body collision population evolution
