@@ -50,7 +50,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
-use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, stellar_mass_loss_orbit_response, stellar_kick_orbit_response, StellarTrackInput};
+use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, stellar_mass_loss_orbit_response, stellar_kick_orbit_response, apply_engulfment_mass_to_track, StellarTrackInput};
 use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
@@ -1552,8 +1552,12 @@ fn run_formation_pipeline_internal(
             "{} планет поглинуто під час еволюції фотосфери зорі; {:.6e} кг перенесено до зоряного резервуара маси.",
             engulfed_planet_ids.len(), engulfed_planet_mass_kg
         ));
-        stellar_track.current_mass_kg += engulfed_planet_mass_kg;
-        stellar_track.engulfed_planet_mass_kg = engulfed_planet_mass_kg;
+        let retained_engulfed_mass_kg =
+            apply_engulfment_mass_to_track(&mut stellar_track, engulfed_planet_mass_kg)?;
+        stellar_evolution_record["finalMassKg"] = serde_json::json!(stellar_track.current_mass_kg);
+        stellar_evolution_record["massLostKg"] = serde_json::json!(stellar_track.mass_lost_kg);
+        stellar_evolution_record["engulfedPlanetMassKg"] = serde_json::json!(engulfed_planet_mass_kg);
+        stellar_evolution_record["retainedEngulfedMassKg"] = serde_json::json!(retained_engulfed_mass_kg);
         stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
             .map_err(|error| format!("Could not serialize stellar track after engulfment: {error}"))?;
         stellar_evolution_record["engulfedPlanetMassKg"] =
