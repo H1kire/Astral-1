@@ -1522,6 +1522,7 @@ fn run_formation_pipeline_internal(
         planetary_post_processing.total_circumplanetary_gas_accreted_kg =
             (planetary_post_processing.total_circumplanetary_gas_accreted_kg
                 - engulfed_cpd_gas_kg).max(0.0);
+        planetary_post_processing.mass_transferred_to_star_kg += engulfed_planet_mass_kg;
         stellar_track.current_mass_kg += engulfed_planet_mass_kg;
         stellar_track.engulfed_planet_mass_kg = engulfed_planet_mass_kg;
         stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
