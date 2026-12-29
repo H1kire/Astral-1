@@ -2761,7 +2761,21 @@ mod tests {
         value.satellite_lifecycle = Some(crate::satellite_system_pipeline::SatelliteSystemPipelineInput {
             circumplanetary_formation: None,
             satellite_captures: Vec::new(),
-            asteroid_captures: Vec::new(),
+            asteroid_captures: vec![crate::satellite_system_pipeline::AsteroidCaptureRequest {
+                parent_id: "saturn".into(),
+                input: crate::satellite_interactions::AsteroidSatelliteCaptureInput {
+                    id: "pipeline-asteroid-100km".into(),
+                    parent_mass_kg: 5.683e26,
+                    parent_radius_m: 5.823e7,
+                    parent_semi_major_axis_m: 1.43e12,
+                    stellar_mass_kg: 1.989e30,
+                    asteroid_diameter_m: 100_000.0,
+                    asteroid_bulk_density_kg_m3: 1500.0,
+                    incoming_pericenter_m: 1.5e8,
+                    hyperbolic_excess_speed_m_per_second: 100.0,
+                    dissipated_specific_energy_j_per_kg: 1.0e7,
+                },
+            }],
             encounter_captures: Vec::new(),
             ring_evolutions: vec![crate::satellite_system_pipeline::RingEvolutionRequest {
                 parent_id: "saturn".into(),
@@ -2798,6 +2812,10 @@ mod tests {
             .find(|stage| stage["stage"] == "satellite-lifecycle")
             .expect("satellite lifecycle stage must be included");
         assert_eq!(lifecycle["snapshot"]["ringEvolutions"].as_array().unwrap().len(), 1);
+        assert_eq!(lifecycle["snapshot"]["asteroidCaptures"].as_array().unwrap().len(), 1);
+        assert_eq!(lifecycle["snapshot"]["asteroidCaptures"][0]["capture"]["captured"], true);
+        assert!(lifecycle["snapshot"]["satellites"].as_array().unwrap()
+            .iter().any(|moon| moon["origin"] == "gravitational-capture"));
         assert!(result.diagnostics.iter().any(|item| item.stage == FormationStage::SatelliteLifecycle));
         let ring = &lifecycle["snapshot"]["ringEvolutions"][0];
         let accounted = ring["finalRingMassKg"].as_f64().unwrap()
