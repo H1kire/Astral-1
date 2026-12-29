@@ -1711,7 +1711,7 @@ mod tests {
             final_envelope_opacity_factor:1.0,outgassing_fraction:0.0,outgassed_volatile_mass_kg:0.0,
             mass_escaped_kg:0.0,mass_stripped_by_impact_kg:0.0,mass_conservation_error_kg:0.0,
             equilibrium_temperature_k:255.0,surface_pressure_pa:0.0,atmospheric_scale_height_m:0.0,
-            mean_molecular_mass_kg:0.0,jeans_parameter:AtmosphericSpeciesFractions {
+            mean_molecular_mass_kg:0.0,xuv_saturation_duration_seconds:100.0e6*31_557_600.0,jeans_parameter:AtmosphericSpeciesFractions {
                 hydrogen_helium:0.0,water_vapour:0.0,carbon_dioxide:0.0,nitrogen:0.0,
             },history:Vec::new(),integration_step_count:1,caveats:Vec::new(),
         }
@@ -1828,6 +1828,7 @@ mod tests {
             surface_pressure_pa: 1.0e5,
             atmospheric_scale_height_m: 1.0e6,
             mean_molecular_mass_kg: 2.3e-3,
+            xuv_saturation_duration_seconds: 100.0e6 * 31_557_600.0,
             jeans_parameter: AtmosphericSpeciesFractions {
                 hydrogen_helium: 0.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0,
             },
@@ -1939,6 +1940,7 @@ mod tests {
                 surface_pressure_pa: 0.0,
                 atmospheric_scale_height_m: 0.0,
                 mean_molecular_mass_kg: 0.0,
+                xuv_saturation_duration_seconds: 100.0e6 * 31_557_600.0,
                 jeans_parameter: AtmosphericSpeciesFractions {
                     hydrogen_helium: 0.0, water_vapour: 0.0,
                     carbon_dioxide: 0.0, nitrogen: 0.0,
