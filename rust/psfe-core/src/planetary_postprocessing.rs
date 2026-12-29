@@ -1379,6 +1379,61 @@ mod cpd_gas_stellar_escape_tests {
         assert_eq!(terminal, 1.0);
         assert!(early < late && late < terminal);
     }
+
+    #[test]
+    fn cpd_accretion_energy_is_deposited_chronologically_and_conserved() {
+        use crate::planetary_physics::{PlanetaryThermalEvolutionSnapshot, ThermalHistoryFrame};
+        let year = 365.25 * 24.0 * 60.0 * 60.0;
+        let mut thermal = PlanetaryThermalEvolutionSnapshot {
+            id: "thermal-cpd-test".into(),
+            final_age_interval_seconds: 2.0e9 * year,
+            initial_interior_temperature_k: 1000.0,
+            final_interior_temperature_k: 800.0,
+            equilibrium_temperature_k: 300.0,
+            initial_radiogenic_power_w: 1.0,
+            final_radiogenic_power_w: 0.5,
+            radiogenic_energy_added_j: 100.0,
+            accretion_energy_added_j: 0.0,
+            accretion_energy_radiated_j: 0.0,
+            energy_radiated_j: 80.0,
+            thermal_energy_change_j: 20.0,
+            energy_conservation_error_j: 0.0,
+            final_surface_heat_flux_wm2: 1.0,
+            history: vec![
+                ThermalHistoryFrame { elapsed_time_seconds: 0.0, interior_temperature_k: 1000.0, radiogenic_power_w: 1.0, cooling_power_w: 1.0, surface_heat_flux_wm2: 1.0 },
+                ThermalHistoryFrame { elapsed_time_seconds: 1.0e9 * year, interior_temperature_k: 900.0, radiogenic_power_w: 0.7, cooling_power_w: 1.0, surface_heat_flux_wm2: 1.0 },
+                ThermalHistoryFrame { elapsed_time_seconds: 2.0e9 * year, interior_temperature_k: 800.0, radiogenic_power_w: 0.5, cooling_power_w: 1.0, surface_heat_flux_wm2: 1.0 },
+            ],
+            integration_step_count: 2,
+            caveats: Vec::new(),
+        };
+        let history = vec![
+            CircumplanetaryAccretionHistoryFrame {
+                elapsed_time_seconds: 0.5e9 * year,
+                cumulative_accreted_mass_kg: 1.0,
+                remaining_disk_gas_mass_kg: 9.0,
+                instantaneous_accretion_rate_kg_s: 0.0,
+                accretion_luminosity_w: 0.0,
+                cumulative_gravitational_energy_j: 100.0,
+            },
+            CircumplanetaryAccretionHistoryFrame {
+                elapsed_time_seconds: 1.5e9 * year,
+                cumulative_accreted_mass_kg: 2.0,
+                remaining_disk_gas_mass_kg: 8.0,
+                instantaneous_accretion_rate_kg_s: 0.0,
+                accretion_luminosity_w: 0.0,
+                cumulative_gravitational_energy_j: 200.0,
+            },
+        ];
+        apply_cpd_accretion_heating(&mut thermal, 1.0, 1.0, &history).unwrap();
+        assert!((thermal.accretion_energy_added_j - 200.0).abs() < 1.0e-12);
+        assert!((thermal.accretion_energy_radiated_j - 180.0).abs() < 1.0e-12);
+        assert!(thermal.history[1].interior_temperature_k > 900.0);
+        assert!(thermal.history[2].interior_temperature_k > 800.0);
+        assert!(thermal.history[2].interior_temperature_k.is_finite());
+        assert!(thermal.final_surface_heat_flux_wm2 > 0.0);
+        assert!(thermal.energy_conservation_error_j.abs() < 1.0e-9);
+    }
 }
 
 pub fn apply_circumplanetary_gas_accretion(
