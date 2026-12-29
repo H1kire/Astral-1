@@ -465,6 +465,8 @@ fn run_formation_pipeline_internal(
     // The disk-era gravitational parameter uses the time-averaged assembled
     // stellar mass; endpoint stellar/planetary evolution below returns to the
     // final assembled mass and then applies the stellar mass-loss response.
+    // Ten-cloud acceptance is intentionally triggered for this coupling:
+    // it checks that the changed central mass does not destabilize population statistics.
     // Integrate the pre-main-sequence/MS track over the disk lifetime and use
     // its time-averaged luminosity as the irradiation boundary for this
     // stationary 1D/2D disk solver.
