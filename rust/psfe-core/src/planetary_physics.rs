@@ -408,7 +408,14 @@ pub struct ThermalHistoryFrame {pub elapsed_time_seconds:f64,pub interior_temper
 pub struct PlanetaryThermalEvolutionSnapshot {
     pub id:String,pub final_age_interval_seconds:f64,pub initial_interior_temperature_k:f64,pub final_interior_temperature_k:f64,
     pub equilibrium_temperature_k:f64,pub initial_radiogenic_power_w:f64,pub final_radiogenic_power_w:f64,
-    pub radiogenic_energy_added_j:f64,pub energy_radiated_j:f64,pub thermal_energy_change_j:f64,pub energy_conservation_error_j:f64,
+    pub radiogenic_energy_added_j:f64,
+    /// Гравітаційна енергія CPD-акреції, внесена до загального енергетичного балансу.
+    #[serde(default)]
+    pub accretion_energy_added_j:f64,
+    /// Частина енергії акреції, випромінена на ударному фронті (cold-accretion closure).
+    #[serde(default)]
+    pub accretion_energy_radiated_j:f64,
+    pub energy_radiated_j:f64,pub thermal_energy_change_j:f64,pub energy_conservation_error_j:f64,
     pub final_surface_heat_flux_wm2:f64,pub history:Vec<ThermalHistoryFrame>,pub integration_step_count:usize,pub caveats:Vec<String>
 }
 pub fn evolve_planetary_thermal_state(i:&PlanetaryThermalEvolutionInput)->Result<PlanetaryThermalEvolutionSnapshot,String>{
@@ -429,7 +436,7 @@ pub fn evolve_planetary_thermal_state(i:&PlanetaryThermalEvolutionInput)->Result
     record(0.0,temp,&mut hist);
     for step in 0..n{let elapsed=step as f64*dt;let avg=i.initial_radiogenic_power_w*(-decay*elapsed).exp()*(1.0-(-decay*dt).exp())/(decay*dt);let e=avg*dt;let next=i.equilibrium_temperature_k+(temp-i.equilibrium_temperature_k)*relax+(avg/heat)*response;let change=heat*(next-temp);added+=e;radiated+=e-change;temp=next.max(i.equilibrium_temperature_k);record((step+1) as f64*dt,temp,&mut hist);}
     let change=heat*(temp-i.initial_interior_temperature_k);let error=added-radiated-change;let last=hist.last().unwrap();
-    Ok(PlanetaryThermalEvolutionSnapshot{id:i.id.clone(),final_age_interval_seconds:i.evolution_duration_seconds,initial_interior_temperature_k:i.initial_interior_temperature_k,final_interior_temperature_k:temp,equilibrium_temperature_k:i.equilibrium_temperature_k,initial_radiogenic_power_w:i.initial_radiogenic_power_w,final_radiogenic_power_w:last.radiogenic_power_w,radiogenic_energy_added_j:added,energy_radiated_j:radiated,thermal_energy_change_j:change,energy_conservation_error_j:error,final_surface_heat_flux_wm2:last.surface_heat_flux_wm2,history:hist,integration_step_count:n,caveats:vec![
+    Ok(PlanetaryThermalEvolutionSnapshot{id:i.id.clone(),final_age_interval_seconds:i.evolution_duration_seconds,initial_interior_temperature_k:i.initial_interior_temperature_k,final_interior_temperature_k:temp,equilibrium_temperature_k:i.equilibrium_temperature_k,initial_radiogenic_power_w:i.initial_radiogenic_power_w,final_radiogenic_power_w:last.radiogenic_power_w,radiogenic_energy_added_j:added,accretion_energy_added_j:0.0,accretion_energy_radiated_j:0.0,energy_radiated_j:radiated,thermal_energy_change_j:change,energy_conservation_error_j:error,final_surface_heat_flux_wm2:last.surface_heat_flux_wm2,history:hist,integration_step_count:n,caveats:vec![
         "The interior is represented as one bulk thermal reservoir; core and mantle temperatures are not independently evolved.".into(),
         "Cooling is a calibrated first-order relaxation term, not resolved mantle convection, conduction or boundary-layer physics.".into(),
         "Radiogenic heating is represented by one effective exponentially decaying power source, not isotope-by-isotope abundances.".into(),
