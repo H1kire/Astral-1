@@ -2334,11 +2334,15 @@ fn run_formation_pipeline_internal(
         )?;
         let orbit_unbound = body_stellar_orbit_response.get("bound")
             .and_then(serde_json::Value::as_bool) == Some(false);
-        let orbit_expansion_factor = body_stellar_orbit_response.get("semiMajorAxisFactor")
-            .and_then(serde_json::Value::as_f64)
-            .or(adiabatic_orbit_expansion_factor)
-            .unwrap_or(1.0);
-        let final_semi_major_axis_m = if orbit_unbound { None }
+        let orbit_unresolved = body_stellar_orbit_response.get("bound")
+            .map(serde_json::Value::is_null).unwrap_or(false);
+        let orbit_expansion_factor = if orbit_unresolved { 1.0 } else {
+            body_stellar_orbit_response.get("semiMajorAxisFactor")
+                .and_then(serde_json::Value::as_f64)
+                .or(adiabatic_orbit_expansion_factor)
+                .unwrap_or(1.0)
+        };
+        let final_semi_major_axis_m = if orbit_unbound || orbit_unresolved { None }
             else { Some(pre_stellar_axis * orbit_expansion_factor) };
         let final_eccentricity = body_stellar_orbit_response.get("eccentricity")
             .and_then(serde_json::Value::as_f64)
@@ -2380,8 +2384,8 @@ fn run_formation_pipeline_internal(
                 "stellarMassLossResponse": orbital_mass_loss_status,
                 "stellarMassLossOrbitResponse": body_stellar_orbit_response,
                 "bound": body_stellar_orbit_response.get("bound").cloned().unwrap_or(serde_json::Value::Null),
-                "eccentricity": final_eccentricity,
-                "inclinationRad": final_inclination_rad
+                "eccentricity": if orbit_unresolved { None::<f64> } else { Some(final_eccentricity) },
+                "inclinationRad": if orbit_unresolved { None::<f64> } else { Some(final_inclination_rad }
             },
             "solidComposition": body.solid_composition,
             "mineralogicalComposition": mineralogical_composition,
