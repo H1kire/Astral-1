@@ -110,6 +110,7 @@ pub struct PopulationSystemRecord {
     pub disk_inner_radius_au: f64,
     pub disk_outer_radius_au: f64,
     pub disk_lifetime_myr: f64,
+    pub stellar_formation_time_offset_myr: f64,
     pub planet_count: usize,
     pub satellite_count: usize,
     pub planets: Vec<PlanetRecord>,
@@ -267,6 +268,7 @@ struct StarSpec {
     disk_inner_radius_m: f64,
     disk_outer_radius_m: f64,
     disk_lifetime_seconds: f64,
+    formation_time_offset_seconds: f64,
     alpha_viscosity: f64,
     gas_to_dust_ratio: f64,
     photoevaporation_rate_kg_per_second: f64,
@@ -474,6 +476,23 @@ fn nebula_clumps(
     }).collect()
 }
 
+fn formation_time_window_seconds(cluster: &StellarCluster, config: &PopulationBatchConfig) -> f64 {
+    match config.scenario {
+        PopulationScenario::IndependentStars => 0.0,
+        PopulationScenario::MolecularCloud | PopulationScenario::NebularComplex => {
+            let mass_kg = config.cloud_mass_solar * M_SUN;
+            let radius_m = config.molecular_cloud_radius_pc * PC;
+            let density = mass_kg / ((4.0 / 3.0) * PI * radius_m.powi(3));
+            (3.0 * PI / (32.0 * G * density)).sqrt()
+        }
+        PopulationScenario::GravitationalCluster => {
+            let radius_m = config.cluster_half_mass_radius_pc * PC;
+            (radius_m.powi(3) / (G * cluster.total_stellar_mass_kg.max(1.0))).sqrt()
+                .clamp(0.1e6 * YEAR, 10.0e6 * YEAR)
+        }
+    }
+}
+
 fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
     -> Result<Vec<StarSpec>, String>
 {
@@ -484,6 +503,20 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
         let (radius_solar, luminosity_solar, temperature, class) =
             stellar_surface(mass_solar, metallicity_solar)?;
         let mass_kg = mass_solar * M_SUN;
+        let formation_window = formation_time_window_seconds(cluster, config);
+        let radial_fraction = {
+            let radius = (star.position_m[0].powi(2) + star.position_m[1].powi(2)
+                + star.position_m[2].powi(2)).sqrt();
+            (radius / (2.0 * config.cluster_half_mass_radius_pc * PC)).clamp(0.0, 1.0)
+        };
+        let mut formation_rng = crate::rng::SplitMix64::for_stream(
+            &format!("{}|{}", config.seed, star.id), "stellar-formation-epoch-v1",
+        );
+        // Dense central fragments tend to collapse earlier; outer fragments
+        // receive a wider deterministic delay within the cloud/cluster window.
+        let formation_time_offset_seconds = formation_window
+            * formation_rng.uniform_open01()
+            * (0.25 + 0.75 * radial_fraction);
         let scale = mass_solar.max(0.1).powf(0.25);
         // Broad, correlated disk population: high-mass disks tend to be
         // larger, luminous stars have larger dust-sublimation cavities, and
@@ -518,6 +551,7 @@ fn build_star_specs(cluster: &StellarCluster, config: &PopulationBatchConfig)
             effective_temperature_k: temperature, disk_mass_kg: disk_mass,
             disk_inner_radius_m: disk_inner, disk_outer_radius_m: disk_outer,
             disk_lifetime_seconds: disk_lifetime_years * YEAR,
+            formation_time_offset_seconds,
             alpha_viscosity, gas_to_dust_ratio,
             photoevaporation_rate_kg_per_second: photoevaporation_rate,
         });
@@ -552,7 +586,7 @@ fn formation_request(spec: &StarSpec) -> FormationRequest {
             disk_lifetime_seconds: spec.disk_lifetime_seconds,
             solid_growth_duration_seconds: 5.0e5 * YEAR,
             embryo_accretion_duration_seconds: 2.5e6 * YEAR,
-            endpoint_age_seconds: 4.567e9 * YEAR,
+            endpoint_age_seconds: (4.567e9 * YEAR - spec.formation_time_offset_seconds).max(0.0),
             encounter_integration_seconds: 1.0e8,
             maximum_embryos: 48,
         },
@@ -721,6 +755,7 @@ fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64, maximum_envelope_to
         disk_inner_radius_au: spec.disk_inner_radius_m / AU,
         disk_outer_radius_au: spec.disk_outer_radius_m / AU,
         disk_lifetime_myr: spec.disk_lifetime_seconds / (1.0e6 * YEAR),
+        stellar_formation_time_offset_myr: spec.formation_time_offset_seconds / (1.0e6 * YEAR),
         planet_count: 0, satellite_count: 0, planets: Vec::new(),
         system_wall_time_milliseconds: 0.0, pipeline_wall_time_milliseconds: 0.0,
         stage_wall_time_milliseconds: 0.0,
@@ -988,7 +1023,9 @@ pub fn generate_stellar_population_systems_with_gas_parameters(
     let mut caveats = vec![
         "Each listed star receives a separate full Rust PSFE run. A star is complete when stellar data and stellar evolution are finalized; zero planets and zero moons are valid outcomes.".into(),
         "Planetary systems are separate local circumstellar calculations. Each completed system now runs the small-body reservoir ledger; only the gravitational-cluster scenario integrates mutual stellar gravity, and it does not yet feed cluster perturbations into each planetary architecture.".into(),
-        "Stellar radius and luminosity use approximate mass-metallicity main-sequence fits; detailed pre-main-sequence evolution and binary formation are not included.".into(),
+        "Pre-main-sequence contraction and accretion-powered disk irradiation are now included as reduced-order histories; individual accretion bursts and full stellar-structure evolution are not resolved.".into(),
+        "Cloud and cluster members receive deterministic formation-time offsets based on cloud free-fall or cluster crossing times; these are population-level chronology priors, not a resolved turbulent star-formation chronology.".into(),
+        "Binary mass transfer, common-envelope evolution and stellar mergers are not yet coupled to the individual stellar tracks.".into(),
     ];
     match config.scenario {
         PopulationScenario::IndependentStars => caveats.push(
@@ -1068,6 +1105,29 @@ mod tests {
         assert!(audit.alpha_viscosity_min.unwrap() >= 1.0e-4);
         assert!(audit.alpha_viscosity_max.unwrap() <= 1.0e-2);
         assert_eq!(audit.zero_planet_system_count, 0);
+    }
+
+    #[test]
+    fn cloud_population_has_seeded_non_coeval_formation_epochs() {
+        let config = test_config(PopulationScenario::MolecularCloud, 50);
+        let cluster = sample_population(&config).unwrap();
+        let first = build_star_specs(&cluster, &config).unwrap();
+        let second = build_star_specs(&cluster, &config).unwrap();
+        let offsets = first.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>();
+        assert!(offsets.iter().all(|offset| *offset >= 0.0));
+        assert!(offsets.iter().copied().max().unwrap() > offsets.iter().copied().min().unwrap());
+        assert_eq!(first.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>(),
+            second.iter().map(|spec| spec.formation_time_offset_seconds).collect::<Vec<_>>());
+        let maximum_window = formation_time_window_seconds(&cluster, &config);
+        assert!(offsets.iter().all(|offset| *offset <= maximum_window));
+    }
+
+    #[test]
+    fn independent_stars_have_no_shared_cloud_formation_delay() {
+        let config = test_config(PopulationScenario::IndependentStars, 8);
+        let cluster = sample_population(&config).unwrap();
+        let specs = build_star_specs(&cluster, &config).unwrap();
+        assert!(specs.iter().all(|spec| spec.formation_time_offset_seconds == 0.0));
     }
 
     #[test]
