@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn gas_orbital_velocity_uses_keplerian_limit_in_depleted_outer_tail() {
         let mut value = input();
-        value.disk.characteristic_radius_m = 0.01 * 1.495978707e11;
+        value.disk.characteristic_radius_m = 0.1 * 1.495978707e11;
         let disk = RadialDiskEvolution::new(value).unwrap();
         let radius = 99.0 * 1.495978707e11;
         let velocity = disk.gas_orbital_velocity_at(radius).unwrap();
