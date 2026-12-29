@@ -48,7 +48,8 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
     assert!(solid_composition.get("waterIce").and_then(Value::as_f64).unwrap_or(0.0)>=0.15,
         "preserved candidate must retain its water-rich solid inventory");
     assert!(surface_environment.get("surfaceLiquidWaterCompatible").and_then(Value::as_bool).unwrap_or(false),
-        "the coupled atmosphere/interior boundary must expose a liquid-water surface");
+        "the coupled atmosphere/interior boundary must expose a liquid-water surface; surfaceEnvironment={surface_environment}; atmosphere={}",
+        planet.game_data.get("atmosphere").cloned().unwrap_or(Value::Null));
     assert!(water_layer.get("surfaceWaterAccessible").and_then(Value::as_bool).unwrap_or(false),
         "the outermost water layer must be liquid and accessible");
     assert!(water_layer.get("liquidWaterSampleCount").and_then(Value::as_u64).unwrap_or(0)>=2,
