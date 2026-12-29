@@ -1407,7 +1407,7 @@ fn run_formation_pipeline_internal(
         metallicity_solar: Some(request.star.metallicity_solar),
     })?;
 
-    let stellar_track = evolve_stellar_track(&StellarTrackInput {
+    let mut stellar_track = evolve_stellar_track(&StellarTrackInput {
         id: request.star.id.clone(),
         initial_mass_kg: request.star.mass_kg,
         age_seconds: request.scenario.endpoint_age_seconds,
@@ -1482,6 +1482,55 @@ fn run_formation_pipeline_internal(
     };
     let mut planetary_post_processing =
         post_process_planetary_system(&planetary_post_processing_input)?;
+
+    // Transfer planets whose post-loss periastron enters the stellar photosphere.
+    let stellar_radius_m = stellar_track.radius_m.unwrap_or(0.0);
+    let stellar_orbit_factor = stellar_orbit_response.get("semiMajorAxisFactor")
+        .and_then(serde_json::Value::as_f64)
+        .or(stellar_evolution.adiabatic_orbit_expansion_factor)
+        .unwrap_or(1.0);
+    let stellar_orbit_unbound = stellar_orbit_response.get("bound")
+        .and_then(serde_json::Value::as_bool) == Some(false);
+    let mut engulfed_planet_ids = Vec::new();
+    let mut engulfed_planet_mass_kg = 0.0;
+    let mut engulfed_solid_mass_kg = 0.0;
+    let mut engulfed_nebular_gas_kg = 0.0;
+    let mut engulfed_cpd_gas_kg = 0.0;
+    if stellar_radius_m > 0.0 && !stellar_orbit_unbound {
+        for body in &planetary_post_processing.bodies {
+            let periastron = body.semi_major_axis_m * stellar_orbit_factor
+                * (1.0 - body.eccentricity);
+            if periastron <= stellar_radius_m {
+                engulfed_planet_ids.push(body.id.clone());
+                engulfed_planet_mass_kg += body.final_mass_kg;
+                engulfed_solid_mass_kg += body.solid_mass_kg;
+                engulfed_nebular_gas_kg += body.nebular_gas_captured_kg;
+                engulfed_cpd_gas_kg += body.circumplanetary_gas_accreted_kg;
+            }
+        }
+    }
+    if !engulfed_planet_ids.is_empty() {
+        planetary_post_processing.bodies.retain(|body|
+            !engulfed_planet_ids.iter().any(|id| id == &body.id));
+        planetary_post_processing.total_solid_mass_kg =
+            (planetary_post_processing.total_solid_mass_kg - engulfed_solid_mass_kg).max(0.0);
+        planetary_post_processing.total_final_mass_kg =
+            (planetary_post_processing.total_final_mass_kg - engulfed_planet_mass_kg).max(0.0);
+        planetary_post_processing.total_gas_captured_kg =
+            (planetary_post_processing.total_gas_captured_kg
+                - engulfed_nebular_gas_kg - engulfed_cpd_gas_kg).max(0.0);
+        planetary_post_processing.total_circumplanetary_gas_accreted_kg =
+            (planetary_post_processing.total_circumplanetary_gas_accreted_kg
+                - engulfed_cpd_gas_kg).max(0.0);
+        stellar_track.current_mass_kg += engulfed_planet_mass_kg;
+        stellar_track.engulfed_planet_mass_kg = engulfed_planet_mass_kg;
+        stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
+            .map_err(|error| format!("Could not serialize stellar track after engulfment: {error}"))?;
+        stellar_evolution_record["engulfedPlanetMassKg"] =
+            serde_json::json!(engulfed_planet_mass_kg);
+        stellar_evolution_record["engulfedPlanetIds"] =
+            serde_json::json!(engulfed_planet_ids);
+    }
 
     // Build the residual planetesimal reservoirs after the final planetary bodies
     // have been post-processed. Early embryos that later merge or disappear must not
