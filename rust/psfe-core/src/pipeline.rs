@@ -3081,6 +3081,7 @@ mod satellite_cpd_temperature_tests {
         SatelliteSystemPipelineInput {
             circumplanetary_formation: None,
             satellite_captures: Vec::new(),
+            asteroid_captures: Vec::new(),
             encounter_captures: Vec::new(),
             ring_evolutions: Vec::new(),
             tidal_evolutions: Vec::new(),
