@@ -366,6 +366,85 @@ fn wd_radius(m_solar: f64) -> f64 {
     0.0112 * R_SUN * ((1.0 / x).powf(2.0 / 3.0) - x.powf(2.0 / 3.0)).sqrt()
 }
 
+fn reimers_wind_rate_msun_per_year(mass_solar: f64, luminosity_solar: f64, radius_solar: f64, eta: f64) -> f64 {
+    4.0e-13 * eta * luminosity_solar.max(0.0) * radius_solar.max(0.0)
+        / mass_solar.max(0.01)
+}
+
+/// Phase-specific post-MS wind prescriptions. RGB/He-burning use Reimers;
+/// AGB uses Blöcker; cool massive supergiants use Nieuwenhuijzen-de Jager;
+/// hot BSG and WR phases use Vink and Nugis-Lamers respectively.
+fn post_ms_wind_rate_msun_per_year(
+    stage: StellarTrackStage,
+    mass_solar: f64,
+    luminosity_solar: f64,
+    radius_solar: f64,
+    effective_temperature_k: f64,
+    metallicity_solar: f64,
+) -> f64 {
+    let mass = mass_solar.max(0.01);
+    let luminosity = luminosity_solar.max(1.0e-8);
+    let radius = radius_solar.max(1.0e-8);
+    match stage {
+        StellarTrackStage::Subgiant => reimers_wind_rate_msun_per_year(mass, luminosity, radius, 0.05),
+        StellarTrackStage::RedGiantBranch
+        | StellarTrackStage::HorizontalBranch
+        | StellarTrackStage::RedClump => reimers_wind_rate_msun_per_year(mass, luminosity, radius, 0.1),
+        StellarTrackStage::AsymptoticGiantBranch => {
+            // Blöcker (1995), with eta_B=0.2 and the Reimers base rate divided by eta_R.
+            let reimers_base = reimers_wind_rate_msun_per_year(mass, luminosity, radius, 1.0);
+            4.83e-9 * 0.2 * luminosity.powf(2.7) / mass.powf(2.1) * reimers_base
+        }
+        StellarTrackStage::BlueSupergiant => main_sequence_wind_rate_msun_per_year(
+            mass, luminosity, radius, effective_temperature_k, metallicity_solar,
+        ),
+        StellarTrackStage::RedSupergiant => {
+            // Nieuwenhuijzen & de Jager (1990), M_sun/year.
+            9.63e-15 * luminosity.powf(1.42) * radius.powf(0.81) * mass.powf(0.16)
+        }
+        StellarTrackStage::WolfRayet => {
+            // Nugis & Lamers (2000); helium-rich WR surface with Y≈0.98.
+            2.8e-5 * (luminosity / 1.0e5).powf(1.29)
+                * 0.98_f64.powf(1.7) * (0.0142 * metallicity_solar).sqrt()
+        }
+        StellarTrackStage::CoreCollapse => 0.0,
+        _ => 0.0,
+    }
+}
+
+/// Integrates the phase wind budget along the reduced-order L/R track. The
+/// integrated physical budget is then represented by a smooth cumulative phase
+/// profile so arbitrary-age snapshots remain deterministic and inexpensive.
+fn integrate_post_ms_phase_wind_loss_solar(
+    phase: &Phase,
+    start_mass_solar: f64,
+    luminosity_tms_solar: f64,
+    radius_tms_solar: f64,
+    metallicity_solar: f64,
+) -> f64 {
+    if start_mass_solar <= 0.01 || phase.end <= phase.start {
+        return 0.0;
+    }
+    const STEPS: usize = 128;
+    let dt_years = (phase.end - phase.start) / YEAR / STEPS as f64;
+    let mut mass = start_mass_solar;
+    for step in 0..STEPS {
+        let x = (step as f64 + 0.5) / STEPS as f64;
+        let smooth = x * x * (3.0 - 2.0 * x);
+        let luminosity = luminosity_tms_solar
+            * (1.0 + (phase.luminosity_factor - 1.0) * smooth);
+        let radius = radius_tms_solar
+            * (1.0 + (phase.radius_factor - 1.0) * smooth);
+        let temperature = 5772.0 * (luminosity / radius.powi(2)).powf(0.25);
+        let rate = post_ms_wind_rate_msun_per_year(
+            phase.stage, mass, luminosity, radius, temperature, metallicity_solar,
+        ).max(0.0);
+        if !rate.is_finite() { return 0.0; }
+        mass = (mass - rate * dt_years).max(0.01);
+    }
+    (start_mass_solar - mass).clamp(0.0, start_mass_solar * 0.95)
+}
+
 pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSnapshot, String> {
     if input.id.trim().is_empty() { return Err("id must not be empty.".into()); }
     positive(input.initial_mass_kg, "initialMassKg")?;
@@ -442,6 +521,24 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         if m0 < 25.0 {
             events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Neutron-star remnant with deterministic birth spin, magnetic field and natal-kick population properties.".into() });
         }
+    }
+    // Replace fixed post-MS mass-loss fractions with integrated, phase-specific
+    // wind budgets. The phase durations and L/R shapes remain game-scale fits.
+    let post_ms_base_mass_solar = m0 * (1.0 - ms_wind_fraction);
+    let mut remaining_post_ms_mass_solar = post_ms_base_mass_solar;
+    let mut cumulative_post_ms_loss_fraction = 0.0_f64;
+    for phase in &mut phases {
+        let integrated_loss = integrate_post_ms_phase_wind_loss_solar(
+            phase, remaining_post_ms_mass_solar, lms_solar, rms_solar, z,
+        );
+        let remaining_budget = (post_ms_base_mass_solar * 0.95
+            - cumulative_post_ms_loss_fraction * post_ms_base_mass_solar).max(0.0);
+        let applied_loss = integrated_loss.min(remaining_budget);
+        phase.mass_loss_fraction = if post_ms_base_mass_solar > 0.0 {
+            applied_loss / post_ms_base_mass_solar
+        } else { 0.0 };
+        cumulative_post_ms_loss_fraction += phase.mass_loss_fraction;
+        remaining_post_ms_mass_solar = (remaining_post_ms_mass_solar - applied_loss).max(0.01);
     }
     let end_life = phases.last().map(|p| p.end).unwrap_or(tms);
     let current_phase = phases.iter().find(|p| input.age_seconds >= p.start && input.age_seconds < p.end);
@@ -650,7 +747,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             "Horizontal-branch versus red-clump naming is selected by progenitor mass; detailed morphology depends on age, helium abundance, mass loss and metallicity.".into(),
             "Natal kicks use a deterministic isotropic Maxwellian population prescription (1D sigma 265 km/s); individual kick vectors are stochastic approximations, not progenitor-specific hydrodynamic predictions.".into(),
             "Neutron-star birth spin and magnetic field use a deterministic ID-seeded population prescription unless explicit values are supplied; individual birth properties remain uncertain.".into(),
-            "Main-sequence lifetimes and critical helium/giant-branch transitions use Hurley–Pols–Tout (2000) calibrated fits; ZAMS luminosity/radius use Tout et al. (1996), and MS OB winds use Vink et al. (2001). Post-MS phase shapes and wind budgets remain reduced-order PSFE prescriptions.".into(),
+            "Main-sequence lifetimes and critical helium/giant-branch transitions use Hurley–Pols–Tout (2000); ZAMS luminosity/radius use Tout et al. (1996); MS/BSG OB winds use Vink et al.; RGB/He-burning winds use Reimers (eta_R=0.1), AGB uses Blöcker (eta_B=0.2), RSG uses Nieuwenhuijzen-de Jager, and WR uses Nugis-Lamers. Post-MS phase durations and L/R trajectories remain reduced-order PSFE fits, not MESA tracks.".into(),
             "Planetary atmosphere escape is exposed as an irradiation/wind risk input to downstream screening; this track does not claim a resolved hydrodynamic escape simulation.".into(),
             "Black-hole and galactic-centre objects are intentionally excluded from this implementation.".into(),
         ],
