@@ -8,6 +8,7 @@ on:
       - "rust/psfe-core/tests/psfe_preserved_super_earth_reproduction.rs"
       - "rust/psfe-core/src/planetary_postprocessing.rs"
       - "rust/psfe-core/src/planetary_atmosphere.rs"
+      - "rust/psfe-core/src/stellar_tracks.rs"
       - "rust/psfe-core/src/planetary_line_by_line.rs"
   workflow_dispatch:
 
