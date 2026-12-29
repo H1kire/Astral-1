@@ -735,8 +735,30 @@ pub fn stellar_kick_orbit_response(
     if !eccentricity.is_finite() || !(0.0..1.0).contains(&eccentricity) {
         return Err("eccentricity must be finite and in [0, 1).".into());
     }
+    if track.remnant == StellarTrackRemnant::ExcludedCompactRemnant {
+        return Ok(serde_json::json!({
+            "regime": "excluded-compact-remnant-orbit-unresolved",
+            "bound": null,
+            "semiMajorAxisFactor": null,
+            "semiMajorAxisM": null,
+            "eccentricity": null,
+            "inclinationRad": null,
+            "assumption": "compact-remnant outcome is intentionally outside the current PSFE scope"
+        }));
+    }
     if track.remnant != StellarTrackRemnant::NeutronStar {
-        return Ok(stellar_mass_loss_orbit_response(track));
+        let factor = stellar_mass_at_orbit_epoch_kg / track.current_mass_kg.max(1.0);
+        return Ok(serde_json::json!({
+            "regime": "adiabatic-stellar-wind",
+            "bound": true,
+            "semiMajorAxisFactor": factor,
+            "semiMajorAxisM": semi_major_axis_m * factor,
+            "eccentricity": eccentricity,
+            "inclinationRad": null,
+            "stellarMassAtOrbitEpochKg": stellar_mass_at_orbit_epoch_kg,
+            "finalStellarMassKg": track.current_mass_kg,
+            "assumption": "isotropic slow wind mass loss; orbital eccentricity conserved"
+        }));
     }
     let kick = track.natal_kick_velocity_m_s
         .ok_or_else(|| "Neutron-star track is missing its generated natal kick.".to_string())?;
@@ -1242,6 +1264,29 @@ mod main_sequence_wind_tests {
         let low_z = track(40.0, 0.1, 1.0);
         let solar_z = track(40.0, 1.0, 1.0);
         assert!(low_z.current_mass_kg > solar_z.current_mass_kg);
+    }
+}
+
+
+#[cfg(test)]
+mod adiabatic_orbit_epoch_tests {
+    use super::*;
+
+    #[test]
+    fn white_dwarf_orbit_expansion_uses_mass_at_planetary_formation_epoch() {
+        let track = evolve_stellar_track(&StellarTrackInput {
+            id: "wd-orbit-epoch".into(), initial_mass_kg: M_SUN,
+            age_seconds: 13.0 * GYR, metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None, neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let response = stellar_kick_orbit_response(
+            &track, "planet-a", 1.0e11, 0.1, M_SUN,
+        ).unwrap();
+        let expected = M_SUN / track.current_mass_kg;
+        assert_eq!(response["regime"], "adiabatic-stellar-wind");
+        assert!((response["semiMajorAxisFactor"].as_f64().unwrap() - expected).abs() < 1.0e-12);
+        assert_eq!(response["eccentricity"], 0.1);
+        assert_eq!(response["bound"], true);
     }
 }
 
