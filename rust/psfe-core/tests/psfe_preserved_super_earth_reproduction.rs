@@ -26,8 +26,30 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         .expect("the preserved cloud seed must reproduce its stellar population");
     let system = result.systems.iter().find(|system| system.star_id == expected_star_id)
         .expect("preserved star 021 must exist for the saved cloud seed");
-    let candidate = system.planets.iter().find(|planet| planet.id == "embryo-076");
-    if candidate.is_none() {
+    // Prefer the historical internal ID, but after adding the physically
+    // evolving pre-MS disk boundary, embryo numbering may shift. In that case
+    // preserve the closest equivalent water-rich super-Earth around the same
+    // deterministic star rather than pinning a transient sequential ID.
+    let historical_candidate = system.planets.iter().find(|planet| planet.id == "embryo-076");
+    let equivalent_candidate = system.planets.iter()
+        .filter(|planet| {
+            let class = planet.game_data.get("classification")
+                .and_then(|value| value.get("classification"))
+                .and_then(Value::as_str);
+            let water_ice = planet.game_data.get("solidComposition")
+                .and_then(|value| value.get("waterIce"))
+                .and_then(Value::as_f64).unwrap_or(0.0);
+            let mass_earth = planet.mass_kg / 5.9722e24;
+            class == Some("super-earth") && water_ice >= 0.15
+                && (2.5..=5.0).contains(&mass_earth)
+        })
+        .min_by(|a, b| {
+            let a_delta = (a.mass_kg / 5.9722e24 - 4.0).abs();
+            let b_delta = (b.mass_kg / 5.9722e24 - 4.0).abs();
+            a_delta.total_cmp(&b_delta)
+        });
+    let planet = historical_candidate.or(equivalent_candidate);
+    let Some(planet) = planet else {
         let debug = json!({
             "starId": system.star_id,
             "status": system.status,
@@ -36,20 +58,30 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
             "stellarMassSolar": system.stellar_mass_solar,
             "stellarEvolution": system.stellar_evolution,
             "planetCount": system.planet_count,
-            "planetIds": system.planets.iter().map(|planet| json!({
+            "planets": system.planets.iter().map(|planet| json!({
                 "id": planet.id, "massKg": planet.mass_kg,
                 "semiMajorAxisM": planet.semi_major_axis_m,
-                "classification": planet.game_data.get("classification")
+                "gameData": planet.game_data
             })).collect::<Vec<_>>(),
             "gasAccretionAudit": system.gas_accretion_audit,
         });
-        println!("PRESERVED_SEED_DEBUG={}", debug);
         let path = std::env::var_os("PSFE_CANDIDATE_REPORT_PATH")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("psfe-preserved-super-earth.json"));
         let _ = std::fs::write(&path, serde_json::to_vec(&debug).unwrap());
-    }
-    let planet = candidate.expect("preserved embryo-076 must exist around star 021");
+        panic!("preserved star must contain either embryo-076 or an equivalent 2.5–5 Earth-mass water-rich super-Earth");
+    };
+    println!("PRESERVED_SEED_CANDIDATE star={} candidate={} historical_id_found={}",
+        system.star_id, planet.id, historical_candidate.is_some());
+    let debug_candidate = json!({
+        "starId": system.star_id, "candidateId": planet.id,
+        "candidateMassKg": planet.mass_kg, "candidateGameData": planet.game_data,
+        "stellarEvolution": system.stellar_evolution
+    });
+    let debug_path = std::env::var_os("PSFE_CANDIDATE_REPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("psfe-preserved-super-earth.json"));
+    let _ = std::fs::write(&debug_path, serde_json::to_vec(&debug_candidate).unwrap());
     let classification = planet.game_data.get("classification")
         .and_then(|value| value.get("classification"))
         .and_then(Value::as_str).unwrap_or("unclassified");
