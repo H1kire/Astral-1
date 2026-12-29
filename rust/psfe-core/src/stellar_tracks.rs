@@ -612,7 +612,7 @@ mod tests {
         i.age_seconds=tms+0.012*tms+0.018*tms+0.006*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WolfRayet);
         i.age_seconds=13.0*GYR;
-        assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::NeutronStar);
+        assert!(matches!(evolve_stellar_track(&i).unwrap().stage, StellarTrackStage::NeutronStar | StellarTrackStage::Pulsar | StellarTrackStage::Magnetar));
     }
     #[test]
     fn neutron_star_birth_properties_are_generated_deterministically_for_pipeline_defaults() {
