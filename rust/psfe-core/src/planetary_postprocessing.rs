@@ -1489,7 +1489,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
                 / (16.0 * std::f64::consts::PI * STEFAN_BOLTZMANN * body.semi_major_axis_m.powi(2))
         ).powf(0.25);
         let outgassing_fraction = estimate_outgassing_fraction(body.mass_kg, atmosphere_equilibrium_temperature_k);
-        let atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
+        let mut atmosphere = evolve_planetary_atmosphere(&AtmosphereEvolutionInput {
             id: body.id.clone(), solid_mass_kg: body.mass_kg, solid_radius_m: core.physical_radius_m,
             semi_major_axis_m: body.semi_major_axis_m, stellar_luminosity_w: input.stellar_luminosity_w,
             stellar_age_at_start_seconds: input.stellar_age_at_start_seconds, evolution_duration_seconds: duration,
@@ -1505,6 +1505,11 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             impact_energy_j: None, impact_elapsed_time_seconds: None, impact_coupling_efficiency: None,
             bond_albedo: None, integration_steps: Some(1024),
         })?;
+        crate::planetary_atmosphere::apply_stellar_track_atmospheric_evolution(
+            &mut atmosphere, input.stellar_mass_kg, body.semi_major_axis_m,
+            core.physical_radius_m, input.stellar_age_at_start_seconds,
+            input.endpoint_age_seconds, 1.0, 256,
+        )?;
         let final_mass = atmosphere.final_planet_mass_kg;
         let inventory = material_inventory(&body.id, &atmosphere, composition)?;
         let material_input = material_composition_input(&body.id, atmosphere.solid_mass_kg, composition);
