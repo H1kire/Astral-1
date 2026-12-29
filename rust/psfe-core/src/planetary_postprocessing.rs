@@ -1498,7 +1498,22 @@ pub fn apply_circumplanetary_gas_accretion(
         } else {
             resolve_planetary_layered_material_composition(&material_input)?
         };
-        body.caveats.push("CPD H/He mass is added to the envelope at finalization; the inflow time series and gravitational accretion luminosity are retained, but atmospheric cooling/escape is not re-integrated along that history.".into());
+        // Закриваємо гравітаційну енергію CPD як випромінювання холодного акреційного фронту.
+        // Енергія не зникає з бюджету і повторний виклик не додає її вдруге.
+        let unaccounted_accretion_energy =
+            (body.circumplanetary_accretion_energy_j - body.thermal.accretion_energy_added_j).max(0.0);
+        if unaccounted_accretion_energy > 0.0 {
+            body.thermal.accretion_energy_added_j += unaccounted_accretion_energy;
+            body.thermal.accretion_energy_radiated_j += unaccounted_accretion_energy;
+            body.thermal.energy_radiated_j += unaccounted_accretion_energy;
+            body.thermal.energy_conservation_error_j =
+                body.thermal.radiogenic_energy_added_j + body.thermal.accretion_energy_added_j
+                - body.thermal.energy_radiated_j - body.thermal.thermal_energy_change_j;
+            body.thermal.caveats.push(
+                "CPD gravitational energy is closed as prompt accretion-shock radiation (cold-accretion boundary condition); retained interior heat and accretion-radiation feedback on atmospheric escape are not resolved.".into()
+            );
+        }
+        body.caveats.push("CPD gas parcels are exposed to the remaining stellar atmospheric-escape history using a time-stepped survival estimate; this is not a full coupled hydrodynamic atmosphere re-integration.".into());
     }
     snapshot.total_final_mass_kg = snapshot.bodies.iter().map(|body| body.final_mass_kg).sum();
     snapshot.total_gas_captured_kg = snapshot.bodies.iter()
@@ -2237,6 +2252,12 @@ mod tests {
         assert_eq!(body.circumplanetary_gas_accretion_history.len(), 3);
         assert_eq!(body.circumplanetary_gas_accretion_history.last().unwrap().cumulative_accreted_mass_kg, expected_mass);
         assert!(body.circumplanetary_accretion_energy_j > 0.0);
+        assert!((body.thermal.accretion_energy_added_j - body.circumplanetary_accretion_energy_j).abs()
+            / body.circumplanetary_accretion_energy_j < 1.0e-12);
+        assert!((body.thermal.accretion_energy_radiated_j - body.circumplanetary_accretion_energy_j).abs()
+            / body.circumplanetary_accretion_energy_j < 1.0e-12);
+        assert!(body.thermal.energy_conservation_error_j.abs()
+            / body.thermal.accretion_energy_added_j.max(1.0) < 1.0e-10);
         assert!(body.circumplanetary_gas_accretion_history.iter().all(|frame| frame.accretion_luminosity_w.is_finite()));
         assert_eq!(result.total_circumplanetary_accretion_energy_j, body.circumplanetary_accretion_energy_j);
         assert!((body.final_mass_kg - (body.atmosphere.solid_mass_kg + body.atmosphere.atmospheric_mass_kg)).abs()
