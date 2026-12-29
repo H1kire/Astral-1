@@ -200,6 +200,66 @@ fn ms_radius(m: f64, z: f64) -> f64 {
         else { 1.33 * m.powf(0.55) };
     tms_estimate.max(zams_radius)
 }
+
+/// Розрахунок лінійно-драйвованого вітру OB-зір за Vink et al. (2001).
+fn main_sequence_wind_rate_msun_per_year(
+    mass_solar: f64,
+    luminosity_solar: f64,
+    radius_solar: f64,
+    effective_temperature_k: f64,
+    metallicity_solar: f64,
+) -> f64 {
+    let m = mass_solar.max(1.0e-6);
+    let l = luminosity_solar.max(1.0e-12);
+    let r = radius_solar.max(1.0e-12);
+    let z = metallicity_solar.max(1.0e-6);
+    if effective_temperature_k < 12_500.0 {
+        // Слабкий Reimers-подібний фон для холодних/низькомасивних зір.
+        return 4.0e-14 * l * r / m * z.powf(0.85);
+    }
+    let cool_log_rate = -6.688
+        + 2.210 * (l / 1.0e5).log10()
+        - 1.339 * (m / 30.0).log10()
+        - 1.601 * (1.3 / 2.0).log10()
+        + 1.07 * (effective_temperature_k / 20_000.0).log10()
+        + 0.85 * z.log10();
+    let hot_log_rate = -6.697
+        + 2.194 * (l / 1.0e5).log10()
+        - 1.313 * (m / 30.0).log10()
+        - 1.226 * (2.6 / 2.0).log10()
+        + 0.933 * (effective_temperature_k / 40_000.0).log10()
+        - 10.92 * (effective_temperature_k / 40_000.0).log10().powi(2)
+        + 0.85 * z.log10();
+    let log_rate = if effective_temperature_k < 25_000.0 {
+        cool_log_rate
+    } else if effective_temperature_k < 27_500.0 {
+        let blend = (effective_temperature_k - 25_000.0) / 2_500.0;
+        cool_log_rate * (1.0 - blend) + hot_log_rate * blend
+    } else {
+        hot_log_rate
+    };
+    10.0_f64.powf(log_rate)
+}
+
+fn main_sequence_wind_mass_fraction(
+    mass_solar: f64,
+    t_ms_seconds: f64,
+    l_zams_solar: f64,
+    l_tms_solar: f64,
+    r_zams_solar: f64,
+    r_tms_solar: f64,
+    metallicity_solar: f64,
+) -> f64 {
+    let luminosity = 0.5 * (l_zams_solar + l_tms_solar);
+    let radius = 0.5 * (r_zams_solar + r_tms_solar);
+    let temperature = 5772.0 * (luminosity / radius.powi(2)).powf(0.25);
+    let rate = main_sequence_wind_rate_msun_per_year(
+        mass_solar, luminosity, radius, temperature, metallicity_solar,
+    );
+    let integrated_fraction = rate * (t_ms_seconds / YEAR) / mass_solar.max(1.0e-6);
+    (1.0 - (-integrated_fraction).exp()).clamp(0.0, 0.95)
+}
+
 fn wd_mass(m: f64) -> f64 { clamp(0.109 * m + 0.394, 0.48, 1.35) }
 /// Час головної послідовності за калібруванням Hurley, Pols & Tout (2000), сек.
 fn hpt_main_sequence_timescales_seconds(mass_solar: f64, metallicity_solar: f64) -> (f64, f64) {
@@ -310,8 +370,13 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let (lzams_solar, rzams_solar) = tout_zams_luminosity_radius(m0, z);
     let lzams = lzams_solar * L_SUN;
     let rzams = rzams_solar * R_SUN;
-    let lms = ms_luminosity(m0, z) * L_SUN;
-    let rms = ms_radius(m0, z) * R_SUN;
+    let lms_solar = ms_luminosity(m0, z);
+    let rms_solar = ms_radius(m0, z);
+    let lms = lms_solar * L_SUN;
+    let rms = rms_solar * R_SUN;
+    let ms_wind_fraction = main_sequence_wind_mass_fraction(
+        m0, tms, lzams_solar, lms_solar, rzams_solar, rms_solar, z,
+    );
     let mut events = Vec::new();
     let mut phases: Vec<Phase> = Vec::new();
     let mut t = tms;
@@ -390,7 +455,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             let candidate_mass_loss = (
                 completed_mass_loss_fraction + phase.mass_loss_fraction * smooth_fraction
             ).clamp(0.0, 0.99);
-            let candidate_mass = m0 * (1.0 - candidate_mass_loss) * M_SUN;
+            let candidate_mass = m0 * (1.0 - ms_wind_fraction)
+                * (1.0 - candidate_mass_loss) * M_SUN;
             // Орбіта змінюється як 1/M зорі, тому для поглинання важливий добуток R*M.
             let candidate_reach_kg_m = candidate_radius * candidate_mass;
             if candidate_reach_kg_m > maximum_engulfment_reach_kg_m {
@@ -439,11 +505,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             .map(|phase| phase.mass_loss_fraction)
             .sum::<f64>();
         let wind_fraction = completed_wind_fraction + p.mass_loss_fraction * smooth;
-        mass = m0 * (1.0 - wind_fraction);
+        mass = m0 * (1.0 - ms_wind_fraction) * (1.0 - wind_fraction);
         let duration = p.end - p.start;
-        // The smoothstep derivative integrates to one over the phase, so the
-        // instantaneous wind rate is consistent with the phase's mass-loss budget.
-        wind_rate = m0 * M_SUN * p.mass_loss_fraction
+        // Втрати на головній послідовності застосовуються до маси перед пост-MS фазами.
+        wind_rate = m0 * (1.0 - ms_wind_fraction) * M_SUN * p.mass_loss_fraction
             * 6.0 * x * (1.0 - x) / duration;
         if p.stage == StellarTrackStage::CoreCollapse {
             pre_collapse_mass_kg = Some(mass * M_SUN);
@@ -471,7 +536,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             let cooling = (input.age_seconds - end_life).max(0.0);
             luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
             collapse_energy = Some(1.0e44);
-            pre_collapse_mass_kg = Some(m0 * (1.0 - phases.iter().map(|phase| phase.mass_loss_fraction).sum::<f64>()) * M_SUN);
+            pre_collapse_mass_kg = Some(m0 * (1.0 - ms_wind_fraction)
+                * (1.0 - phases.iter().map(|phase| phase.mass_loss_fraction).sum::<f64>()) * M_SUN);
             natal_kick_velocity_m_s = Some(neutron_star_natal_kick(&input.id));
             let generated = neutron_star_birth_properties(&input.id, m0, z);
             ns_birth_period = Some(input.neutron_star_birth_period_seconds.unwrap_or(generated.0));
@@ -492,7 +558,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             // Black-hole formation is deliberately outside the current game scope.
             remnant = StellarTrackRemnant::ExcludedCompactRemnant;
             stage = StellarTrackStage::CompactRemnantExcluded;
-            mass = m0 * 0.56;
+            mass = m0 * (1.0 - ms_wind_fraction)
+                * (1.0 - phases.iter().map(|phase| phase.mass_loss_fraction).sum::<f64>());
             radius = 0.0;
             luminosity = 1.0e-12 * L_SUN;
             wind_regime = "excluded-from-current-scope".into();
@@ -501,9 +568,18 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
 
     if current_phase.is_none() && input.age_seconds < tms {
         let fraction = (input.age_seconds / tms).clamp(0.0, 1.0);
-        // Неперервна інтерполяція від каліброваної ZAMS-точки до TMS-оцінки.
+        let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        // Неперервна інтерполяція від ZAMS до TMS та інтегрований зоряний вітер.
         luminosity = lzams + (lms - lzams) * fraction;
         radius = rzams + (rms - rzams) * fraction;
+        mass = m0 * (1.0 - ms_wind_fraction * smooth);
+        wind_rate = m0 * M_SUN * ms_wind_fraction
+            * 6.0 * fraction * (1.0 - fraction) / tms;
+        wind_regime = if m0 >= 3.5 {
+            "vink-ob-line-driven-main-sequence-wind"
+        } else {
+            "weak-main-sequence-coronal-wind"
+        }.into();
     }
     let final_mass = mass * M_SUN;
     let radius_m = if radius > 0.0 { Some(radius) } else { None };
@@ -540,7 +616,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             "Horizontal-branch versus red-clump naming is selected by progenitor mass; detailed morphology depends on age, helium abundance, mass loss and metallicity.".into(),
             "Natal kicks use a deterministic isotropic Maxwellian population prescription (1D sigma 265 km/s); individual kick vectors are stochastic approximations, not progenitor-specific hydrodynamic predictions.".into(),
             "Neutron-star birth spin and magnetic field use a deterministic ID-seeded population prescription unless explicit values are supplied; individual birth properties remain uncertain.".into(),
-            "Main-sequence lifetimes and critical helium/giant-branch transitions use Hurley–Pols–Tout (2000) calibrated fits; detailed phase luminosity/radius histories and wind fractions remain reduced-order PSFE prescriptions.".into(),
+            "Main-sequence lifetimes and critical helium/giant-branch transitions use Hurley–Pols–Tout (2000) calibrated fits; ZAMS luminosity/radius use Tout et al. (1996), and MS OB winds use Vink et al. (2001). Post-MS phase shapes and wind budgets remain reduced-order PSFE prescriptions.".into(),
             "Planetary atmosphere escape is exposed as an irradiation/wind risk input to downstream screening; this track does not claim a resolved hydrodynamic escape simulation.".into(),
             "Black-hole and galactic-centre objects are intentionally excluded from this implementation.".into(),
         ],
@@ -1125,6 +1201,47 @@ mod carbon_ignition_boundary_tests {
         }).unwrap();
         assert!(matches!(result.remnant,
             StellarTrackRemnant::NeutronStar | StellarTrackRemnant::ExcludedCompactRemnant));
+    }
+}
+
+
+#[cfg(test)]
+mod main_sequence_wind_tests {
+    use super::*;
+
+    fn track(mass: f64, metallicity: f64, age_fraction: f64) -> StellarTrackSnapshot {
+        let t_ms = hpt_main_sequence_lifetime_seconds(mass, metallicity);
+        evolve_stellar_track(&StellarTrackInput {
+            id: format!("ms-wind-{mass}-{metallicity}"),
+            initial_mass_kg: mass * M_SUN,
+            age_seconds: t_ms * age_fraction,
+            metallicity_solar: Some(metallicity),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap()
+    }
+
+    #[test]
+    fn massive_main_sequence_stars_lose_mass_through_vink_winds() {
+        let star = track(40.0, 1.0, 0.5);
+        assert!(star.current_mass_kg < 40.0 * M_SUN);
+        assert!(star.wind_mass_loss_rate_kg_s > 0.0);
+        assert!(star.wind_regime.contains("vink"));
+    }
+
+    #[test]
+    fn low_mass_main_sequence_winds_remain_small_but_are_integrated() {
+        let star = track(1.0, 1.0, 0.5);
+        assert!(star.current_mass_kg < M_SUN);
+        assert!(star.current_mass_kg > 0.999 * M_SUN);
+        assert!(star.wind_mass_loss_rate_kg_s > 0.0);
+    }
+
+    #[test]
+    fn lower_metallicity_reduces_ob_star_wind_mass_loss() {
+        let low_z = track(40.0, 0.1, 1.0);
+        let solar_z = track(40.0, 1.0, 1.0);
+        assert!(low_z.current_mass_kg > solar_z.current_mass_kg);
     }
 }
 
