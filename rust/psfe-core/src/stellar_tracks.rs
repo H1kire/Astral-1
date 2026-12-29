@@ -157,6 +157,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let m0 = input.initial_mass_kg / M_SUN;
     if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
     let tms = 10.0 * GYR * m0.powf(-2.5) * z.powf(0.12);
+    // Keep luminosity in watts throughout the track; never apply L_SUN twice.
     let lms = ms_luminosity(m0, z) * L_SUN;
     let rms = ms_radius(m0) * R_SUN;
     let mut events = Vec::new();
