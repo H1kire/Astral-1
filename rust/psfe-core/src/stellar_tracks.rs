@@ -126,6 +126,9 @@ pub struct StellarTrackSnapshot {
     pub neutron_star_current_period_seconds: Option<f64>,
     pub neutron_star_surface_field_tesla: Option<f64>,
     pub spin_down_luminosity_w: Option<f64>,
+    /// Ізотропний натальний kick нейтронної зорі у м/с, детермінований ID.
+    #[serde(default)]
+    pub natal_kick_velocity_m_s: Option<[f64; 3]>,
     pub events: Vec<StellarTrackEvent>,
     pub caveats: Vec<String>,
 }
@@ -162,6 +165,34 @@ fn stable_seed_hash(value: &str) -> u64 {
     value.as_bytes().iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
+}
+
+fn splitmix64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9e3779b97f4a7c15);
+    let mut z = value;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z ^ (z >> 31)
+}
+
+fn uniform_open(value: u64) -> f64 {
+    ((value >> 11) as f64 + 0.5) / ((1_u64 << 53) as f64)
+}
+
+fn deterministic_normal_pair(seed: u64) -> (f64, f64) {
+    let u1 = uniform_open(splitmix64(seed));
+    let u2 = uniform_open(splitmix64(seed ^ 0xd1b54a32d192ed03));
+    let radius = (-2.0 * u1.ln()).sqrt();
+    let angle = 2.0 * std::f64::consts::PI * u2;
+    (radius * angle.cos(), radius * angle.sin())
+}
+
+/// Редукований ізотропний розподіл швидкості натального kick (Maxwellian, sigma=265 км/с).
+fn neutron_star_natal_kick(id: &str) -> [f64; 3] {
+    let seed = stable_seed_hash(id);
+    let (x, y) = deterministic_normal_pair(seed);
+    let (z, _) = deterministic_normal_pair(seed ^ 0xa0761d6478bd642f);
+    [x * 265_000.0, y * 265_000.0, z * 265_000.0]
 }
 
 fn neutron_star_birth_properties(id: &str, progenitor_mass_solar: f64, metallicity_solar: f64) -> (f64, f64) {
@@ -284,6 +315,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut collapse_energy = None;
     let mut current_period = None;
     let mut spin_down = None;
+    let mut natal_kick_velocity_m_s = None;
     let mut ns_field = None;
     let mut ns_birth_period = None;
     let mut pre_collapse_mass_kg = None;
@@ -334,6 +366,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
             collapse_energy = Some(1.0e44);
             pre_collapse_mass_kg = Some(m0 * 0.56 * M_SUN);
+            natal_kick_velocity_m_s = Some(neutron_star_natal_kick(&input.id));
             let generated = neutron_star_birth_properties(&input.id, m0, z);
             ns_birth_period = Some(input.neutron_star_birth_period_seconds.unwrap_or(generated.0));
             ns_field = Some(input.neutron_star_surface_field_tesla.unwrap_or(generated.1));
@@ -393,12 +426,12 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         wind_mass_loss_rate_kg_per_second: wind_rate, wind_regime,
         core_collapse_energy_j: collapse_energy, neutron_star_birth_period_seconds: ns_birth_period,
         neutron_star_current_period_seconds: current_period, neutron_star_surface_field_tesla: ns_field,
-        spin_down_luminosity_w: spin_down, events,
+        spin_down_luminosity_w: spin_down, natal_kick_velocity_m_s, events,
         caveats: vec![
             "Semi-analytic game-scale tracks; not a 1-D stellar structure solver or a MESA/BPASS interpolation grid.".into(),
             "Phase durations, radii, luminosities and wind rates are calibrated-order parameterizations and should be refined against published tracks across mass and metallicity.".into(),
             "Horizontal-branch versus red-clump naming is selected by progenitor mass; detailed morphology depends on age, helium abundance, mass loss and metallicity.".into(),
-            "Supernova energy is a canonical scale; explosion mechanism, fallback, natal-kick vector, nucleosynthesis yields and binary effects are not resolved.".into(),
+            "Natal kicks use a deterministic isotropic Maxwellian population prescription (1D sigma 265 km/s); individual kick vectors are stochastic approximations, not progenitor-specific hydrodynamic predictions.".into(),
             "Neutron-star birth spin and magnetic field use a deterministic ID-seeded population prescription unless explicit values are supplied; individual birth properties remain uncertain.".into(),
             "Planetary atmosphere escape is exposed as an irradiation/wind risk input to downstream screening; this track does not claim a resolved hydrodynamic escape simulation.".into(),
             "Black-hole and galactic-centre objects are intentionally excluded from this implementation.".into(),
@@ -457,6 +490,73 @@ pub fn stellar_mass_loss_orbit_response(track: &StellarTrackSnapshot) -> serde_j
             })
         }
     }
+}
+
+
+/// Розраховує орбітальну реакцію конкретної планети на втрату маси та натальний kick.
+pub fn stellar_kick_orbit_response(
+    track: &StellarTrackSnapshot,
+    planet_id: &str,
+    semi_major_axis_m: f64,
+    eccentricity: f64,
+) -> Result<serde_json::Value, String> {
+    positive(semi_major_axis_m, "semiMajorAxisM")?;
+    if !eccentricity.is_finite() || !(0.0..1.0).contains(&eccentricity) {
+        return Err("eccentricity must be finite and in [0, 1).".into());
+    }
+    if track.remnant != StellarTrackRemnant::NeutronStar {
+        return Ok(stellar_mass_loss_orbit_response(track));
+    }
+    let kick = track.natal_kick_velocity_m_s
+        .ok_or_else(|| "Neutron-star track is missing its generated natal kick.".to_string())?;
+    let pre_collapse_mass = track.pre_collapse_mass_kg
+        .ok_or_else(|| "Neutron-star track is missing pre-collapse mass.".to_string())?;
+    let wind_expansion = track.initial_mass_kg / pre_collapse_mass;
+    let a = semi_major_axis_m * wind_expansion;
+    let mu_pre = G * pre_collapse_mass;
+    let p = a * (1.0 - eccentricity * eccentricity);
+    let phase_hash = stable_seed_hash(&format!("{}::{}", track.id, planet_id));
+    let phase = 2.0 * std::f64::consts::PI * uniform_open(splitmix64(phase_hash));
+    let cos_phase = phase.cos();
+    let sin_phase = phase.sin();
+    let radius = p / (1.0 + eccentricity * cos_phase);
+    let speed_scale = (mu_pre / p).sqrt();
+    let radial_velocity = speed_scale * eccentricity * sin_phase;
+    let tangential_velocity = speed_scale * (1.0 + eccentricity * cos_phase);
+    let kick_radial = kick[0] * cos_phase + kick[1] * sin_phase;
+    let kick_tangential = -kick[0] * sin_phase + kick[1] * cos_phase;
+    let vx = radial_velocity - kick_radial;
+    let vy = tangential_velocity - kick_tangential;
+    let vz = -kick[2];
+    let mu_post = G * track.current_mass_kg;
+    let speed_squared = vx * vx + vy * vy + vz * vz;
+    let specific_energy = 0.5 * speed_squared - mu_post / radius;
+    let h_x = 0.0;
+    let h_y = -radius * vz;
+    let h_z = radius * vy;
+    let h_squared = h_x * h_x + h_y * h_y + h_z * h_z;
+    let bound = specific_energy < 0.0;
+    let (semi_major_axis, orbital_eccentricity, inclination) = if bound {
+        let new_a = -mu_post / (2.0 * specific_energy);
+        let e_squared = (1.0 + 2.0 * specific_energy * h_squared / (mu_post * mu_post)).max(0.0);
+        (Some(new_a), e_squared.sqrt(), (h_z / h_squared.sqrt().max(1.0e-30)).clamp(-1.0, 1.0).acos())
+    } else {
+        (None, (1.0 + 2.0 * specific_energy * h_squared / (mu_post * mu_post)).max(0.0).sqrt(), f64::NAN)
+    };
+    Ok(serde_json::json!({
+        "regime": "impulsive-core-collapse-with-natal-kick",
+        "bound": bound,
+        "semiMajorAxisFactor": semi_major_axis.map(|value| value / semi_major_axis_m),
+        "semiMajorAxisM": semi_major_axis,
+        "eccentricity": orbital_eccentricity,
+        "inclinationRad": if inclination.is_finite() { serde_json::json!(inclination) } else { serde_json::Value::Null },
+        "natalKickVelocityMS": kick,
+        "adiabaticWindExpansionFactor": wind_expansion,
+        "preCollapseMassKg": pre_collapse_mass,
+        "postCollapseMassKg": track.current_mass_kg,
+        "orbitalPhaseRad": phase,
+        "assumption": "keplerian-osculating-elements-at-random-true-anomaly; isotropic-impulse; planets treated as test particles"
+    }))
 }
 
 /// Estimate the present stellar irradiation at a planet and flag geometric engulfment.
@@ -659,3 +759,52 @@ mod tests {
         i.age_seconds=0.0;
     }
 }
+
+
+#[cfg(test)]
+mod natal_kick_orbit_tests {
+    use super::*;
+
+    #[test]
+    fn neutron_star_kick_is_generated_and_reproducible() {
+        let input = StellarTrackInput {
+            id: "kick-test-star".into(),
+            initial_mass_kg: 15.0 * M_SUN,
+            age_seconds: 13.0 * GYR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        };
+        let first = evolve_stellar_track(&input).unwrap();
+        let second = evolve_stellar_track(&input).unwrap();
+        assert_eq!(first.natal_kick_velocity_m_s, second.natal_kick_velocity_m_s);
+        let kick = first.natal_kick_velocity_m_s.unwrap();
+        assert!(kick.iter().any(|component| component.abs() > 0.0));
+        assert!(kick.iter().all(|component| component.is_finite()));
+    }
+
+    #[test]
+    fn planet_specific_supernova_orbit_response_is_reproducible_and_complete() {
+        let track = evolve_stellar_track(&StellarTrackInput {
+            id: "kick-orbit-star".into(),
+            initial_mass_kg: 15.0 * M_SUN,
+            age_seconds: 13.0 * GYR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1).unwrap();
+        let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first["regime"], "impulsive-core-collapse-with-natal-kick");
+        assert!(first["natalKickVelocityMS"].is_array());
+        assert!(first["bound"].is_boolean());
+        if first["bound"] == true {
+            assert!(first["semiMajorAxisM"].as_f64().unwrap().is_finite());
+            assert!(first["eccentricity"].as_f64().unwrap() < 1.0);
+        } else {
+            assert!(first["semiMajorAxisM"].is_null());
+        }
+    }
+}
+
