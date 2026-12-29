@@ -340,7 +340,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
             0.15 * PI * xuv_radius.powi(3) * xuv_flux / (G * planet_mass)
         } else { 0.0 };
 
-        let wind_speed_m_s = match track.stage {
+        let wind_speed_m_s: f64 = match track.stage {
             StellarTrackStage::MainSequence | StellarTrackStage::Subgiant
                 | StellarTrackStage::HorizontalBranch | StellarTrackStage::RedClump => 4.0e5,
             StellarTrackStage::RedGiantBranch | StellarTrackStage::RedSupergiant
