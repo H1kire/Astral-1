@@ -461,10 +461,22 @@ fn run_formation_pipeline_internal(
     }
     request.validate()?;
 
+    // The star evolves while its protoplanetary disk is still present.
+    // Integrate the pre-main-sequence/MS track over the disk lifetime and use
+    // its time-averaged luminosity as the irradiation boundary for this
+    // stationary 1D/2D disk solver.
+    let stellar_disk_irradiation = crate::stellar_tracks::build_stellar_disk_irradiation_history(
+        &request.star.id,
+        request.star.mass_kg,
+        request.star.metallicity_solar,
+        request.scenario.disk_lifetime_seconds,
+        32,
+    )?;
+
     let disk_input = RadialDiskEvolutionInput {
         disk: DiskModelParameters {
             stellar_mass_kg: request.star.mass_kg,
-            stellar_luminosity_w: request.star.luminosity_w,
+            stellar_luminosity_w: stellar_disk_irradiation.average_luminosity_w,
             disk_mass_kg: request.disk.mass_kg,
             inner_radius_m: request.disk.inner_radius_m,
             outer_radius_m: request.disk.outer_radius_m,
@@ -1419,6 +1431,9 @@ fn run_formation_pipeline_internal(
         .map_err(|error| format!("Could not serialize legacy stellar endpoint record: {error}"))?;
     stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
         .map_err(|error| format!("Could not serialize extended stellar track: {error}"))?;
+    stellar_evolution_record["stellarDiskIrradiationHistory"] =
+        serde_json::to_value(&stellar_disk_irradiation)
+            .map_err(|error| format!("Could not serialize stellar disk irradiation history: {error}"))?;
     let stellar_orbit_response = stellar_mass_loss_orbit_response(&stellar_track);
     let mut final_disk_snapshot = disk.snapshot();
     let migration_bodies = migration_stage_snapshot.as_ref()
@@ -1426,7 +1441,7 @@ fn run_formation_pipeline_internal(
         .and_then(|snapshot| snapshot.get("bodies"))
         .and_then(serde_json::Value::as_array);
     let snow_line_m = 2.7 * 1.495978707e11
-        * (request.star.luminosity_w / 3.828e26).sqrt();
+        * (stellar_disk_irradiation.average_luminosity_w / 3.828e26).sqrt();
     let post_processing_embryos = gas_accretion_snapshot.embryos.iter().map(|gas_body| {
         let solid_body = solid_accretion.embryos.iter()
             .find(|body| body.id == gas_body.id);
@@ -1470,7 +1485,7 @@ fn run_formation_pipeline_internal(
     let planetary_post_processing_input = PlanetaryPostProcessingInput {
         stellar_mass_kg: request.star.mass_kg,
         stellar_metallicity_solar: request.star.metallicity_solar,
-        stellar_luminosity_w: request.star.luminosity_w,
+        stellar_luminosity_w: stellar_disk_irradiation.average_luminosity_w,
         stellar_age_at_start_seconds: request.scenario.solid_growth_duration_seconds,
         endpoint_age_seconds: request.scenario.endpoint_age_seconds,
         remaining_disk_lifetime_seconds: remaining_disk_lifetime_seconds.max(1.0),
@@ -2166,7 +2181,7 @@ fn run_formation_pipeline_internal(
                 caveats.push("Satellite-specific tidal heating is not yet coupled into this post-processing pass; the thermal result includes stellar irradiation and the existing internal thermal closure.".into());
                 caveats.push("Subsurface-ocean status is a reduced-order static pressure-temperature screening candidate; detailed water phase curves and satellite-specific tidal heating are not yet coupled.".into());
                 let stellar_equilibrium_temperature_k = model.atmosphere.equilibrium_temperature_k;
-                let stellar_flux_wm2 = request.star.luminosity_w
+                let stellar_flux_wm2 = stellar_disk_irradiation.average_luminosity_w
                     / (4.0 * std::f64::consts::PI * parent.semi_major_axis_m.powi(2));
                 let parent_hill_radius_m = parent.semi_major_axis_m
                     * (parent.final_mass_kg / (3.0 * request.star.mass_kg)).cbrt();
