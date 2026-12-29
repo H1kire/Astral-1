@@ -2330,6 +2330,7 @@ fn run_formation_pipeline_internal(
             .unwrap_or(body.eccentricity).clamp(0.0, 0.999_999);
         let body_stellar_orbit_response = stellar_kick_orbit_response(
             &stellar_track, &body.id, pre_stellar_axis, pre_stellar_eccentricity,
+            stellar_track_at_planetary_start.current_mass_kg,
         )?;
         let orbit_unbound = body_stellar_orbit_response.get("bound")
             .and_then(serde_json::Value::as_bool) == Some(false);
