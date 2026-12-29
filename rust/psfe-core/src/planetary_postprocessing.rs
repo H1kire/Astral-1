@@ -1148,11 +1148,14 @@ const PLANETARY_THERMAL_RELAXATION_SECONDS: f64 = 1.0e9 * YEAR_SECONDS;
 fn apply_cpd_accretion_heating(
     thermal: &mut crate::planetary_physics::PlanetaryThermalEvolutionSnapshot,
     solid_mass_kg: f64,
+    physical_radius_m: f64,
     accretion_history: &[CircumplanetaryAccretionHistoryFrame],
 ) -> Result<(), String> {
     if accretion_history.is_empty() { return Ok(()); }
     positive(solid_mass_kg, "cpdThermalSolidMassKg")?;
+    positive(physical_radius_m, "cpdThermalPhysicalRadiusM")?;
     let heat_capacity = solid_mass_kg * 1_000.0;
+    let surface_area = 4.0 * std::f64::consts::PI * physical_radius_m.powi(2);
     let duration = thermal.final_age_interval_seconds;
     positive(duration, "thermalEvolutionDurationSeconds")?;
     if thermal.history.len() < 2 {
@@ -1196,7 +1199,7 @@ fn apply_cpd_accretion_heating(
             * (thermal_frame.interior_temperature_k - thermal.equilibrium_temperature_k)
             / PLANETARY_THERMAL_RELAXATION_SECONDS;
         thermal_frame.surface_heat_flux_wm2 = thermal_frame.cooling_power_w.max(0.0)
-            / (4.0 * std::f64::consts::PI * 1.0_f64.max(1.0));
+            / surface_area;
     }
     let final_elapsed = thermal.history.last().unwrap().elapsed_time_seconds;
     for (index, frame) in accretion_history.iter().enumerate() {
@@ -1218,8 +1221,7 @@ fn apply_cpd_accretion_heating(
         - thermal.thermal_energy_change_j;
     thermal.final_interior_temperature_k = thermal.history.last().unwrap().interior_temperature_k;
     let last = thermal.history.last().unwrap();
-    let final_radius_area = 4.0 * std::f64::consts::PI;
-    thermal.final_surface_heat_flux_wm2 = last.cooling_power_w.max(0.0) / final_radius_area;
+    thermal.final_surface_heat_flux_wm2 = last.cooling_power_w.max(0.0) / surface_area;
     thermal.caveats.push(format!(
         "CPD accretion heating was coupled chronologically using a {:.0}% interior-retention / {:.0}% prompt-shock-radiation closure; retained energy subsequently cools with the one-zone thermal relaxation time. This is a reduced-order cold-accretion boundary condition.",
         retention * 100.0, (1.0 - retention) * 100.0
@@ -1310,7 +1312,7 @@ pub fn apply_circumplanetary_gas_accretion_history(
         body.circumplanetary_accretion_energy_j = cumulative_energy;
         body.circumplanetary_gas_accretion_history = converted;
         apply_cpd_accretion_heating(
-            &mut body.thermal, body.solid_mass_kg,
+            &mut body.thermal, body.solid_mass_kg, body.physical_radius_m,
             &body.circumplanetary_gas_accretion_history,
         )?;
         body.caveats.push(
