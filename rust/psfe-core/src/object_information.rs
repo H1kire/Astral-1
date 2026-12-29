@@ -187,6 +187,30 @@ pub fn build_system_object_information(system: &crate::stellar_population::Popul
         copy_fields(&mut star.sections.rotation, evolution, &["rotationPeriodSeconds", "rotationRate", "angularMomentum"], "stellar evolution pipeline");
         copy_fields(&mut star.sections.magnetic, evolution, &["magneticFieldTesla", "magneticActivity", "wind"], "stellar evolution pipeline");
         copy_fields(&mut star.sections.physical, evolution, &["ageSeconds", "currentMassKg", "currentRadiusM", "currentLuminosityW", "surfaceGravityMPerS2"], "stellar evolution pipeline");
+        // The extended track is the authoritative game-scale evolutionary state.
+        // Promote its key values into searchable passport sections while retaining
+        // the complete nested record above for reproducibility and future UI detail.
+        if let Some(track) = evolution.get("stellarTrack").filter(|value| value.is_object()) {
+            copy_fields(&mut star.sections.evolution, track, &[
+                "stage", "stageProgress", "remnant", "ageSeconds",
+                "preMainSequenceLifetimeSeconds", "zeroAgeMainSequenceAgeSeconds",
+                "mainSequenceLifetimeSeconds", "estimatedLifetimeSeconds",
+                "events", "caveats", "windRegime", "windMassLossRateKgPerSecond",
+                "coreCollapseEnergyJ", "preCollapseMassKg",
+                "neutronStarBirthPeriodSeconds", "neutronStarCurrentPeriodSeconds",
+                "neutronStarSurfaceFieldTesla", "spinDownLuminosityW",
+                "natalKickVelocityMS",
+            ], "calibrated stellar-track model");
+            copy_fields(&mut star.sections.physical, track, &[
+                "currentMassKg", "radiusM", "luminosityW", "effectiveTemperatureK",
+                "surfaceGravityMPerS2", "massLostKg", "engulfedPlanetMassKg",
+            ], "calibrated stellar-track model");
+            copy_fields(&mut star.sections.environment, track, &[
+                "maximumRadiusM", "maximumRadiusAgeSeconds",
+                "maximumEngulfmentRadiusM", "maximumEngulfmentAgeSeconds",
+                "stellarMassAtMaximumEngulfmentRadiusKg",
+            ], "stellar photosphere and planetary-engulfment history");
+        }
     } else {
         star.caveats.push("Detailed stellar-evolution state was not supplied by this run.".into());
     }
