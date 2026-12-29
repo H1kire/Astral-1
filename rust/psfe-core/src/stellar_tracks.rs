@@ -456,7 +456,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         }.into();
         let _ = (target_radius, target_lum, duration);
     } else if input.age_seconds >= end_life {
-        if m0 < 8.0 {
+        if m0 < 7.0 {
             remnant = StellarTrackRemnant::WhiteDwarf;
             stage = StellarTrackStage::WhiteDwarf;
             mass = wd_mass(m0);
@@ -1105,6 +1105,26 @@ mod tout_zams_calibration_tests {
         }).unwrap();
         assert!((early.luminosity_w / L_SUN - zams_luminosity).abs() < 1.0e-9);
         assert!(late.luminosity_w > early.luminosity_w);
+    }
+}
+
+
+#[cfg(test)]
+mod carbon_ignition_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn seven_to_eight_solar_mass_progenitors_follow_core_collapse_branch() {
+        let result = evolve_stellar_track(&StellarTrackInput {
+            id: "carbon-ignition-boundary".into(),
+            initial_mass_kg: 7.5 * M_SUN,
+            age_seconds: 13.0 * GYR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert!(matches!(result.remnant,
+            StellarTrackRemnant::NeutronStar | StellarTrackRemnant::ExcludedCompactRemnant));
     }
 }
 
