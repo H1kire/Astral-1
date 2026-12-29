@@ -1493,21 +1493,23 @@ fn run_formation_pipeline_internal(
         neutron_star_birth_period_seconds: None,
         neutron_star_surface_field_tesla: None,
     })?;
-    let maximum_radius_is_after_planetary_start =
-        stellar_track.maximum_radius_age_seconds
+    let maximum_engulfment_is_after_planetary_start =
+        stellar_track.maximum_engulfment_age_seconds
             >= planetary_post_processing_input.stellar_age_at_start_seconds;
-    let stellar_radius_m = if maximum_radius_is_after_planetary_start {
-        stellar_track.maximum_radius_m
+    let stellar_radius_m = if maximum_engulfment_is_after_planetary_start {
+        stellar_track.maximum_engulfment_radius_m
     } else {
         stellar_track_at_planetary_start.radius_m.unwrap_or(0.0)
     };
-    let stellar_mass_at_maximum_radius_kg = if maximum_radius_is_after_planetary_start {
-        stellar_track.stellar_mass_at_maximum_radius_kg
+    let stellar_mass_at_engulfment_radius_kg = if maximum_engulfment_is_after_planetary_start {
+        stellar_track.stellar_mass_at_maximum_engulfment_radius_kg
     } else {
         stellar_track_at_planetary_start.current_mass_kg
     };
-    let stellar_orbit_factor = if stellar_mass_at_maximum_radius_kg > 0.0 {
-        stellar_track_at_planetary_start.current_mass_kg / stellar_mass_at_maximum_radius_kg
+    // Через адіабатичне розширення орбіти поглинання визначається максимумом добутку R*M,
+    // а не найбільшим радіусом без урахування маси зорі в той самий момент.
+    let stellar_orbit_factor = if stellar_mass_at_engulfment_radius_kg > 0.0 {
+        stellar_track_at_planetary_start.current_mass_kg / stellar_mass_at_engulfment_radius_kg
     } else { 1.0 };
     let mut engulfed_planet_ids = Vec::new();
     let mut engulfed_planet_mass_kg = 0.0;
