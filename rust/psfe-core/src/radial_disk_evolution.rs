@@ -419,24 +419,42 @@ impl RadialDiskEvolution {
         let epsilon = 1e-3;
         let lower = (radius_m * (1.0 - epsilon)).max(self.disk.inner_radius_m);
         let upper = (radius_m * (1.0 + epsilon)).min(self.disk.outer_radius_m);
-        let pressure_at = |radius: f64| {
+        let local_shape = shape(
+            radius_m,
+            self.disk.characteristic_radius_m,
+            self.disk.surface_density_exponent,
+        );
+        // In the exponentially depleted outer tail the analytic surface
+        // density can underflow to zero. Pressure support is then undefined
+        // numerically but dynamically irrelevant; use the local Keplerian
+        // limit instead of failing an otherwise valid stellar system.
+        if !local_shape.is_finite() || local_shape <= 1.0e-14 {
+            return Ok(keplerian);
+        }
+        // Work in log-pressure space so very low, but still dynamically
+        // relevant, surface densities do not underflow before differentiation.
+        let log_pressure_at = |radius: f64| {
             let (_, local_temperature) = disk_temperature(radius, &self.disk, self.accretion_rate);
             let local_sound = (KB * local_temperature /
                 (self.disk.mean_molecular_weight * MP)).sqrt();
-            let local_omega = (G * self.disk.stellar_mass_kg / radius.powi(3)).sqrt();
-            let local_scale_height = local_sound / local_omega;
-            let local_surface = self.gas_normalization
-                * shape(radius, self.disk.characteristic_radius_m, self.disk.surface_density_exponent);
-            let midplane_density = local_surface / ((2.0 * PI).sqrt() * local_scale_height);
-            midplane_density * local_sound * local_sound
+            let x = radius / self.disk.characteristic_radius_m;
+            self.gas_normalization.ln()
+                - self.disk.surface_density_exponent * x.ln()
+                - x.powf(2.0 - self.disk.surface_density_exponent)
+                + local_sound.ln()
+                + 0.5 * (G * self.disk.stellar_mass_kg / radius.powi(3)).ln()
+                - 0.5 * (2.0 * PI).ln()
         };
         let pressure_gradient = if lower == upper { 0.0 } else {
-            (pressure_at(upper).ln() - pressure_at(lower).ln()) /
+            (log_pressure_at(upper) - log_pressure_at(lower)) /
                 (upper.ln() - lower.ln())
         };
         let correction = 1.0 + pressure_gradient * (sound_speed / keplerian).powi(2);
         if !correction.is_finite() || correction <= 0.0 {
-            return Err("Disk pressure gradient produced a non-physical orbital velocity.".into());
+            return Err(format!(
+                "Disk pressure support is non-physical at r={radius_m:.6e} m (Sigma/Sigma_c={local_shape:.3e}, dlnP/dlnr={pressure_gradient:.3e}, H/r={:.3e}, correction={correction:.3e}).",
+                sound_speed / keplerian,
+            ));
         }
         let _ = angular_frequency;
         Ok(keplerian * correction.sqrt())
@@ -851,6 +869,18 @@ mod tests {
             initial:RadialDiskInitial::default()
         }
     }
+    #[test]
+    fn gas_orbital_velocity_uses_keplerian_limit_in_depleted_outer_tail() {
+        let mut value = input();
+        value.disk.characteristic_radius_m = 0.01 * 1.495978707e11;
+        let disk = RadialDiskEvolution::new(value).unwrap();
+        let radius = 99.0 * 1.495978707e11;
+        let velocity = disk.gas_orbital_velocity_at(radius).unwrap();
+        let keplerian = (G * disk.disk.stellar_mass_kg / radius).sqrt();
+        assert!(velocity.is_finite() && velocity > 0.0);
+        assert!((velocity - keplerian).abs() <= keplerian * 1.0e-12);
+    }
+
     #[test]
     fn metallicity_scales_the_solar_reference_gas_to_dust_ratio_once() {
         let mut value = input();
