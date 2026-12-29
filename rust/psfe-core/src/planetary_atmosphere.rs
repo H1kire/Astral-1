@@ -75,6 +75,21 @@ pub struct AtmosphereEvolutionSnapshot {
  pub history:Vec<AtmosphericHistoryFrame>,pub integration_step_count:usize,pub caveats:Vec<String>
 }
 fn positive(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||x<=0.0{Err(format!("{n} must be finite and positive."))}else{Ok(())}}
+
+fn atmospheric_history_mass_at(history: &[AtmosphericHistoryFrame], elapsed_time_seconds: f64) -> f64 {
+    if history.is_empty() { return 0.0; }
+    let right = history.partition_point(|frame| frame.elapsed_time_seconds < elapsed_time_seconds);
+    if right == 0 { return history[0].atmospheric_mass_kg.max(0.0); }
+    if right >= history.len() { return history[history.len() - 1].atmospheric_mass_kg.max(0.0); }
+    let left_frame = &history[right - 1];
+    let right_frame = &history[right];
+    let span = right_frame.elapsed_time_seconds - left_frame.elapsed_time_seconds;
+    if span <= 0.0 { return right_frame.atmospheric_mass_kg.max(0.0); }
+    let fraction = ((elapsed_time_seconds - left_frame.elapsed_time_seconds) / span).clamp(0.0, 1.0);
+    (left_frame.atmospheric_mass_kg
+        + fraction * (right_frame.atmospheric_mass_kg - left_frame.atmospheric_mass_kg))
+        .max(0.0)
+}
 fn nonneg(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||x<0.0{Err(format!("{n} must be finite and non-negative."))}else{Ok(())}}
 fn frac(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||!(0.0..=1.0).contains(&x){Err(format!("{n} must be between 0 and 1."))}else{Ok(())}}
 fn total(a:&AtmosphericMassInventory)->f64{a.hydrogen_helium_kg+a.water_vapour_kg+a.carbon_dioxide_kg+a.nitrogen_kg}
@@ -340,8 +355,17 @@ pub fn apply_stellar_track_atmospheric_evolution(
         let xuv_luminosity = track.luminosity_w * luminosity_scale
             * 1.0e-3 * age_decay * stage_xuv_factor;
         stellar_xuv_by_step[step] = xuv_luminosity;
-        let planet_mass = atmosphere.solid_mass_kg + atmosphere.atmospheric_mass_kg;
-        if atmosphere.atmospheric_mass_kg <= 0.0 || planet_mass <= 0.0 { continue; }
+        // The base atmospheric solver already contains the time of nebular
+        // capture/outgassing. Limit each stellar-escape step to the atmosphere
+        // that actually exists at this epoch, not the final endpoint inventory.
+        let elapsed_midpoint = (step as f64 + 0.5) * dt;
+        let historical_atmosphere_mass = atmospheric_history_mass_at(
+            &atmosphere.history, elapsed_midpoint,
+        );
+        let available_atmosphere_mass = (historical_atmosphere_mass - escaped_total)
+            .max(0.0).min(atmosphere.atmospheric_mass_kg);
+        let planet_mass = atmosphere.solid_mass_kg + available_atmosphere_mass;
+        if available_atmosphere_mass <= 0.0 || planet_mass <= 0.0 { continue; }
         let radiative_equilibrium_temperature_k = (
             track.luminosity_w * luminosity_scale * 0.7
                 / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
@@ -377,7 +401,8 @@ pub fn apply_stellar_track_atmospheric_evolution(
             G * planet_mass * molecular_mass
                 / (K_B * escape_temperature_k * solid_radius_m)
         });
-        let requested_escape = (xuv_rate + wind_rate).max(0.0) * dt;
+        let requested_escape = ((xuv_rate + wind_rate).max(0.0) * dt)
+            .min(available_atmosphere_mass);
         let effective_fraction = effective_escape_fraction(&atmosphere.species_mass_kg, jeans);
         let removed = remove_escaped(
             &mut atmosphere.species_mass_kg, requested_escape * effective_fraction, jeans,
