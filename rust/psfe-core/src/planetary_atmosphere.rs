@@ -324,7 +324,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
         if atmosphere.atmospheric_mass_kg <= 0.0 || planet_mass <= 0.0 { continue; }
 
         let stage_xuv_factor = match track.stage {
-            StellarTrackStage::MainSequence => 1.0,
+            StellarTrackStage::PreMainSequence | StellarTrackStage::MainSequence => 1.0,
             StellarTrackStage::Subgiant | StellarTrackStage::HorizontalBranch
                 | StellarTrackStage::RedClump => 0.35,
             StellarTrackStage::RedGiantBranch | StellarTrackStage::BlueSupergiant => 0.15,
