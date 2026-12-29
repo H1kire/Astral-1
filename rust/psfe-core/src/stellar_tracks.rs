@@ -221,28 +221,35 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut completed_mass_loss_fraction = 0.0_f64;
     for phase in &phases {
         if input.age_seconds < phase.start { break; }
-        let sampled_age = input.age_seconds.min(phase.end);
-        let phase_fraction = clamp(
-            (sampled_age - phase.start) / (phase.end - phase.start), 0.0, 1.0,
-        );
-        let smooth_fraction = phase_fraction * phase_fraction * (3.0 - 2.0 * phase_fraction);
-        let candidate_radius = rms * (1.0 + (phase.radius_factor - 1.0) * smooth_fraction);
-        let candidate_mass_loss = (
-            completed_mass_loss_fraction + phase.mass_loss_fraction * smooth_fraction
-        ).clamp(0.0, 0.99);
-        let candidate_mass = m0 * (1.0 - candidate_mass_loss) * M_SUN;
-        // Орбіта змінюється як 1/M зорі, тому для поглинання важливий добуток R*M.
-        let candidate_reach_kg_m = candidate_radius * candidate_mass;
-        if candidate_reach_kg_m > maximum_engulfment_reach_kg_m {
-            maximum_engulfment_reach_kg_m = candidate_reach_kg_m;
-            maximum_engulfment_radius_m = candidate_radius;
-            maximum_engulfment_age_seconds = sampled_age;
-            stellar_mass_at_maximum_engulfment_radius_kg = candidate_mass;
-        }
-        if candidate_radius > maximum_radius_m {
-            maximum_radius_m = candidate_radius;
-            maximum_radius_age_seconds = sampled_age;
-            stellar_mass_at_maximum_radius_kg = candidate_mass;
+        let sampled_end = input.age_seconds.min(phase.end);
+        // Внутрішній максимум R*M може виникнути до кінця фази через втрату маси.
+        // Тому перевіряємо всю доступну частину фази, а не лише її кінцеву точку.
+        const SAMPLES_PER_PHASE: usize = 64;
+        for sample in 0..=SAMPLES_PER_PHASE {
+            let sample_fraction = sample as f64 / SAMPLES_PER_PHASE as f64;
+            let sampled_age = phase.start + (sampled_end - phase.start) * sample_fraction;
+            let phase_fraction = clamp(
+                (sampled_age - phase.start) / (phase.end - phase.start), 0.0, 1.0,
+            );
+            let smooth_fraction = phase_fraction * phase_fraction * (3.0 - 2.0 * phase_fraction);
+            let candidate_radius = rms * (1.0 + (phase.radius_factor - 1.0) * smooth_fraction);
+            let candidate_mass_loss = (
+                completed_mass_loss_fraction + phase.mass_loss_fraction * smooth_fraction
+            ).clamp(0.0, 0.99);
+            let candidate_mass = m0 * (1.0 - candidate_mass_loss) * M_SUN;
+            // Орбіта змінюється як 1/M зорі, тому для поглинання важливий добуток R*M.
+            let candidate_reach_kg_m = candidate_radius * candidate_mass;
+            if candidate_reach_kg_m > maximum_engulfment_reach_kg_m {
+                maximum_engulfment_reach_kg_m = candidate_reach_kg_m;
+                maximum_engulfment_radius_m = candidate_radius;
+                maximum_engulfment_age_seconds = sampled_age;
+                stellar_mass_at_maximum_engulfment_radius_kg = candidate_mass;
+            }
+            if candidate_radius > maximum_radius_m {
+                maximum_radius_m = candidate_radius;
+                maximum_radius_age_seconds = sampled_age;
+                stellar_mass_at_maximum_radius_kg = candidate_mass;
+            }
         }
         if input.age_seconds >= phase.end {
             completed_mass_loss_fraction += phase.mass_loss_fraction;
