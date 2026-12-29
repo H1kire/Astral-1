@@ -921,11 +921,11 @@ mod tests {
         let result = run_satellite_system_pipeline(&input).unwrap();
         assert_eq!(result.asteroid_captures.len(), 1);
         assert!(result.asteroid_captures[0].asteroid_mass_kg > 0.0);
+        assert!(result.asteroid_captures[0].capture.captured);
         assert_eq!(result.mass_ledger.asteroid_capture_mass_kg,
-            if result.asteroid_captures[0].capture.captured {
-                result.asteroid_captures[0].asteroid_mass_kg
-            } else { 0.0 });
+            result.asteroid_captures[0].asteroid_mass_kg);
         assert_eq!(result.mass_ledger.satellite_count, result.satellites.len());
+        assert!(result.satellites.iter().any(|moon| moon.origin == "gravitational-capture"));
     }
 
     #[test]
