@@ -387,6 +387,61 @@ mod tests {
         assert!(result.collision_induced_optical_depth > 100.0);
     }
     #[test]
+    fn mercury_like_trace_exosphere_is_not_promoted_to_a_resolved_atmosphere() {
+        let result = calibrate_atmosphere(&AtmosphericCalibrationInput {
+            body_id: "mercury-like-trace-exosphere".into(),
+            body_mass_kg: 3.301e23,
+            body_radius_m: 2.4397e6,
+            atmosphere_mass_kg: 1.0e5,
+            equilibrium_temperature_k: 440.0,
+            surface_boundary_available: true,
+            composition: vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::CarbonDioxide, mass_fraction: 0.95 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.05 },
+            ],
+            cloud_condensate_mass_fraction: Some(0.0),
+            cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None,
+            layer_count: Some(16),
+        }).unwrap();
+        assert!(result.surface_pressure_pa < 1.0);
+        assert!(!result.atmosphere_present);
+        assert!(result.layers.is_empty());
+        assert_eq!(result.estimated_surface_temperature_k, Some(440.0));
+        assert!(result.caveats.iter().any(|c| c.contains("trace-atmosphere")));
+    }
+
+    #[test]
+    fn super_earth_reference_closes_a_dense_co2_surface_column() {
+        let earth_result = calibrate_atmosphere(&earth()).unwrap();
+        let result = calibrate_atmosphere(&AtmosphericCalibrationInput {
+            body_id: "super-earth-reference".into(),
+            body_mass_kg: 5.0e25,
+            body_radius_m: 1.1e7,
+            atmosphere_mass_kg: 5.0e19,
+            equilibrium_temperature_k: 280.0,
+            surface_boundary_available: true,
+            composition: vec![
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::CarbonDioxide, mass_fraction: 0.95 },
+                AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Nitrogen, mass_fraction: 0.05 },
+            ],
+            cloud_condensate_mass_fraction: Some(0.0),
+            cloud_particle_radius_m: None,
+            cloud_particle_density_kg_m3: None,
+            layer_count: Some(16),
+        }).unwrap();
+        assert!((result.surface_pressure_pa - 906_911.9567295926).abs() / 906_911.9567295926 < 1.0e-10);
+        assert!(result.surface_gravity_m_s2 > 25.0);
+        let surface_temperature = result.estimated_surface_temperature_k.unwrap();
+        assert!((350.0..=550.0).contains(&surface_temperature),
+            "super-Earth reference surface temperature was {surface_temperature} K");
+        assert_eq!(result.layers.len(), 16);
+        assert!(result.mass_closure_error_kg.abs() / 5.0e19 < 1.0e-12);
+        assert!(result.layers[0].scale_height_m < earth_result.layers[0].scale_height_m,
+            "higher gravity and heavier CO2/N2 should produce a thinner reference scale height");
+    }
+
+    #[test]
     fn cia_optical_depth_has_quadratic_pressure_scaling_before_saturation() {
         let mut low = earth();
         low.body_id = "hhe-low-pressure".into();
