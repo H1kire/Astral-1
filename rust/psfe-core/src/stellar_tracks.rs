@@ -157,6 +157,23 @@ fn ms_radius(m: f64) -> f64 {
     if m < 1.0 { m.powf(0.8) } else if m < 10.0 { m.powf(0.57) } else { 1.33 * m.powf(0.55) }
 }
 fn wd_mass(m: f64) -> f64 { clamp(0.109 * m + 0.394, 0.48, 1.35) }
+fn stable_seed_hash(value: &str) -> u64 {
+    // FNV-1a забезпечує однакові параметри залишку для однакового ID зорі.
+    value.as_bytes().iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+fn neutron_star_birth_properties(id: &str, progenitor_mass_solar: f64, metallicity_solar: f64) -> (f64, f64) {
+    // Редукована популяційна модель; хеш ID забезпечує відтворюваність без глобального RNG.
+    let hash = stable_seed_hash(id);
+    let unit_a = (hash as f64) / (u64::MAX as f64);
+    let mixed = hash.rotate_left(29) ^ progenitor_mass_solar.to_bits() ^ metallicity_solar.to_bits();
+    let unit_b = (mixed as f64) / (u64::MAX as f64);
+    let birth_period_seconds = 0.010 + 0.090 * unit_a;
+    let log10_field_tesla = 7.5 + 2.5 * unit_b;
+    (birth_period_seconds, 10.0_f64.powf(log10_field_tesla))
+}
 fn wd_radius(m_solar: f64) -> f64 {
     let x = clamp(m_solar / 1.44, 1.0e-6, 0.999_999);
     0.0112 * R_SUN * ((1.0 / x).powf(2.0 / 3.0) - x.powf(2.0 / 3.0)).sqrt()
@@ -317,8 +334,9 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             luminosity = 1.0e-3 * L_SUN * (1.0 + cooling / (1.0e6 * YEAR)).powf(-1.2);
             collapse_energy = Some(1.0e44);
             pre_collapse_mass_kg = Some(m0 * 0.56 * M_SUN);
-            ns_birth_period = input.neutron_star_birth_period_seconds;
-            ns_field = input.neutron_star_surface_field_tesla;
+            let generated = neutron_star_birth_properties(&input.id, m0, z);
+            ns_birth_period = Some(input.neutron_star_birth_period_seconds.unwrap_or(generated.0));
+            ns_field = Some(input.neutron_star_surface_field_tesla.unwrap_or(generated.1));
             if let (Some(p0), Some(b)) = (ns_birth_period, ns_field) {
                 let k = b * b * radius.powi(6) / (4.0 * std::f64::consts::PI.powi(2) * I_NS * C.powi(3));
                 let period = (p0 * p0 + 2.0 * k * cooling).sqrt();
@@ -380,8 +398,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             "Semi-analytic game-scale tracks; not a 1-D stellar structure solver or a MESA/BPASS interpolation grid.".into(),
             "Phase durations, radii, luminosities and wind rates are calibrated-order parameterizations and should be refined against published tracks across mass and metallicity.".into(),
             "Horizontal-branch versus red-clump naming is selected by progenitor mass; detailed morphology depends on age, helium abundance, mass loss and metallicity.".into(),
-            "Supernova energy is a canonical scale; explosion mechanism, fallback, remnant kicks, nucleosynthesis yields and binary effects are not resolved.".into(),
-            "Pulsar/magnetar classification is only emitted when both birth spin and surface magnetic field are supplied; no magnetic field or rotation is invented.".into(),
+            "Supernova energy is a canonical scale; explosion mechanism, fallback, natal-kick vector, nucleosynthesis yields and binary effects are not resolved.".into(),
+            "Neutron-star birth spin and magnetic field use a deterministic ID-seeded population prescription unless explicit values are supplied; individual birth properties remain uncertain.".into(),
             "Planetary atmosphere escape is exposed as an irradiation/wind risk input to downstream screening; this track does not claim a resolved hydrodynamic escape simulation.".into(),
             "Black-hole and galactic-centre objects are intentionally excluded from this implementation.".into(),
         ],
@@ -596,7 +614,18 @@ mod tests {
         i.age_seconds=13.0*GYR;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::NeutronStar);
     }
-    #[test] fn pulsar_and_magnetar_require_explicit_spin_and_field() {
+    #[test]
+    fn neutron_star_birth_properties_are_generated_deterministically_for_pipeline_defaults() {
+        let first = evolve_stellar_track(&input(15.0, 13.0)).unwrap();
+        let second = evolve_stellar_track(&input(15.0, 13.0)).unwrap();
+        assert!(first.neutron_star_birth_period_seconds.is_some());
+        assert!(first.neutron_star_surface_field_tesla.is_some());
+        assert_eq!(first.neutron_star_birth_period_seconds, second.neutron_star_birth_period_seconds);
+        assert_eq!(first.neutron_star_surface_field_tesla, second.neutron_star_surface_field_tesla);
+        assert!((0.010..=0.100).contains(&first.neutron_star_birth_period_seconds.unwrap()));
+        assert!((10.0_f64.powf(7.5)..=1.0e10).contains(&first.neutron_star_surface_field_tesla.unwrap()));
+    }
+    #[test] fn pulsar_and_magnetar_accept_explicit_spin_and_field() {
         let mut i=input(15.0,13.0); i.neutron_star_birth_period_seconds=Some(0.02); i.neutron_star_surface_field_tesla=Some(1.0e10);
         let result=evolve_stellar_track(&i).unwrap();
         assert_eq!(result.stage,StellarTrackStage::Magnetar);
