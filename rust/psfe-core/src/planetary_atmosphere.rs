@@ -266,6 +266,151 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
 }
 
 
+
+/// Apply the time-dependent stellar XUV and wind history to an already formed
+/// atmosphere. Disk accretion is evaluated separately; this pass applies the
+/// stellar track exactly once and preserves the existing atmospheric mass ledger.
+pub fn apply_stellar_track_atmospheric_evolution(
+    atmosphere: &mut AtmosphereEvolutionSnapshot,
+    stellar_initial_mass_kg: f64,
+    semi_major_axis_m: f64,
+    solid_radius_m: f64,
+    start_age_seconds: f64,
+    end_age_seconds: f64,
+    metallicity_solar: f64,
+    integration_steps: usize,
+) -> Result<(), String> {
+    positive(stellar_initial_mass_kg, "stellarInitialMassKg")?;
+    positive(semi_major_axis_m, "semiMajorAxisM")?;
+    positive(solid_radius_m, "solidRadiusM")?;
+    if !start_age_seconds.is_finite() || start_age_seconds < 0.0
+        || !end_age_seconds.is_finite() || end_age_seconds <= start_age_seconds {
+        return Err("Stellar atmosphere interval must have finite increasing non-negative ages.".into());
+    }
+    positive(metallicity_solar, "metallicitySolar")?;
+    if !(32..=4096).contains(&integration_steps) {
+        return Err("stellarAtmosphereIntegrationSteps must be in 32..=4096.".into());
+    }
+
+    use crate::stellar_tracks::{evolve_stellar_track, StellarTrackInput, StellarTrackStage};
+    let track_at = |age_seconds: f64| evolve_stellar_track(&StellarTrackInput {
+        id: format!("{}-stellar-atmosphere", atmosphere.id),
+        initial_mass_kg: stellar_initial_mass_kg,
+        age_seconds,
+        metallicity_solar: Some(metallicity_solar),
+        neutron_star_birth_period_seconds: None,
+        neutron_star_surface_field_tesla: None,
+    });
+    let initial_track = track_at(start_age_seconds)?;
+    let xuv_saturation_luminosity_w = initial_track.luminosity_w * 1.0e-3;
+    let saturation_seconds = estimate_xuv_saturation_duration_seconds(stellar_initial_mass_kg);
+    let dt = (end_age_seconds - start_age_seconds) / integration_steps as f64;
+    let area = 4.0 * PI * solid_radius_m.powi(2);
+    let mut escaped_total = 0.0_f64;
+    let mut endpoint_track = initial_track;
+
+    for step in 0..integration_steps {
+        let age = start_age_seconds + (step as f64 + 0.5) * dt;
+        let track = track_at(age)?;
+        endpoint_track = track.clone();
+        let planet_mass = atmosphere.solid_mass_kg + atmosphere.atmospheric_mass_kg;
+        if atmosphere.atmospheric_mass_kg <= 0.0 || planet_mass <= 0.0 { continue; }
+
+        let stage_xuv_factor = match track.stage {
+            StellarTrackStage::MainSequence => 1.0,
+            StellarTrackStage::Subgiant | StellarTrackStage::HorizontalBranch
+                | StellarTrackStage::RedClump => 0.35,
+            StellarTrackStage::RedGiantBranch | StellarTrackStage::BlueSupergiant => 0.15,
+            StellarTrackStage::RedSupergiant | StellarTrackStage::AsymptoticGiantBranch => 0.03,
+            StellarTrackStage::WolfRayet => 0.25,
+            StellarTrackStage::CoreCollapse | StellarTrackStage::CompactRemnantExcluded => 0.0,
+            StellarTrackStage::WhiteDwarf | StellarTrackStage::NeutronStar
+                | StellarTrackStage::Pulsar | StellarTrackStage::Magnetar => 0.01,
+        };
+        let age_decay = if age <= saturation_seconds { 1.0 }
+            else { (age / saturation_seconds).powf(-1.3) };
+        let xuv_luminosity = xuv_saturation_luminosity_w * age_decay * stage_xuv_factor;
+        let equilibrium_temperature = (
+            track.luminosity_w * 0.7
+                / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
+        ).max(0.0).powf(0.25);
+        let xuv_flux = xuv_luminosity / (4.0 * PI * semi_major_axis_m.powi(2));
+        let xuv_radius = solid_radius_m * 1.1;
+        let xuv_rate = if xuv_flux > 0.0 {
+            0.15 * PI * xuv_radius.powi(3) * xuv_flux / (G * planet_mass)
+        } else { 0.0 };
+
+        let wind_speed_m_s = match track.stage {
+            StellarTrackStage::MainSequence | StellarTrackStage::Subgiant
+                | StellarTrackStage::HorizontalBranch | StellarTrackStage::RedClump => 4.0e5,
+            StellarTrackStage::RedGiantBranch | StellarTrackStage::RedSupergiant
+                | StellarTrackStage::AsymptoticGiantBranch => 2.0e4,
+            StellarTrackStage::BlueSupergiant => 8.0e5,
+            StellarTrackStage::WolfRayet => 1.5e6,
+            _ => 0.0,
+        };
+        // Only a small fraction of intercepted wind kinetic power couples to escape.
+        let intercepted_wind_power = 0.5 * track.wind_mass_loss_rate_kg_per_second
+            * wind_speed_m_s.powi(2)
+            * (xuv_radius.powi(2) / (4.0 * semi_major_axis_m.powi(2)));
+        let wind_rate = 0.01 * intercepted_wind_power * solid_radius_m
+            / (G * planet_mass);
+        let jeans = SPECIES.map(|molecular_mass| {
+            G * planet_mass * molecular_mass
+                / (K_B * equilibrium_temperature.max(1.0) * solid_radius_m)
+        });
+        let removed = remove_escaped(
+            &mut atmosphere.species_mass_kg, (xuv_rate + wind_rate).max(0.0) * dt, jeans,
+        );
+        atmosphere.atmospheric_mass_kg = total(&atmosphere.species_mass_kg);
+        atmosphere.gas_envelope_mass_kg = atmosphere.species_mass_kg.hydrogen_helium_kg;
+        atmosphere.secondary_atmosphere_mass_kg =
+            atmosphere.species_mass_kg.water_vapour_kg
+            + atmosphere.species_mass_kg.carbon_dioxide_kg
+            + atmosphere.species_mass_kg.nitrogen_kg;
+        atmosphere.final_planet_mass_kg = atmosphere.solid_mass_kg + atmosphere.atmospheric_mass_kg;
+        atmosphere.mass_escaped_kg += removed;
+        escaped_total += removed;
+
+        let gravity = G * atmosphere.final_planet_mass_kg / solid_radius_m.powi(2);
+        atmosphere.surface_pressure_pa = atmosphere.atmospheric_mass_kg * gravity / area;
+        let species = &atmosphere.species_mass_kg;
+        let particles = species.hydrogen_helium_kg / SPECIES[0]
+            + species.water_vapour_kg / SPECIES[1]
+            + species.carbon_dioxide_kg / SPECIES[2]
+            + species.nitrogen_kg / SPECIES[3];
+        atmosphere.mean_molecular_mass_kg = if particles > 0.0 {
+            atmosphere.atmospheric_mass_kg / particles
+        } else { 0.0 };
+        atmosphere.atmospheric_scale_height_m =
+            if atmosphere.mean_molecular_mass_kg > 0.0 && gravity > 0.0 {
+                K_B * equilibrium_temperature / (atmosphere.mean_molecular_mass_kg * gravity)
+            } else { 0.0 };
+        atmosphere.equilibrium_temperature_k = equilibrium_temperature;
+        atmosphere.jeans_parameter = AtmosphericSpeciesFractions {
+            hydrogen_helium: jeans[0], water_vapour: jeans[1],
+            carbon_dioxide: jeans[2], nitrogen: jeans[3],
+        };
+    }
+
+    atmosphere.final_age_seconds = end_age_seconds;
+    if let Some(last) = atmosphere.history.last_mut() {
+        last.atmospheric_mass_kg = atmosphere.atmospheric_mass_kg;
+        last.surface_pressure_pa = atmosphere.surface_pressure_pa;
+        last.mass_escaped_kg = atmosphere.mass_escaped_kg;
+    }
+    atmosphere.caveats.push(format!(
+        "Time-dependent stellar-track XUV/wind erosion applied over {:.6e} s with {} substeps; additional escaped mass {:.6e} kg. Wind coupling is a reduced-order energy budget, not an MHD or hydrodynamic escape calculation.",
+        end_age_seconds - start_age_seconds, integration_steps, escaped_total
+    ));
+    atmosphere.caveats.push(format!(
+        "Stellar-atmosphere endpoint sample: {:?}, luminosity {:.6e} W, wind rate {:.6e} kg/s.",
+        endpoint_track.stage, endpoint_track.luminosity_w,
+        endpoint_track.wind_mass_loss_rate_kg_per_second
+    ));
+    Ok(())
+}
+
 #[cfg(test)]
 mod stellar_track_atmosphere_tests {
     use super::*;
