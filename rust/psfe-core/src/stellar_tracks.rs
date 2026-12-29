@@ -21,6 +21,8 @@ const R_NS: f64 = 12_000.0;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum StellarTrackStage {
+    Protostar,
+    PreMainSequence,
     MainSequence,
     Subgiant,
     RedGiantBranch,
@@ -115,6 +117,8 @@ pub struct StellarTrackSnapshot {
     pub luminosity_w: f64,
     pub effective_temperature_k: Option<f64>,
     pub surface_gravity_m_per_s2: Option<f64>,
+    pub pre_main_sequence_lifetime_seconds: f64,
+    pub zero_age_main_sequence_age_seconds: f64,
     pub main_sequence_lifetime_seconds: f64,
     pub estimated_lifetime_seconds: f64,
     pub mass_lost_kg: f64,
@@ -292,6 +296,14 @@ fn hpt_main_sequence_lifetime_seconds(mass_solar: f64, metallicity_solar: f64) -
     hpt_main_sequence_timescales_seconds(mass_solar, metallicity_solar).0
 }
 
+/// Approximate pre-main-sequence contraction time (Hayashi/Henyey tracks).
+/// This reduced-order scaling is bounded because very-low-mass tracks become
+/// fully convective and do not follow one universal power law.
+fn pre_main_sequence_lifetime_seconds(mass_solar: f64) -> f64 {
+    (30.0e6 * YEAR * mass_solar.max(0.08).powf(-2.5))
+        .clamp(0.1e6 * YEAR, 1.5e9 * YEAR)
+}
+
 fn stable_seed_hash(value: &str) -> u64 {
     // FNV-1a забезпечує однакові параметри залишку для однакового ID зорі.
     value.as_bytes().iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
@@ -367,6 +379,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let m0 = input.initial_mass_kg / M_SUN;
     if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
     let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(m0, z);
+    let t_pms = pre_main_sequence_lifetime_seconds(m0);
+    let t_zams = t_pms + tms;
     let (lzams_solar, rzams_solar) = tout_zams_luminosity_radius(m0, z);
     let lzams = lzams_solar * L_SUN;
     let rzams = rzams_solar * R_SUN;
@@ -379,7 +393,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     );
     let mut events = Vec::new();
     let mut phases: Vec<Phase> = Vec::new();
-    let mut t = tms;
+    // Post-main-sequence phases begin only after the pre-MS contraction and MS lifetime.
+    let mut t = t_zams;
 
     let helium_flash_limit = helium_flash_mass_solar(z);
     let first_giant_branch_limit = first_giant_branch_limit_solar(z);
@@ -480,7 +495,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut mass = m0;
     let mut radius = rms;
     let mut luminosity = lms;
-    let mut stage = StellarTrackStage::MainSequence;
+    let mut stage = StellarTrackStage::PreMainSequence;
     let mut remnant = StellarTrackRemnant::None;
     let mut wind_rate = 0.0;
     let mut wind_regime = "main-sequence-line-driven-or-coronal".to_string();
@@ -566,10 +581,22 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         }
     }
 
-    if current_phase.is_none() && input.age_seconds < tms {
-        let fraction = (input.age_seconds / tms).clamp(0.0, 1.0);
+    if current_phase.is_none() && input.age_seconds < t_pms {
+        let fraction = (input.age_seconds / t_pms).clamp(0.0, 1.0);
+        let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        let initial_radius_factor = if m0 < 1.5 { 3.0 } else { 2.0 };
+        let initial_luminosity_factor = if m0 < 1.5 { 2.5 } else { 1.8 };
+        stage = StellarTrackStage::PreMainSequence;
+        radius = rzams * (initial_radius_factor - (initial_radius_factor - 1.0) * smooth);
+        luminosity = lzams * (initial_luminosity_factor - (initial_luminosity_factor - 1.0) * smooth);
+        mass = m0 * M_SUN;
+        wind_rate = 0.0;
+        wind_regime = "pre-main-sequence-accretion-and-contraction-not-resolved".into();
+    } else if current_phase.is_none() && input.age_seconds < t_zams + tms {
+        let fraction = ((input.age_seconds - t_zams) / tms).clamp(0.0, 1.0);
         let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
         // Неперервна інтерполяція від ZAMS до TMS та інтегрований зоряний вітер.
+        stage = StellarTrackStage::MainSequence;
         luminosity = lzams + (lms - lzams) * fraction;
         radius = rzams + (rms - rzams) * fraction;
         mass = m0 * (1.0 - ms_wind_fraction * smooth);
@@ -603,7 +630,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         maximum_engulfment_radius_m, maximum_engulfment_age_seconds,
         stellar_mass_at_maximum_engulfment_radius_kg,
         luminosity_w: luminosity, effective_temperature_k: teff,
-        surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
+        surface_gravity_m_per_s2: gravity,
+        pre_main_sequence_lifetime_seconds: t_pms,
+        zero_age_main_sequence_age_seconds: t_zams,
+        main_sequence_lifetime_seconds: tms,
         estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
         pre_collapse_mass_kg,
         wind_mass_loss_rate_kg_per_second: wind_rate, wind_regime,
@@ -1256,7 +1286,7 @@ mod main_sequence_wind_tests {
         let star = track(1.0, 1.0, 0.5);
         assert!(star.current_mass_kg < M_SUN);
         assert!(star.current_mass_kg > 0.999 * M_SUN);
-        assert!(star.wind_mass_loss_rate_kg_s > 0.0);
+        assert!(star.wind_mass_loss_rate_kg_per_second > 0.0);
     }
 
     #[test]
