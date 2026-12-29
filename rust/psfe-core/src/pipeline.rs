@@ -2814,9 +2814,7 @@ mod tests {
         let stellar_activity = &system["gasAccretionPopulationAudit"]["stellarActivityAudit"];
         assert!(stellar_activity["estimatedXuvSaturationDurationSeconds"].as_f64().unwrap() > 0.0);
         assert!(stellar_activity["matchesStellarMassEstimate"].as_bool().unwrap());
-        assert!(stellar_activity["resolvedAtmosphereCount"].as_u64().unwrap() <=
-            result.final_system.as_ref().unwrap()["planets"].as_array().unwrap().len() as u64
-                + system["satelliteSystems"].as_array().map_or(0, |items| items.len() as u64));
+        assert_eq!(stellar_activity["resolvedAtmosphereCount"].as_u64().unwrap(), 0);
         assert!(result.diagnostics.len() >= 9);
         assert_eq!(result.diagnostics[0].stage, FormationStage::DiskHydrodynamics);
         assert_eq!(result.diagnostics[1].stage, FormationStage::RadialDiskEvolution);
