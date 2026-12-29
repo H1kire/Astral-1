@@ -57,6 +57,7 @@ pub enum StellarTrackEventKind {
     CoreCollapseSupernova,
     WhiteDwarfFormation,
     NeutronStarFormation,
+    PlanetaryEngulfment,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -939,9 +940,26 @@ pub fn apply_engulfment_mass_to_track(
     let retained_fraction = (track.current_mass_kg / mass_at_accretion_epoch).clamp(0.0, 1.0);
     let retained_mass = engulfed_mass_kg * retained_fraction;
     track.engulfed_planet_mass_kg += engulfed_mass_kg;
+    // Engulfment occurs at the historical expanded-envelope epoch, before a
+    // later compact-remnant transition. The full parcel therefore contributes
+    // to the progenitor mass at that epoch and to pre-collapse mass; only the
+    // retained remnant fraction survives subsequent winds and core collapse.
+    track.stellar_mass_at_maximum_engulfment_radius_kg += engulfed_mass_kg;
+    if let Some(pre_collapse_mass) = track.pre_collapse_mass_kg.as_mut() {
+        *pre_collapse_mass += engulfed_mass_kg;
+    }
     track.current_mass_kg += retained_mass;
     track.mass_lost_kg = (track.initial_mass_kg + track.engulfed_planet_mass_kg
         - track.current_mass_kg).max(0.0);
+    track.events.push(StellarTrackEvent {
+        kind: StellarTrackEventKind::PlanetaryEngulfment,
+        age_seconds: track.maximum_engulfment_age_seconds,
+        description: format!(
+            "Planetary engulfment transferred {:.6e} kg; {:.6e} kg retained in the final stellar object.",
+            engulfed_mass_kg, retained_mass
+        ),
+    });
+    track.events.sort_by(|a, b| a.age_seconds.total_cmp(&b.age_seconds));
 
     if track.remnant == StellarTrackRemnant::WhiteDwarf {
         let mass_solar = track.current_mass_kg / M_SUN;
@@ -1033,11 +1051,13 @@ pub fn stellar_kick_orbit_response(
     // scalar orbital-element contract. Give them deterministic, isotropic
     // orientations so the kick is applied in a 3-D inertial frame rather than
     // incorrectly treating its XYZ components as radial/tangential/normal.
-    let orientation_seed = stable_seed_hash(&format!("{}::{}::orbital-plane", track.id, planet_id));
-    let mut orientation_rng = splitmix64(orientation_seed);
-    let node = 2.0 * std::f64::consts::PI * uniform_open(orientation_rng);
-    orientation_rng = splitmix64(orientation_rng);
-    let argument_periapsis = 2.0 * std::f64::consts::PI * uniform_open(orientation_rng);
+    // The ascending node is shared by planets in one system; argument of
+    // periapsis is independently deterministic because it is not yet carried
+    // by the scalar orbital-element contract.
+    let node_seed = stable_seed_hash(&format!("{}::system-orbital-node", track.id));
+    let node = 2.0 * std::f64::consts::PI * uniform_open(splitmix64(node_seed));
+    let periapsis_seed = stable_seed_hash(&format!("{}::{}::argument-of-periapsis", track.id, planet_id));
+    let argument_periapsis = 2.0 * std::f64::consts::PI * uniform_open(splitmix64(periapsis_seed));
     let (sin_node, cos_node) = node.sin_cos();
     let (sin_i, cos_i) = inclination_rad.sin_cos();
     let (sin_omega, cos_omega) = argument_periapsis.sin_cos();
@@ -1402,6 +1422,39 @@ mod engulfment_mass_feedback_tests {
         assert!(residual.abs() <= track.initial_mass_kg * 1.0e-12);
         assert!(track.radius_m.unwrap() > 0.0);
         assert!(track.surface_gravity_m_per_s2.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn engulfment_before_core_collapse_updates_progenitor_and_remnant_mass_ledgers() {
+        let mut track = evolve_stellar_track(&StellarTrackInput {
+            id: "neutron-star-engulfment-feedback".into(),
+            initial_mass_kg: 15.0 * M_SUN,
+            age_seconds: 13.0 * GYR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(track.remnant, StellarTrackRemnant::NeutronStar);
+        let pre_collapse_before = track.pre_collapse_mass_kg.unwrap();
+        let event_mass_before = track.stellar_mass_at_maximum_engulfment_radius_kg;
+        let remnant_mass_before = track.current_mass_kg;
+        let engulfed = 0.02 * M_SUN;
+        let retained = apply_engulfment_mass_to_track(&mut track, engulfed).unwrap();
+        assert!((track.pre_collapse_mass_kg.unwrap() - pre_collapse_before - engulfed).abs()
+            <= pre_collapse_before * 1.0e-12);
+        assert!((track.stellar_mass_at_maximum_engulfment_radius_kg - event_mass_before - engulfed).abs()
+            <= event_mass_before * 1.0e-12);
+        assert!((track.current_mass_kg - remnant_mass_before - retained).abs()
+            <= remnant_mass_before * 1.0e-12);
+        assert!(track.events.iter().any(|event| event.kind == StellarTrackEventKind::PlanetaryEngulfment));
+        let response = stellar_kick_orbit_response(
+            &track, "surviving-outer-planet", 1.0e12, 0.05, 0.0, 15.0 * M_SUN,
+        ).unwrap();
+        assert!((response["preCollapseMassKg"].as_f64().unwrap()
+            - (pre_collapse_before + engulfed)).abs() <= pre_collapse_before * 1.0e-12);
+        let residual = track.initial_mass_kg + track.engulfed_planet_mass_kg
+            - track.current_mass_kg - track.mass_lost_kg;
+        assert!(residual.abs() <= track.initial_mass_kg * 1.0e-12);
     }
 }
 
