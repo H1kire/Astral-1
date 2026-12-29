@@ -1363,7 +1363,7 @@ mod natal_kick_orbit_tests {
         let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 0.2, 15.0 * M_SUN).unwrap();
         let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 0.2, 15.0 * M_SUN).unwrap();
         assert_eq!(first, second);
-        assert_eq!(first["regime"], "impulsive-core-collapse-with-natal-kick");
+        assert_eq!(first["regime"], "impulsive-core-collapse-with-3d-natal-kick");
         assert!(first["natalKickVelocityMS"].is_array());
         assert_eq!(first["orbitalPhaseSampling"], "uniform-mean-anomaly");
         assert!(first["trueAnomalyRad"].as_f64().unwrap().is_finite());
