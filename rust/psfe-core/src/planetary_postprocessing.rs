@@ -1501,7 +1501,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             solid_volatile_reservoir_kg: volatile_reservoir, outgassing_fraction,
             outgassed_volatile_composition: VolatileSpeciesFractions { water_vapour: outgassed_species.water_vapour, carbon_dioxide: outgassed_species.carbon_dioxide, nitrogen: outgassed_species.nitrogen },
             xuv_saturated_luminosity_w: input.stellar_luminosity_w * 1e-3,
-            xuv_saturation_duration_seconds: None, xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
+            xuv_saturation_duration_seconds: Some(crate::planetary_atmosphere::estimate_xuv_saturation_duration_seconds(input.stellar_mass_kg)), xuv_decay_exponent: None, escape_efficiency: None, xuv_radius_factor: None,
             impact_energy_j: None, impact_elapsed_time_seconds: None, impact_coupling_efficiency: None,
             bond_albedo: None, integration_steps: Some(1024),
         })?;
