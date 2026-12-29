@@ -884,6 +884,18 @@ mod wasm_api {
     }
 
 
+    /// Evaluate a 10–100 km asteroid capture using its derived physical mass and explicit energy-loss channel.
+    #[wasm_bindgen]
+    pub fn capture_asteroid_as_satellite_json(input_json: &str) -> Result<String, JsValue> {
+        let input: crate::satellite_interactions::AsteroidSatelliteCaptureInput =
+            serde_json::from_str(input_json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid asteroid satellite-capture input: {e}")))?;
+        let result = crate::satellite_interactions::capture_asteroid_as_satellite(&input)
+            .map_err(|e| JsValue::from_str(e.as_str()))?;
+        serde_json::to_string(&result)
+            .map_err(|e| JsValue::from_str(&format!("Could not serialize asteroid capture result: {e}")))
+    }
+
     /// Evaluate dissipative capture of a passing satellite with fixed specific angular momentum.
     #[wasm_bindgen]
     pub fn capture_satellite_with_dissipation_json(input_json: &str) -> Result<String, JsValue> {
