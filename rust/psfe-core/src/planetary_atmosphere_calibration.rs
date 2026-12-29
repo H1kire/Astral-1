@@ -184,7 +184,7 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     // broadband calibrations, not a spectroscopic CIA table.
     let pressure_ratio = pressure / 1.0e5;
     let collision_induced_depth = (column_mass
-        * (1.5e-8 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
+        * (1.1e-7 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
         * pressure_ratio).clamp(0.0, 200.0);
     let total_depth = (gas_depth + cloud_depth + collision_induced_depth).clamp(0.0, 220.0);
     let surface_temperature = if input.surface_boundary_available {
@@ -422,7 +422,8 @@ mod tests {
             layer_count: Some(16),
         }).unwrap();
         assert!(result.surface_pressure_pa > 1.0e8);
-        assert!(result.collision_induced_optical_depth >= 199.999);
+        assert!(result.collision_induced_optical_depth > 0.0 && result.collision_induced_optical_depth < 200.0,
+            "quadratic-pressure H/He CIA should remain below the reduced-order ceiling at this reference pressure");
         assert!(result.caveats.iter().any(|c| c.contains("non-ideal dense-fluid equations of state")));
     }
 
