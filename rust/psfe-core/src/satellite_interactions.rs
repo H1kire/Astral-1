@@ -22,6 +22,67 @@ pub fn capture_satellite_with_dissipation(i:&SatelliteCaptureInput)->Result<Sate
  Ok(SatelliteCaptureSnapshot{id:i.id.clone(),captured:moon.is_some(),failure_reason:failure,hill_radius_m:hill,stable_outer_radius_m:stable,fluid_roche_limit_m:roche,initial_specific_orbital_energy_j_per_kg:initial,final_specific_orbital_energy_j_per_kg:final_e,minimum_dissipation_for_capture_j:minimum,satellite:moon,caveats:vec!["Two-body impulsive energy-loss closure; gas drag, tides or third-body dynamics are not resolved.".into(),"Specific angular momentum is held fixed during dissipation.".into(),"Roche and 0.4-Hill boundaries are first-order circular-orbit criteria.".into()]})
 }
 
+
+/// Physical input for capturing a resolved asteroid as a natural satellite.
+/// Only 10–100 km diameter bodies are promoted from the small-body reservoir.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AsteroidSatelliteCaptureInput {
+    pub id: String,
+    pub parent_mass_kg: f64,
+    pub parent_radius_m: f64,
+    pub parent_semi_major_axis_m: f64,
+    pub stellar_mass_kg: f64,
+    pub asteroid_diameter_m: f64,
+    pub asteroid_bulk_density_kg_m3: f64,
+    pub incoming_pericenter_m: f64,
+    pub hyperbolic_excess_speed_m_per_second: f64,
+    pub dissipated_specific_energy_j_per_kg: f64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AsteroidSatelliteCaptureSnapshot {
+    pub id: String,
+    pub asteroid_diameter_m: f64,
+    pub asteroid_mass_kg: f64,
+    pub capture: SatelliteCaptureSnapshot,
+}
+pub fn capture_asteroid_as_satellite(
+    i: &AsteroidSatelliteCaptureInput,
+) -> Result<AsteroidSatelliteCaptureSnapshot, String> {
+    check_id(&i.id)?;
+    if !i.asteroid_diameter_m.is_finite()
+        || !(10_000.0..=100_000.0).contains(&i.asteroid_diameter_m) {
+        return Err("asteroidDiameterM must be within the inclusive 10–100 km satellite-capture range.".into());
+    }
+    pos(i.asteroid_bulk_density_kg_m3, "asteroidBulkDensityKgM3")?;
+    nonneg(i.dissipated_specific_energy_j_per_kg, "dissipatedSpecificEnergyJPerKg")?;
+    let radius = 0.5 * i.asteroid_diameter_m;
+    let mass = (4.0 / 3.0) * std::f64::consts::PI * radius.powi(3)
+        * i.asteroid_bulk_density_kg_m3;
+    if !mass.is_finite() || mass <= 0.0 {
+        return Err("Derived asteroid mass must remain finite and positive.".into());
+    }
+    let capture = capture_satellite_with_dissipation(&SatelliteCaptureInput {
+        id: i.id.clone(),
+        parent_mass_kg: i.parent_mass_kg,
+        parent_radius_m: i.parent_radius_m,
+        parent_semi_major_axis_m: i.parent_semi_major_axis_m,
+        stellar_mass_kg: i.stellar_mass_kg,
+        satellite_bulk_density_kg_m3: i.asteroid_bulk_density_kg_m3,
+        incoming_mass_kg: mass,
+        incoming_pericenter_m: i.incoming_pericenter_m,
+        hyperbolic_excess_speed_m_per_second: i.hyperbolic_excess_speed_m_per_second,
+        dissipated_energy_j: i.dissipated_specific_energy_j_per_kg * mass,
+    })?;
+    Ok(AsteroidSatelliteCaptureSnapshot {
+        id: i.id.clone(),
+        asteroid_diameter_m: i.asteroid_diameter_m,
+        asteroid_mass_kg: mass,
+        capture,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct EncounterCaptureInput{pub id:String,#[serde(alias="primaryMassKg")]pub host_mass_kg:f64,#[serde(alias="primaryRadiusM")]pub host_radius_m:f64,#[serde(alias="primarySemiMajorAxisM")]pub host_semi_major_axis_m:f64,pub stellar_mass_kg:f64,#[serde(alias="incomingMassKg")]pub intruder_mass_kg:f64,#[serde(alias="incomingRadiusM")]pub intruder_radius_m:f64,#[serde(alias="velocityAtInfinityMps",alias="relativeVelocityAtInfinityMps")]pub relative_velocity_at_infinity_mps:f64,#[serde(alias="impactParameterM",alias="encounterImpactParameterM")]pub encounter_impact_parameter_m:f64,pub dissipated_specific_energy_j_per_kg:f64}
@@ -59,6 +120,18 @@ pub fn evolve_planetary_ring(i:&RingEvolutionInput)->Result<RingEvolutionSnapsho
  use super::*;
  #[test]fn capture_requires_energy_loss_and_respects_roche_hill(){let i=SatelliteCaptureInput{id:"c".into(),parent_mass_kg:5.683e26,parent_radius_m:5.823e7,parent_semi_major_axis_m:1.43e12,stellar_mass_kg:1.989e30,satellite_bulk_density_kg_m3:1500.0,incoming_mass_kg:1e20,incoming_pericenter_m:1.5e8,hyperbolic_excess_speed_m_per_second:100.0,dissipated_energy_j:1e27};let r=capture_satellite_with_dissipation(&i).unwrap();assert!(r.final_specific_orbital_energy_j_per_kg<r.initial_specific_orbital_energy_j_per_kg);assert!(r.minimum_dissipation_for_capture_j>0.0);assert!(r.captured||r.failure_reason.is_some());}
  #[test]fn capture_rejects_invalid_and_over_circularized_states(){let mut i=SatelliteCaptureInput{id:"c".into(),parent_mass_kg:5.683e26,parent_radius_m:5.823e7,parent_semi_major_axis_m:1.43e12,stellar_mass_kg:1.989e30,satellite_bulk_density_kg_m3:1500.0,incoming_mass_kg:1e20,incoming_pericenter_m:1.5e8,hyperbolic_excess_speed_m_per_second:100.0,dissipated_energy_j:1e27};i.parent_mass_kg=0.0;assert!(capture_satellite_with_dissipation(&i).is_err());}
+
+ #[test] fn asteroid_capture_accepts_only_ten_to_one_hundred_kilometres() {
+  let input=AsteroidSatelliteCaptureInput{id:"asteroid-10km".into(),parent_mass_kg:5.683e26,parent_radius_m:5.823e7,parent_semi_major_axis_m:1.43e12,stellar_mass_kg:1.989e30,asteroid_diameter_m:10_000.0,asteroid_bulk_density_kg_m3:1500.0,incoming_pericenter_m:1.5e8,hyperbolic_excess_speed_m_per_second:100.0,dissipated_specific_energy_j_per_kg:1.0e7};
+  let result=capture_asteroid_as_satellite(&input).unwrap();
+  assert!(result.asteroid_mass_kg>0.0);
+  assert_eq!(result.asteroid_diameter_m,10_000.0);
+  let mut too_small=input.clone();too_small.asteroid_diameter_m=9_999.0;
+  assert!(capture_asteroid_as_satellite(&too_small).is_err());
+  let mut too_large=input;too_large.asteroid_diameter_m=100_001.0;
+  assert!(capture_asteroid_as_satellite(&too_large).is_err());
+ }
+
  #[test]fn ring_closes_mass_and_spreads(){let i=RingEvolutionInput{id:"r".into(),parent_mass_kg:5.683e26,parent_radius_m:5.823e7,parent_semi_major_axis_m:1.43e12,stellar_mass_kg:1.989e30,satellite_bulk_density_kg_m3:1500.0,initial_ring_mass_kg:1e20,ring_inner_radius_m:7.0e7,ring_outer_radius_m:1.0e8,particle_bulk_density_kg_m3:900.0,characteristic_particle_radius_m:1.0,particle_velocity_dispersion_m_per_second:0.01,effective_viscosity_alpha:0.1,evolution_duration_seconds:1e12,satellite_accretion_efficiency:None,minimum_satellite_mass_kg:None};let r=evolve_planetary_ring(&i).unwrap();let sum=r.final_ring_mass_kg+r.satellite_mass_formed_kg+r.residual_debris_mass_kg;assert!((sum-i.initial_ring_mass_kg).abs()/i.initial_ring_mass_kg<1e-12);assert!(r.final_outer_ring_radius_m>=i.ring_outer_radius_m);}
  #[test]fn ring_rejects_edges_outside_roche(){let i=RingEvolutionInput{id:"r".into(),parent_mass_kg:5.683e26,parent_radius_m:5.823e7,parent_semi_major_axis_m:1.43e12,stellar_mass_kg:1.989e30,satellite_bulk_density_kg_m3:1500.0,initial_ring_mass_kg:1e20,ring_inner_radius_m:7.0e7,ring_outer_radius_m:1.0e8,particle_bulk_density_kg_m3:900.0,characteristic_particle_radius_m:1.0,particle_velocity_dispersion_m_per_second:0.01,effective_viscosity_alpha:0.1,evolution_duration_seconds:1e12,satellite_accretion_efficiency:None,minimum_satellite_mass_kg:None};let mut bad=i.clone();bad.ring_outer_radius_m=2e8;assert!(evolve_planetary_ring(&bad).is_err());}
 }
