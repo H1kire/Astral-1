@@ -654,6 +654,130 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarDiskIrradiationSample {
+    pub age_seconds: f64,
+    pub stage: StellarTrackStage,
+    pub luminosity_w: f64,
+    pub radius_m: Option<f64>,
+    pub effective_temperature_k: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StellarDiskIrradiationHistory {
+    pub star_id: String,
+    pub disk_lifetime_seconds: f64,
+    pub average_luminosity_w: f64,
+    pub initial_luminosity_w: f64,
+    pub final_luminosity_w: f64,
+    pub integration_method: String,
+    pub samples: Vec<StellarDiskIrradiationSample>,
+    pub caveats: Vec<String>,
+}
+
+/// Sample the pre-main-sequence/main-sequence track over the disk lifetime.
+/// Simpson integration provides a time-averaged irradiation boundary for the
+/// existing disk solver, which currently accepts a stationary stellar source.
+pub fn build_stellar_disk_irradiation_history(
+    star_id: &str,
+    initial_mass_kg: f64,
+    metallicity_solar: f64,
+    disk_lifetime_seconds: f64,
+    sample_intervals: usize,
+) -> Result<StellarDiskIrradiationHistory, String> {
+    if star_id.trim().is_empty() {
+        return Err("starId must not be empty.".into());
+    }
+    positive(initial_mass_kg, "initialMassKg")?;
+    positive(metallicity_solar, "metallicitySolar")?;
+    positive(disk_lifetime_seconds, "diskLifetimeSeconds")?;
+    if sample_intervals < 2 || sample_intervals > 256 || sample_intervals % 2 != 0 {
+        return Err("sampleIntervals must be even and in [2, 256].".into());
+    }
+
+    let mut samples = Vec::with_capacity(sample_intervals + 1);
+    let mut weighted_luminosity = 0.0;
+    for index in 0..=sample_intervals {
+        let age = disk_lifetime_seconds * index as f64 / sample_intervals as f64;
+        let track = evolve_stellar_track(&StellarTrackInput {
+            id: star_id.into(),
+            initial_mass_kg,
+            age_seconds: age,
+            metallicity_solar: Some(metallicity_solar),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        })?;
+        let weight = if index == 0 || index == sample_intervals {
+            1.0
+        } else if index % 2 == 0 {
+            2.0
+        } else {
+            4.0
+        };
+        weighted_luminosity += weight * track.luminosity_w;
+        samples.push(StellarDiskIrradiationSample {
+            age_seconds: age,
+            stage: track.stage,
+            luminosity_w: track.luminosity_w,
+            radius_m: track.radius_m,
+            effective_temperature_k: track.effective_temperature_k,
+        });
+    }
+    let average_luminosity = weighted_luminosity / (3.0 * sample_intervals as f64);
+    if !average_luminosity.is_finite() || average_luminosity <= 0.0 {
+        return Err("Stellar disk irradiation integration produced invalid luminosity.".into());
+    }
+    Ok(StellarDiskIrradiationHistory {
+        star_id: star_id.into(),
+        disk_lifetime_seconds,
+        average_luminosity_w: average_luminosity,
+        initial_luminosity_w: samples.first().unwrap().luminosity_w,
+        final_luminosity_w: samples.last().unwrap().luminosity_w,
+        integration_method: format!("composite-simpson-rule-{sample_intervals}-intervals"),
+        samples,
+        caveats: vec![
+            "The disk receives a time-averaged stellar luminosity over its lifetime; the current radial/2D disk solvers still use a stationary irradiation boundary rather than evolving temperature in every substep.".into(),
+            "The pre-main-sequence luminosity/radius history is a reduced-order contraction track, not a resolved Hayashi/Henyey stellar-structure solution.".into(),
+            "Protostellar accretion luminosity and variable accretion-shock geometry are not yet included in this irradiation integral.".into(),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod stellar_disk_irradiation_tests {
+    use super::*;
+
+    #[test]
+    fn solar_mass_disk_irradiation_includes_pre_main_sequence_luminosity() {
+        let history = build_stellar_disk_irradiation_history(
+            "solar-pms-disk", M_SUN, 1.0, 3.0e6 * YEAR, 32,
+        ).unwrap();
+        assert_eq!(history.samples.len(), 33);
+        assert_eq!(history.samples[0].stage, StellarTrackStage::PreMainSequence);
+        assert!(history.average_luminosity_w > 0.0);
+        assert!(history.initial_luminosity_w > history.final_luminosity_w);
+        assert!(history.average_luminosity_w < history.initial_luminosity_w);
+    }
+
+    #[test]
+    fn massive_star_can_reach_main_sequence_during_disk_epoch() {
+        let history = build_stellar_disk_irradiation_history(
+            "massive-pms-disk", 15.0 * M_SUN, 1.0, 2.0e6 * YEAR, 32,
+        ).unwrap();
+        assert!(history.samples.iter().any(|sample| sample.stage == StellarTrackStage::MainSequence
+            || sample.stage == StellarTrackStage::BlueSupergiant));
+    }
+
+    #[test]
+    fn irradiation_history_rejects_odd_sampling_intervals() {
+        assert!(build_stellar_disk_irradiation_history(
+            "invalid-sampling", M_SUN, 1.0, YEAR, 31,
+        ).is_err());
+    }
+}
+
 /// Calculate the first-order response of an initially bound planetary orbit to
 /// isotropic stellar mass loss. Core-collapse assumes a circular orbit at the
 /// instant of mass ejection and no natal kick.
