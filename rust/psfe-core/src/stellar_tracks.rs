@@ -149,15 +149,56 @@ fn positive(v: f64, name: &str) -> Result<(), String> {
 }
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 { v.max(lo).min(hi) }
 fn teff(l: f64, r: f64) -> f64 { (l / (4.0 * std::f64::consts::PI * r * r * SIGMA)).powf(0.25) }
-fn ms_luminosity(m: f64, z: f64) -> f64 {
-    let zc = z.powf(-0.08);
-    if m < 0.43 { 0.23 * m.powf(2.3) * zc }
-    else if m < 2.0 { m.powf(4.0) * zc }
-    else if m < 20.0 { 1.5 * m.powf(3.5) * zc }
-    else { 32_000.0 * m * zc }
+/// Аналітичні ZAMS L/R-фіти Tout et al. (1996), повертають сонячні одиниці.
+fn tout_zams_luminosity_radius(mass_solar: f64, metallicity_solar: f64) -> (f64, f64) {
+    let zeta = metallicity_solar.max(1.0e-6).log10();
+    let polynomial = |c: [f64; 5]| {
+        c[0] + c[1] * zeta + c[2] * zeta.powi(2)
+            + c[3] * zeta.powi(3) + c[4] * zeta.powi(4)
+    };
+    let m = mass_solar.max(1.0e-6);
+    let a1 = polynomial([0.39704170, -0.32913574, 0.34776688, 0.37470851, 0.09011915]);
+    let a2 = polynomial([8.52762600, -24.41225973, 56.43597107, 37.06152575, 5.45624060]);
+    let a3 = polynomial([0.00025546, -0.00123461, -0.00023246, 0.00045519, 0.00016176]);
+    let a4 = polynomial([5.43288900, -8.62157806, 13.44202049, 14.51584135, 3.39793084]);
+    let a5 = polynomial([5.56357900, -10.32345224, 19.44322980, 18.97361347, 4.16903097]);
+    let a6 = polynomial([0.78866060, -2.90870942, 6.54713531, 4.05606657, 0.53287322]);
+    let a7 = polynomial([0.00586685, -0.01704237, 0.03872348, 0.02570041, 0.00383376]);
+    let luminosity = (a1 * m.powf(5.5) + a2 * m.powi(11))
+        / (a3 + m.powi(3) + a4 * m.powi(5) + a5 * m.powi(7)
+            + a6 * m.powi(8) + a7 * m.powf(9.5));
+
+    let a8 = polynomial([1.71535900, 0.62246212, -0.92557761, -1.16996966, -0.30631491]);
+    let a9 = polynomial([6.59778800, -0.42450044, -12.13339427, -10.73509484, -2.51487077]);
+    let a10 = polynomial([10.08855000, -7.11727086, -31.67119479, -24.24848322, -5.33608972]);
+    let a11 = polynomial([1.01249500, 0.32699690, -0.00923418, -0.03876858, -0.00412750]);
+    let a12 = polynomial([0.07490166, 0.02410413, 0.07233664, 0.03040467, 0.00197741]);
+    let a13 = 0.01077422;
+    let a14 = polynomial([3.08223400, 0.94472050, -2.15200882, -2.49219496, -0.63848738]);
+    let a15 = polynomial([17.84778000, -7.45345690, -48.96066856, -40.05386135, -9.09331816]);
+    let a16 = polynomial([0.00022582, -0.00186899, 0.00388783, 0.00142402, -0.00007671]);
+    let radius = (a8 * m.powf(2.5) + a9 * m.powf(6.5) + a10 * m.powi(11)
+        + a11 * m.powi(19) + a12 * m.powf(19.5))
+        / (a13 + a14 * m.powi(2) + a15 * m.powf(8.5)
+            + m.powf(18.5) + a16 * m.powf(19.5));
+    (luminosity.max(1.0e-12), radius.max(1.0e-12))
 }
-fn ms_radius(m: f64) -> f64 {
-    if m < 1.0 { m.powf(0.8) } else if m < 10.0 { m.powf(0.57) } else { 1.33 * m.powf(0.55) }
+
+fn ms_luminosity(m: f64, z: f64) -> f64 {
+    let (zams_luminosity, _) = tout_zams_luminosity_radius(m, z);
+    let zc = z.powf(-0.08);
+    let tms_estimate = if m < 0.43 { 0.23 * m.powf(2.3) * zc }
+        else if m < 2.0 { m.powf(4.0) * zc }
+        else if m < 20.0 { 1.5 * m.powf(3.5) * zc }
+        else { zams_luminosity * 1.15 };
+    tms_estimate.max(zams_luminosity)
+}
+fn ms_radius(m: f64, z: f64) -> f64 {
+    let (_, zams_radius) = tout_zams_luminosity_radius(m, z);
+    let tms_estimate = if m < 1.0 { m.powf(0.8) }
+        else if m < 10.0 { m.powf(0.57) }
+        else { 1.33 * m.powf(0.55) };
+    tms_estimate.max(zams_radius)
 }
 fn wd_mass(m: f64) -> f64 { clamp(0.109 * m + 0.394, 0.48, 1.35) }
 /// Час головної послідовності за калібруванням Hurley, Pols & Tout (2000), сек.
@@ -266,8 +307,11 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let m0 = input.initial_mass_kg / M_SUN;
     if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
     let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(m0, z);
+    let (lzams_solar, rzams_solar) = tout_zams_luminosity_radius(m0, z);
+    let lzams = lzams_solar * L_SUN;
+    let rzams = rzams_solar * R_SUN;
     let lms = ms_luminosity(m0, z) * L_SUN;
-    let rms = ms_radius(m0) * R_SUN;
+    let rms = ms_radius(m0, z) * R_SUN;
     let mut events = Vec::new();
     let mut phases: Vec<Phase> = Vec::new();
     let mut t = tms;
@@ -456,9 +500,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     }
 
     if current_phase.is_none() && input.age_seconds < tms {
-        let fraction = input.age_seconds / tms;
-        luminosity *= 0.7 + 0.6 * fraction;
-        radius *= 0.9 + 0.2 * fraction;
+        let fraction = (input.age_seconds / tms).clamp(0.0, 1.0);
+        // Неперервна інтерполяція від каліброваної ZAMS-точки до TMS-оцінки.
+        luminosity = lzams + (lms - lzams) * fraction;
+        radius = rzams + (rms - rzams) * fraction;
     }
     let final_mass = mass * M_SUN;
     let radius_m = if radius > 0.0 { Some(radius) } else { None };
@@ -466,7 +511,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let gravity = radius_m.map(|r| G * final_mass / (r * r));
     let elapsed_wind = if input.age_seconds > tms { (input.age_seconds - tms).min((end_life - tms).max(0.0)) } else { 0.0 };
     let mass_lost = (input.initial_mass_kg - final_mass).max(0.0);
-    let estimated_lifetime = if m0 < 8.0 { end_life } else { phases.last().map(|p| p.start).unwrap_or(end_life) };
+    let estimated_lifetime = if m0 < 7.0 { end_life } else { phases.last().map(|p| p.start).unwrap_or(end_life) };
 
     if !final_mass.is_finite() || final_mass <= 0.0 || !luminosity.is_finite() || luminosity <= 0.0
         || radius_m.is_some_and(|r| !r.is_finite() || r <= 0.0) {
@@ -1022,6 +1067,44 @@ mod hpt_lifetime_calibration_tests {
         let massive = hpt_main_sequence_lifetime_seconds(10.0, 1.0);
         assert!(low_z < solar_z && solar_z < high_z);
         assert!(massive < solar_z);
+    }
+}
+
+
+#[cfg(test)]
+mod tout_zams_calibration_tests {
+    use super::*;
+
+    #[test]
+    fn solar_zams_values_match_tout_1996_reference_fit() {
+        let (luminosity, radius) = tout_zams_luminosity_radius(1.0, 1.0);
+        assert!((0.69..=0.71).contains(&luminosity), "ZAMS L={luminosity} Lsun");
+        assert!((0.88..=0.90).contains(&radius), "ZAMS R={radius} Rsun");
+    }
+
+    #[test]
+    fn massive_zams_fit_avoids_old_linear_luminosity_overestimate() {
+        let (luminosity, radius) = tout_zams_luminosity_radius(40.0, 1.0);
+        assert!((2.0e5..=2.6e5).contains(&luminosity), "40 Msun ZAMS L={luminosity} Lsun");
+        assert!((8.5..=10.0).contains(&radius), "40 Msun ZAMS R={radius} Rsun");
+    }
+
+    #[test]
+    fn main_sequence_luminosity_interpolates_from_zams_to_tms() {
+        let (zams_luminosity, _) = tout_zams_luminosity_radius(1.0, 1.0);
+        let early = evolve_stellar_track(&StellarTrackInput {
+            id: "zams-anchor".into(), initial_mass_kg: M_SUN, age_seconds: 0.0,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let late = evolve_stellar_track(&StellarTrackInput {
+            id: "tms-anchor".into(), initial_mass_kg: M_SUN,
+            age_seconds: hpt_main_sequence_lifetime_seconds(1.0, 1.0) * 0.999999,
+            metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert!((early.luminosity_w / L_SUN - zams_luminosity).abs() < 1.0e-9);
+        assert!(late.luminosity_w > early.luminosity_w);
     }
 }
 
