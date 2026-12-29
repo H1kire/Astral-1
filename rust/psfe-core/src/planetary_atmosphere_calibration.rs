@@ -181,10 +181,13 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     // Integrating it through a hydrostatic column therefore adds one pressure
     // factor to the column mass (P/g), giving a leading P^2 rather than P^3
     // dependence at fixed temperature. The coefficients remain reduced-order
-    // broadband calibrations, not a spectroscopic CIA table.
+    // broadband calibrations, not a spectroscopic CIA table. The CO2
+    // coefficient is normalized to preserve the previous Venus-reference
+    // optical depth at its ~90-bar column while removing the extra pressure
+    // power; this keeps the reference calibration stable without retaining P^3.
     let pressure_ratio = pressure / 1.0e5;
     let collision_induced_depth = (column_mass
-        * (1.1e-7 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
+        * (1.35e-6 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
         * pressure_ratio).clamp(0.0, 200.0);
     let total_depth = (gas_depth + cloud_depth + collision_induced_depth).clamp(0.0, 220.0);
     let surface_temperature = if input.surface_boundary_available {
