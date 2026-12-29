@@ -177,12 +177,15 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
     let hhe_fraction = input.composition.iter()
         .filter(|item| matches!(item.constituent, AtmosphericConstituent::Hydrogen | AtmosphericConstituent::Helium))
         .map(|item| item.mass_fraction).sum::<f64>();
-    // Dense-gas collision-induced absorption grows strongly with pressure.
-    // Coefficients are calibrated against terrestrial and Venus-like reference columns.
+    // CIA mass opacity is approximately proportional to local gas density.
+    // Integrating it through a hydrostatic column therefore adds one pressure
+    // factor to the column mass (P/g), giving a leading P^2 rather than P^3
+    // dependence at fixed temperature. The coefficients remain reduced-order
+    // broadband calibrations, not a spectroscopic CIA table.
     let pressure_ratio = pressure / 1.0e5;
     let collision_induced_depth = (column_mass
         * (1.5e-8 * co2_fraction.powi(2) + 2.0e-10 * hhe_fraction.powi(2))
-        * pressure_ratio.powi(2)).clamp(0.0, 200.0);
+        * pressure_ratio).clamp(0.0, 200.0);
     let total_depth = (gas_depth + cloud_depth + collision_induced_depth).clamp(0.0, 220.0);
     let surface_temperature = if input.surface_boundary_available {
         Some(input.equilibrium_temperature_k * (1.0 + 0.75 * total_depth).powf(0.25))
@@ -199,10 +202,10 @@ pub fn calibrate_atmosphere(input: &AtmosphericCalibrationInput) -> Result<Atmos
         let top_pressure = pressure * top_fraction;
         let tau_top = (raw_gas_depth * top_fraction).ln_1p().clamp(0.0, 20.0)
             + (raw_cloud_depth * top_fraction).ln_1p().clamp(0.0, 20.0)
-            + collision_induced_depth * top_fraction.powi(3);
+            + collision_induced_depth * top_fraction.powi(2);
         let tau_bottom = (raw_gas_depth * bottom_fraction).ln_1p().clamp(0.0, 20.0)
             + (raw_cloud_depth * bottom_fraction).ln_1p().clamp(0.0, 20.0)
-            + collision_induced_depth * bottom_fraction.powi(3);
+            + collision_induced_depth * bottom_fraction.powi(2);
         let radiative_top = input.equilibrium_temperature_k * (1.0 + 0.75 * tau_top).powf(0.25);
         let radiative_bottom = input.equilibrium_temperature_k * (1.0 + 0.75 * tau_bottom).powf(0.25);
         let convective_top = lower_boundary_temperature * top_fraction.powf(adiabatic_exponent);
@@ -380,6 +383,26 @@ mod tests {
         assert!((650.0..=800.0).contains(&surface), "Venus-like reference surface temperature was {surface} K");
         assert!(result.collision_induced_optical_depth > 100.0);
     }
+    #[test]
+    fn cia_optical_depth_has_quadratic_pressure_scaling_before_saturation() {
+        let mut low = earth();
+        low.body_id = "hhe-low-pressure".into();
+        low.atmosphere_mass_kg = 1.0e19;
+        low.composition = vec![
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Hydrogen, mass_fraction: 0.75 },
+            AtmosphericConstituentFraction { constituent: AtmosphericConstituent::Helium, mass_fraction: 0.25 },
+        ];
+        let mut high = low.clone();
+        high.body_id = "hhe-ten-times-pressure".into();
+        high.atmosphere_mass_kg *= 10.0;
+        let low_result = calibrate_atmosphere(&low).unwrap();
+        let high_result = calibrate_atmosphere(&high).unwrap();
+        let ratio = high_result.collision_induced_optical_depth
+            / low_result.collision_induced_optical_depth;
+        assert!((ratio - 100.0).abs() / 100.0 < 1.0e-8,
+            "CIA column optical depth should scale approximately as P^2 before saturation, got {ratio}");
+    }
+
     #[test]
     fn high_pressure_dense_atmosphere_reports_non_ideal_eos_limit() {
         let result = calibrate_atmosphere(&AtmosphericCalibrationInput {
