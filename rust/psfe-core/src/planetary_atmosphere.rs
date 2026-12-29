@@ -367,8 +367,10 @@ pub fn apply_stellar_track_atmospheric_evolution(
             G * planet_mass * molecular_mass
                 / (K_B * escape_temperature_k * solid_radius_m)
         });
+        let requested_escape = (xuv_rate + wind_rate).max(0.0) * dt;
+        let effective_fraction = effective_escape_fraction(&atmosphere.species_mass_kg, jeans);
         let removed = remove_escaped(
-            &mut atmosphere.species_mass_kg, (xuv_rate + wind_rate).max(0.0) * dt, jeans,
+            &mut atmosphere.species_mass_kg, requested_escape * effective_fraction, jeans,
         );
         atmosphere.atmospheric_mass_kg = total(&atmosphere.species_mass_kg);
         atmosphere.gas_envelope_mass_kg = atmosphere.species_mass_kg.hydrogen_helium_kg;
