@@ -444,7 +444,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     }
     let end_life = phases.last().map(|p| p.end).unwrap_or(tms);
     let current_phase = phases.iter().find(|p| input.age_seconds >= p.start && input.age_seconds < p.end);
-    let progress = current_phase.map(|p| clamp((input.age_seconds - p.start) / (p.end - p.start), 0.0, 1.0)).unwrap_or(0.0);
+    let mut progress = current_phase.map(|p| clamp((input.age_seconds - p.start) / (p.end - p.start), 0.0, 1.0)).unwrap_or(0.0);
     let mut maximum_radius_m = rms;
     let mut maximum_radius_age_seconds = 0.0;
     let mut stellar_mass_at_maximum_radius_kg = m0 * M_SUN;
@@ -584,6 +584,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     if current_phase.is_none() && input.age_seconds < t_pms {
         let fraction = (input.age_seconds / t_pms).clamp(0.0, 1.0);
         let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        progress = fraction;
         let initial_radius_factor = if m0 < 1.5 { 3.0 } else { 2.0 };
         let initial_luminosity_factor = if m0 < 1.5 { 2.5 } else { 1.8 };
         stage = StellarTrackStage::PreMainSequence;
@@ -595,6 +596,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     } else if current_phase.is_none() && input.age_seconds < t_end_ms {
         let fraction = ((input.age_seconds - t_zams) / tms).clamp(0.0, 1.0);
         let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        progress = fraction;
         // Неперервна інтерполяція від ZAMS до TMS та інтегрований зоряний вітер.
         stage = StellarTrackStage::MainSequence;
         luminosity = lzams + (lms - lzams) * fraction;
@@ -658,7 +660,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
 pub struct StellarDiskIrradiationSample {
     pub age_seconds: f64,
     pub stage: StellarTrackStage,
-    pub luminosity_w: f64,
+    pub photospheric_luminosity_w: f64,
+    pub accretion_luminosity_w: f64,
+    pub total_irradiating_luminosity_w: f64,
+    pub accretion_rate_kg_per_second: f64,
     pub radius_m: Option<f64>,
     pub effective_temperature_k: Option<f64>,
 }
@@ -668,6 +673,10 @@ pub struct StellarDiskIrradiationSample {
 pub struct StellarDiskIrradiationHistory {
     pub star_id: String,
     pub disk_lifetime_seconds: f64,
+    pub prestellar_collapse_duration_seconds: f64,
+    pub protostellar_accretion_duration_seconds: f64,
+    pub average_photospheric_luminosity_w: f64,
+    pub average_accretion_luminosity_w: f64,
     pub average_luminosity_w: f64,
     pub initial_luminosity_w: f64,
     pub final_luminosity_w: f64,
@@ -696,8 +705,15 @@ pub fn build_stellar_disk_irradiation_history(
         return Err("sampleIntervals must be even and in [2, 256].".into());
     }
 
+    let mass_solar = initial_mass_kg / M_SUN;
+    let accretion_duration = (0.5e6 * YEAR * mass_solar.max(0.08).powf(-0.5))
+        .clamp(0.05e6 * YEAR, 2.0e6 * YEAR);
+    let prestellar_collapse_duration = (0.1e6 * YEAR * mass_solar.max(0.08).powf(-0.25))
+        .clamp(0.03e6 * YEAR, 0.5e6 * YEAR);
     let mut samples = Vec::with_capacity(sample_intervals + 1);
-    let mut weighted_luminosity = 0.0;
+    let mut weighted_photospheric = 0.0;
+    let mut weighted_accretion = 0.0;
+    let mut weighted_total = 0.0;
     for index in 0..=sample_intervals {
         let age = disk_lifetime_seconds * index as f64 / sample_intervals as f64;
         let track = evolve_stellar_track(&StellarTrackInput {
@@ -708,6 +724,21 @@ pub fn build_stellar_disk_irradiation_history(
             neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
         })?;
+        let accretion_fraction = (age / accretion_duration).clamp(0.0, 1.0);
+        let smooth_accretion = accretion_fraction * accretion_fraction
+            * (3.0 - 2.0 * accretion_fraction);
+        let accretion_rate = if age < accretion_duration {
+            0.9 * initial_mass_kg * 6.0 * accretion_fraction
+                * (1.0 - accretion_fraction) / accretion_duration
+        } else { 0.0 };
+        let instantaneous_accretor_mass = initial_mass_kg
+            * (0.1 + 0.9 * smooth_accretion);
+        let accretion_luminosity = match track.radius_m {
+            Some(radius) if radius > 0.0 => G * instantaneous_accretor_mass
+                * accretion_rate / radius,
+            _ => 0.0,
+        };
+        let total_luminosity = track.luminosity_w + accretion_luminosity;
         let weight = if index == 0 || index == sample_intervals {
             1.0
         } else if index % 2 == 0 {
@@ -715,31 +746,45 @@ pub fn build_stellar_disk_irradiation_history(
         } else {
             4.0
         };
-        weighted_luminosity += weight * track.luminosity_w;
+        weighted_photospheric += weight * track.luminosity_w;
+        weighted_accretion += weight * accretion_luminosity;
+        weighted_total += weight * total_luminosity;
         samples.push(StellarDiskIrradiationSample {
             age_seconds: age,
             stage: track.stage,
-            luminosity_w: track.luminosity_w,
+            photospheric_luminosity_w: track.luminosity_w,
+            accretion_luminosity_w: accretion_luminosity,
+            total_irradiating_luminosity_w: total_luminosity,
+            accretion_rate_kg_per_second: accretion_rate,
             radius_m: track.radius_m,
             effective_temperature_k: track.effective_temperature_k,
         });
     }
-    let average_luminosity = weighted_luminosity / (3.0 * sample_intervals as f64);
-    if !average_luminosity.is_finite() || average_luminosity <= 0.0 {
+    let simpson_denominator = 3.0 * sample_intervals as f64;
+    let average_photospheric = weighted_photospheric / simpson_denominator;
+    let average_accretion = weighted_accretion / simpson_denominator;
+    let average_luminosity = weighted_total / simpson_denominator;
+    if [average_photospheric, average_accretion, average_luminosity]
+        .iter().any(|value| !value.is_finite() || *value <= 0.0) {
         return Err("Stellar disk irradiation integration produced invalid luminosity.".into());
     }
     Ok(StellarDiskIrradiationHistory {
         star_id: star_id.into(),
         disk_lifetime_seconds,
+        prestellar_collapse_duration_seconds: prestellar_collapse_duration,
+        protostellar_accretion_duration_seconds: accretion_duration,
+        average_photospheric_luminosity_w: average_photospheric,
+        average_accretion_luminosity_w: average_accretion,
         average_luminosity_w: average_luminosity,
-        initial_luminosity_w: samples.first().unwrap().luminosity_w,
-        final_luminosity_w: samples.last().unwrap().luminosity_w,
+        initial_luminosity_w: samples.first().unwrap().total_irradiating_luminosity_w,
+        final_luminosity_w: samples.last().unwrap().total_irradiating_luminosity_w,
         integration_method: format!("composite-simpson-rule-{sample_intervals}-intervals"),
         samples,
         caveats: vec![
-            "The disk receives a time-averaged stellar luminosity over its lifetime; the current radial/2D disk solvers still use a stationary irradiation boundary rather than evolving temperature in every substep.".into(),
+            "The disk receives a time-averaged photospheric plus protostellar accretion luminosity; the current radial/2D disk solvers still use a stationary irradiation boundary rather than evolving temperature in every substep.".into(),
+            "Prestellar collapse and protostellar accretion overlap the early disk epoch; the accretion history is a smooth population-level prescription, not a resolved radiation-hydrodynamic accretion solution.".into(),
             "The pre-main-sequence luminosity/radius history is a reduced-order contraction track, not a resolved Hayashi/Henyey stellar-structure solution.".into(),
-            "Protostellar accretion luminosity and variable accretion-shock geometry are not yet included in this irradiation integral.".into(),
+            "Accretion luminosity assumes material reaches the stellar surface; magnetic truncation, boundary-layer geometry and episodic bursts are not individually resolved.".into(),
         ],
     })
 }
