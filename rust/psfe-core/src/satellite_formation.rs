@@ -432,6 +432,21 @@ mod tests {
         }
     }
     #[test]
+    fn no_default_minimum_mass_discards_resolved_satellite_candidates() {
+        let mut input = sample();
+        input.solid_surface_density_kg_m2 = vec![1.0e-5, 1.0e-4, 1.0e-5, 1.0e-4, 1.0e-5];
+        input.minimum_satellite_mass_kg = None;
+        let unrestricted = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(unrestricted.candidate_annulus_count > 0);
+        assert!(!unrestricted.satellites.is_empty());
+
+        input.minimum_satellite_mass_kg = Some(1.0e16);
+        let explicitly_limited = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert_eq!(explicitly_limited.satellites.len(), 0);
+        assert!(explicitly_limited.rejected_by_minimum_mass_count > 0);
+    }
+
+    #[test]
     fn inward_migration_returns_moons_to_ring_reservoir() {
         let mut input = sample();
         input.migration_timescale_seconds = Some(1e4);
