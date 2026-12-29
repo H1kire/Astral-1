@@ -922,8 +922,10 @@ mod metallicity_dependent_phase_tests {
 
     #[test]
     fn helium_flash_transition_depends_on_metallicity() {
-        let age_solar = main_sequence_lifetime(2.0, 1.0) * (1.0 + 0.020 + 0.080 + 1.0e-6);
-        let age_metal_rich = main_sequence_lifetime(2.0, 3.0) * (1.0 + 0.020 + 0.080 + 1.0e-6);
+        let tms_solar = 10.0 * GYR * 2.0_f64.powf(-2.5) * 1.0_f64.powf(0.12);
+        let tms_metal_rich = 10.0 * GYR * 2.0_f64.powf(-2.5) * 3.0_f64.powf(0.12);
+        let age_solar = tms_solar * (1.0 + 0.020 + 0.080 + 1.0e-6);
+        let age_metal_rich = tms_metal_rich * (1.0 + 0.020 + 0.080 + 1.0e-6);
         let solar = evolve_stellar_track(&StellarTrackInput {
             id: "he-flash-solar".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_solar,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
@@ -940,8 +942,10 @@ mod metallicity_dependent_phase_tests {
 
     #[test]
     fn first_giant_branch_limit_selects_intermediate_and_high_mass_paths() {
-        let intermediate_age = main_sequence_lifetime(12.0, 1.0) * 1.007;
-        let high_mass_age = main_sequence_lifetime(14.0, 1.0) * 1.001;
+        let intermediate_tms = 10.0 * GYR * 12.0_f64.powf(-2.5);
+        let high_mass_tms = 10.0 * GYR * 14.0_f64.powf(-2.5);
+        let intermediate_age = intermediate_tms * 1.007;
+        let high_mass_age = high_mass_tms * 1.001;
         let intermediate = evolve_stellar_track(&StellarTrackInput {
             id: "intermediate-mass".into(), initial_mass_kg: 12.0 * M_SUN, age_seconds: intermediate_age,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
