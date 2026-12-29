@@ -271,6 +271,27 @@ mod tests{
   assert!(susceptibility[2]<1.0e-25,"CO2 susceptibility: {}",susceptibility[2]);
   assert!(susceptibility[3]<1.0e-18,"nitrogen susceptibility: {}",susceptibility[3]);
  }
+ #[test]fn massive_cold_secondary_atmosphere_survives_the_reduced_escape_screen(){
+  let mut i=input();
+  i.solid_mass_kg=1.0e23;
+  i.solid_radius_m=2.0e6;
+  i.semi_major_axis_m=1.496e11;
+  i.stellar_age_at_start_seconds=1.0e9*YEAR;
+  i.evolution_duration_seconds=4.0e9*YEAR;
+  i.initial_atmosphere_mass_kg=0.0;
+  i.initial_atmosphere_composition=AtmosphericSpeciesFractions{hydrogen_helium:1.0,water_vapour:0.0,carbon_dioxide:0.0,nitrogen:0.0};
+  i.disk_gas_available_kg=0.0;
+  i.solid_volatile_reservoir_kg=1.0e20;
+  i.outgassing_fraction=1.0e-5;
+  i.outgassed_volatile_composition=VolatileSpeciesFractions{water_vapour:0.0,carbon_dioxide:1.0,nitrogen:0.0};
+  i.xuv_saturated_luminosity_w=3.828e23;
+  i.integration_steps=Some(64);
+  let x=evolve_planetary_atmosphere(&i).unwrap();
+  assert!(x.jeans_parameter.carbon_dioxide>60.0);
+  assert!(x.atmospheric_mass_kg>0.99*x.outgassed_volatile_mass_kg,
+   "retained {} of outgassed {}",x.atmospheric_mass_kg,x.outgassed_volatile_mass_kg);
+  assert!(x.surface_pressure_pa>0.0);
+ }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
 
