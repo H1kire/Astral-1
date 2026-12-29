@@ -308,11 +308,13 @@ pub fn apply_stellar_track_atmospheric_evolution(
     // Зберігаємо калібровану світність зорі на початку планетної еволюції,
 // а надалі застосовуємо відносну зміну, задану зоряним треком.
     let luminosity_scale = stellar_initial_luminosity_w / initial_track.luminosity_w;
-    let xuv_saturation_luminosity_w = stellar_initial_luminosity_w * 1.0e-3;
     let saturation_seconds = estimate_xuv_saturation_duration_seconds(stellar_initial_mass_kg);
-    let dt = (end_age_seconds - start_age_seconds) / integration_steps as f64;
+    let duration_seconds = end_age_seconds - start_age_seconds;
+    let dt = duration_seconds / integration_steps as f64;
     let area = 4.0 * PI * solid_radius_m.powi(2);
     let mut escaped_total = 0.0_f64;
+    let mut stellar_escape_by_step = vec![0.0_f64; integration_steps];
+    let mut stellar_xuv_by_step = vec![0.0_f64; integration_steps];
     let mut condensed_temperature_capped = false;
     let mut endpoint_track = initial_track;
 
@@ -320,9 +322,6 @@ pub fn apply_stellar_track_atmospheric_evolution(
         let age = start_age_seconds + (step as f64 + 0.5) * dt;
         let track = track_at(age)?;
         endpoint_track = track.clone();
-        let planet_mass = atmosphere.solid_mass_kg + atmosphere.atmospheric_mass_kg;
-        if atmosphere.atmospheric_mass_kg <= 0.0 || planet_mass <= 0.0 { continue; }
-
         let stage_xuv_factor = match track.stage {
             StellarTrackStage::PreMainSequence | StellarTrackStage::MainSequence => 1.0,
             StellarTrackStage::Subgiant | StellarTrackStage::HorizontalBranch
@@ -336,7 +335,13 @@ pub fn apply_stellar_track_atmospheric_evolution(
         };
         let age_decay = if age <= saturation_seconds { 1.0 }
             else { (age / saturation_seconds).powf(-1.3) };
-        let xuv_luminosity = xuv_saturation_luminosity_w * age_decay * stage_xuv_factor;
+        // XUV tracks the star's instantaneous bolometric luminosity rather than
+        // freezing the entire post-disk history at its initial/average luminosity.
+        let xuv_luminosity = track.luminosity_w * luminosity_scale
+            * 1.0e-3 * age_decay * stage_xuv_factor;
+        stellar_xuv_by_step[step] = xuv_luminosity;
+        let planet_mass = atmosphere.solid_mass_kg + atmosphere.atmospheric_mass_kg;
+        if atmosphere.atmospheric_mass_kg <= 0.0 || planet_mass <= 0.0 { continue; }
         let radiative_equilibrium_temperature_k = (
             track.luminosity_w * luminosity_scale * 0.7
                 / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
@@ -377,6 +382,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
         let removed = remove_escaped(
             &mut atmosphere.species_mass_kg, requested_escape * effective_fraction, jeans,
         );
+        stellar_escape_by_step[step] = removed;
         atmosphere.atmospheric_mass_kg = total(&atmosphere.species_mass_kg);
         atmosphere.gas_envelope_mass_kg = atmosphere.species_mass_kg.hydrogen_helium_kg;
         atmosphere.secondary_atmosphere_mass_kg =
@@ -409,14 +415,54 @@ pub fn apply_stellar_track_atmospheric_evolution(
     }
 
     atmosphere.final_age_seconds = end_age_seconds;
+
+    // Project the stellar-track erosion back onto the atmosphere's existing
+    // time series. CPD gas parcels use this cumulative curve to count only the
+    // stellar escape that occurred after each parcel crossed the CPD boundary.
+    let mut previous_elapsed = -1.0_f64;
+    for frame in &atmosphere.history {
+        if !frame.elapsed_time_seconds.is_finite()
+            || frame.elapsed_time_seconds < 0.0
+            || frame.elapsed_time_seconds > duration_seconds * (1.0 + 1.0e-9)
+            || frame.elapsed_time_seconds < previous_elapsed {
+            return Err("Atmospheric history must be finite, monotonic, and lie inside the stellar-evolution interval.".into());
+        }
+        previous_elapsed = frame.elapsed_time_seconds;
+    }
+    let mut cumulative_stellar_escape = 0.0_f64;
+    let mut completed_steps = 0usize;
+    for frame in &mut atmosphere.history {
+        let elapsed_fraction = (frame.elapsed_time_seconds / duration_seconds).clamp(0.0, 1.0);
+        let target_steps = ((elapsed_fraction * integration_steps as f64).floor() as usize)
+            .min(integration_steps);
+        while completed_steps < target_steps {
+            cumulative_stellar_escape += stellar_escape_by_step[completed_steps];
+            completed_steps += 1;
+        }
+        let old_atmospheric_mass = frame.atmospheric_mass_kg.max(0.0);
+        let new_atmospheric_mass = (old_atmospheric_mass - cumulative_stellar_escape).max(0.0);
+        let old_planet_mass = atmosphere.solid_mass_kg + old_atmospheric_mass;
+        let new_planet_mass = atmosphere.solid_mass_kg + new_atmospheric_mass;
+        if old_atmospheric_mass > 0.0 && old_planet_mass > 0.0 {
+            frame.surface_pressure_pa *= (new_atmospheric_mass / old_atmospheric_mass)
+                * (new_planet_mass / old_planet_mass);
+        } else {
+            frame.surface_pressure_pa = 0.0;
+        }
+        frame.atmospheric_mass_kg = new_atmospheric_mass;
+        frame.mass_escaped_kg += cumulative_stellar_escape;
+        let xuv_index = target_steps.min(integration_steps.saturating_sub(1));
+        frame.xuv_luminosity_w = stellar_xuv_by_step[xuv_index];
+    }
     if let Some(last) = atmosphere.history.last_mut() {
         last.atmospheric_mass_kg = atmosphere.atmospheric_mass_kg;
         last.surface_pressure_pa = atmosphere.surface_pressure_pa;
         last.mass_escaped_kg = atmosphere.mass_escaped_kg;
+        last.xuv_luminosity_w = stellar_xuv_by_step[integration_steps - 1];
     }
     atmosphere.caveats.push(format!(
-        "Time-dependent stellar-track XUV/wind erosion applied over {:.6e} s with {} substeps; additional escaped mass {:.6e} kg. Wind coupling is a reduced-order energy budget, not an MHD or hydrodynamic escape calculation.",
-        end_age_seconds - start_age_seconds, integration_steps, escaped_total
+        "Time-dependent stellar-track XUV/wind erosion applied over {:.6e} s with {} substeps; additional escaped mass {:.6e} kg. The cumulative escape and XUV luminosity are mapped onto the atmospheric history for time-aware CPD parcel survival. Wind coupling is a reduced-order energy budget, not an MHD or hydrodynamic escape calculation.",
+        duration_seconds, integration_steps, escaped_total
     ));
     if condensed_temperature_capped {
         atmosphere.caveats.push(
@@ -458,6 +504,14 @@ mod stellar_track_atmosphere_tests {
         ).unwrap();
         assert!(atmosphere.mass_escaped_kg > 0.0);
         assert!(atmosphere.atmospheric_mass_kg < initial_mass);
+        assert!(atmosphere.history.len() > 2);
+        assert!(atmosphere.history[0].xuv_luminosity_w > 0.0);
+        assert!(atmosphere.history.windows(2).all(|pair|
+            pair[1].mass_escaped_kg + 1.0e-12 >= pair[0].mass_escaped_kg));
+        assert!(atmosphere.history.windows(2).all(|pair|
+            pair[1].atmospheric_mass_kg <= pair[0].atmospheric_mass_kg + 1.0e-6));
+        assert!((atmosphere.history.last().unwrap().atmospheric_mass_kg
+            - atmosphere.atmospheric_mass_kg).abs() / atmosphere.atmospheric_mass_kg.max(1.0) < 1.0e-12);
         let accounted_mass = input.solid_mass_kg + input.initial_atmosphere_mass_kg
             + atmosphere.gas_captured_kg - atmosphere.mass_escaped_kg
             - atmosphere.mass_stripped_by_impact_kg;
