@@ -1556,7 +1556,8 @@ fn run_formation_pipeline_internal(
             .map(|result| result.elapsed_time_seconds)
             .unwrap_or(request.scenario.solid_growth_duration_seconds)
             .max(1.0),
-        minimum_satellite_mass_kg: Some(1.0e16),
+        // No artificial minimum moon mass: resolved CPD annuli and stability decide the inventory.
+        minimum_satellite_mass_kg: None,
         solid_capture_efficiency: None,
     })?;
 
@@ -1633,6 +1634,7 @@ fn run_formation_pipeline_internal(
         SatelliteSystemPipelineInput {
             circumplanetary_formation: None,
             satellite_captures: Vec::new(),
+            asteroid_captures: Vec::new(),
             encounter_captures: Vec::new(),
             ring_evolutions: Vec::new(),
             tidal_evolutions: Vec::new(),
