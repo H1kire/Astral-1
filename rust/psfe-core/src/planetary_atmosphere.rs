@@ -70,10 +70,17 @@ fn envelope_opacity_factor(a:&AtmosphericMassInventory)->f64{let mass=total(a);i
 fn normalize(v:&[f64],name:&str)->Result<(),String>{let mut s=0.0;for (i,x) in v.iter().enumerate(){frac(*x,&format!("{name}[{i}]"))?;s+=x;}if (s-1.0).abs()>1e-6{Err(format!("{name} fractions must sum to 1."))}else{Ok(())}}
 fn remove(a:&mut AtmosphericMassInventory,amount:f64)->f64{let before=total(a);if before<=0.0||amount<=0.0{return 0.0}let r=amount.min(before);let f=(before-r)/before;a.hydrogen_helium_kg*=f;a.water_vapour_kg*=f;a.carbon_dioxide_kg*=f;a.nitrogen_kg*=f;r}
 fn escape_susceptibilities(jeans:[f64;4])->[f64;4]{
- [1.0,
-  (SPECIES[0]/SPECIES[1]).sqrt()*(-((jeans[1]-jeans[0]).max(0.0))/20.0).exp(),
-  (SPECIES[0]/SPECIES[2]).sqrt()*(-((jeans[2]-jeans[0]).max(0.0))/20.0).exp(),
-  (SPECIES[0]/SPECIES[3]).sqrt()*(-((jeans[3]-jeans[0]).max(0.0))/20.0).exp()]
+ // Relative Jeans particle flux at a shared exobase number density:
+ // Phi_i/Phi_ref = sqrt(m_ref/m_i) * (1 + lambda_i)/(1 + lambda_ref)
+ // * exp(-(lambda_i-lambda_ref)). The energy-limited rate still sets the
+ // total escape ceiling; this ratio only apportions escape among species.
+ let relative_flux=|index:usize|{
+  let delta=(jeans[index]-jeans[0]).max(0.0);
+  (SPECIES[0]/SPECIES[index]).sqrt()
+   *((1.0+jeans[index].max(0.0))/(1.0+jeans[0].max(0.0)))
+   *(-delta).exp()
+ };
+ [1.0,relative_flux(1),relative_flux(2),relative_flux(3)]
 }
 fn effective_escape_fraction(a:&AtmosphericMassInventory,jeans:[f64;4])->f64{
  let mass=total(a);if mass<=0.0{return 0.0;}
@@ -226,7 +233,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  "The configured envelope/core ratio is the pre-runaway crossover threshold. Cores above the temperature-dependent critical mass may enter self-gravitating runaway growth, limited by local disk supply and the finite allocated gas reservoir.".into(),
  "Runaway cooling uses envelope-mass and volatile-opacity feedback; gas supply is additionally reduced as the growing planet deepens its disk gap. These are reduced-order closures, not a radiation-hydrodynamic or wavelength-resolved opacity solver.".into(),
  "Atmospheric escape is energy-limited with prescribed saturated XUV luminosity and power-law decay; recombination-limited and diffusion-limited regimes are omitted.".into(),
- "The energy-limited escape ceiling is scaled by the atmosphere-averaged Jeans susceptibility, and the remaining loss preferentially removes light H/He. Heavy secondary atmospheres therefore resist escape more strongly; this is a reduced-order screen, not a kinetic or diffusion-limited escape solver.".into(),
+ "The energy-limited rate sets the total escape ceiling, while species selectivity uses relative Jeans particle fluxes at the equilibrium temperature as an exobase proxy. Hydrodynamic crossover, diffusion-limited escape and an independently resolved upper-atmosphere temperature are not modeled; heavy-species retention is therefore a reduced-order screen.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
  "Equilibrium temperature assumes global redistribution and supplied Bond albedo; greenhouse feedback, clouds and radiative transfer are omitted.".into()
@@ -258,6 +265,12 @@ mod tests{
  #[test]fn disk_gap_feedback_reduces_supply_as_the_envelope_grows(){assert!(envelope_gap_feedback_factor(0.1)>envelope_gap_feedback_factor(1.0));assert!(envelope_gap_feedback_factor(1.0)>envelope_gap_feedback_factor(10.0));assert!(envelope_gap_feedback_factor(10.0)>envelope_gap_feedback_factor(50.0));}
  #[test]fn selective_escape_prefers_light_hydrogen_helium_over_heavy_secondary_gases(){let mut a=AtmosphericMassInventory{hydrogen_helium_kg:50.0,water_vapour_kg:20.0,carbon_dioxide_kg:20.0,nitrogen_kg:10.0};let before=a.clone();remove_escaped(&mut a,20.0,[5.0,40.0,80.0,60.0]);let hhe_removed=before.hydrogen_helium_kg-a.hydrogen_helium_kg;let co2_removed=before.carbon_dioxide_kg-a.carbon_dioxide_kg;assert!(hhe_removed/before.hydrogen_helium_kg>co2_removed/before.carbon_dioxide_kg);assert!((total(&before)-total(&a)-20.0).abs()<1.0e-10);}
  #[test]fn heavy_secondary_atmospheres_suppress_the_total_escape_flux(){let hhe=AtmosphericMassInventory{hydrogen_helium_kg:100.0,water_vapour_kg:0.0,carbon_dioxide_kg:0.0,nitrogen_kg:0.0};let co2=AtmosphericMassInventory{hydrogen_helium_kg:0.0,water_vapour_kg:0.0,carbon_dioxide_kg:100.0,nitrogen_kg:0.0};let jeans=[5.0,40.0,80.0,60.0];assert!(effective_escape_fraction(&co2,jeans)<effective_escape_fraction(&hhe,jeans)*0.01);}
+ #[test]fn high_jeans_secondary_species_have_negligible_thermal_escape_susceptibility(){
+  let susceptibility=escape_susceptibilities([4.1,31.8,77.8,49.5]);
+  assert!(susceptibility[1]<1.0e-10,"water susceptibility: {}",susceptibility[1]);
+  assert!(susceptibility[2]<1.0e-25,"CO2 susceptibility: {}",susceptibility[2]);
+  assert!(susceptibility[3]<1.0e-18,"nitrogen susceptibility: {}",susceptibility[3]);
+ }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
 
