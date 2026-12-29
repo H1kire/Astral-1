@@ -230,6 +230,9 @@ pub struct PlanetaryPostProcessingSnapshot {
     pub total_circumplanetary_gas_accreted_kg: f64,
     pub total_circumplanetary_accretion_energy_j: f64,
     pub total_gas_escaped_kg: f64,
+    /// Planetary mass transferred into the stellar reservoir by engulfment.
+    #[serde(default)]
+    pub mass_transferred_to_star_kg: f64,
     pub unallocated_nebular_gas_kg: f64,
     pub mass_conservation_error_kg: f64,
     pub caveats: Vec<String>,
@@ -1669,7 +1672,8 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         total_final_mass_kg: total_final, total_gas_captured_kg: total_captured,
         total_circumplanetary_gas_accreted_kg: 0.0,
         total_circumplanetary_accretion_energy_j: 0.0,
-        total_gas_escaped_kg: total_escaped, unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
+        total_gas_escaped_kg: total_escaped, mass_transferred_to_star_kg: 0.0,
+        unallocated_nebular_gas_kg: gas_allocation.unallocated_gas_mass_kg,
         mass_conservation_error_kg: mass_error,
         caveats: vec![
             "This post-processing couples the existing interior, atmosphere, thermal and classification modules; it is not a time-resolved simultaneous gas-hydrodynamic and N-body solver.".into(),
