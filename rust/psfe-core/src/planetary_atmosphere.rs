@@ -273,6 +273,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
 pub fn apply_stellar_track_atmospheric_evolution(
     atmosphere: &mut AtmosphereEvolutionSnapshot,
     stellar_initial_mass_kg: f64,
+    stellar_initial_luminosity_w: f64,
     semi_major_axis_m: f64,
     solid_radius_m: f64,
     start_age_seconds: f64,
@@ -281,6 +282,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
     integration_steps: usize,
 ) -> Result<(), String> {
     positive(stellar_initial_mass_kg, "stellarInitialMassKg")?;
+    positive(stellar_initial_luminosity_w, "stellarInitialLuminosityW")?;
     positive(semi_major_axis_m, "semiMajorAxisM")?;
     positive(solid_radius_m, "solidRadiusM")?;
     if !start_age_seconds.is_finite() || start_age_seconds < 0.0
@@ -303,7 +305,10 @@ pub fn apply_stellar_track_atmospheric_evolution(
         neutron_star_surface_field_tesla: None,
     });
     let initial_track = track_at(start_age_seconds)?;
-    let xuv_saturation_luminosity_w = initial_track.luminosity_w * 1.0e-3;
+    // Preserve the star-birth model's calibrated luminosity at the beginning
+    // of planetary evolution, then apply the stellar track's relative change.
+    let luminosity_scale = stellar_initial_luminosity_w / initial_track.luminosity_w;
+    let xuv_saturation_luminosity_w = stellar_initial_luminosity_w * 1.0e-3;
     let saturation_seconds = estimate_xuv_saturation_duration_seconds(stellar_initial_mass_kg);
     let dt = (end_age_seconds - start_age_seconds) / integration_steps as f64;
     let area = 4.0 * PI * solid_radius_m.powi(2);
@@ -333,7 +338,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
             else { (age / saturation_seconds).powf(-1.3) };
         let xuv_luminosity = xuv_saturation_luminosity_w * age_decay * stage_xuv_factor;
         let radiative_equilibrium_temperature_k = (
-            track.luminosity_w * 0.7
+            track.luminosity_w * luminosity_scale * 0.7
                 / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
         ).max(0.0).powf(0.25);
         // The condensed-material EOS is not valid for vaporized-rock regimes.
@@ -420,7 +425,7 @@ pub fn apply_stellar_track_atmospheric_evolution(
     }
     atmosphere.caveats.push(format!(
         "Stellar-atmosphere endpoint sample: {:?}, luminosity {:.6e} W, wind rate {:.6e} kg/s.",
-        endpoint_track.stage, endpoint_track.luminosity_w,
+        endpoint_track.stage, endpoint_track.luminosity_w * luminosity_scale,
         endpoint_track.wind_mass_loss_rate_kg_per_second
     ));
     Ok(())
@@ -446,7 +451,7 @@ mod stellar_track_atmosphere_tests {
         let mut atmosphere = evolve_planetary_atmosphere(&input).unwrap();
         let initial_mass = atmosphere.atmospheric_mass_kg;
         apply_stellar_track_atmospheric_evolution(
-            &mut atmosphere, M_SUN, 0.1 * 1.496e11, 6.371e6,
+            &mut atmosphere, M_SUN, 3.828e26, 0.1 * 1.496e11, 6.371e6,
             input.stellar_age_at_start_seconds,
             input.stellar_age_at_start_seconds + input.evolution_duration_seconds,
             1.0, 64,
@@ -475,7 +480,7 @@ mod stellar_track_atmosphere_tests {
         let mut atmosphere = evolve_planetary_atmosphere(&input).unwrap();
         let initial_mass = atmosphere.atmospheric_mass_kg;
         apply_stellar_track_atmospheric_evolution(
-            &mut atmosphere, M_SUN, 5.0 * 1.496e11, 6.371e6,
+            &mut atmosphere, M_SUN, 3.828e26, 5.0 * 1.496e11, 6.371e6,
             input.stellar_age_at_start_seconds,
             input.stellar_age_at_start_seconds + input.evolution_duration_seconds,
             1.0, 64,
