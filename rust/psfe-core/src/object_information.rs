@@ -323,7 +323,8 @@ mod tests {
             error: None, spectral_class: "G2V".into(), stellar_mass_solar: 1.0,
             stellar_radius_solar: 1.0, stellar_luminosity_solar: 1.0, effective_temperature_k: 5772.0,
             metallicity_dex: 0.0, disk_mass_solar: 0.02, disk_inner_radius_au: 0.1,
-            disk_outer_radius_au: 100.0, disk_lifetime_myr: 4.0, planet_count: 1, satellite_count: 1,
+            disk_outer_radius_au: 100.0, disk_lifetime_myr: 4.0, stellar_formation_time_offset_myr: 0.0,
+            planet_count: 1, satellite_count: 1,
             planets: vec![PlanetRecord {
                 id: "planet-a".into(), mass_kg: 5.97e24, radius_m: 6.37e6,
                 semi_major_axis_m: Some(1.496e11), eccentricity: Some(0.0167), inclination_rad: Some(0.0),
