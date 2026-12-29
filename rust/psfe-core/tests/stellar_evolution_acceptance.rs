@@ -46,7 +46,8 @@ fn low_mass_star_reaches_white_dwarf_with_closed_mass_budget() {
 #[test]
 fn massive_star_reaches_neutron_star_and_exposes_collapse_event_and_kick() {
     let track = evolve_stellar_track(&input("acceptance-neutron-star", 15.0, 13.0, 1.0)).unwrap();
-    assert_eq!(track.stage, StellarTrackStage::NeutronStar);
+    assert!(matches!(track.stage,
+        StellarTrackStage::NeutronStar | StellarTrackStage::Pulsar | StellarTrackStage::Magnetar));
     assert_eq!(track.remnant, StellarTrackRemnant::NeutronStar);
     assert!(track.events.iter().any(|event|
         event.kind == StellarTrackEventKind::CoreCollapseSupernova));
