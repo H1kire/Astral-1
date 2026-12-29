@@ -2006,6 +2006,7 @@ fn run_formation_pipeline_internal(
         .adiabatic_orbit_expansion_factor;
     let orbital_mass_loss_status = match stellar_orbit_response.get("regime").and_then(serde_json::Value::as_str) {
         Some("adiabatic-isotropic-mass-loss") => "adiabatic-expansion-applied",
+        Some("impulsive-core-collapse") if stellar_track.natal_kick_velocity_m_s.is_some() => "impulsive-core-collapse-with-natal-kick",
         Some("impulsive-core-collapse") if stellar_orbit_response.get("bound").and_then(serde_json::Value::as_bool) == Some(false) => "planetary-orbit-unbound-after-core-collapse",
         Some("impulsive-core-collapse") => "impulsive-core-collapse-orbit-adjusted",
         Some("impulsive-core-collapse-with-natal-kick") => "impulsive-core-collapse-with-natal-kick",
