@@ -786,19 +786,17 @@ fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64, maximum_envelope_to
                 record.small_body_population = small_body_population_summary(system);
                 // A star is a valid completed result even when its disk never forms
                 // planets. Planet and satellite inventories may legitimately be empty.
-                record.completed = system.get("stellar").is_some()
-                    && record.stellar_evolution.is_some()
-                    && record.small_body_population.is_some();
-            }
-            record.status = if record.completed { "complete".into() } else { "incomplete".into() };
-            if !record.completed {
                 let has_stellar = system.get("stellar").is_some();
                 let has_stellar_evolution = record.stellar_evolution.is_some();
                 let has_small_body_ledger = record.small_body_population.is_some();
-                record.error = Some(format!(
-                    "Incomplete PSFE result: stellar={has_stellar}, stellar_evolution={has_stellar_evolution}, small_body_ledger={has_small_body_ledger}."
-                ));
+                record.completed = has_stellar && has_stellar_evolution && has_small_body_ledger;
+                if !record.completed {
+                    record.error = Some(format!(
+                        "Incomplete PSFE result: stellar={has_stellar}, stellar_evolution={has_stellar_evolution}, small_body_ledger={has_small_body_ledger}."
+                    ));
+                }
             }
+            record.status = if record.completed { "complete".into() } else { "incomplete".into() };
         }
         Err(error) => {
             record.status = "failed".into();
