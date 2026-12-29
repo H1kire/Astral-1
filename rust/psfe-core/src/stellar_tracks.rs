@@ -971,6 +971,7 @@ pub fn stellar_kick_orbit_response(
     planet_id: &str,
     semi_major_axis_m: f64,
     eccentricity: f64,
+    inclination_rad: f64,
     stellar_mass_at_orbit_epoch_kg: f64,
 ) -> Result<serde_json::Value, String> {
     positive(semi_major_axis_m, "semiMajorAxisM")?;
@@ -978,82 +979,145 @@ pub fn stellar_kick_orbit_response(
     if !eccentricity.is_finite() || !(0.0..1.0).contains(&eccentricity) {
         return Err("eccentricity must be finite and in [0, 1).".into());
     }
+    if !inclination_rad.is_finite() || !(0.0..=std::f64::consts::PI).contains(&inclination_rad) {
+        return Err("inclinationRad must be finite and in [0, pi].".into());
+    }
     if track.remnant == StellarTrackRemnant::ExcludedCompactRemnant {
         return Ok(serde_json::json!({
             "regime": "excluded-compact-remnant-orbit-unresolved",
-            "bound": null,
-            "semiMajorAxisFactor": null,
-            "semiMajorAxisM": null,
-            "eccentricity": null,
-            "inclinationRad": null,
+            "bound": null, "semiMajorAxisFactor": null, "semiMajorAxisM": null,
+            "eccentricity": null, "inclinationRad": null,
             "assumption": "compact-remnant outcome is intentionally outside the current PSFE scope"
         }));
     }
     if track.remnant != StellarTrackRemnant::NeutronStar {
         let factor = stellar_mass_at_orbit_epoch_kg / track.current_mass_kg.max(1.0);
         return Ok(serde_json::json!({
-            "regime": "adiabatic-stellar-wind",
-            "bound": true,
-            "semiMajorAxisFactor": factor,
-            "semiMajorAxisM": semi_major_axis_m * factor,
-            "eccentricity": eccentricity,
-            "inclinationRad": null,
+            "regime": "adiabatic-stellar-wind", "bound": true,
+            "semiMajorAxisFactor": factor, "semiMajorAxisM": semi_major_axis_m * factor,
+            "eccentricity": eccentricity, "inclinationRad": inclination_rad,
             "stellarMassAtOrbitEpochKg": stellar_mass_at_orbit_epoch_kg,
             "finalStellarMassKg": track.current_mass_kg,
-            "assumption": "isotropic slow wind mass loss; orbital eccentricity conserved"
+            "assumption": "isotropic slow wind mass loss; orbital eccentricity and inclination conserved"
         }));
     }
     let kick = track.natal_kick_velocity_m_s
         .ok_or_else(|| "Neutron-star track is missing its generated natal kick.".to_string())?;
     let pre_collapse_mass = track.pre_collapse_mass_kg
         .ok_or_else(|| "Neutron-star track is missing pre-collapse mass.".to_string())?;
-    // Орбіта вже сформована на вказаній епосі: не застосовуємо втрату маси, що сталася до її формування.
+    // Mass lost before the planetary orbit epoch is handled adiabatically;
+    // the supernova mass loss and natal kick are an instantaneous impulse.
     let wind_expansion = stellar_mass_at_orbit_epoch_kg / pre_collapse_mass;
     let a = semi_major_axis_m * wind_expansion;
     let mu_pre = G * pre_collapse_mass;
     let p = a * (1.0 - eccentricity * eccentricity);
-    let phase_hash = stable_seed_hash(&format!("{}::{}", track.id, planet_id));
-    let phase = 2.0 * std::f64::consts::PI * uniform_open(splitmix64(phase_hash));
-    let cos_phase = phase.cos();
-    let sin_phase = phase.sin();
-    let radius = p / (1.0 + eccentricity * cos_phase);
+
+    // Uniform mean anomaly represents uniform sampling in orbital time.
+    // Convert it to true anomaly by solving Kepler's equation, rather than
+    // drawing true anomaly uniformly (which over-samples periapsis).
+    let phase_hash = stable_seed_hash(&format!("{}::{}::orbital-phase", track.id, planet_id));
+    let mean_anomaly = 2.0 * std::f64::consts::PI * uniform_open(splitmix64(phase_hash));
+    let mut eccentric_anomaly = mean_anomaly;
+    for _ in 0..12 {
+        let residual = eccentric_anomaly - eccentricity * eccentric_anomaly.sin() - mean_anomaly;
+        let derivative = 1.0 - eccentricity * eccentric_anomaly.cos();
+        let correction = residual / derivative.max(1.0e-12);
+        eccentric_anomaly -= correction;
+        if correction.abs() < 1.0e-13 { break; }
+    }
+    let true_anomaly = 2.0 * (((1.0 + eccentricity).sqrt()
+        * (eccentric_anomaly * 0.5).sin())
+        .atan2((1.0 - eccentricity).sqrt() * (eccentric_anomaly * 0.5).cos()));
+
+    // The argument of periapsis and ascending node are not part of the current
+    // scalar orbital-element contract. Give them deterministic, isotropic
+    // orientations so the kick is applied in a 3-D inertial frame rather than
+    // incorrectly treating its XYZ components as radial/tangential/normal.
+    let orientation_seed = stable_seed_hash(&format!("{}::{}::orbital-plane", track.id, planet_id));
+    let mut orientation_rng = splitmix64(orientation_seed);
+    let node = 2.0 * std::f64::consts::PI * uniform_open(orientation_rng);
+    orientation_rng = splitmix64(orientation_rng);
+    let argument_periapsis = 2.0 * std::f64::consts::PI * uniform_open(orientation_rng);
+    let (sin_node, cos_node) = node.sin_cos();
+    let (sin_i, cos_i) = inclination_rad.sin_cos();
+    let (sin_omega, cos_omega) = argument_periapsis.sin_cos();
+    let basis_p = [
+        cos_node * cos_omega - sin_node * sin_omega * cos_i,
+        sin_node * cos_omega + cos_node * sin_omega * cos_i,
+        sin_omega * sin_i,
+    ];
+    let basis_q = [
+        -cos_node * sin_omega - sin_node * cos_omega * cos_i,
+        -sin_node * sin_omega + cos_node * cos_omega * cos_i,
+        cos_omega * sin_i,
+    ];
+    let basis_h = [sin_node * sin_i, -cos_node * sin_i, cos_i];
+    let radius = p / (1.0 + eccentricity * true_anomaly.cos());
     let speed_scale = (mu_pre / p).sqrt();
-    let radial_velocity = speed_scale * eccentricity * sin_phase;
-    let tangential_velocity = speed_scale * (1.0 + eccentricity * cos_phase);
-    let kick_radial = kick[0] * cos_phase + kick[1] * sin_phase;
-    let kick_tangential = -kick[0] * sin_phase + kick[1] * cos_phase;
-    let vx = radial_velocity - kick_radial;
-    let vy = tangential_velocity - kick_tangential;
-    let vz = -kick[2];
+    let radial = radius * true_anomaly.cos();
+    let transverse = radius * true_anomaly.sin();
+    let position = [
+        radial * basis_p[0] + transverse * basis_q[0],
+        radial * basis_p[1] + transverse * basis_q[1],
+        radial * basis_p[2] + transverse * basis_q[2],
+    ];
+    let velocity = [
+        speed_scale * (-true_anomaly.sin() * basis_p[0]
+            + (eccentricity + true_anomaly.cos()) * basis_q[0]),
+        speed_scale * (-true_anomaly.sin() * basis_p[1]
+            + (eccentricity + true_anomaly.cos()) * basis_q[1]),
+        speed_scale * (-true_anomaly.sin() * basis_p[2]
+            + (eccentricity + true_anomaly.cos()) * basis_q[2]),
+    ];
+    let kick_projection = [
+        kick[0] * basis_p[0] + kick[1] * basis_p[1] + kick[2] * basis_p[2],
+        kick[0] * basis_q[0] + kick[1] * basis_q[1] + kick[2] * basis_q[2],
+        kick[0] * basis_h[0] + kick[1] * basis_h[1] + kick[2] * basis_h[2],
+    ];
+    let post_velocity = [
+        velocity[0] - kick[0], velocity[1] - kick[1], velocity[2] - kick[2],
+    ];
     let mu_post = G * track.current_mass_kg;
-    let speed_squared = vx * vx + vy * vy + vz * vz;
-    let specific_energy = 0.5 * speed_squared - mu_post / radius;
-    let h_x = 0.0;
-    let h_y = -radius * vz;
-    let h_z = radius * vy;
-    let h_squared = h_x * h_x + h_y * h_y + h_z * h_z;
+    let speed_squared = post_velocity.iter().map(|v| v * v).sum::<f64>();
+    let position_squared = position.iter().map(|v| v * v).sum::<f64>();
+    let specific_energy = 0.5 * speed_squared - mu_post / position_squared.sqrt();
+    let h_vec = [
+        position[1] * post_velocity[2] - position[2] * post_velocity[1],
+        position[2] * post_velocity[0] - position[0] * post_velocity[2],
+        position[0] * post_velocity[1] - position[1] * post_velocity[0],
+    ];
+    let h_squared = h_vec.iter().map(|v| v * v).sum::<f64>();
     let bound = specific_energy < 0.0;
-    let (semi_major_axis, orbital_eccentricity, inclination) = if bound {
+    let (semi_major_axis, orbital_eccentricity) = if bound {
         let new_a = -mu_post / (2.0 * specific_energy);
-        let e_squared = (1.0 + 2.0 * specific_energy * h_squared / (mu_post * mu_post)).max(0.0);
-        (Some(new_a), e_squared.sqrt(), (h_z / h_squared.sqrt().max(1.0e-30)).clamp(-1.0, 1.0).acos())
+        let e_squared = (1.0 + 2.0 * specific_energy * h_squared / mu_post.powi(2)).max(0.0);
+        (Some(new_a), e_squared.sqrt())
     } else {
-        (None, (1.0 + 2.0 * specific_energy * h_squared / (mu_post * mu_post)).max(0.0).sqrt(), f64::NAN)
+        (None, (1.0 + 2.0 * specific_energy * h_squared / mu_post.powi(2)).max(0.0).sqrt())
     };
+    let post_inclination = if h_squared > 0.0 {
+        Some((h_vec[2] / h_squared.sqrt()).clamp(-1.0, 1.0).acos())
+    } else { None };
     Ok(serde_json::json!({
-        "regime": "impulsive-core-collapse-with-natal-kick",
+        "regime": "impulsive-core-collapse-with-3d-natal-kick",
         "bound": bound,
         "semiMajorAxisFactor": semi_major_axis.map(|value| value / semi_major_axis_m),
         "semiMajorAxisM": semi_major_axis,
         "eccentricity": orbital_eccentricity,
-        "inclinationRad": if inclination.is_finite() { serde_json::json!(inclination) } else { serde_json::Value::Null },
+        "inclinationRad": post_inclination,
         "natalKickVelocityMS": kick,
+        "natalKickComponentsInOrbitalFrameMS": kick_projection,
         "adiabaticWindExpansionFactor": wind_expansion,
         "stellarMassAtOrbitEpochKg": stellar_mass_at_orbit_epoch_kg,
         "preCollapseMassKg": pre_collapse_mass,
         "postCollapseMassKg": track.current_mass_kg,
-        "orbitalPhaseRad": phase,
-        "assumption": "keplerian-osculating-elements-at-random-true-anomaly; isotropic-impulse; planets treated as test particles"
+        "meanAnomalyRad": mean_anomaly,
+        "trueAnomalyRad": true_anomaly,
+        "orbitalPhaseSampling": "uniform-mean-anomaly",
+        "orbitalNodeRad": node,
+        "argumentOfPeriapsisRad": argument_periapsis,
+        "assumedPreKickInclinationRad": inclination_rad,
+        "assumption": "Keplerian osculating elements at a deterministic time-uniform orbital phase; isotropic 3-D kick in the stellar inertial frame; planets treated as test particles"
     }))
 }
 
@@ -1296,11 +1360,14 @@ mod natal_kick_orbit_tests {
             neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
         }).unwrap();
-        let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 15.0 * M_SUN).unwrap();
-        let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 15.0 * M_SUN).unwrap();
+        let first = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 0.2, 15.0 * M_SUN).unwrap();
+        let second = stellar_kick_orbit_response(&track, "planet-a", 1.0e12, 0.1, 0.2, 15.0 * M_SUN).unwrap();
         assert_eq!(first, second);
         assert_eq!(first["regime"], "impulsive-core-collapse-with-natal-kick");
         assert!(first["natalKickVelocityMS"].is_array());
+        assert_eq!(first["orbitalPhaseSampling"], "uniform-mean-anomaly");
+        assert!(first["trueAnomalyRad"].as_f64().unwrap().is_finite());
+        assert!(first["natalKickComponentsInOrbitalFrameMS"].is_array());
         assert!(first["bound"].is_boolean());
         if first["bound"] == true {
             assert!(first["semiMajorAxisM"].as_f64().unwrap().is_finite());
