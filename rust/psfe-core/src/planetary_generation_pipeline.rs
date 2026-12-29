@@ -343,6 +343,12 @@ pub fn run_planetary_generation_pipeline(
     })
 }
 
+fn satellite_surface_deposit_thickness_m(body_radius_m: f64) -> f64 {
+    // A thin regolith/ice veneer is capped at 0.1% of radius and 2 m.
+    // The caller has already validated a finite positive body radius.
+    (body_radius_m * 1.0e-3).min(2.0)
+}
+
 /// Run the shared static planetary-generation pipeline for one fully post-processed satellite.
 /// The solid interior comes from the same EOS/interior model used for planets; this
 /// adapter adds a silicate-inventory-scaled rocky crust or an explicit icy surface
@@ -414,6 +420,9 @@ pub fn run_satellite_planetary_generation_pipeline(
     };
     let surface_density = if icy { 650.0 } else { 1450.0 };
     let surface_porosity = if icy { 0.20 } else { 0.40 };
+    // Keep the deposit geometrically valid for sub-metre and kilometre-scale
+    // satellites while retaining the 2 m reference layer on larger bodies.
+    let surface_deposit_thickness_m = satellite_surface_deposit_thickness_m(body_radius_m);
     let structure = PlanetaryStructureAssemblyInput {
         body_id: body_id.clone(),
         archetype: if icy { PlanetaryBodyArchetype::Icy } else { PlanetaryBodyArchetype::Terrestrial },
@@ -431,7 +440,7 @@ pub fn run_satellite_planetary_generation_pipeline(
             layers: vec![SurfaceDepositLayerInput {
                 id: if icy { "surface-water-ice-deposit".into() } else { "surface-regolith".into() },
                 material: surface_material,
-                thickness_m: 2.0,
+                thickness_m: surface_deposit_thickness_m,
                 bulk_density_kg_m3: surface_density,
                 porosity: surface_porosity,
                 characteristic_grain_size_m: 1.0e-3,
@@ -661,6 +670,14 @@ mod tests {
         };
         crate::planetary_postprocessing::post_process_planetary_system(&input)
             .unwrap().bodies.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn satellite_surface_deposit_scales_down_for_sub_metre_bodies() {
+        let thickness = satellite_surface_deposit_thickness_m(0.5);
+        assert!(thickness.is_finite() && thickness > 0.0);
+        assert!(thickness < 0.5, "surface veneer must remain inside the body's radius");
+        assert_eq!(satellite_surface_deposit_thickness_m(10_000.0), 2.0);
     }
 
     #[test]
