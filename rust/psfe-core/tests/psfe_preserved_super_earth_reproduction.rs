@@ -26,8 +26,30 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         .expect("the preserved cloud seed must reproduce its stellar population");
     let system = result.systems.iter().find(|system| system.star_id == expected_star_id)
         .expect("preserved star 021 must exist for the saved cloud seed");
-    let planet = system.planets.iter().find(|planet| planet.id == "embryo-076")
-        .expect("preserved embryo-076 must exist around star 021");
+    let candidate = system.planets.iter().find(|planet| planet.id == "embryo-076");
+    if candidate.is_none() {
+        let debug = json!({
+            "starId": system.star_id,
+            "status": system.status,
+            "error": system.error,
+            "spectralClass": system.spectral_class,
+            "stellarMassSolar": system.stellar_mass_solar,
+            "stellarEvolution": system.stellar_evolution,
+            "planetCount": system.planet_count,
+            "planetIds": system.planets.iter().map(|planet| json!({
+                "id": planet.id, "massKg": planet.mass_kg,
+                "semiMajorAxisM": planet.semi_major_axis_m,
+                "classification": planet.game_data.get("classification")
+            })).collect::<Vec<_>>(),
+            "gasAccretionAudit": system.gas_accretion_audit,
+        });
+        println!("PRESERVED_SEED_DEBUG={}", debug);
+        let path = std::env::var_os("PSFE_CANDIDATE_REPORT_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("psfe-preserved-super-earth.json"));
+        let _ = std::fs::write(&path, serde_json::to_vec(&debug).unwrap());
+    }
+    let planet = candidate.expect("preserved embryo-076 must exist around star 021");
     let classification = planet.game_data.get("classification")
         .and_then(|value| value.get("classification"))
         .and_then(Value::as_str).unwrap_or("unclassified");
