@@ -493,6 +493,51 @@ pub fn stellar_mass_loss_orbit_response(track: &StellarTrackSnapshot) -> serde_j
 }
 
 
+
+/// Переносить масу поглинутих тіл у кінцевий зоряний резервуар з урахуванням
+/// частки цієї маси, що зберігається після подальшої втрати зоряної оболонки.
+pub fn apply_engulfment_mass_to_track(
+    track: &mut StellarTrackSnapshot,
+    engulfed_mass_kg: f64,
+) -> Result<f64, String> {
+    if !engulfed_mass_kg.is_finite() || engulfed_mass_kg < 0.0 {
+        return Err("engulfedMassKg must be finite and non-negative.".into());
+    }
+    if engulfed_mass_kg == 0.0 {
+        return Ok(0.0);
+    }
+    let mass_at_accretion_epoch = track.stellar_mass_at_maximum_engulfment_radius_kg
+        .max(track.current_mass_kg)
+        .max(1.0);
+    let retained_fraction = (track.current_mass_kg / mass_at_accretion_epoch).clamp(0.0, 1.0);
+    let retained_mass = engulfed_mass_kg * retained_fraction;
+    track.engulfed_planet_mass_kg += engulfed_mass_kg;
+    track.current_mass_kg += retained_mass;
+    track.mass_lost_kg = (track.initial_mass_kg + track.engulfed_planet_mass_kg
+        - track.current_mass_kg).max(0.0);
+
+    if track.remnant == StellarTrackRemnant::WhiteDwarf {
+        let mass_solar = track.current_mass_kg / M_SUN;
+        track.radius_m = Some(wd_radius(mass_solar));
+    } else if track.remnant == StellarTrackRemnant::NeutronStar {
+        // Для нейтронної зорі залишаємо радіус канонічним; EOS масивного залишку тут не розв'язується.
+        track.radius_m = Some(R_NS);
+    } else if track.radius_m.is_some() {
+        let ratio = track.current_mass_kg / (track.current_mass_kg - retained_mass).max(1.0);
+        track.radius_m = track.radius_m.map(|radius| radius * ratio.powf(0.8));
+        track.luminosity_w *= ratio.powf(3.5);
+    }
+    if let Some(radius) = track.radius_m {
+        track.effective_temperature_k = Some(teff(track.luminosity_w, radius));
+        track.surface_gravity_m_per_s2 = Some(G * track.current_mass_kg / radius.powi(2));
+    }
+    track.caveats.push(format!(
+        "Engulfment transferred {:.6e} kg; {:.6e} kg retained after subsequent stellar mass loss (retention fraction {:.6}).",
+        engulfed_mass_kg, retained_mass, retained_fraction
+    ));
+    Ok(retained_mass)
+}
+
 /// Розраховує орбітальну реакцію конкретної планети на втрату маси та натальний kick.
 pub fn stellar_kick_orbit_response(
     track: &StellarTrackSnapshot,
@@ -805,6 +850,33 @@ mod natal_kick_orbit_tests {
         } else {
             assert!(first["semiMajorAxisM"].is_null());
         }
+    }
+}
+
+
+
+#[cfg(test)]
+mod engulfment_mass_feedback_tests {
+    use super::*;
+
+    #[test]
+    fn engulfed_mass_is_conserved_through_later_stellar_mass_loss() {
+        let mut track = evolve_stellar_track(&StellarTrackInput {
+            id: "engulfment-feedback-test".into(),
+            initial_mass_kg: M_SUN,
+            age_seconds: 13.0 * GYR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let engulfed = 0.01 * M_SUN;
+        let retained = apply_engulfment_mass_to_track(&mut track, engulfed).unwrap();
+        assert!(retained > 0.0 && retained <= engulfed);
+        let residual = track.initial_mass_kg + track.engulfed_planet_mass_kg
+            - track.current_mass_kg - track.mass_lost_kg;
+        assert!(residual.abs() <= track.initial_mass_kg * 1.0e-12);
+        assert!(track.radius_m.unwrap() > 0.0);
+        assert!(track.surface_gravity_m_per_s2.unwrap() > 0.0);
     }
 }
 
