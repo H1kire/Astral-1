@@ -1779,6 +1779,94 @@ mod main_sequence_wind_tests {
 
 
 #[cfg(test)]
+mod post_ms_wind_calibration_tests {
+    use super::*;
+
+    fn phase(stage: StellarTrackStage, duration_years: f64, radius_factor: f64, luminosity_factor: f64) -> Phase {
+        Phase {
+            stage,
+            start: 0.0,
+            end: duration_years * YEAR,
+            radius_factor,
+            luminosity_factor,
+            mass_loss_fraction: 0.0,
+        }
+    }
+
+    #[test]
+    fn rgb_reimers_and_agb_blocker_budgets_are_integrated_from_track_properties() {
+        let rgb = phase(StellarTrackStage::RedGiantBranch, 0.08 * 9.3e9, 100.0, 220.0);
+        let rgb_loss = integrate_post_ms_phase_wind_loss_solar(&rgb, 1.0, 1.0, 1.0, 1.0);
+        assert!(rgb_loss > 0.20 && rgb_loss < 0.40);
+
+        let agb = phase(StellarTrackStage::AsymptoticGiantBranch, 0.001 * 9.3e9, 180.0, 1200.0);
+        let agb_loss = integrate_post_ms_phase_wind_loss_solar(
+            &agb, (1.0 - rgb_loss).max(0.01), 1.0, 1.0, 1.0,
+        );
+        assert!(agb_loss > 0.02 && agb_loss < 0.20);
+    }
+
+    #[test]
+    fn phase_specific_wind_rates_follow_their_calibrated_scalings() {
+        let rgb = post_ms_wind_rate_msun_per_year(
+            StellarTrackStage::RedGiantBranch, 1.0, 100.0, 100.0, 4000.0, 1.0,
+        );
+        let expected_reimers = 4.0e-13 * 0.1 * 100.0 * 100.0;
+        assert!((rgb / expected_reimers - 1.0).abs() < 1.0e-12);
+
+        let agb = post_ms_wind_rate_msun_per_year(
+            StellarTrackStage::AsymptoticGiantBranch, 1.0, 1200.0, 180.0, 3500.0, 1.0,
+        );
+        let expected_blocker = 4.83e-9 * 0.2 * 1200.0_f64.powf(2.7)
+            * (4.0e-13 * 1200.0 * 180.0);
+        assert!((agb / expected_blocker - 1.0).abs() < 1.0e-12);
+
+        let wr_low_z = post_ms_wind_rate_msun_per_year(
+            StellarTrackStage::WolfRayet, 10.0, 1.0e5, 2.0, 50_000.0, 0.5,
+        );
+        let wr_high_z = post_ms_wind_rate_msun_per_year(
+            StellarTrackStage::WolfRayet, 10.0, 1.0e5, 2.0, 50_000.0, 2.0,
+        );
+        assert!(wr_high_z > wr_low_z);
+    }
+
+    #[test]
+    fn arbitrary_age_snapshots_report_the_calibrated_rgb_and_agb_winds() {
+        let mass = 1.0;
+        let (t_ms, t_bgb) = hpt_main_sequence_timescales_seconds(mass, 1.0);
+        let t_pms = pre_main_sequence_lifetime_seconds(mass);
+        let subgiant = (t_bgb - t_ms).max(0.0);
+        let rgb_duration = 0.080 * t_ms;
+        let helium_duration = 0.010 * t_ms;
+        let rgb = evolve_stellar_track(&StellarTrackInput {
+            id: "solar-rgb-wind-calibration".into(),
+            initial_mass_kg: M_SUN,
+            age_seconds: t_pms + t_ms + subgiant + 0.5 * rgb_duration,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(rgb.stage, StellarTrackStage::RedGiantBranch);
+        assert!(rgb.wind_mass_loss_rate_kg_per_second > 0.0);
+        assert!(rgb.mass_lost_kg > 0.05 * M_SUN);
+
+        let agb = evolve_stellar_track(&StellarTrackInput {
+            id: "solar-agb-wind-calibration".into(),
+            initial_mass_kg: M_SUN,
+            age_seconds: t_pms + t_ms + subgiant + rgb_duration
+                + helium_duration + 0.0005 * t_ms,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(agb.stage, StellarTrackStage::AsymptoticGiantBranch);
+        assert!(agb.wind_mass_loss_rate_kg_per_second > 0.0);
+        assert_eq!(agb.wind_regime, "dust-driven-superwind");
+        assert!(agb.mass_lost_kg > rgb.mass_lost_kg);
+    }
+}
+
+#[cfg(test)]
 mod adiabatic_orbit_epoch_tests {
     use super::*;
 
