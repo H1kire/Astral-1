@@ -50,7 +50,7 @@ use crate::planetary_postprocessing::{
     PostProcessingEmbryo,
 };
 use crate::stellar_evolution::{evolve_star_to_endpoint, StellarEvolutionInput};
-use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, stellar_mass_loss_orbit_response, StellarTrackInput};
+use crate::stellar_tracks::{evolve_stellar_track, assess_planetary_body_environment, stellar_mass_loss_orbit_response, stellar_kick_orbit_response, StellarTrackInput};
 use crate::circumplanetary_hydrodynamics_2d::{CircumplanetaryGasAccretionFrame, CircumplanetaryHydro2DInput};
 use crate::circumplanetary_formation::{
     form_circumplanetary_satellite_systems, CircumplanetaryFormationInput,
@@ -2004,6 +2004,7 @@ fn run_formation_pipeline_internal(
         Some("adiabatic-isotropic-mass-loss") => "adiabatic-expansion-applied",
         Some("impulsive-core-collapse") if stellar_orbit_response.get("bound").and_then(serde_json::Value::as_bool) == Some(false) => "planetary-orbit-unbound-after-core-collapse",
         Some("impulsive-core-collapse") => "impulsive-core-collapse-orbit-adjusted",
+        Some("impulsive-core-collapse-with-natal-kick") => "impulsive-core-collapse-with-natal-kick",
         Some("compact-remnant-excluded") => "compact-remnant-excluded-orbit-unresolved",
         _ => "no-stellar-mass-loss",
     };
@@ -2319,22 +2320,27 @@ fn run_formation_pipeline_internal(
         );
         let pre_stellar_axis = final_orbit.and_then(|orbit| orbit.semi_major_axis_m)
             .unwrap_or(body.semi_major_axis_m);
-        // Always retain the last physically resolved bound orbit. With no stellar
-        // mass loss this is the final orbit; for impulsive loss the explicit status
-        // above marks it as pre-loss because the post-impulse orbit is not resolved.
-        let orbit_unbound = stellar_orbit_response.get("bound")
+        // Для кожної планети окремо розраховуємо фазу орбіти та реакцію на натальний kick.
+        let pre_stellar_eccentricity = final_orbit.map(|orbit| orbit.eccentricity)
+            .unwrap_or(body.eccentricity).clamp(0.0, 0.999_999);
+        let body_stellar_orbit_response = stellar_kick_orbit_response(
+            &stellar_track, &body.id, pre_stellar_axis, pre_stellar_eccentricity,
+        )?;
+        let orbit_unbound = body_stellar_orbit_response.get("bound")
             .and_then(serde_json::Value::as_bool) == Some(false);
-        let orbit_expansion_factor = stellar_orbit_response.get("semiMajorAxisFactor")
+        let orbit_expansion_factor = body_stellar_orbit_response.get("semiMajorAxisFactor")
             .and_then(serde_json::Value::as_f64)
             .or(adiabatic_orbit_expansion_factor)
             .unwrap_or(1.0);
         let final_semi_major_axis_m = if orbit_unbound { None }
             else { Some(pre_stellar_axis * orbit_expansion_factor) };
-        let final_eccentricity = stellar_orbit_response.get("eccentricity")
+        let final_eccentricity = body_stellar_orbit_response.get("eccentricity")
             .and_then(serde_json::Value::as_f64)
             .or_else(|| final_orbit.map(|orbit| orbit.eccentricity))
             .unwrap_or(body.eccentricity);
-        let final_inclination_rad = final_orbit.map(|orbit| orbit.inclination_rad)
+        let final_inclination_rad = body_stellar_orbit_response.get("inclinationRad")
+            .and_then(serde_json::Value::as_f64)
+            .or_else(|| final_orbit.map(|orbit| orbit.inclination_rad))
             .unwrap_or(body.inclination_rad);
         let mineralogical_composition = crate::planetary_material_composition::resolve_planetary_material_composition(
             &crate::planetary_material_composition::PlanetaryMaterialCompositionInput {
@@ -2366,8 +2372,8 @@ fn run_formation_pipeline_internal(
                 "preStellarMassLossSemiMajorAxisM": pre_stellar_axis,
                 "semiMajorAxisM": final_semi_major_axis_m,
                 "stellarMassLossResponse": orbital_mass_loss_status,
-                "stellarMassLossOrbitResponse": stellar_orbit_response,
-                "bound": stellar_orbit_response.get("bound").cloned().unwrap_or(serde_json::Value::Null),
+                "stellarMassLossOrbitResponse": body_stellar_orbit_response,
+                "bound": body_stellar_orbit_response.get("bound").cloned().unwrap_or(serde_json::Value::Null),
                 "eccentricity": final_eccentricity,
                 "inclinationRad": final_inclination_rad
             },
