@@ -1230,9 +1230,9 @@ fn apply_cpd_accretion_heating(
 }
 
 /// Применяет массу газа, прошедшую через внутреннюю границу CPD, к атмосфере родительской планеты.
-/// Сохраняет временной профиль CPD-притока и рассчитывает гравитационную
-/// энергию аккреции. Энергия остаётся диагностикой: тепловой резервуар планеты
-/// не получает её автоматически, пока не появится физическая модель удержания/излучения.
+/// Сохраняет временной профиль CPD-притока, рассчитывает гравитационную
+/// энергию и передаёт её в тепловой резервуар по явно заданному cold-accretion
+/// retention/radiation closure. Прямой CPD-driven hydrodynamic escape не моделируется.
 pub fn apply_circumplanetary_gas_accretion_history(
     snapshot: &mut PlanetaryPostProcessingSnapshot,
     history_by_body: &BTreeMap<String, Vec<crate::circumplanetary_hydrodynamics_2d::CircumplanetaryGasAccretionFrame>>,
@@ -1339,11 +1339,19 @@ fn cpd_gas_survival_fraction(
         if end <= start || end <= accretion_time_seconds {
             continue;
         }
-        let exposed_fraction = (end - accretion_time_seconds.max(start)) / (end - start);
+        let interval_fraction = ((accretion_time_seconds.max(start) - start)
+            / (end - start)).clamp(0.0, 1.0);
+        let remaining_fraction = 1.0 - interval_fraction;
         let escaped_delta = (pair[1].mass_escaped_kg - pair[0].mass_escaped_kg)
-            .max(0.0) * exposed_fraction.clamp(0.0, 1.0);
-        let atmosphere_mass = pair[0].atmospheric_mass_kg.max(1.0);
-        let interval_survival = (1.0 - escaped_delta / atmosphere_mass).clamp(0.0, 1.0);
+            .max(0.0) * remaining_fraction;
+        // Interpolate the atmospheric inventory at the parcel's actual arrival
+        // epoch. Using the interval's starting mass overstates escape for parcels
+        // arriving part-way through an interval.
+        let atmosphere_at_arrival = (pair[0].atmospheric_mass_kg
+            + interval_fraction * (pair[1].atmospheric_mass_kg
+                - pair[0].atmospheric_mass_kg)).max(1.0);
+        let interval_survival = (1.0 - escaped_delta / atmosphere_at_arrival)
+            .clamp(0.0, 1.0);
         survival *= interval_survival;
     }
     survival.clamp(0.0, 1.0)
@@ -1372,12 +1380,14 @@ mod cpd_gas_stellar_escape_tests {
     fn cpd_parcels_experience_only_escape_after_their_accretion_epoch() {
         let history = vec![frame(0.0, 100.0, 0.0), frame(10.0, 90.0, 10.0), frame(20.0, 80.0, 20.0)];
         let early = cpd_gas_survival_fraction(&history, 0.0);
+        let midpoint = cpd_gas_survival_fraction(&history, 5.0);
         let late = cpd_gas_survival_fraction(&history, 10.0);
         let terminal = cpd_gas_survival_fraction(&history, 20.0);
         assert!((early - 0.8).abs() < 1.0e-12);
+        assert!((midpoint - (80.0 / 95.0)).abs() < 1.0e-12);
         assert!((late - (8.0 / 9.0)).abs() < 1.0e-12);
         assert_eq!(terminal, 1.0);
-        assert!(early < late && late < terminal);
+        assert!(early < midpoint && midpoint < late && late < terminal);
     }
 
     #[test]
