@@ -351,9 +351,9 @@ pub fn run_satellite_planetary_generation_pipeline(
     body: &crate::planetary_postprocessing::PlanetaryPostProcessedBody,
 ) -> Result<PlanetaryGenerationPipelineSnapshot, String> {
     use crate::planetary_atmosphere::{
-        AtmosphericConstituent, AtmosphericConstituentFraction, AtmosphericCondensationInput,
-        AtmosphericCondensationLayerInput, AtmosphericVerticalLayerInput,
-        AtmosphericVerticalProfileInput, CondensableInventoryInput, CondensableSpecies,
+        AtmosphericCondensationInput, AtmosphericCondensationLayerInput,
+        AtmosphericVerticalLayerInput, AtmosphericVerticalProfileInput,
+        CondensableInventoryInput, CondensableSpecies,
     };
     use crate::planetary_crust::{CrustLayerInput, CrustRegionInput, PlanetaryCrustInput};
     use crate::planetary_materials::RockType;
