@@ -1523,6 +1523,10 @@ fn run_formation_pipeline_internal(
             (planetary_post_processing.total_circumplanetary_gas_accreted_kg
                 - engulfed_cpd_gas_kg).max(0.0);
         planetary_post_processing.mass_transferred_to_star_kg += engulfed_planet_mass_kg;
+        planetary_post_processing.caveats.push(format!(
+            "{} planet(s) engulfed by the evolved stellar photosphere; {:.6e} kg transferred into the stellar mass reservoir.",
+            engulfed_planet_ids.len(), engulfed_planet_mass_kg
+        ));
         stellar_track.current_mass_kg += engulfed_planet_mass_kg;
         stellar_track.engulfed_planet_mass_kg = engulfed_planet_mass_kg;
         stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
@@ -2570,7 +2574,8 @@ fn run_formation_pipeline_internal(
         conservation: Some(ConservationDiagnostics {
             initial_mass_kg: Some(planetary_post_processing.total_solid_mass_kg),
             final_mass_kg: Some(planetary_post_processing.total_final_mass_kg),
-            mass_boundary_loss_kg: Some(planetary_post_processing.total_gas_escaped_kg),
+            mass_boundary_loss_kg: Some(planetary_post_processing.total_gas_escaped_kg
+                + planetary_post_processing.mass_transferred_to_star_kg),
             mass_residual_kg: Some(planetary_post_processing.mass_conservation_error_kg),
             angular_momentum_residual: None,
             energy_residual_j: None,
