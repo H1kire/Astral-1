@@ -2276,9 +2276,42 @@ fn run_formation_pipeline_internal(
             "circumplanetarySmallBodyPopulation": circumplanetary_small_body_by_parent.get(&body.id)
         }))
     }).collect::<Result<Vec<_>, String>>()?;
+    // Record the actual XUV saturation lifetime carried by the generated
+    // planetary and satellite atmosphere snapshots. This makes stellar-activity
+    // calibration auditable in cloud-scale acceptance reports, including empty systems.
+    let estimated_xuv_saturation_duration_seconds =
+        crate::planetary_atmosphere::estimate_xuv_saturation_duration_seconds(request.star.mass_kg);
+    let mut resolved_xuv_saturation_durations_seconds = planetary_post_processing.bodies.iter()
+        .map(|body| body.atmosphere.xuv_saturation_duration_seconds)
+        .chain(satellite_passports.values().filter_map(|passport|
+            passport.get("atmosphere")
+                .and_then(|atmosphere| atmosphere.get("xuvSaturationDurationSeconds"))
+                .and_then(serde_json::Value::as_f64)))
+        .collect::<Vec<_>>();
+    let resolved_xuv_atmosphere_count = resolved_xuv_saturation_durations_seconds.len();
+    if resolved_xuv_saturation_durations_seconds.is_empty() {
+        resolved_xuv_saturation_durations_seconds.push(estimated_xuv_saturation_duration_seconds);
+    }
+    let resolved_xuv_saturation_min_seconds = resolved_xuv_saturation_durations_seconds.iter()
+        .copied().fold(f64::INFINITY, f64::min);
+    let resolved_xuv_saturation_max_seconds = resolved_xuv_saturation_durations_seconds.iter()
+        .copied().fold(0.0_f64, f64::max);
+    let xuv_saturation_matches_stellar_mass_estimate = resolved_xuv_saturation_durations_seconds.iter()
+        .all(|duration| (*duration - estimated_xuv_saturation_duration_seconds).abs()
+            <= estimated_xuv_saturation_duration_seconds * 1.0e-12);
     // A star without planets is still a complete stellar-system result.
     // The planet inventory may legitimately be empty after disk evolution.
     let gas_population_audit = serde_json::json!({
+        "stellarActivityAudit": {
+            "stellarMassKg": request.star.mass_kg,
+            "stellarMassSolar": request.star.mass_kg / 1.98847e30,
+            "estimatedXuvSaturationDurationSeconds": estimated_xuv_saturation_duration_seconds,
+            "estimatedXuvSaturationDurationMyr": estimated_xuv_saturation_duration_seconds / (1.0e6 * 31_557_600.0),
+            "resolvedAtmosphereCount": resolved_xuv_atmosphere_count,
+            "minimumResolvedXuvSaturationDurationSeconds": resolved_xuv_saturation_min_seconds,
+            "maximumResolvedXuvSaturationDurationSeconds": resolved_xuv_saturation_max_seconds,
+            "matchesStellarMassEstimate": xuv_saturation_matches_stellar_mass_estimate
+        },
         "diskLifetimeSeconds": request.scenario.disk_lifetime_seconds,
         "embryoCount": gas_accretion_snapshot.embryos.len(),
         "solidCoreMassBeforePebbleGrowthKg": gas_accretion_snapshot.embryos.iter()
@@ -2778,6 +2811,12 @@ mod tests {
         assert!(system.get("stellar").is_some());
         assert!(system.get("stellarEvolution").is_some());
         assert!(system.get("planets").and_then(serde_json::Value::as_array).is_some());
+        let stellar_activity = &system["gasAccretionPopulationAudit"]["stellarActivityAudit"];
+        assert!(stellar_activity["estimatedXuvSaturationDurationSeconds"].as_f64().unwrap() > 0.0);
+        assert!(stellar_activity["matchesStellarMassEstimate"].as_bool().unwrap());
+        assert!(stellar_activity["resolvedAtmosphereCount"].as_u64().unwrap() <=
+            result.final_system.as_ref().unwrap()["planets"].as_array().unwrap().len() as u64
+                + system["satelliteSystems"].as_array().map_or(0, |items| items.len() as u64));
         assert!(result.diagnostics.len() >= 9);
         assert_eq!(result.diagnostics[0].stage, FormationStage::DiskHydrodynamics);
         assert_eq!(result.diagnostics[1].stage, FormationStage::RadialDiskEvolution);
