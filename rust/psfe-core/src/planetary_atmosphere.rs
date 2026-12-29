@@ -16,7 +16,7 @@ const M_EARTH:f64=5.9722e24;
 const M_SUN:f64=1.98847e30;
 
 /// Approximate XUV saturation lifetime from observed stellar-mass activity bins.
-/// Solar-like stars: 100 Myr; early M dwarfs: 470 Myr; mid/late M dwarfs: 2.1 Gyr.
+/// Solar-like stars: 100 Myr; early M dwarfs: ~470-500 Myr; mid/late M dwarfs: ~2.3 Gyr.
 /// The interpolation is deliberately coarse and does not resolve initial rotation.
 pub fn estimate_xuv_saturation_duration_seconds(stellar_mass_kg:f64)->f64{
  let mass_solar=(stellar_mass_kg/M_SUN).clamp(0.01,3.0);
@@ -26,8 +26,8 @@ pub fn estimate_xuv_saturation_duration_seconds(stellar_mass_kg:f64)->f64{
  };
  if mass_solar>=1.0{100.0e6*YEAR}
  else if mass_solar>=0.6{log_interpolate(mass_solar,0.6,1.0,470.0,100.0)}
- else if mass_solar>=0.35{log_interpolate(mass_solar,0.35,0.6,2100.0,470.0)}
- else{2100.0e6*YEAR}
+ else if mass_solar>=0.35{log_interpolate(mass_solar,0.35,0.6,2300.0,470.0)}
+ else{2300.0e6*YEAR}
 }
 const SPECIES:[f64;4]=[2.3*M_P,18.0*M_P,44.0*M_P,28.0*M_P];
 
@@ -329,7 +329,7 @@ mod tests{
   let late_m=estimate_xuv_saturation_duration_seconds(0.2*M_SUN);
   assert!((solar/(100.0e6*YEAR)-1.0).abs()<1.0e-12);
   assert!((early_m/(470.0e6*YEAR)-1.0).abs()<1.0e-12);
-  assert!((mid_late_m/(2100.0e6*YEAR)-1.0).abs()<1.0e-12);
+  assert!((mid_late_m/(2300.0e6*YEAR)-1.0).abs()<1.0e-12);
   assert_eq!(late_m,mid_late_m);
   assert!(solar<early_m&&early_m<mid_late_m);
   let mut evolution=input();
