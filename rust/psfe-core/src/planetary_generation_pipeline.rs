@@ -640,6 +640,7 @@ mod tests {
         let au = 1.495978707e11;
         let input = crate::planetary_postprocessing::PlanetaryPostProcessingInput {
             stellar_mass_kg: 1.98847e30,
+            stellar_metallicity_solar: 1.0,
             stellar_luminosity_w: 3.828e26,
             stellar_age_at_start_seconds: 1.0e9 * 31_557_600.0,
             endpoint_age_seconds: 2.0e9 * 31_557_600.0,

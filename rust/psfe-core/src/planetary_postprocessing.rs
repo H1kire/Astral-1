@@ -170,6 +170,8 @@ pub struct PostProcessingEmbryo {
 #[serde(rename_all = "camelCase")]
 pub struct PlanetaryPostProcessingInput {
     pub stellar_mass_kg: f64,
+    #[serde(default = "default_stellar_metallicity_solar")]
+    pub stellar_metallicity_solar: f64,
     pub stellar_luminosity_w: f64,
     pub stellar_age_at_start_seconds: f64,
     pub endpoint_age_seconds: f64,
@@ -828,6 +830,8 @@ fn apply_water_layer_accessibility_assessment(
     });
 }
 
+fn default_stellar_metallicity_solar() -> f64 { 1.0 }
+
 fn positive(v: f64, name: &str) -> Result<(), String> {
     if !v.is_finite() || v <= 0.0 { Err(format!("{name} must be finite and positive.")) } else { Ok(()) }
 }
@@ -1415,6 +1419,10 @@ pub fn apply_circumplanetary_gas_accretion(
 
 pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Result<PlanetaryPostProcessingSnapshot, String> {
     positive(input.stellar_mass_kg, "stellarMassKg")?;
+    positive(input.stellar_metallicity_solar, "stellarMetallicitySolar")?;
+    if !(0.05..=3.0).contains(&input.stellar_metallicity_solar) {
+        return Err("stellarMetallicitySolar must be within 0.05..=3.0.".into());
+    }
     positive(input.stellar_luminosity_w, "stellarLuminosityW")?;
     positive(input.endpoint_age_seconds, "endpointAgeSeconds")?;
     positive(input.remaining_disk_lifetime_seconds, "remainingDiskLifetimeSeconds")?;
@@ -1511,7 +1519,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
         crate::planetary_atmosphere::apply_stellar_track_atmospheric_evolution(
             &mut atmosphere, input.stellar_mass_kg, input.stellar_luminosity_w,
             body.semi_major_axis_m, core.physical_radius_m, input.stellar_age_at_start_seconds,
-            input.endpoint_age_seconds, 1.0, 256,
+            input.endpoint_age_seconds, input.stellar_metallicity_solar, 256,
         )?;
         let final_mass = atmosphere.final_planet_mass_kg;
         let inventory = material_inventory(&body.id, &atmosphere, composition)?;
@@ -1680,7 +1688,7 @@ pub fn post_process_planetary_system(input: &PlanetaryPostProcessingInput) -> Re
             "Gas is allocated once across overlapping feeding zones, preventing duplicated nebular supply.".into(),
             "Each body's capture is additionally capped by local 3πνΣ viscous supply, reduced with a Kanagawa-style gap parameter and capped by its finite allocated reservoir over the remaining disk lifetime. This local closure does not yet solve global gas-flow competition between planets.".into(),
             "The H/He envelope radius is resolved with the unified hydrostatic EOS for gas/ice giants; other envelope-bearing classes retain a first-order bulk-density closure.".into(),
-            "Atmospheric evolution uses the prescribed XUV saturation/decay law and energy-limited escape approximation.".into(),
+            "Atmospheric evolution applies time-dependent stellar-track luminosity, XUV saturation/decay and stellar-wind energy; escape remains a reduced-order energy-limited/Jeans-selective approximation.".into(),
         ],
     })
 }
@@ -1775,7 +1783,8 @@ mod tests {
         let au = 1.495978707e11;
         let edges = (0..=128).map(|i| (0.1 + 9.9 * i as f64 / 128.0) * au).collect();
         PlanetaryPostProcessingInput {
-            stellar_mass_kg: 1.98847e30, stellar_luminosity_w: 3.828e26,
+            stellar_mass_kg: 1.98847e30, stellar_metallicity_solar: 1.0,
+            stellar_luminosity_w: 3.828e26,
             stellar_age_at_start_seconds: 1e6, endpoint_age_seconds: 1e9,
             remaining_disk_lifetime_seconds: 1e7, disk_alpha_viscosity: 1e-3,
             radial_edges_m: edges, gas_surface_density_kg_m2: vec![1000.0; 128], temperature_k: vec![200.0; 128],

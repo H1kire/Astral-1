@@ -261,15 +261,15 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  "The energy-limited rate sets the total escape ceiling, while species selectivity uses relative Jeans particle fluxes at the equilibrium temperature as an exobase proxy. Hydrodynamic crossover, diffusion-limited escape and an independently resolved upper-atmosphere temperature are not modeled; heavy-species retention is therefore a reduced-order screen.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
- "Equilibrium temperature uses the supplied bolometric stellar luminosity as a constant over the modeled interval and assumes global redistribution with a supplied Bond albedo. Pre-main-sequence luminosity evolution, stellar brightening and coupled climate feedback are not resolved; greenhouse feedback and wavelength-resolved radiative transfer are also omitted.".into()
+ "Етап акреції дискового газу та дегазації використовує початкову болометричну світність як базову; наступний прохід застосовує часову зміну світності зоряного треку, нормовану до цієї бази. Глобальний перерозподіл енергії задається альбедо Бонда; детальна спектральна передача, кліматичний зворотний зв'язок і погода не моделюються.".into()
  ]})
 }
 
 
 
-/// Apply the time-dependent stellar XUV and wind history to an already formed
-/// atmosphere. Disk accretion is evaluated separately; this pass applies the
-/// stellar track exactly once and preserves the existing atmospheric mass ledger.
+/// Застосовує часову історію XUV-випромінювання та зоряного вітру до вже сформованої
+/// атмосфери. Акреція дискового газу враховується окремо; цей прохід один раз
+/// застосовує зоряний трек і зберігає наявний баланс атмосферної маси.
 pub fn apply_stellar_track_atmospheric_evolution(
     atmosphere: &mut AtmosphereEvolutionSnapshot,
     stellar_initial_mass_kg: f64,
@@ -305,8 +305,8 @@ pub fn apply_stellar_track_atmospheric_evolution(
         neutron_star_surface_field_tesla: None,
     });
     let initial_track = track_at(start_age_seconds)?;
-    // Preserve the star-birth model's calibrated luminosity at the beginning
-    // of planetary evolution, then apply the stellar track's relative change.
+    // Зберігаємо калібровану світність зорі на початку планетної еволюції,
+// а надалі застосовуємо відносну зміну, задану зоряним треком.
     let luminosity_scale = stellar_initial_luminosity_w / initial_track.luminosity_w;
     let xuv_saturation_luminosity_w = stellar_initial_luminosity_w * 1.0e-3;
     let saturation_seconds = estimate_xuv_saturation_duration_seconds(stellar_initial_mass_kg);
@@ -341,9 +341,9 @@ pub fn apply_stellar_track_atmospheric_evolution(
             track.luminosity_w * luminosity_scale * 0.7
                 / (16.0 * PI * SIGMA * semi_major_axis_m.powi(2))
         ).max(0.0).powf(0.25);
-        // The condensed-material EOS is not valid for vaporized-rock regimes.
-        // Keep the radiative value for escape, but bound the solid/interior
-        // boundary temperature to the calibrated condensed-EOS domain.
+        // Рівняння стану конденсованої речовини не описує режим випаровування порід.
+// Радіаційну температуру зберігаємо для оцінки втечі, а температуру межі
+// твердої оболонки обмежуємо каліброваною областю застосовності цього EOS.
         let escape_temperature_k = radiative_equilibrium_temperature_k.max(1.0);
         let equilibrium_temperature = radiative_equilibrium_temperature_k.clamp(1.0, 6_000.0);
         condensed_temperature_capped |= radiative_equilibrium_temperature_k > 6_000.0;

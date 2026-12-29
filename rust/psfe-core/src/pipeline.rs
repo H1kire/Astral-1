@@ -1469,6 +1469,7 @@ fn run_formation_pipeline_internal(
         .collect::<std::collections::BTreeMap<_, _>>();
     let planetary_post_processing_input = PlanetaryPostProcessingInput {
         stellar_mass_kg: request.star.mass_kg,
+        stellar_metallicity_solar: request.star.metallicity_solar,
         stellar_luminosity_w: request.star.luminosity_w,
         stellar_age_at_start_seconds: request.scenario.solid_growth_duration_seconds,
         endpoint_age_seconds: request.scenario.endpoint_age_seconds,
@@ -1483,20 +1484,38 @@ fn run_formation_pipeline_internal(
     let mut planetary_post_processing =
         post_process_planetary_system(&planetary_post_processing_input)?;
 
-    // Transfer planets whose post-loss periastron enters the stellar photosphere.
-    let stellar_radius_m = stellar_track.radius_m.unwrap_or(0.0);
-    let stellar_orbit_factor = stellar_orbit_response.get("semiMajorAxisFactor")
-        .and_then(serde_json::Value::as_f64)
-        .or(stellar_evolution.adiabatic_orbit_expansion_factor)
-        .unwrap_or(1.0);
-    let stellar_orbit_unbound = stellar_orbit_response.get("bound")
-        .and_then(serde_json::Value::as_bool) == Some(false);
+    // Враховуємо максимальний радіус зорі після початку формування планет.
+    let stellar_track_at_planetary_start = evolve_stellar_track(&StellarTrackInput {
+        id: format!("{}-engulfment-reference", request.star.id),
+        initial_mass_kg: request.star.mass_kg,
+        age_seconds: planetary_post_processing_input.stellar_age_at_start_seconds,
+        metallicity_solar: Some(request.star.metallicity_solar),
+        neutron_star_birth_period_seconds: None,
+        neutron_star_surface_field_tesla: None,
+    })?;
+    let maximum_radius_is_after_planetary_start =
+        stellar_track.maximum_radius_age_seconds
+            >= planetary_post_processing_input.stellar_age_at_start_seconds;
+    let stellar_radius_m = if maximum_radius_is_after_planetary_start {
+        stellar_track.maximum_radius_m
+    } else {
+        stellar_track_at_planetary_start.radius_m.unwrap_or(0.0)
+    };
+    let stellar_mass_at_maximum_radius_kg = if maximum_radius_is_after_planetary_start {
+        stellar_track.stellar_mass_at_maximum_radius_kg
+    } else {
+        stellar_track_at_planetary_start.current_mass_kg
+    };
+    let stellar_orbit_factor = if stellar_mass_at_maximum_radius_kg > 0.0 {
+        stellar_track_at_planetary_start.current_mass_kg / stellar_mass_at_maximum_radius_kg
+    } else { 1.0 };
     let mut engulfed_planet_ids = Vec::new();
     let mut engulfed_planet_mass_kg = 0.0;
     let mut engulfed_solid_mass_kg = 0.0;
     let mut engulfed_nebular_gas_kg = 0.0;
     let mut engulfed_cpd_gas_kg = 0.0;
-    if stellar_radius_m > 0.0 && !stellar_orbit_unbound {
+    let mut engulfed_cpd_energy_j = 0.0;
+    if stellar_radius_m > 0.0 {
         for body in &planetary_post_processing.bodies {
             let periastron = body.semi_major_axis_m * stellar_orbit_factor
                 * (1.0 - body.eccentricity);
@@ -1506,6 +1525,7 @@ fn run_formation_pipeline_internal(
                 engulfed_solid_mass_kg += body.solid_mass_kg;
                 engulfed_nebular_gas_kg += body.nebular_gas_captured_kg;
                 engulfed_cpd_gas_kg += body.circumplanetary_gas_accreted_kg;
+                engulfed_cpd_energy_j += body.circumplanetary_accretion_energy_j;
             }
         }
     }
@@ -1518,13 +1538,16 @@ fn run_formation_pipeline_internal(
             (planetary_post_processing.total_final_mass_kg - engulfed_planet_mass_kg).max(0.0);
         planetary_post_processing.total_gas_captured_kg =
             (planetary_post_processing.total_gas_captured_kg
-                - engulfed_nebular_gas_kg - engulfed_cpd_gas_kg).max(0.0);
+                - engulfed_nebular_gas_kg).max(0.0);
         planetary_post_processing.total_circumplanetary_gas_accreted_kg =
             (planetary_post_processing.total_circumplanetary_gas_accreted_kg
                 - engulfed_cpd_gas_kg).max(0.0);
+        planetary_post_processing.total_circumplanetary_accretion_energy_j =
+            (planetary_post_processing.total_circumplanetary_accretion_energy_j
+                - engulfed_cpd_energy_j).max(0.0);
         planetary_post_processing.mass_transferred_to_star_kg += engulfed_planet_mass_kg;
         planetary_post_processing.caveats.push(format!(
-            "{} planet(s) engulfed by the evolved stellar photosphere; {:.6e} kg transferred into the stellar mass reservoir.",
+            "{} планет поглинуто під час еволюції фотосфери зорі; {:.6e} кг перенесено до зоряного резервуара маси.",
             engulfed_planet_ids.len(), engulfed_planet_mass_kg
         ));
         stellar_track.current_mass_kg += engulfed_planet_mass_kg;
@@ -1901,6 +1924,12 @@ fn run_formation_pipeline_internal(
     crate::planetary_postprocessing::apply_circumplanetary_gas_accretion(
         &mut planetary_post_processing, &cpd_gas_by_parent,
     )?;
+    planetary_post_processing.total_circumplanetary_gas_accreted_kg =
+        planetary_post_processing.bodies.iter()
+            .map(|body| body.circumplanetary_gas_accreted_kg).sum();
+    planetary_post_processing.total_circumplanetary_accretion_energy_j =
+        planetary_post_processing.bodies.iter()
+            .map(|body| body.circumplanetary_accretion_energy_j).sum();
 
     let captured_cpd_gas_kg = satellite_systems.total_captured_gas_mass_kg;
     let unprocessed_cpd_gas_kg = (captured_cpd_gas_kg - auto_gas_initial_kg).max(0.0);

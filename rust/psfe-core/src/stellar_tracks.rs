@@ -85,7 +85,7 @@ pub struct StellarTrackSnapshot {
     pub id: String,
     pub initial_mass_kg: f64,
     pub current_mass_kg: f64,
-    /// Remaining planetary mass accreted after the stellar track endpoint.
+    /// Маса планет, поглинутих зорею після розрахунку зоряного треку.
     #[serde(default)]
     pub engulfed_planet_mass_kg: f64,
     pub age_seconds: f64,
@@ -94,6 +94,12 @@ pub struct StellarTrackSnapshot {
     pub stage_progress: f64,
     pub remnant: StellarTrackRemnant,
     pub radius_m: Option<f64>,
+    /// Максимальний радіус фотосфери від початку еволюції до поточного віку.
+    pub maximum_radius_m: f64,
+    /// Вік зорі, у якому було досягнуто максимального радіуса.
+    pub maximum_radius_age_seconds: f64,
+    /// Маса зорі в епоху досягнення максимального радіуса.
+    pub stellar_mass_at_maximum_radius_kg: f64,
     pub luminosity_w: f64,
     pub effective_temperature_k: Option<f64>,
     pub surface_gravity_m_per_s2: Option<f64>,
@@ -193,6 +199,33 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let end_life = phases.last().map(|p| p.end).unwrap_or(tms);
     let current_phase = phases.iter().find(|p| input.age_seconds >= p.start && input.age_seconds < p.end);
     let progress = current_phase.map(|p| clamp((input.age_seconds - p.start) / (p.end - p.start), 0.0, 1.0)).unwrap_or(0.0);
+    let mut maximum_radius_m = rms;
+    let mut maximum_radius_age_seconds = 0.0;
+    let mut stellar_mass_at_maximum_radius_kg = m0 * M_SUN;
+    let mut completed_mass_loss_fraction = 0.0_f64;
+    for phase in &phases {
+        if input.age_seconds < phase.start { break; }
+        let sampled_age = input.age_seconds.min(phase.end);
+        let phase_fraction = clamp(
+            (sampled_age - phase.start) / (phase.end - phase.start), 0.0, 1.0,
+        );
+        let smooth_fraction = phase_fraction * phase_fraction * (3.0 - 2.0 * phase_fraction);
+        let candidate_radius = rms * (1.0 + (phase.radius_factor - 1.0) * smooth_fraction);
+        let candidate_mass_loss = (
+            completed_mass_loss_fraction + phase.mass_loss_fraction * smooth_fraction
+        ).clamp(0.0, 0.99);
+        let candidate_mass = m0 * (1.0 - candidate_mass_loss) * M_SUN;
+        if candidate_radius > maximum_radius_m {
+            maximum_radius_m = candidate_radius;
+            maximum_radius_age_seconds = sampled_age;
+            stellar_mass_at_maximum_radius_kg = candidate_mass;
+        }
+        if input.age_seconds >= phase.end {
+            completed_mass_loss_fraction += phase.mass_loss_fraction;
+        } else {
+            break;
+        }
+    }
     let mut mass = m0;
     let mut radius = rms;
     let mut luminosity = lms;
@@ -300,7 +333,9 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         id: input.id.clone(), initial_mass_kg: input.initial_mass_kg, current_mass_kg: final_mass,
         engulfed_planet_mass_kg: 0.0,
         age_seconds: input.age_seconds, metallicity_solar: z, stage, stage_progress: progress,
-        remnant, radius_m, luminosity_w: luminosity, effective_temperature_k: teff,
+        remnant, radius_m, maximum_radius_m, maximum_radius_age_seconds,
+        stellar_mass_at_maximum_radius_kg,
+        luminosity_w: luminosity, effective_temperature_k: teff,
         surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
         estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
         pre_collapse_mass_kg,
@@ -453,6 +488,28 @@ pub fn assess_planetary_body_environment(track: &StellarTrackSnapshot, planet: &
     Ok(result)
 }
 
+
+
+#[cfg(test)]
+mod stellar_historical_radius_tests {
+    use super::*;
+
+    #[test]
+    fn white_dwarf_track_retains_historical_giant_radius_and_mass() {
+        let track = evolve_stellar_track(&StellarTrackInput {
+            id: "solar-historical-radius".into(),
+            initial_mass_kg: M_SUN,
+            age_seconds: 13.0e9 * YEAR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        assert_eq!(track.stage, StellarTrackStage::WhiteDwarf);
+        assert!(track.maximum_radius_m > 100.0 * 6.957e8);
+        assert!(track.maximum_radius_age_seconds < track.age_seconds);
+        assert!(track.stellar_mass_at_maximum_radius_kg > track.current_mass_kg);
+    }
+}
 
 #[cfg(test)]
 mod stellar_luminosity_scale_tests {
