@@ -17,6 +17,8 @@ const M_SUN:f64=1.98847e30;
 
 /// Approximate XUV saturation lifetime from observed stellar-mass activity bins.
 /// Solar-like stars: 100 Myr; early M dwarfs: ~470-500 Myr; mid/late M dwarfs: ~2.3 Gyr.
+/// M-dwarf anchors follow the broad X-UV activity-age relation in Engle,
+/// "Living with a Red Dwarf" (doi:10.3847/1538-4357/ad0840).
 /// The interpolation is deliberately coarse and does not resolve initial rotation.
 pub fn estimate_xuv_saturation_duration_seconds(stellar_mass_kg:f64)->f64{
  let mass_solar=(stellar_mass_kg/M_SUN).clamp(0.01,3.0);
