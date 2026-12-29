@@ -220,13 +220,13 @@ fn main_sequence_wind_rate_msun_per_year(
     let cool_log_rate = -6.688
         + 2.210 * (l / 1.0e5).log10()
         - 1.339 * (m / 30.0).log10()
-        - 1.601 * (1.3 / 2.0).log10()
+        - 1.601 * (1.3_f64 / 2.0_f64).log10()
         + 1.07 * (effective_temperature_k / 20_000.0).log10()
         + 0.85 * z.log10();
     let hot_log_rate = -6.697
         + 2.194 * (l / 1.0e5).log10()
         - 1.313 * (m / 30.0).log10()
-        - 1.226 * (2.6 / 2.0).log10()
+        - 1.226 * (2.6_f64 / 2.0_f64).log10()
         + 0.933 * (effective_temperature_k / 40_000.0).log10()
         - 10.92 * (effective_temperature_k / 40_000.0).log10().powi(2)
         + 0.85 * z.log10();
@@ -1247,7 +1247,7 @@ mod main_sequence_wind_tests {
     fn massive_main_sequence_stars_lose_mass_through_vink_winds() {
         let star = track(40.0, 1.0, 0.5);
         assert!(star.current_mass_kg < 40.0 * M_SUN);
-        assert!(star.wind_mass_loss_rate_kg_s > 0.0);
+        assert!(star.wind_mass_loss_rate_kg_per_second > 0.0);
         assert!(star.wind_regime.contains("vink"));
     }
 
