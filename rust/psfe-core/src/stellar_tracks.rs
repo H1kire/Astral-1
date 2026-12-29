@@ -285,7 +285,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     }
     let final_mass = mass * M_SUN;
     let radius_m = if radius > 0.0 { Some(radius) } else { None };
-    let teff = radius_m.map(|r| teff(luminosity * L_SUN, r));
+    let teff = radius_m.map(|r| teff(luminosity, r));
     let gravity = radius_m.map(|r| G * final_mass / (r * r));
     let elapsed_wind = if input.age_seconds > tms { (input.age_seconds - tms).min((end_life - tms).max(0.0)) } else { 0.0 };
     let mass_lost = (input.initial_mass_kg - final_mass).max(0.0);
@@ -300,7 +300,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         id: input.id.clone(), initial_mass_kg: input.initial_mass_kg, current_mass_kg: final_mass,
         engulfed_planet_mass_kg: 0.0,
         age_seconds: input.age_seconds, metallicity_solar: z, stage, stage_progress: progress,
-        remnant, radius_m, luminosity_w: luminosity * L_SUN, effective_temperature_k: teff,
+        remnant, radius_m, luminosity_w: luminosity, effective_temperature_k: teff,
         surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
         estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
         pre_collapse_mass_kg,
@@ -451,6 +451,29 @@ pub fn assess_planetary_body_environment(track: &StellarTrackSnapshot, planet: &
         result["atmosphericEscape"] = serde_json::json!("not-evaluated-atmosphere-inventory-unavailable");
     }
     Ok(result)
+}
+
+
+#[cfg(test)]
+mod stellar_luminosity_scale_tests {
+    use super::*;
+
+    #[test]
+    fn solar_track_luminosity_is_converted_to_watts_exactly_once() {
+        let track = evolve_stellar_track(&StellarTrackInput {
+            id: "solar-luminosity-scale".into(),
+            initial_mass_kg: M_SUN,
+            age_seconds: 1.0e6 * YEAR,
+            metallicity_solar: Some(1.0),
+            neutron_star_birth_period_seconds: None,
+            neutron_star_surface_field_tesla: None,
+        }).unwrap();
+        let solar_ratio = track.luminosity_w / L_SUN;
+        assert!((0.9..=1.1).contains(&solar_ratio), "solar luminosity ratio={solar_ratio}");
+        let temperature = track.effective_temperature_k.unwrap();
+        assert!((5_500.0..=6_000.0).contains(&temperature),
+            "solar effective temperature={temperature}");
+    }
 }
 
 #[cfg(test)]
