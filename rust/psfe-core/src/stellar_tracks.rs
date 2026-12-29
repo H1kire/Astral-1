@@ -663,6 +663,8 @@ pub struct StellarDiskIrradiationSample {
     pub stage: StellarTrackStage,
     pub protostellar_accretion_active: bool,
     pub pre_main_sequence_active: bool,
+    pub stellar_mass_kg: f64,
+    pub accreted_mass_kg: f64,
     pub photospheric_luminosity_w: f64,
     pub accretion_luminosity_w: f64,
     pub disk_irradiating_luminosity_w: f64,
@@ -680,6 +682,9 @@ pub struct StellarDiskIrradiationHistory {
     pub prestellar_collapse_duration_seconds: f64,
     pub protostellar_accretion_duration_seconds: f64,
     pub pre_main_sequence_duration_seconds: f64,
+    pub initial_seed_mass_kg: f64,
+    pub final_assembled_mass_kg: f64,
+    pub average_stellar_mass_kg: f64,
     pub average_photospheric_luminosity_w: f64,
     pub average_accretion_luminosity_w: f64,
     pub average_disk_coupled_accretion_luminosity_w: f64,
@@ -720,6 +725,7 @@ pub fn build_stellar_disk_irradiation_history(
         .clamp(0.03e6 * YEAR, 0.5e6 * YEAR);
     let mut samples = Vec::with_capacity(sample_intervals + 1);
     let mut weighted_photospheric = 0.0;
+    let mut weighted_stellar_mass = 0.0;
     let accretion_disk_coupling_fraction = 0.10;
     let mut weighted_accretion = 0.0;
     let mut weighted_coupled_accretion = 0.0;
@@ -758,6 +764,7 @@ pub fn build_stellar_disk_irradiation_history(
             4.0
         };
         weighted_photospheric += weight * track.luminosity_w;
+        weighted_stellar_mass += weight * instantaneous_accretor_mass;
         weighted_accretion += weight * accretion_luminosity;
         weighted_coupled_accretion += weight * coupled_accretion_luminosity;
         weighted_total += weight * total_luminosity;
@@ -766,6 +773,8 @@ pub fn build_stellar_disk_irradiation_history(
             stage: track.stage,
             protostellar_accretion_active: age < accretion_duration,
             pre_main_sequence_active: track.stage == StellarTrackStage::PreMainSequence,
+            stellar_mass_kg: instantaneous_accretor_mass,
+            accreted_mass_kg: (instantaneous_accretor_mass - 0.1 * initial_mass_kg).max(0.0),
             photospheric_luminosity_w: track.luminosity_w,
             accretion_luminosity_w: accretion_luminosity,
             disk_irradiating_luminosity_w: total_luminosity,
@@ -776,6 +785,7 @@ pub fn build_stellar_disk_irradiation_history(
     }
     let simpson_denominator = 3.0 * sample_intervals as f64;
     let average_photospheric = weighted_photospheric / simpson_denominator;
+    let average_stellar_mass = weighted_stellar_mass / simpson_denominator;
     let average_accretion = weighted_accretion / simpson_denominator;
     let average_coupled_accretion = weighted_coupled_accretion / simpson_denominator;
     let average_luminosity = weighted_total / simpson_denominator;
@@ -790,6 +800,9 @@ pub fn build_stellar_disk_irradiation_history(
         prestellar_collapse_duration_seconds: prestellar_collapse_duration,
         protostellar_accretion_duration_seconds: accretion_duration,
         pre_main_sequence_duration_seconds: pms_duration,
+        initial_seed_mass_kg: 0.1 * initial_mass_kg,
+        final_assembled_mass_kg: initial_mass_kg,
+        average_stellar_mass_kg: average_stellar_mass,
         average_photospheric_luminosity_w: average_photospheric,
         average_accretion_luminosity_w: average_accretion,
         average_disk_coupled_accretion_luminosity_w: average_coupled_accretion,
@@ -801,6 +814,7 @@ pub fn build_stellar_disk_irradiation_history(
         samples,
         caveats: vec![
             "The disk receives time-averaged photospheric luminosity plus 10% geometric coupling of protostellar accretion luminosity; the remaining accretion radiation is not assumed to intercept the disk. The current radial/2D solvers still use a stationary irradiation boundary.".into(),
+            "The stellar mass grows from a 10% seed to the requested assembled mass using a smooth accretion prescription; the disk solver still uses a stationary central gravitational mass, so the time-varying stellar potential is not yet coupled to orbital dynamics.".into(),
             "Prestellar collapse and protostellar accretion overlap the early disk epoch; the accretion history is a smooth population-level prescription, not a resolved radiation-hydrodynamic accretion solution.".into(),
             "The pre-main-sequence luminosity/radius history is a reduced-order contraction track, not a resolved Hayashi/Henyey stellar-structure solution.".into(),
             "Accretion luminosity assumes material reaches the stellar surface; magnetic truncation, boundary-layer geometry and episodic bursts are not individually resolved.".into(),
@@ -822,6 +836,10 @@ mod stellar_disk_irradiation_tests {
         assert!(history.samples[0].protostellar_accretion_active);
         assert!(history.samples[0].pre_main_sequence_active);
         assert!(history.pre_main_sequence_duration_seconds > history.protostellar_accretion_duration_seconds);
+        assert!((history.samples[0].stellar_mass_kg - 0.1 * M_SUN).abs() < M_SUN * 1.0e-12);
+        assert!((history.samples.last().unwrap().stellar_mass_kg - M_SUN).abs() < M_SUN * 1.0e-12);
+        assert!(history.average_stellar_mass_kg > history.initial_seed_mass_kg);
+        assert!(history.average_stellar_mass_kg < history.final_assembled_mass_kg);
         assert!(history.average_luminosity_w > 0.0);
         assert!(history.initial_luminosity_w > history.final_luminosity_w);
         assert!(history.average_accretion_luminosity_w > 0.0);
