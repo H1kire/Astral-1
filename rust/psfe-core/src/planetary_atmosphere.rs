@@ -265,6 +265,68 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  ]})
 }
 
+
+#[cfg(test)]
+mod stellar_track_atmosphere_tests {
+    use super::*;
+
+    #[test]
+    fn evolving_solar_xuv_removes_hydrogen_and_closes_mass_ledger() {
+        let mut input = super::tests::input();
+        input.initial_atmosphere_mass_kg = 1.0e20;
+        input.initial_atmosphere_composition = AtmosphericSpeciesFractions {
+            hydrogen_helium: 1.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0,
+        };
+        input.solid_volatile_reservoir_kg = 0.0;
+        input.outgassing_fraction = 0.0;
+        input.disk_gas_available_kg = 0.0;
+        input.xuv_saturated_luminosity_w = 0.0;
+        input.stellar_age_at_start_seconds = 1.0e6 * YEAR;
+        input.evolution_duration_seconds = 99.0e6 * YEAR;
+        let mut atmosphere = evolve_planetary_atmosphere(&input).unwrap();
+        let initial_mass = atmosphere.atmospheric_mass_kg;
+        apply_stellar_track_atmospheric_evolution(
+            &mut atmosphere, M_SUN, 0.1 * 1.496e11, 6.371e6,
+            input.stellar_age_at_start_seconds,
+            input.stellar_age_at_start_seconds + input.evolution_duration_seconds,
+            1.0, 64,
+        ).unwrap();
+        assert!(atmosphere.mass_escaped_kg > 0.0);
+        assert!(atmosphere.atmospheric_mass_kg < initial_mass);
+        assert!(atmosphere.mass_conservation_error_kg.abs()
+            / atmosphere.final_planet_mass_kg < 1.0e-10);
+        assert_eq!(atmosphere.final_age_seconds,
+            input.stellar_age_at_start_seconds + input.evolution_duration_seconds);
+    }
+
+    #[test]
+    fn giant_phase_wind_is_coupled_to_atmospheric_escape() {
+        let mut input = super::tests::input();
+        input.initial_atmosphere_mass_kg = 1.0e22;
+        input.initial_atmosphere_composition = AtmosphericSpeciesFractions {
+            hydrogen_helium: 1.0, water_vapour: 0.0, carbon_dioxide: 0.0, nitrogen: 0.0,
+        };
+        input.solid_volatile_reservoir_kg = 0.0;
+        input.outgassing_fraction = 0.0;
+        input.disk_gas_available_kg = 0.0;
+        input.xuv_saturated_luminosity_w = 0.0;
+        input.stellar_age_at_start_seconds = 10.21e9 * YEAR;
+        input.evolution_duration_seconds = 80.0e6 * YEAR;
+        let mut atmosphere = evolve_planetary_atmosphere(&input).unwrap();
+        let initial_mass = atmosphere.atmospheric_mass_kg;
+        apply_stellar_track_atmospheric_evolution(
+            &mut atmosphere, M_SUN, 5.0 * 1.496e11, 6.371e6,
+            input.stellar_age_at_start_seconds,
+            input.stellar_age_at_start_seconds + input.evolution_duration_seconds,
+            1.0, 64,
+        ).unwrap();
+        assert!(atmosphere.mass_escaped_kg > 0.0);
+        assert!(atmosphere.atmospheric_mass_kg < initial_mass);
+        assert!(atmosphere.mass_conservation_error_kg.abs()
+            / atmosphere.final_planet_mass_kg < 1.0e-10);
+    }
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;
