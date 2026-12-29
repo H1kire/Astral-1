@@ -1640,7 +1640,7 @@ mod adiabatic_orbit_epoch_tests {
             neutron_star_birth_period_seconds: None, neutron_star_surface_field_tesla: None,
         }).unwrap();
         let response = stellar_kick_orbit_response(
-            &track, "planet-a", 1.0e11, 0.1, M_SUN,
+            &track, "planet-a", 1.0e11, 0.1, 0.0, M_SUN,
         ).unwrap();
         let expected = M_SUN / track.current_mass_kg;
         assert_eq!(response["regime"], "adiabatic-stellar-wind");
