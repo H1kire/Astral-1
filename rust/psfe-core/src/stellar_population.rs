@@ -586,7 +586,13 @@ fn formation_request(spec: &StarSpec) -> FormationRequest {
             disk_lifetime_seconds: spec.disk_lifetime_seconds,
             solid_growth_duration_seconds: 5.0e5 * YEAR,
             embryo_accretion_duration_seconds: 2.5e6 * YEAR,
-            endpoint_age_seconds: (4.567e9 * YEAR - spec.formation_time_offset_seconds).max(0.0),
+            // The default preserves the solar-age baseline. Large-cloud experiments can
+            // request a different absolute age through an explicit CI/runtime override.
+            endpoint_age_seconds: (std::env::var("PSFE_STELLAR_POPULATION_ENDPOINT_AGE_YEARS")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|age| age.is_finite() && (1.0e6..=2.0e10).contains(age))
+                .unwrap_or(4.567e9) * YEAR - spec.formation_time_offset_seconds).max(0.0),
             encounter_integration_seconds: 1.0e8,
             maximum_embryos: 48,
         },
