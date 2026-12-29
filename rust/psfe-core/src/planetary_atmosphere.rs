@@ -56,6 +56,7 @@ pub struct AtmosphericMassInventory { pub hydrogen_helium_kg:f64,pub water_vapou
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct AtmosphericHistoryFrame { pub elapsed_time_seconds:f64,pub atmospheric_mass_kg:f64,pub surface_pressure_pa:f64,pub xuv_luminosity_w:f64,pub gas_captured_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64,pub envelope_to_core_mass_ratio:f64,pub runaway_active:bool }
+fn default_xuv_saturation_duration_seconds()->f64{100.0e6*YEAR}
 #[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
 pub struct AtmosphereEvolutionSnapshot {
@@ -63,7 +64,10 @@ pub struct AtmosphereEvolutionSnapshot {
  pub gas_envelope_mass_kg:f64,pub secondary_atmosphere_mass_kg:f64,pub species_mass_kg:AtmosphericMassInventory,
  pub gas_captured_kg:f64,pub runaway_gas_captured_kg:f64,pub runaway_accretion_started:bool,pub critical_core_mass_kg:f64,pub runaway_start_time_seconds:Option<f64>,pub final_envelope_opacity_factor:f64,pub outgassing_fraction:f64,pub outgassed_volatile_mass_kg:f64,pub mass_escaped_kg:f64,pub mass_stripped_by_impact_kg:f64,
  pub mass_conservation_error_kg:f64,pub equilibrium_temperature_k:f64,pub surface_pressure_pa:f64,
- pub atmospheric_scale_height_m:f64,pub mean_molecular_mass_kg:f64,pub jeans_parameter:AtmosphericSpeciesFractions,
+ pub atmospheric_scale_height_m:f64,pub mean_molecular_mass_kg:f64,
+ #[serde(default = "default_xuv_saturation_duration_seconds")]
+ pub xuv_saturation_duration_seconds:f64,
+ pub jeans_parameter:AtmosphericSpeciesFractions,
  pub history:Vec<AtmosphericHistoryFrame>,pub integration_step_count:usize,pub caveats:Vec<String>
 }
 fn positive(x:f64,n:&str)->Result<(),String>{if !x.is_finite()||x<=0.0{Err(format!("{n} must be finite and positive."))}else{Ok(())}}
@@ -246,10 +250,10 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  let final_opacity_factor=envelope_opacity_factor(&a);
  let accounted=i.solid_mass_kg+i.initial_atmosphere_mass_kg+captured-escaped-stripped;
  let secondary=a.water_vapour_kg+a.carbon_dioxide_kg+a.nitrogen_kg;
- Ok(AtmosphereEvolutionSnapshot{id:i.id.clone(),final_age_seconds:i.stellar_age_at_start_seconds+i.evolution_duration_seconds,solid_mass_kg:solid,final_planet_mass_kg:pm,atmospheric_mass_kg:am,gas_envelope_mass_kg:a.hydrogen_helium_kg,secondary_atmosphere_mass_kg:secondary,species_mass_kg:a.clone(),gas_captured_kg:captured,runaway_gas_captured_kg:runaway_captured,runaway_accretion_started:runaway_start.is_some(),critical_core_mass_kg,runaway_start_time_seconds:runaway_start,final_envelope_opacity_factor:final_opacity_factor,outgassing_fraction:i.outgassing_fraction,outgassed_volatile_mass_kg:outgas,mass_escaped_kg:escaped,mass_stripped_by_impact_kg:stripped,mass_conservation_error_kg:accounted-(solid+am),equilibrium_temperature_k:eq,surface_pressure_pa:pressure,atmospheric_scale_height_m:scale,mean_molecular_mass_kg:mean,jeans_parameter:jeans,history:hist,integration_step_count:steps,caveats:vec![
+ Ok(AtmosphereEvolutionSnapshot{id:i.id.clone(),final_age_seconds:i.stellar_age_at_start_seconds+i.evolution_duration_seconds,solid_mass_kg:solid,final_planet_mass_kg:pm,atmospheric_mass_kg:am,gas_envelope_mass_kg:a.hydrogen_helium_kg,secondary_atmosphere_mass_kg:secondary,species_mass_kg:a.clone(),gas_captured_kg:captured,runaway_gas_captured_kg:runaway_captured,runaway_accretion_started:runaway_start.is_some(),critical_core_mass_kg,runaway_start_time_seconds:runaway_start,final_envelope_opacity_factor:final_opacity_factor,outgassing_fraction:i.outgassing_fraction,outgassed_volatile_mass_kg:outgas,mass_escaped_kg:escaped,mass_stripped_by_impact_kg:stripped,mass_conservation_error_kg:accounted-(solid+am),equilibrium_temperature_k:eq,surface_pressure_pa:pressure,atmospheric_scale_height_m:scale,mean_molecular_mass_kg:mean,xuv_saturation_duration_seconds:sat,jeans_parameter:jeans,history:hist,integration_step_count:steps,caveats:vec![
  "The configured envelope/core ratio is the pre-runaway crossover threshold. Cores above the temperature-dependent critical mass may enter self-gravitating runaway growth, limited by local disk supply and the finite allocated gas reservoir.".into(),
  "Runaway cooling uses envelope-mass and volatile-opacity feedback; gas supply is additionally reduced as the growing planet deepens its disk gap. These are reduced-order closures, not a radiation-hydrodynamic or wavelength-resolved opacity solver.".into(),
- "Atmospheric escape is energy-limited with prescribed saturated XUV luminosity and power-law decay; recombination-limited and diffusion-limited regimes are omitted.".into(),
+ "XUV luminosity uses a saturated bolometric fraction and a coarse stellar-mass-dependent saturation lifetime; initial rotation dispersion, flares and separate X-ray/UV activity histories are not resolved. The post-saturation decline remains a power-law approximation.".into(),
  "The energy-limited rate sets the total escape ceiling, while species selectivity uses relative Jeans particle fluxes at the equilibrium temperature as an exobase proxy. Hydrodynamic crossover, diffusion-limited escape and an independently resolved upper-atmosphere temperature are not modeled; heavy-species retention is therefore a reduced-order screen.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
@@ -328,6 +332,10 @@ mod tests{
   assert!((mid_late_m/(2100.0e6*YEAR)-1.0).abs()<1.0e-12);
   assert_eq!(late_m,mid_late_m);
   assert!(solar<early_m&&early_m<mid_late_m);
+  let mut evolution=input();
+  evolution.xuv_saturation_duration_seconds=Some(mid_late_m);
+  let snapshot=evolve_planetary_atmosphere(&evolution).unwrap();
+  assert_eq!(snapshot.xuv_saturation_duration_seconds,mid_late_m);
  }
  #[test]fn rejects_bad_composition(){let mut i=input();i.initial_atmosphere_composition.nitrogen=0.5;assert!(evolve_planetary_atmosphere(&i).is_err());}
 }
