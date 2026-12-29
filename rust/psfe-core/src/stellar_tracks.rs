@@ -961,8 +961,8 @@ mod metallicity_dependent_phase_tests {
         let tms_metal_rich = hpt_main_sequence_lifetime_seconds(2.0, 3.0);
         let (_, t_bgb_solar) = hpt_main_sequence_timescales_seconds(2.0, 1.0);
         let (_, t_bgb_metal_rich) = hpt_main_sequence_timescales_seconds(2.0, 3.0);
-        let age_solar = t_bgb_solar + 1.0e-6 * tms_solar;
-        let age_metal_rich = t_bgb_metal_rich + 1.0e-6 * tms_metal_rich;
+        let age_solar = t_bgb_solar + 0.080 * tms_solar + 1.0e-6 * tms_solar;
+        let age_metal_rich = t_bgb_metal_rich + 0.080 * tms_metal_rich + 1.0e-6 * tms_metal_rich;
         let solar = evolve_stellar_track(&StellarTrackInput {
             id: "he-flash-solar".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_solar,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
