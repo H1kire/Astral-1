@@ -261,7 +261,7 @@ pub fn evolve_planetary_atmosphere(i:&AtmosphereEvolutionInput)->Result<Atmosphe
  "The energy-limited rate sets the total escape ceiling, while species selectivity uses relative Jeans particle fluxes at the equilibrium temperature as an exobase proxy. Hydrodynamic crossover, diffusion-limited escape and an independently resolved upper-atmosphere temperature are not modeled; heavy-species retention is therefore a reduced-order screen.".into(),
  "Outgassing is a bulk volatile fraction with an explicit species split; mantle melting, tectonics and time-dependent volcanic chemistry are not modeled.".into(),
  "Impact stripping is a single energy-coupling estimate; impact geometry, ejecta hydrodynamics, reaccretion and volatile chemistry are omitted.".into(),
- "Equilibrium temperature assumes global redistribution and supplied Bond albedo; greenhouse feedback, clouds and radiative transfer are omitted.".into()
+ "Equilibrium temperature uses the supplied bolometric stellar luminosity as a constant over the modeled interval and assumes global redistribution with a supplied Bond albedo. Pre-main-sequence luminosity evolution, stellar brightening and coupled climate feedback are not resolved; greenhouse feedback and wavelength-resolved radiative transfer are also omitted.".into()
  ]})
 }
 
