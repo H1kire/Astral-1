@@ -103,6 +103,15 @@ pub struct StellarTrackSnapshot {
     /// Маса зорі в епоху досягнення максимального радіуса.
     #[serde(default)]
     pub stellar_mass_at_maximum_radius_kg: f64,
+    /// Радіус зорі в епоху найбільшого впливу розширення орбіти на поглинання.
+    #[serde(default)]
+    pub maximum_engulfment_radius_m: f64,
+    /// Вік зорі в епоху найбільшого ефективного радіуса поглинання.
+    #[serde(default)]
+    pub maximum_engulfment_age_seconds: f64,
+    /// Маса зорі в епоху найбільшого ефективного радіуса поглинання.
+    #[serde(default)]
+    pub stellar_mass_at_maximum_engulfment_radius_kg: f64,
     pub luminosity_w: f64,
     pub effective_temperature_k: Option<f64>,
     pub surface_gravity_m_per_s2: Option<f64>,
@@ -205,6 +214,10 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let mut maximum_radius_m = rms;
     let mut maximum_radius_age_seconds = 0.0;
     let mut stellar_mass_at_maximum_radius_kg = m0 * M_SUN;
+    let mut maximum_engulfment_reach_kg_m = rms * m0 * M_SUN;
+    let mut maximum_engulfment_radius_m = rms;
+    let mut maximum_engulfment_age_seconds = 0.0;
+    let mut stellar_mass_at_maximum_engulfment_radius_kg = m0 * M_SUN;
     let mut completed_mass_loss_fraction = 0.0_f64;
     for phase in &phases {
         if input.age_seconds < phase.start { break; }
@@ -218,6 +231,14 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
             completed_mass_loss_fraction + phase.mass_loss_fraction * smooth_fraction
         ).clamp(0.0, 0.99);
         let candidate_mass = m0 * (1.0 - candidate_mass_loss) * M_SUN;
+        // Орбіта змінюється як 1/M зорі, тому для поглинання важливий добуток R*M.
+        let candidate_reach_kg_m = candidate_radius * candidate_mass;
+        if candidate_reach_kg_m > maximum_engulfment_reach_kg_m {
+            maximum_engulfment_reach_kg_m = candidate_reach_kg_m;
+            maximum_engulfment_radius_m = candidate_radius;
+            maximum_engulfment_age_seconds = sampled_age;
+            stellar_mass_at_maximum_engulfment_radius_kg = candidate_mass;
+        }
         if candidate_radius > maximum_radius_m {
             maximum_radius_m = candidate_radius;
             maximum_radius_age_seconds = sampled_age;
@@ -338,6 +359,8 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         age_seconds: input.age_seconds, metallicity_solar: z, stage, stage_progress: progress,
         remnant, radius_m, maximum_radius_m, maximum_radius_age_seconds,
         stellar_mass_at_maximum_radius_kg,
+        maximum_engulfment_radius_m, maximum_engulfment_age_seconds,
+        stellar_mass_at_maximum_engulfment_radius_kg,
         luminosity_w: luminosity, effective_temperature_k: teff,
         surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
         estimated_lifetime_seconds: estimated_lifetime, mass_lost_kg: mass_lost,
@@ -511,6 +534,9 @@ mod stellar_historical_radius_tests {
         assert!(track.maximum_radius_m > 100.0 * 6.957e8);
         assert!(track.maximum_radius_age_seconds < track.age_seconds);
         assert!(track.stellar_mass_at_maximum_radius_kg > track.current_mass_kg);
+        assert!(track.maximum_engulfment_radius_m > 100.0 * 6.957e8);
+        assert!(track.maximum_engulfment_age_seconds < track.age_seconds);
+        assert!(track.stellar_mass_at_maximum_engulfment_radius_kg > track.current_mass_kg);
     }
 }
 
