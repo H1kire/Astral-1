@@ -583,13 +583,13 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
 
     if current_phase.is_none() && input.age_seconds < t_pms {
         let fraction = (input.age_seconds / t_pms).clamp(0.0, 1.0);
-        let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        let contraction_progress = fraction.sqrt();
         progress = fraction;
         let initial_radius_factor = if m0 < 1.5 { 3.0 } else { 2.0 };
         let initial_luminosity_factor = if m0 < 1.5 { 2.5 } else { 1.8 };
         stage = StellarTrackStage::PreMainSequence;
-        radius = rzams * (initial_radius_factor - (initial_radius_factor - 1.0) * smooth);
-        luminosity = lzams * (initial_luminosity_factor - (initial_luminosity_factor - 1.0) * smooth);
+        radius = rzams * (initial_radius_factor - (initial_radius_factor - 1.0) * contraction_progress);
+        luminosity = lzams * (initial_luminosity_factor - (initial_luminosity_factor - 1.0) * contraction_progress);
         mass = m0 * M_SUN;
         wind_rate = 0.0;
         wind_regime = "pre-main-sequence-accretion-and-contraction-not-resolved".into();
@@ -665,7 +665,7 @@ pub struct StellarDiskIrradiationSample {
     pub pre_main_sequence_active: bool,
     pub photospheric_luminosity_w: f64,
     pub accretion_luminosity_w: f64,
-    pub total_irradiating_luminosity_w: f64,
+    pub disk_irradiating_luminosity_w: f64,
     pub accretion_rate_kg_per_second: f64,
     pub radius_m: Option<f64>,
     pub effective_temperature_k: Option<f64>,
@@ -682,6 +682,8 @@ pub struct StellarDiskIrradiationHistory {
     pub pre_main_sequence_duration_seconds: f64,
     pub average_photospheric_luminosity_w: f64,
     pub average_accretion_luminosity_w: f64,
+    pub average_disk_coupled_accretion_luminosity_w: f64,
+    pub accretion_disk_coupling_fraction: f64,
     pub average_luminosity_w: f64,
     pub initial_luminosity_w: f64,
     pub final_luminosity_w: f64,
@@ -718,7 +720,9 @@ pub fn build_stellar_disk_irradiation_history(
         .clamp(0.03e6 * YEAR, 0.5e6 * YEAR);
     let mut samples = Vec::with_capacity(sample_intervals + 1);
     let mut weighted_photospheric = 0.0;
+    let accretion_disk_coupling_fraction = 0.10;
     let mut weighted_accretion = 0.0;
+    let mut weighted_coupled_accretion = 0.0;
     let mut weighted_total = 0.0;
     for index in 0..=sample_intervals {
         let age = disk_lifetime_seconds * index as f64 / sample_intervals as f64;
@@ -744,7 +748,8 @@ pub fn build_stellar_disk_irradiation_history(
                 * accretion_rate / radius,
             _ => 0.0,
         };
-        let total_luminosity = track.luminosity_w + accretion_luminosity;
+        let coupled_accretion_luminosity = accretion_luminosity * accretion_disk_coupling_fraction;
+        let total_luminosity = track.luminosity_w + coupled_accretion_luminosity;
         let weight = if index == 0 || index == sample_intervals {
             1.0
         } else if index % 2 == 0 {
@@ -754,6 +759,7 @@ pub fn build_stellar_disk_irradiation_history(
         };
         weighted_photospheric += weight * track.luminosity_w;
         weighted_accretion += weight * accretion_luminosity;
+        weighted_coupled_accretion += weight * coupled_accretion_luminosity;
         weighted_total += weight * total_luminosity;
         samples.push(StellarDiskIrradiationSample {
             age_seconds: age,
@@ -762,7 +768,7 @@ pub fn build_stellar_disk_irradiation_history(
             pre_main_sequence_active: track.stage == StellarTrackStage::PreMainSequence,
             photospheric_luminosity_w: track.luminosity_w,
             accretion_luminosity_w: accretion_luminosity,
-            total_irradiating_luminosity_w: total_luminosity,
+            disk_irradiating_luminosity_w: total_luminosity,
             accretion_rate_kg_per_second: accretion_rate,
             radius_m: track.radius_m,
             effective_temperature_k: track.effective_temperature_k,
@@ -771,8 +777,9 @@ pub fn build_stellar_disk_irradiation_history(
     let simpson_denominator = 3.0 * sample_intervals as f64;
     let average_photospheric = weighted_photospheric / simpson_denominator;
     let average_accretion = weighted_accretion / simpson_denominator;
+    let average_coupled_accretion = weighted_coupled_accretion / simpson_denominator;
     let average_luminosity = weighted_total / simpson_denominator;
-    if [average_photospheric, average_accretion, average_luminosity]
+    if [average_photospheric, average_accretion, average_coupled_accretion, average_luminosity]
         .iter().any(|value| !value.is_finite() || *value <= 0.0) {
         return Err("Stellar disk irradiation integration produced invalid luminosity.".into());
     }
@@ -785,13 +792,15 @@ pub fn build_stellar_disk_irradiation_history(
         pre_main_sequence_duration_seconds: pms_duration,
         average_photospheric_luminosity_w: average_photospheric,
         average_accretion_luminosity_w: average_accretion,
+        average_disk_coupled_accretion_luminosity_w: average_coupled_accretion,
+        accretion_disk_coupling_fraction,
         average_luminosity_w: average_luminosity,
-        initial_luminosity_w: samples.first().unwrap().total_irradiating_luminosity_w,
-        final_luminosity_w: samples.last().unwrap().total_irradiating_luminosity_w,
+        initial_luminosity_w: samples.first().unwrap().disk_irradiating_luminosity_w,
+        final_luminosity_w: samples.last().unwrap().disk_irradiating_luminosity_w,
         integration_method: format!("composite-simpson-rule-{sample_intervals}-intervals"),
         samples,
         caveats: vec![
-            "The disk receives a time-averaged photospheric plus protostellar accretion luminosity; the current radial/2D disk solvers still use a stationary irradiation boundary rather than evolving temperature in every substep.".into(),
+            "The disk receives time-averaged photospheric luminosity plus 10% geometric coupling of protostellar accretion luminosity; the remaining accretion radiation is not assumed to intercept the disk. The current radial/2D solvers still use a stationary irradiation boundary.".into(),
             "Prestellar collapse and protostellar accretion overlap the early disk epoch; the accretion history is a smooth population-level prescription, not a resolved radiation-hydrodynamic accretion solution.".into(),
             "The pre-main-sequence luminosity/radius history is a reduced-order contraction track, not a resolved Hayashi/Henyey stellar-structure solution.".into(),
             "Accretion luminosity assumes material reaches the stellar surface; magnetic truncation, boundary-layer geometry and episodic bursts are not individually resolved.".into(),
@@ -816,7 +825,10 @@ mod stellar_disk_irradiation_tests {
         assert!(history.average_luminosity_w > 0.0);
         assert!(history.initial_luminosity_w > history.final_luminosity_w);
         assert!(history.average_accretion_luminosity_w > 0.0);
-        assert!(history.average_luminosity_w > history.average_photospheric_luminosity_w);
+        assert!(history.average_disk_coupled_accretion_luminosity_w > 0.0);
+        assert!((history.average_luminosity_w - history.average_photospheric_luminosity_w
+            - history.average_disk_coupled_accretion_luminosity_w).abs()
+            < history.average_luminosity_w * 1.0e-12);
     }
 
     #[test]
