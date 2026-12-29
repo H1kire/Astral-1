@@ -2385,7 +2385,7 @@ fn run_formation_pipeline_internal(
                 "stellarMassLossOrbitResponse": body_stellar_orbit_response,
                 "bound": body_stellar_orbit_response.get("bound").cloned().unwrap_or(serde_json::Value::Null),
                 "eccentricity": if orbit_unresolved { None::<f64> } else { Some(final_eccentricity) },
-                "inclinationRad": if orbit_unresolved { None::<f64> } else { Some(final_inclination_rad }
+                "inclinationRad": if orbit_unresolved { None::<f64> } else { Some(final_inclination_rad) }
             },
             "solidComposition": body.solid_composition,
             "mineralogicalComposition": mineralogical_composition,
