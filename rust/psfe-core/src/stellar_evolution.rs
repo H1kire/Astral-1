@@ -182,7 +182,7 @@ pub fn evolve_star_to_endpoint(
 
     if age < main_sequence_lifetime_seconds {
         // Remains on the main sequence at the requested epoch.
-    } else if initial_mass_solar >= 8.0 {
+    } else if initial_mass_solar >= 7.0 {
         let supergiant_duration = 0.05 * main_sequence_lifetime_seconds;
         if age < main_sequence_lifetime_seconds + supergiant_duration {
             let progress = clamp(
