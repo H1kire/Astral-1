@@ -176,11 +176,11 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         let blue = 0.012 * tms;
         let red = 0.018 * tms;
         let wr = (0.012 * tms * z.powf(-0.2)).max(0.004 * tms);
-        phases.push(Phase { stage: StellarTrackStage::BlueSupergiant, start: t, end: t + blue, radius_factor: 18.0, luminosity_factor: 25.0, mass_loss_fraction: 0.04 }); t += blue;
-        phases.push(Phase { stage: StellarTrackStage::RedSupergiant, start: t, end: t + red, radius_factor: 700.0, luminosity_factor: 9000.0, mass_loss_fraction: 0.18 }); t += red;
+        phases.push(Phase { stage: StellarTrackStage::BlueSupergiant, start: t, end: t + blue, radius_factor: 4.5, luminosity_factor: 2.5, mass_loss_fraction: 0.04 }); t += blue;
+        phases.push(Phase { stage: StellarTrackStage::RedSupergiant, start: t, end: t + red, radius_factor: 120.0, luminosity_factor: 4.0, mass_loss_fraction: 0.18 }); t += red;
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::WolfRayetOnset, age_seconds: t, description: "Strong winds and/or envelope stripping expose hot helium-rich layers; Wolf-Rayet-like state.".into() });
-        phases.push(Phase { stage: StellarTrackStage::WolfRayet, start: t, end: t + wr, radius_factor: 2.5, luminosity_factor: 12_000.0, mass_loss_fraction: 0.22 }); t += wr;
-        phases.push(Phase { stage: StellarTrackStage::CoreCollapse, start: t, end: t + 0.001 * tms, radius_factor: 0.01, luminosity_factor: 1.0e7, mass_loss_fraction: 0.0 });
+        phases.push(Phase { stage: StellarTrackStage::WolfRayet, start: t, end: t + wr, radius_factor: 1.5, luminosity_factor: 5.0, mass_loss_fraction: 0.22 }); t += wr;
+        phases.push(Phase { stage: StellarTrackStage::CoreCollapse, start: t, end: t + 100.0 * 86400.0, radius_factor: 0.01, luminosity_factor: 1.0e7, mass_loss_fraction: 0.0 });
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::CoreCollapseSupernova, age_seconds: t, description: "Core-collapse supernova / collapse endpoint. Explosion energy is an order-of-magnitude canonical value, not a resolved explosion calculation.".into() });
         if m0 < 25.0 {
             events.push(StellarTrackEvent { kind: StellarTrackEventKind::NeutronStarFormation, age_seconds: t + 0.001 * tms, description: "Compact neutron-star remnant; pulsar or magnetar label requires spin and magnetic-field information.".into() });

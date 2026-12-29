@@ -490,18 +490,6 @@ mod wasm_api {
         serde_json::to_string(&result)
             .map_err(|error| JsValue::from_str(&format!("Could not serialize stellar-evolution snapshot: {error}")))
     }
-    
-    /// Evolve a star along its extended semi-analytic track.
-    #[wasm_bindgen]
-    pub fn evolve_stellar_track_json(input_json: &str) -> Result<String, JsValue> {
-        let input: crate::stellar_tracks::StellarTrackInput = serde_json::from_str(input_json)
-            .map_err(|error| JsValue::from_str(&format!("Invalid stellar-track input: {error}")))?;
-        let result = crate::stellar_tracks::evolve_stellar_track(&input)
-            .map_err(|error| JsValue::from_str(&error))?;
-        serde_json::to_string(&result)
-            .map_err(|error| JsValue::from_str(&format!("Could not serialize stellar-track snapshot: {error}")))
-    }
-
 
     #[wasm_bindgen]
     pub fn create_body_material_inventory_json(input_json: &str) -> Result<String, JsValue> {

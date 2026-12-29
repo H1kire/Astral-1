@@ -41,8 +41,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test stellar evolution track acceptance
+      - name: Test stellar evolution track unit suite
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib stellar_tracks::tests -- --nocapture
+      - name: Test stellar evolution mass-metallicity acceptance grid
+        run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test stellar_evolution_acceptance -- --nocapture
       - name: Test complete Rust collision-to-population evolution
         run: cargo test --manifest-path rust/psfe-core/Cargo.toml --test small_body_population_evolution_acceptance -- --nocapture
       - uses: actions/setup-node@v7

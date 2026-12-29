@@ -26,6 +26,7 @@ pub enum StellarEndpointState {
     WhiteDwarf,
     NeutronStar,
     BlackHole,
+    CompactRemnantExcluded,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub enum StellarRemnant {
     WhiteDwarf,
     NeutronStar,
     BlackHole,
+    ExcludedCompactRemnant,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -207,18 +209,15 @@ pub fn evolve_star_to_endpoint(
             mass_loss_regime = StellarMassLossRegime::Impulsive;
             adiabatic_orbit_expansion_factor = None;
         } else {
-            final_state = StellarEndpointState::BlackHole;
-            remnant = StellarRemnant::BlackHole;
-            final_mass_kg = clamp(
-                0.2 * input.initial_mass_kg,
-                3.0 * SOLAR_MASS_KG,
-                0.5 * input.initial_mass_kg,
-            );
-            final_radius_m =
-                2.0 * GRAVITATIONAL_CONSTANT * final_mass_kg / SPEED_OF_LIGHT.powi(2);
-            final_luminosity_w = SOLAR_LUMINOSITY_W * 1.0e-12;
-            mass_loss_regime = StellarMassLossRegime::Impulsive;
-            adiabatic_orbit_expansion_factor = None;
+            // Compact remnants above the current neutron-star mass branch are
+            // deliberately excluded; do not synthesize a black-hole object.
+            final_state = StellarEndpointState::CompactRemnantExcluded;
+            remnant = StellarRemnant::ExcludedCompactRemnant;
+            final_mass_kg = input.initial_mass_kg;
+            final_radius_m = initial_radius_m;
+            final_luminosity_w = initial_luminosity_w;
+            mass_loss_regime = StellarMassLossRegime::None;
+            adiabatic_orbit_expansion_factor = Some(1.0);
         }
     } else {
         let subgiant_duration = 0.01 * main_sequence_lifetime_seconds;
@@ -311,7 +310,7 @@ pub fn evolve_star_to_endpoint(
             "Main-sequence luminosity, radius and lifetime use broad mass-metallicity power-law fits, not a calibrated stellar-evolution track library.".into(),
             "Subgiant and giant durations, luminosity/radius expansion and giant-branch mass loss are parameterized phase approximations.".into(),
             "White-dwarf masses use a simple initial-final mass relation; cooling luminosity and radius are approximate.".into(),
-            "Core-collapse remnants use fixed neutron-star mass/radius or a simple black-hole mass fraction; fallback, binary interaction and detailed supernova physics are omitted.".into(),
+            "Core-collapse neutron stars use a representative mass/radius; higher-mass compact remnants are explicitly excluded rather than modelled as black holes.".into(),
             "Low/intermediate-mass isotropic winds are treated as adiabatic for planetary orbits. Core-collapse mass loss is treated as impulsive; natal kicks are not modeled.".into(),
             "The model assumes a single isolated star and does not include rotation, magnetic braking, binary mass transfer, mergers or detailed composition-dependent tracks.".into(),
         ],
@@ -368,9 +367,10 @@ mod tests {
         assert!(neutron_star.adiabatic_orbit_expansion_factor.is_none());
 
         let black_hole = evolve_star_to_endpoint(&input(30.0, 13.0)).unwrap();
-        assert_eq!(black_hole.final_state, StellarEndpointState::BlackHole);
-        assert_eq!(black_hole.remnant, StellarRemnant::BlackHole);
-        assert!((black_hole.final_mass_kg / SOLAR_MASS_KG - 6.0).abs() < 1.0e-12);
+        assert_eq!(black_hole.final_state, StellarEndpointState::CompactRemnantExcluded);
+        assert_eq!(black_hole.remnant, StellarRemnant::ExcludedCompactRemnant);
+        assert_eq!(black_hole.final_mass_kg, black_hole.initial_mass_kg);
+        assert_eq!(black_hole.mass_loss_regime, StellarMassLossRegime::None);
     }
 
     #[test]

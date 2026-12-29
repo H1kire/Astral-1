@@ -1,9 +1,9 @@
 /** Typed browser adapter for the Rust stellar endpoint-evolution stage. */
 export type RustStellarEndpointState =
   | "main-sequence" | "subgiant" | "giant" | "supergiant"
-  | "white-dwarf" | "neutron-star" | "black-hole";
+  | "white-dwarf" | "neutron-star" | "black-hole" | "compact-remnant-excluded";
 export type RustStellarMassLossRegime = "none" | "adiabatic" | "impulsive";
-export type RustStellarRemnant = "none" | "white-dwarf" | "neutron-star" | "black-hole";
+export type RustStellarRemnant = "none" | "white-dwarf" | "neutron-star" | "black-hole" | "excluded-compact-remnant";
 
 export interface RustStellarEvolutionInput {
   id: string;

@@ -1415,6 +1415,10 @@ fn run_formation_pipeline_internal(
         neutron_star_birth_period_seconds: None,
         neutron_star_surface_field_tesla: None,
     })?;
+    let mut stellar_evolution_record = serde_json::to_value(&stellar_evolution)
+        .map_err(|error| format!("Could not serialize legacy stellar endpoint record: {error}"))?;
+    stellar_evolution_record["stellarTrack"] = serde_json::to_value(&stellar_track)
+        .map_err(|error| format!("Could not serialize extended stellar track: {error}"))?;
     let mut final_disk_snapshot = disk.snapshot();
     let migration_bodies = migration_stage_snapshot.as_ref()
         .and_then(|stage| stage.get("snapshot"))
@@ -2473,7 +2477,7 @@ fn run_formation_pipeline_internal(
             "satelliteLifecycle": satellite_lifecycle_result,
             "circumplanetaryMaterialLedger": circumplanetary_material_ledger,
             "smallBodyReservoirs": small_body_reservoirs,
-            "stellarEvolution": stellar_evolution,
+            "stellarEvolution": stellar_evolution_record,
             "stellarTrack": stellar_track,
             "planetaryEnvironmentImpacts": final_planets.iter().filter_map(|planet| {
                 let id = planet.get("id").and_then(serde_json::Value::as_str)?;
