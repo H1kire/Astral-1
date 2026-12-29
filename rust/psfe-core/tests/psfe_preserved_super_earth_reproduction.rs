@@ -26,6 +26,15 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         .expect("the preserved cloud seed must reproduce its stellar population");
     let system = result.systems.iter().find(|system| system.star_id == expected_star_id)
         .expect("preserved star 021 must exist for the saved cloud seed");
+    let stellar_evolution = system.stellar_evolution.as_ref()
+        .expect("the preserved star must export its stellar evolution record");
+    let formation_history = stellar_evolution.get("stellarDiskIrradiationHistory")
+        .expect("the star must export its protostellar and pre-main-sequence history");
+    let seed_mass = formation_history.get("initialSeedMassKg").and_then(Value::as_f64).unwrap();
+    let average_mass = formation_history.get("averageStellarMassKg").and_then(Value::as_f64).unwrap();
+    let assembled_mass = formation_history.get("finalAssembledMassKg").and_then(Value::as_f64).unwrap();
+    assert!(seed_mass > 0.0 && average_mass > seed_mass && average_mass < assembled_mass,
+        "stellar mass assembly must grow from a seed to the final mass during disk evolution");
     // Prefer the historical internal ID, but after adding the physically
     // evolving pre-MS disk boundary, embryo numbering may shift. In that case
     // preserve the closest equivalent water-rich super-Earth around the same
@@ -134,6 +143,7 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
         "physicalRadiusM": planet.radius_m,
         "semiMajorAxisM": planet.semi_major_axis_m,
         "classification": classification,
+        "stellarDiskIrradiationHistory": formation_history,
         "solidComposition": solid_composition,
         "surfaceEnvironment": surface_environment,
         "atmosphere": planet.game_data.get("atmosphere").cloned().unwrap_or(Value::Null),
