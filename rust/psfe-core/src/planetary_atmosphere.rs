@@ -458,6 +458,11 @@ mod stellar_track_atmosphere_tests {
         ).unwrap();
         assert!(atmosphere.mass_escaped_kg > 0.0);
         assert!(atmosphere.atmospheric_mass_kg < initial_mass);
+        let accounted_mass = input.solid_mass_kg + input.initial_atmosphere_mass_kg
+            + atmosphere.gas_captured_kg - atmosphere.mass_escaped_kg
+            - atmosphere.mass_stripped_by_impact_kg;
+        assert!((accounted_mass - atmosphere.final_planet_mass_kg).abs()
+            / atmosphere.final_planet_mass_kg.max(1.0) < 1.0e-10);
         assert!(atmosphere.mass_conservation_error_kg.abs()
             / atmosphere.final_planet_mass_kg < 1.0e-10);
         assert_eq!(atmosphere.final_age_seconds,
