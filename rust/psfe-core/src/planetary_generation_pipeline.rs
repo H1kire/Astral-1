@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn satellite_layer_composition_normalizes_single_species_after_rounding() {
-        let hydrostatic_mass_kg = 1.0e12;
+        let hydrostatic_mass_kg: f64 = 1.0e12;
         let water_mass_kg = f64::from_bits(hydrostatic_mass_kg.to_bits() + 1);
         assert!(water_mass_kg / hydrostatic_mass_kg > 1.0,
             "fixture must reproduce a one-ULP overshoot against the target layer mass");
