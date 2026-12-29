@@ -3,6 +3,21 @@ use psfe_core::stellar_population::{
 };
 use serde_json::json;
 
+fn find_stellar_track(value: &serde_json::Value) -> Option<&serde_json::Value> {
+    if value.get("ageSeconds").and_then(serde_json::Value::as_f64).is_some()
+        && value.get("stage").is_some()
+        && value.get("remnant").is_some()
+        && value.get("initialMassKg").is_some()
+    {
+        return Some(value);
+    }
+    match value {
+        serde_json::Value::Object(object) => object.values().find_map(find_stellar_track),
+        serde_json::Value::Array(items) => items.iter().find_map(find_stellar_track),
+        _ => None,
+    }
+}
+
 #[test]
 fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
     const ENDPOINT_AGE_YEARS: f64 = 13.0e9;
@@ -53,6 +68,20 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
         *spectral_classes.entry(system.spectral_class.clone()).or_default() += 1;
         let evolution = system.stellar_evolution.as_ref()
             .expect("every completed star must export its final stellar evolution track");
+        let track = find_stellar_track(evolution)
+            .expect("stellar evolution export must contain its resolved stellar track");
+        let actual_track_age_seconds = track.get("ageSeconds")
+            .and_then(serde_json::Value::as_f64)
+            .expect("stellar track must expose its final age");
+        let expected_track_age_seconds =
+            (ENDPOINT_AGE_YEARS - system.stellar_formation_time_offset_myr * 1.0e6)
+                * 365.25 * 24.0 * 3600.0;
+        assert!(
+            (actual_track_age_seconds - expected_track_age_seconds).abs()
+                <= expected_track_age_seconds * 1.0e-9,
+            "star {} did not reach the requested 13 Gyr cloud-epoch endpoint",
+            system.star_id
+        );
         if let Some(stage) = evolution.get("stage").and_then(serde_json::Value::as_str) {
             *evolutionary_stages.entry(stage.to_owned()).or_default() += 1;
         } else if let Some(stage) = evolution.get("evolutionaryStage").and_then(serde_json::Value::as_str) {
@@ -92,6 +121,7 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             "formationTimeOffsetMyr": system.stellar_formation_time_offset_myr,
             "endpointAgeYears": ENDPOINT_AGE_YEARS - system.stellar_formation_time_offset_myr * 1.0e6,
             "stellarEvolution": evolution,
+            "verifiedStellarTrackAgeSeconds": actual_track_age_seconds,
             "planetCount": system.planet_count,
             "satelliteCount": system.satellite_count,
             "planets": planets
