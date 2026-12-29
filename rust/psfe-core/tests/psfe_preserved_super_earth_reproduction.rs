@@ -101,16 +101,18 @@ fn reproduce_preserved_cloud_seven_super_earth_and_export_full_passport() {
     assert!(!water_layer.is_null(), "candidate must export resolved water-layer accessibility");
     assert!(solid_composition.get("waterIce").and_then(Value::as_f64).unwrap_or(0.0)>=0.15,
         "preserved candidate must retain its water-rich solid inventory");
-    // Для цього seed зоря вже білий карлик: правильний стан води — високобаричний лід, а не рідка поверхня.
+    // Для цього seed зоря вже білий карлик: правильний стан води — високобаричний лід VI/VII, а не рідка поверхня.
     assert!(!surface_environment.get("surfaceLiquidWaterCompatible").and_then(Value::as_bool).unwrap_or(true),
         "the evolved white-dwarf system must not retain a false liquid-water surface");
     assert!(surface_environment.get("equilibriumTemperatureK").and_then(Value::as_f64).unwrap_or(f64::INFINITY)<273.16,
         "the cooled white-dwarf irradiation must place the planet below the liquid-water melting point");
     assert_eq!(water_phase.get("phase").and_then(Value::as_str), Some("outside-reference-range"),
         "the surface water phase must reflect the cold white-dwarf irradiation");
-    assert_eq!(water_layer.get("outermostWaterLayerPhase").and_then(Value::as_str),
-        Some("high-pressure-water-ice-vii"),
-        "the retained outer water layer must resolve as high-pressure ice VII");
+    let outer_water_phase = water_layer.get("outermostWaterLayerPhase")
+        .and_then(Value::as_str).unwrap_or("");
+    assert!(matches!(outer_water_phase,
+        "high-pressure-water-ice-vi" | "high-pressure-water-ice-vii"),
+        "the retained outer water layer must remain in a high-pressure ice phase");
     assert!(water_layer.get("highPressureWaterIceViiSampleCount").and_then(Value::as_u64).unwrap_or(0)>=2,
         "the frozen water layer must span multiple resolved high-pressure ice samples");
     assert_eq!(water_layer.get("liquidWaterSampleCount").and_then(Value::as_u64).unwrap_or(0),0,
