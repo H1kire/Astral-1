@@ -21,7 +21,6 @@ const R_NS: f64 = 12_000.0;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum StellarTrackStage {
-    Protostar,
     PreMainSequence,
     MainSequence,
     Subgiant,
