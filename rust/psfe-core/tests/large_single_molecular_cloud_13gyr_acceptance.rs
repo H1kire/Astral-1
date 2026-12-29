@@ -98,9 +98,9 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             "star {} did not reach the requested 13 Gyr cloud-epoch endpoint",
             system.star_id
         );
-        if let Some(stage) = evolution.get("stage").and_then(serde_json::Value::as_str) {
+        if let Some(stage) = track.get("stage").and_then(serde_json::Value::as_str) {
             *evolutionary_stages.entry(stage.to_owned()).or_default() += 1;
-        } else if let Some(stage) = evolution.get("evolutionaryStage").and_then(serde_json::Value::as_str) {
+        } else if let Some(stage) = track.get("evolutionaryStage").and_then(serde_json::Value::as_str) {
             *evolutionary_stages.entry(stage.to_owned()).or_default() += 1;
         }
 
@@ -143,6 +143,12 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             "planets": planets
         }));
     }
+
+    assert_eq!(
+        evolutionary_stages.values().sum::<usize>(),
+        result.completed_system_count,
+        "every completed star must contribute its resolved final stellar-track stage",
+    );
 
     let report = json!({
         "schemaVersion": 1,
