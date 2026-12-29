@@ -85,6 +85,9 @@ pub struct StellarTrackSnapshot {
     pub id: String,
     pub initial_mass_kg: f64,
     pub current_mass_kg: f64,
+    /// Remaining planetary mass accreted after the stellar track endpoint.
+    #[serde(default)]
+    pub engulfed_planet_mass_kg: f64,
     pub age_seconds: f64,
     pub metallicity_solar: f64,
     pub stage: StellarTrackStage,
@@ -295,6 +298,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let _ = elapsed_wind;
     Ok(StellarTrackSnapshot {
         id: input.id.clone(), initial_mass_kg: input.initial_mass_kg, current_mass_kg: final_mass,
+        engulfed_planet_mass_kg: 0.0,
         age_seconds: input.age_seconds, metallicity_solar: z, stage, stage_progress: progress,
         remnant, radius_m, luminosity_w: luminosity * L_SUN, effective_temperature_k: teff,
         surface_gravity_m_per_s2: gravity, main_sequence_lifetime_seconds: tms,
