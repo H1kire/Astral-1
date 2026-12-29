@@ -50,7 +50,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: psfe-single-cloud-150000msun-30pc-13gyr
-          path: rust/psfe-core/target/psfe-single-cloud-150000msun-30pc-13gyr.json
+          path: target/psfe-single-cloud-150000msun-30pc-13gyr.json
           if-no-files-found: error
           compression-level: 6
   small-body-collision-integration:
