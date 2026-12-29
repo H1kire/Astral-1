@@ -161,7 +161,7 @@ fn ms_radius(m: f64) -> f64 {
 }
 fn wd_mass(m: f64) -> f64 { clamp(0.109 * m + 0.394, 0.48, 1.35) }
 /// Час головної послідовності за калібруванням Hurley, Pols & Tout (2000), сек.
-fn hpt_main_sequence_lifetime_seconds(mass_solar: f64, metallicity_solar: f64) -> f64 {
+fn hpt_main_sequence_timescales_seconds(mass_solar: f64, metallicity_solar: f64) -> (f64, f64) {
     let zeta = metallicity_solar.max(1.0e-6).log10();
     let polynomial = |coefficients: [f64; 4]| {
         coefficients[0] + coefficients[1] * zeta
@@ -180,9 +180,15 @@ fn hpt_main_sequence_lifetime_seconds(mass_solar: f64, metallicity_solar: f64) -
     let m = mass_solar.max(1.0e-6);
     let t_bgb_myr = (a1 + a2 * m.powi(4) + a3 * m.powf(5.5) + m.powi(7))
         / (a4 * m.powi(2) + a5 * m.powi(7));
+    let t_bgb = (t_bgb_myr * 1.0e6 * YEAR).max(1.0);
     let mu = (1.0 - 0.01 * (a6 / m.powf(a7)).max(a8 + a9 / m.powf(a10))).max(0.5);
     let x = (0.95 - 0.03 * (zeta + 0.30103)).min(0.99).max(0.95);
-    (t_bgb_myr * mu.max(x) * 1.0e6 * YEAR).max(1.0)
+    let t_ms = (t_bgb * mu.max(x)).max(1.0);
+    (t_ms, t_bgb)
+}
+
+fn hpt_main_sequence_lifetime_seconds(mass_solar: f64, metallicity_solar: f64) -> f64 {
+    hpt_main_sequence_timescales_seconds(mass_solar, metallicity_solar).0
 }
 
 fn stable_seed_hash(value: &str) -> u64 {
@@ -259,7 +265,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
 
     let m0 = input.initial_mass_kg / M_SUN;
     if !(0.08..=150.0).contains(&m0) { return Err("initialMassKg must correspond to a 0.08–150 solar-mass star.".into()); }
-    let tms = hpt_main_sequence_lifetime_seconds(m0, z);
+    let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(m0, z);
     let lms = ms_luminosity(m0, z) * L_SUN;
     let rms = ms_radius(m0) * R_SUN;
     let mut events = Vec::new();
@@ -269,7 +275,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
     let helium_flash_limit = helium_flash_mass_solar(z);
     let first_giant_branch_limit = first_giant_branch_limit_solar(z);
     if m0 < 7.0 {
-        let sub = 0.020 * tms;
+        let sub = (t_bgb - tms).max(0.0);
         let rgb = 0.080 * tms;
         let helium = 0.010 * tms;
         let agb = 0.001 * tms;
@@ -283,7 +289,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         events.push(StellarTrackEvent { kind: StellarTrackEventKind::WhiteDwarfFormation, age_seconds: t, description: "Envelope ejection leaves a cooling carbon-oxygen or oxygen-neon white dwarf (composition depends on progenitor mass).".into() });
     } else if m0 < first_giant_branch_limit {
         // Проміжні маси проходять гілку гігантів до негайного/не-дегенеративного запалювання He.
-        let sub = 0.006 * tms;
+        let sub = (t_bgb - tms).max(0.0);
         let rgb = 0.012 * tms;
         let helium = 0.006 * tms;
         let red = 0.010 * tms;
@@ -299,7 +305,7 @@ pub fn evolve_stellar_track(input: &StellarTrackInput) -> Result<StellarTrackSna
         }
     } else {
         // Для мас вище M_FGB гелій запалюється ще на Hertzsprung gap; далі — надгігант і WR.
-        let blue = 0.012 * tms;
+        let blue = (t_bgb - tms).max(0.0);
         let red = 0.018 * tms;
         let wr = (0.012 * tms * z.powf(-0.2)).max(0.004 * tms);
         phases.push(Phase { stage: StellarTrackStage::BlueSupergiant, start: t, end: t + blue, radius_factor: 4.5, luminosity_factor: 2.5, mass_loss_fraction: 0.04 }); t += blue;
@@ -801,21 +807,24 @@ mod tests {
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None, neutron_star_surface_field_tesla: None }
     }
     #[test] fn solar_mass_track_resolves_rgb_clump_agb_and_white_dwarf() {
-        let mut i=input(1.0,0.0); let tms=hpt_main_sequence_lifetime_seconds(1.0,1.0);
-        i.age_seconds=tms+0.020*tms+0.040*tms;
+        let mut i=input(1.0,0.0);
+        let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(1.0,1.0);
+        i.age_seconds=t_bgb+0.040*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedGiantBranch);
-        i.age_seconds=tms+0.020*tms+0.080*tms+0.005*tms;
+        i.age_seconds=t_bgb+0.080*tms+0.005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::RedClump);
-        i.age_seconds=tms+0.020*tms+0.080*tms+0.010*tms+0.0005*tms;
+        i.age_seconds=t_bgb+0.080*tms+0.010*tms+0.0005*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::AsymptoticGiantBranch);
         i.age_seconds=13.0*GYR;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WhiteDwarf);
     }
     #[test] fn massive_track_resolves_supergiant_wolf_rayet_and_neutron_star() {
-        let mut i=input(15.0,0.0); let tms=hpt_main_sequence_lifetime_seconds(15.0,1.0);
-        i.age_seconds=tms+0.006*tms;
+        let mut i=input(15.0,0.0);
+        let (tms, t_bgb) = hpt_main_sequence_timescales_seconds(15.0,1.0);
+        let blue = t_bgb - tms;
+        i.age_seconds=tms+0.006*blue;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::BlueSupergiant);
-        i.age_seconds=tms+0.012*tms+0.018*tms+0.006*tms;
+        i.age_seconds=t_bgb+0.018*tms+0.006*tms;
         assert_eq!(evolve_stellar_track(&i).unwrap().stage,StellarTrackStage::WolfRayet);
         i.age_seconds=13.0*GYR;
         assert!(matches!(evolve_stellar_track(&i).unwrap().stage, StellarTrackStage::NeutronStar | StellarTrackStage::Pulsar | StellarTrackStage::Magnetar));
@@ -950,8 +959,10 @@ mod metallicity_dependent_phase_tests {
     fn helium_flash_transition_depends_on_metallicity() {
         let tms_solar = hpt_main_sequence_lifetime_seconds(2.0, 1.0);
         let tms_metal_rich = hpt_main_sequence_lifetime_seconds(2.0, 3.0);
-        let age_solar = tms_solar * (1.0 + 0.020 + 0.080 + 1.0e-6);
-        let age_metal_rich = tms_metal_rich * (1.0 + 0.020 + 0.080 + 1.0e-6);
+        let (_, t_bgb_solar) = hpt_main_sequence_timescales_seconds(2.0, 1.0);
+        let (_, t_bgb_metal_rich) = hpt_main_sequence_timescales_seconds(2.0, 3.0);
+        let age_solar = t_bgb_solar + 1.0e-6 * tms_solar;
+        let age_metal_rich = t_bgb_metal_rich + 1.0e-6 * tms_metal_rich;
         let solar = evolve_stellar_track(&StellarTrackInput {
             id: "he-flash-solar".into(), initial_mass_kg: 2.0 * M_SUN, age_seconds: age_solar,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
@@ -970,8 +981,10 @@ mod metallicity_dependent_phase_tests {
     fn first_giant_branch_limit_selects_intermediate_and_high_mass_paths() {
         let intermediate_tms = hpt_main_sequence_lifetime_seconds(12.0, 1.0);
         let high_mass_tms = hpt_main_sequence_lifetime_seconds(14.0, 1.0);
-        let intermediate_age = intermediate_tms * 1.007;
-        let high_mass_age = high_mass_tms * 1.001;
+        let (_, intermediate_t_bgb) = hpt_main_sequence_timescales_seconds(12.0, 1.0);
+        let (_, high_mass_t_bgb) = hpt_main_sequence_timescales_seconds(14.0, 1.0);
+        let intermediate_age = intermediate_t_bgb + 0.001 * intermediate_tms;
+        let high_mass_age = high_mass_tms + 0.001 * (high_mass_t_bgb - high_mass_tms);
         let intermediate = evolve_stellar_track(&StellarTrackInput {
             id: "intermediate-mass".into(), initial_mass_kg: 12.0 * M_SUN, age_seconds: intermediate_age,
             metallicity_solar: Some(1.0), neutron_star_birth_period_seconds: None,
