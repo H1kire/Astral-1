@@ -792,7 +792,12 @@ fn run_one(spec: &StarSpec, runaway_accretion_exponent: f64, maximum_envelope_to
             }
             record.status = if record.completed { "complete".into() } else { "incomplete".into() };
             if !record.completed {
-                record.error = Some("Rust PSFE did not produce finalized stellar data, stellar evolution, and small-body reservoir accounting.".into());
+                let has_stellar = system.get("stellar").is_some();
+                let has_stellar_evolution = record.stellar_evolution.is_some();
+                let has_small_body_ledger = record.small_body_population.is_some();
+                record.error = Some(format!(
+                    "Incomplete PSFE result: stellar={has_stellar}, stellar_evolution={has_stellar_evolution}, small_body_ledger={has_small_body_ledger}."
+                ));
             }
         }
         Err(error) => {
