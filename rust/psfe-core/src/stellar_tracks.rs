@@ -463,7 +463,7 @@ mod stellar_luminosity_scale_tests {
         let track = evolve_stellar_track(&StellarTrackInput {
             id: "solar-luminosity-scale".into(),
             initial_mass_kg: M_SUN,
-            age_seconds: 1.0e6 * YEAR,
+            age_seconds: 5.0e9 * YEAR,
             metallicity_solar: Some(1.0),
             neutron_star_birth_period_seconds: None,
             neutron_star_surface_field_tesla: None,
