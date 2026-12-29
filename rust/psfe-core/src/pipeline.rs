@@ -2323,6 +2323,33 @@ fn run_formation_pipeline_internal(
             "rockyLiquidWaterCompatible": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| value.surface_liquid_water_compatible)).count(),
             "rockyEarthLikeSurfaceCandidates": planetary_post_processing.bodies.iter().filter(|body| matches!(&body.classification.classification, crate::planet_classification::PlanetClass::Rocky) && body.surface_environment.as_ref().is_some_and(|value| value.earth_like_surface_candidate)).count()
         },
+        "satelliteAtmosphereAudit": {
+            "satellitePassportCount": satellite_passports.len(),
+            "withAnyAtmosphereMass": satellite_passports.values().filter(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("atmosphericMassKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0) > 0.0).count(),
+            "withSecondaryAtmosphere": satellite_passports.values().filter(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("secondaryAtmosphereMassKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0) > 0.0).count(),
+            "profiledAtmosphere": satellite_passports.values().filter(|passport|
+                passport.get("atmosphereRegime").and_then(serde_json::Value::as_str) == Some("profiled")).count(),
+            "traceAtmosphere": satellite_passports.values().filter(|passport|
+                passport.get("atmosphereRegime").and_then(serde_json::Value::as_str) == Some("trace")).count(),
+            "airless": satellite_passports.values().filter(|passport|
+                passport.get("atmosphereRegime").and_then(serde_json::Value::as_str) == Some("airless")).count(),
+            "totalAtmosphereMassKg": satellite_passports.values().map(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("atmosphericMassKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0)).sum::<f64>(),
+            "totalSecondaryAtmosphereMassKg": satellite_passports.values().map(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("secondaryAtmosphereMassKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0)).sum::<f64>(),
+            "totalOutgassedVolatileMassKg": satellite_passports.values().map(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("outgassedVolatileMassKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0)).sum::<f64>(),
+            "totalEscapedMassKg": satellite_passports.values().map(|passport|
+                passport.get("atmosphere").and_then(|value| value.get("massEscapedKg"))
+                    .and_then(serde_json::Value::as_f64).unwrap_or(0.0)).sum::<f64>()
+        },
         "finalEnvelopeToCoreRatioCounts": {
             "greaterThan1Percent": planetary_post_processing.bodies.iter()
                 .filter(|body| body.atmosphere.gas_envelope_mass_kg / body.solid_mass_kg > 0.01).count(),
