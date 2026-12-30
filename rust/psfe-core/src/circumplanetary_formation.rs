@@ -501,6 +501,28 @@ mod tests{
   assert!((result.planets[0].feeding_zone_solid_mass_kg-expected).abs()/expected<1e-10);
  }
 
+ #[test]
+ fn sub_earth_mass_planet_is_allowed_to_have_zero_satellites() {
+  let au=1.495978707e11;
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:vec![1.0e8,1.25e8,1.5e8,1.75e8,2.0e8],
+   gas_surface_density_kg_m2:vec![1.0e4;4],dust_surface_density_kg_m2:vec![100.0;4],
+   temperature_k:vec![100.0;4],dust_stokes_number:vec![0.1;4],water_snow_line_radius_m:None,
+   planets:vec![CircumplanetaryParent{
+    id:"0.01-earth-mass-hot-rocky-planet".into(),mass_kg:0.01*5.9722e24,
+    radius_m:0.2*6.371e6,semi_major_axis_m:0.001*au,eccentricity:0.0,
+    satellite_bulk_density_kg_m3:Some(3000.0)
+   }],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:None,solid_capture_efficiency:None
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  assert_eq!(result.planets[0].satellite_count,0);
+  assert!(result.planets[0].satellites.is_empty());
+  assert_eq!(result.planets[0].status,"no-stable-circumplanetary-region");
+  assert!(result.solid_mass_conservation_error_kg.abs()/result.initial_circumstellar_solid_mass_kg.max(1.0)<1.0e-10);
+ }
+
  #[test] fn cpd_feeding_zones_partition_shared_annuli_and_preserve_zero_moon_outcomes(){
   let i=CircumplanetaryFormationInput{
    stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
