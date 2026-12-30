@@ -43,8 +43,8 @@ pub struct CollisionLifecycleResult {
 /// This function does not invent collision events, target identity, material
 /// parameters, satellite Cartesian states, or a debris phase-space distribution.
 pub fn run_collision_lifecycle(input: &CollisionLifecycleInput) -> Result<CollisionLifecycleResult, String> {
-    if input.pre_impact_bodies.len() < 2 || input.pre_impact_bodies.len() > 128 {
-        return Err("Collision lifecycle requires 2..=128 pre-impact bodies.".into());
+    if input.pre_impact_bodies.len() < 2 {
+        return Err("Collision lifecycle requires at least two pre-impact bodies.".into());
     }
     if !input.continuation_time_step_seconds.is_finite() || input.continuation_time_step_seconds <= 0.0
         || input.continuation_steps == 0 {
