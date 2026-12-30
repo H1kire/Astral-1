@@ -266,7 +266,9 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
             satellite_bulk_density_kg_m3:satellite_density,radial_edges_m:edges,solid_surface_density_kg_m2:sigma,
             disk_lifetime_seconds:i.disk_lifetime_seconds,evolution_duration_seconds:i.disk_lifetime_seconds,
             satellite_accretion_efficiency:Some(0.35),minimum_satellite_mass_kg:i.minimum_satellite_mass_kg,
-            mutual_hill_spacing_factor:Some(5.0),migration_timescale_seconds:None
+            // Conservative long-term packing: 20 mutual Hill radii keeps the
+            // resolved moon population from following the radial mesh cell count.
+            mutual_hill_spacing_factor:Some(20.0),migration_timescale_seconds:None
         })?;
         let count=formation.satellites.len();
         systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if count>0{"modeled"}else{"no-captured-solids"}.into(),
