@@ -11,7 +11,6 @@ use crate::collision_impact::CollisionImpactClosureResult;
 use crate::n_body::NBody;
 
 const G: f64 = 6.67430e-11;
-const MAX_BODIES: usize = 128;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -112,8 +111,8 @@ pub fn transition_to_post_impact_state(
     if !input.remnant_radius_m.is_finite() || input.remnant_radius_m <= 0.0 {
         return Err("remnantRadiusM must be finite and positive.".into());
     }
-    if input.pre_impact_bodies.len() < 2 || input.pre_impact_bodies.len() > MAX_BODIES {
-        return Err("Post-impact transition requires 2..=128 pre-impact bodies.".into());
+    if input.pre_impact_bodies.len() < 2 {
+        return Err("Post-impact transition requires at least two pre-impact bodies.".into());
     }
     let event = &input.impact.collision;
     if event.body_a_id == event.body_b_id {
@@ -215,11 +214,7 @@ pub fn transition_to_post_impact_state(
     } else if satellite_body.is_some() {
         return Err("A satellite body was supplied although the impact satellite ledger has zero satellite mass.".into());
     }
-    if input.pre_impact_bodies.len() - 1
-        + if satellite_body.is_some() { 1 } else { 0 }
-        + input.debris_bodies.len() > MAX_BODIES {
-        return Err("Post-impact body count exceeds the N-body limit.".into());
-    }
+    
 
     let total_mass = pair_mass;
     let com_position = scale(add(scale(a.position_m, a.mass_kg), scale(b.position_m, b.mass_kg)), 1.0 / total_mass);
