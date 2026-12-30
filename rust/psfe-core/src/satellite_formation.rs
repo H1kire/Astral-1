@@ -635,6 +635,45 @@ mod tests {
     }
 
     #[test]
+    fn massive_giant_can_form_more_than_one_hundred_resolved_satellites_when_disk_supply_allows() {
+        let mut input = sample();
+        input.id = "seven-and-a-half-jupiter-giant".into();
+        input.parent_mass_kg = 7.5 * 1.89813e27;
+        input.parent_radius_m = 1.0e8;
+        let cell_count = 256usize;
+        let inner = 3.0e8_f64;
+        let outer = 4.0e10_f64;
+        input.radial_edges_m = (0..=cell_count)
+            .map(|index| inner + (outer - inner) * index as f64 / cell_count as f64)
+            .collect();
+        input.solid_surface_density_kg_m2 = vec![1.0; cell_count];
+        input.mutual_hill_spacing_factor = Some(20.0);
+        input.minimum_satellite_mass_kg = None;
+        input.migration_timescale_seconds = None;
+
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(
+            result.satellites.len() > 100,
+            "a massive giant with a sufficiently supplied, resolved disk must not be count-limited; got {}",
+            result.satellites.len()
+        );
+        assert!((result.mass_conservation_error_kg / result.initial_disk_solid_mass_kg).abs() < 1.0e-12);
+        for inner in 0..result.satellites.len() {
+            for outer in inner + 1..result.satellites.len() {
+                let first = &result.satellites[inner];
+                let second = &result.satellites[outer];
+                let mean_axis = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m);
+                let mutual_hill = mean_axis
+                    * ((first.mass_kg + second.mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+                assert!(
+                    second.semi_major_axis_m - first.semi_major_axis_m
+                        >= 20.0 * mutual_hill * (1.0 - 1.0e-12)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn satellite_count_is_not_artificially_capped_by_a_fixed_limit() {
         let mut input = sample();
         let cell_count = 512usize;
