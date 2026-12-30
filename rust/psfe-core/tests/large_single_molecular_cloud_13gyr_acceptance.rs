@@ -110,10 +110,24 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
 
         total_planets += system.planet_count;
         total_satellites += system.satellite_count;
+        let exported_satellite_count: usize = system.planets.iter()
+            .map(|planet| planet.satellites.len())
+            .sum();
+        assert_eq!(system.satellite_count, exported_satellite_count,
+            "system {} satellite count must match its exported per-planet moon lists",
+            system.star_id);
         let planets = system.planets.iter().map(|planet| {
+            assert_eq!(planet.satellite_count, planet.satellites.len(),
+                "planet {} satellite count must match its exported moon list", planet.id);
             *satellite_multiplicity.entry(planet.satellite_count).or_default() += 1;
             maximum_satellites_per_planet = maximum_satellites_per_planet.max(planet.satellite_count);
             for moon in &planet.satellites {
+                assert!(moon.mass_kg.is_finite() && moon.mass_kg > 0.0,
+                    "moon {} must have positive finite mass", moon.id);
+                assert!(moon.radius_m.is_finite() && moon.radius_m > 0.0,
+                    "moon {} must have positive finite radius", moon.id);
+                assert!(moon.semi_major_axis_m.is_finite() && moon.semi_major_axis_m > planet.radius_m,
+                    "moon {} must orbit outside its parent planet", moon.id);
                 minimum_satellite_radius_m = minimum_satellite_radius_m.min(moon.radius_m);
                 if moon.radius_m < 1_000.0 {
                     satellites_below_one_km += 1;
