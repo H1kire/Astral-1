@@ -6,7 +6,6 @@ use crate::n_body::{CollisionAwareNBodyInput,NBody};
 use crate::collision::CollisionBody;
 
 const G:f64=6.67430e-11;
-const MAX_SATELLITES:usize=127;
 const MAX_STEPS:u64=2_000_000;
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -64,7 +63,7 @@ fn add(a:[f64;3],b:[f64;3])->[f64;3]{[a[0]+b[0],a[1]+b[1],a[2]+b[2]]}
 fn scale(a:[f64;3],s:f64)->[f64;3]{[a[0]*s,a[1]*s,a[2]*s]}
 pub fn integrate_satellite_system(i:&SatelliteSystemDynamicsInput)->Result<SatelliteSystemDynamicsResult,String>{
  if i.id.trim().is_empty()||i.parent_id.trim().is_empty(){return Err("System and parent IDs must not be empty.".into())}
- if i.satellites.is_empty()||i.satellites.len()>MAX_SATELLITES{return Err(format!("Satellite system requires 1..={MAX_SATELLITES} satellites."))}
+ if i.satellites.is_empty(){return Err("Satellite system requires at least one satellite.".into())}
  positive(i.parent_mass_kg,"parentMassKg")?;positive(i.parent_radius_m,"parentRadiusM")?;
  positive(i.duration_seconds,"durationSeconds")?;positive(i.maximum_time_step_seconds,"maximumTimeStepSeconds")?;
  let max_steps=i.maximum_steps.unwrap_or(500_000);
@@ -157,7 +156,7 @@ pub fn integrate_satellite_system_with_collision_resolution(
     config:&SatelliteCollisionResolutionConfig,
 )->Result<crate::satellite_embryo_collisions::SatelliteCollisionEvolutionResult,String>{
     if i.id.trim().is_empty()||i.parent_id.trim().is_empty(){return Err("System and parent IDs must not be empty.".into())}
-    if i.satellites.is_empty()||i.satellites.len()>MAX_SATELLITES{return Err(format!("Satellite system requires 1..={MAX_SATELLITES} satellites."))}
+    if i.satellites.is_empty(){return Err("Satellite system requires at least one satellite.".into())}
     positive(i.parent_mass_kg,"parentMassKg")?;positive(i.parent_radius_m,"parentRadiusM")?;
     positive(i.duration_seconds,"durationSeconds")?;positive(i.maximum_time_step_seconds,"maximumTimeStepSeconds")?;
     positive(config.material_strength_pa,"materialStrengthPa")?;
@@ -204,5 +203,6 @@ pub fn integrate_satellite_system_with_collision_resolution(
  SatelliteOrbitInitialCondition{id:"moon-b".into(),mass_kg:2.0e20,physical_radius_m:1.2e6,semi_major_axis_m:3.2e8,eccentricity:0.02,inclination_rad:0.04,longitude_ascending_node_rad:1.2,argument_periapsis_rad:0.8,mean_anomaly_rad:2.0}],duration_seconds:500.0,maximum_time_step_seconds:1.0,maximum_steps:Some(1000)}}
  #[test]fn integrates_mutual_satellite_gravity_in_barycentric_frame(){let r=integrate_satellite_system(&fixture()).unwrap();assert!(!r.halted_by_collision);assert_eq!(r.integration.bodies.len(),3);assert_eq!(r.integration.steps_completed,500);assert_eq!(r.final_orbital_elements.len(),2);assert!(r.final_orbital_elements.iter().all(|o|o.eccentricity.is_finite()&&o.semi_major_axis_m.is_some()));assert!(r.integration.relative_energy_error<1e-8);assert!(r.integration.bodies.iter().all(|b|b.position_m.iter().chain(b.velocity_m_per_second.iter()).all(|x|x.is_finite())));let initial=r.integration.initial_linear_momentum_kg_m_per_second;let final_p=r.integration.final_linear_momentum_kg_m_per_second;let drift=[final_p[0]-initial[0],final_p[1]-initial[1],final_p[2]-initial[2]];let momentum_scale=r.integration.bodies.iter().map(|b|b.mass_kg*(dot(b.velocity_m_per_second,b.velocity_m_per_second).sqrt())).sum::<f64>();assert!(dot(drift,drift).sqrt()/momentum_scale.max(1.0)<1e-10,"relative linear-momentum drift must remain bounded");}
  #[test]fn rejects_periapsis_inside_parent_and_invalid_orbit(){let mut i=fixture();i.satellites[0].semi_major_axis_m=1.0e8;i.satellites[0].eccentricity=0.4;assert!(integrate_satellite_system(&i).unwrap_err().contains("periapsis"));let mut i=fixture();i.satellites[0].eccentricity=1.0;assert!(integrate_satellite_system(&i).is_err())}
+ #[test]fn accepts_more_than_127_satellites_without_a_fixed_count_cap(){let mut i=fixture();i.duration_seconds=1.0;i.maximum_time_step_seconds=1.0;i.maximum_steps=Some(10);i.satellites=(0..130).map(|index|SatelliteOrbitInitialCondition{id:format!("moon-{index}"),mass_kg:1.0e12,physical_radius_m:100.0,semi_major_axis_m:2.0e8+index as f64*1.0e7,eccentricity:0.0,inclination_rad:0.0,longitude_ascending_node_rad:0.0,argument_periapsis_rad:0.0,mean_anomaly_rad:0.0}).collect();let result=integrate_satellite_system(&i).unwrap();assert_eq!(result.initial_satellite_count,130);assert_eq!(result.final_orbital_elements.len(),130);}
  #[test]fn rejects_budget_exhaustion_instead_of_silently_coarsening(){let mut i=fixture();i.duration_seconds=10_000.0;i.maximum_steps=Some(10);assert!(integrate_satellite_system(&i).unwrap_err().contains("maximumSteps"))}
 }
