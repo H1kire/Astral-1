@@ -358,10 +358,10 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         remaining_disk_solid_mass_kg: initial_mass - ring_mass - satellite_mass,
         mass_conservation_error_kg: error,
         radial_cell_count: i.solid_surface_density_kg_m2.len(),
+        local_peak_count: local_peak_indices.len(),
         annular_solid_mass_kg: stable_cells.clone(),
         local_peak_annulus_indices: local_peak_indices,
         candidate_annulus_indices: candidate_indices.clone(),
-        local_peak_count: candidate_indices.len(),
         candidate_annulus_count: candidate_indices.len(),
         rejected_by_minimum_mass_count,
         rejected_by_minimum_mass_kg,
@@ -444,6 +444,12 @@ mod tests {
         let explicitly_limited = form_satellites_from_circumplanetary_disk(&input).unwrap();
         assert_eq!(explicitly_limited.satellites.len(), 0);
         assert!(explicitly_limited.rejected_by_minimum_mass_count > 0);
+        assert!(explicitly_limited.local_peak_count >= explicitly_limited.candidate_annulus_count);
+        assert_eq!(
+            explicitly_limited.local_peak_count - explicitly_limited.candidate_annulus_count,
+            explicitly_limited.rejected_by_minimum_mass_count,
+        );
+        assert!(explicitly_limited.remaining_disk_solid_mass_kg > 0.0);
     }
 
     #[test]
