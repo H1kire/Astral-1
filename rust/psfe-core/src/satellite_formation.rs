@@ -218,7 +218,13 @@ pub struct SatelliteFormationSnapshot {
     pub caveats: Vec<String>,
 }
 #[derive(Clone)]
-struct Candidate { index: usize, mass_kg: f64, semi_major_axis_m: f64 }
+struct Candidate {
+    index: usize,
+    mass_kg: f64,
+    semi_major_axis_m: f64,
+    feeding_zone_inner_m: f64,
+    feeding_zone_outer_m: f64,
+}
 
 pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Result<SatelliteFormationSnapshot, String> {
     if i.id.trim().is_empty() { return Err("id must not be empty.".into()); }
@@ -286,36 +292,104 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut local_peak_indices = Vec::new();
     let mut rejected_by_minimum_mass_count = 0usize;
     let mut rejected_by_minimum_mass_kg = 0.0;
+    let stable_inner = i.radial_edges_m[0].max(roche);
+    let stable_outer_limit = stable_outer.min(*i.radial_edges_m.last().unwrap());
 
-    // Local maxima remain diagnostics, but a smooth disk need not contain
-    // artificial annular bumps before it can form satellite embryo candidates.
+    // Local maxima remain diagnostics. Each annulus seeds a trial embryo, but
+    // its mass is drawn from a self-consistent, mutual-Hill feeding zone rather
+    // than being treated as an independent moon-sized reservoir.
+    let mut ranked: Vec<Candidate> = Vec::new();
     for index in 0..stable_cells.len() {
-        let mass = stable_cells[index];
+        let cell_mass = stable_cells[index];
         let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
         let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
-        let tolerance = mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
+        let tolerance = cell_mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
             * LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
-        if mass + tolerance >= previous && mass > next + tolerance {
+        if cell_mass + tolerance >= previous && cell_mass > next + tolerance {
             local_peak_indices.push(index);
         }
-
-        if mass <= 0.0 {
+        if cell_mass <= 0.0 {
             continue;
         }
-        let embryo_mass = mass * efficiency;
+
+        let cell_inner = i.radial_edges_m[index].max(stable_inner);
+        let cell_outer = i.radial_edges_m[index + 1].min(stable_outer_limit);
+        if cell_outer <= cell_inner {
+            continue;
+        }
+        let centre = ((cell_inner * cell_inner + cell_outer * cell_outer) / 2.0).sqrt();
+        let mut embryo_mass = cell_mass * efficiency;
+        let mut zone_inner = cell_inner;
+        let mut zone_outer = cell_outer;
+
+        for _ in 0..24 {
+            if embryo_mass <= 0.0 || !embryo_mass.is_finite() {
+                break;
+            }
+            let mutual_hill = centre
+                * ((2.0 * embryo_mass) / (3.0 * i.parent_mass_kg)).cbrt();
+            let half_width = 0.5 * spacing * mutual_hill;
+            zone_inner = (centre - half_width).max(stable_inner);
+            zone_outer = (centre + half_width).min(stable_outer_limit);
+            let mut feeding_mass = 0.0;
+            for cell in 0..stable_cells.len() {
+                let inner = i.radial_edges_m[cell].max(zone_inner).max(roche);
+                let outer = i.radial_edges_m[cell + 1].min(zone_outer).min(stable_outer);
+                if outer > inner {
+                    feeding_mass += annular_mass(
+                        i.solid_surface_density_kg_m2[cell], inner, outer,
+                    );
+                }
+            }
+            let updated_mass = feeding_mass * efficiency;
+            if updated_mass <= 0.0 || !updated_mass.is_finite() {
+                embryo_mass = 0.0;
+                break;
+            }
+            let relative_change = (updated_mass - embryo_mass).abs()
+                / updated_mass.max(embryo_mass).max(1.0);
+            embryo_mass = updated_mass;
+            if relative_change < 1.0e-7 {
+                break;
+            }
+        }
+
+        if embryo_mass <= 0.0 {
+            continue;
+        }
+        let mutual_hill = centre
+            * ((2.0 * embryo_mass) / (3.0 * i.parent_mass_kg)).cbrt();
+        let half_width = 0.5 * spacing * mutual_hill;
+        zone_inner = (centre - half_width).max(stable_inner);
+        zone_outer = (centre + half_width).min(stable_outer_limit);
+        if zone_outer <= zone_inner {
+            continue;
+        }
+        let mut feeding_mass = 0.0;
+        for cell in 0..stable_cells.len() {
+            let inner = i.radial_edges_m[cell].max(zone_inner).max(roche);
+            let outer = i.radial_edges_m[cell + 1].min(zone_outer).min(stable_outer);
+            if outer > inner {
+                feeding_mass += annular_mass(
+                    i.solid_surface_density_kg_m2[cell], inner, outer,
+                );
+            }
+        }
+        embryo_mass = feeding_mass * efficiency;
         if minimum_mass.map(|limit| embryo_mass < limit).unwrap_or(false) {
             rejected_by_minimum_mass_count += 1;
-            rejected_by_minimum_mass_kg += mass;
+            rejected_by_minimum_mass_kg += feeding_mass;
             continue;
         }
         candidate_indices.push(index);
+        ranked.push(Candidate {
+            index,
+            mass_kg: embryo_mass,
+            semi_major_axis_m: ((zone_inner * zone_inner + zone_outer * zone_outer) / 2.0).sqrt(),
+            feeding_zone_inner_m: zone_inner,
+            feeding_zone_outer_m: zone_outer,
+        });
     }
-    let mut ranked: Vec<Candidate> = candidate_indices.iter().map(|index| {
-        let inner = i.radial_edges_m[*index].max(roche);
-        let outer = i.radial_edges_m[*index + 1].min(stable_outer);
-        Candidate { index: *index, mass_kg: stable_cells[*index] * efficiency,
-            semi_major_axis_m: ((inner * inner + outer * outer) / 2.0).sqrt() }
-    }).collect();
     ranked.sort_by(|a, b| b.mass_kg.total_cmp(&a.mass_kg).then_with(|| a.index.cmp(&b.index)));
 
     let mut selected: Vec<Candidate> = Vec::new();
@@ -323,11 +397,15 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut rejected_by_hill_spacing_mass_kg = 0.0;
     for candidate in ranked {
         let overlaps = selected.iter().any(|existing| {
-            let mutual_hill = 0.5 * (candidate.semi_major_axis_m + existing.semi_major_axis_m)
-                * ((candidate.mass_kg + existing.mass_kg) / (3.0 * i.parent_mass_kg)).cbrt();
-            (candidate.semi_major_axis_m - existing.semi_major_axis_m).abs() <= spacing * mutual_hill
+            candidate.feeding_zone_inner_m < existing.feeding_zone_outer_m
+                && candidate.feeding_zone_outer_m > existing.feeding_zone_inner_m
         });
-        if overlaps { rejected += 1; rejected_by_hill_spacing_mass_kg += candidate.mass_kg; } else { selected.push(candidate); }
+        if overlaps {
+            rejected += 1;
+            rejected_by_hill_spacing_mass_kg += candidate.mass_kg;
+        } else {
+            selected.push(candidate);
+        }
     }
     selected.sort_by(|a, b| a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m).then_with(|| a.index.cmp(&b.index)));
 
@@ -381,7 +459,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         rejected_by_hill_spacing_mass_kg, migrated_into_ring_count: migrated_count, satellites,
         caveats: vec![
             "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
-            "Each non-empty stable annulus supplies one deterministic embryo candidate; local annular-mass maxima are diagnostics only and are not required for embryo formation. Candidate mass is limited to its source annulus, then mutual-Hill spacing, the Roche limit and migration determine survival. This is an annulus-seeded oligarchic proxy, not a resolved moonlet collision cascade.".into(),
+            "Annuli seed trial embryos, but each embryo accretes only from a self-consistent mutual-Hill feeding zone; overlapping feeding zones compete and cannot both survive. Candidate mass is not copied from a single grid cell, so radial mesh refinement does not directly create one moon per cell. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
             "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.".into(),
             "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.".into(),
             "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages.".into(),
