@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 const G: f64 = 6.67430e-11;
 const MIN_BODIES: usize = 2;
-const MAX_BODIES: usize = 128;
 // Bound total pair evaluations so untrusted WASM inputs cannot monopolize the browser.
 // The 200M allowance covers rare close-encounter-heavy generated systems.
 // Work is still bounded incrementally by pair evaluations for browser/WASM safety.
@@ -84,8 +83,8 @@ fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 fn validate(input: &NBodyInput) -> Result<(), String> {
-    if !(MIN_BODIES..=MAX_BODIES).contains(&input.bodies.len()) {
-        return Err("N-body integration requires 2..=128 bodies.".into());
+    if input.bodies.len() < MIN_BODIES {
+        return Err("N-body integration requires at least two bodies.".into());
     }
     if !input.time_step_seconds.is_finite() || input.time_step_seconds <= 0.0 {
         return Err("N-body timestep must be finite and positive.".into());
@@ -292,8 +291,8 @@ pub fn integrate_n_body_adaptive(
     timestep_safety_factor: f64,
     maximum_substeps: u64,
 ) -> Result<NBodySnapshot, String> {
-    if !(MIN_BODIES..=MAX_BODIES).contains(&initial_bodies.len()) {
-        return Err("Adaptive N-body integration requires 2..=128 bodies.".into());
+    if initial_bodies.len() < MIN_BODIES {
+        return Err("Adaptive N-body integration requires at least two bodies.".into());
     }
     for (value, name) in [
         (duration_seconds, "durationSeconds"),
@@ -908,6 +907,23 @@ mod tests {
             fine_error < coarse_error * 0.5,
             "halving the timestep should reduce hierarchical three-body position error: coarse={coarse_error}, fine={fine_error}"
         );
+    }
+
+    #[test]
+    fn direct_n_body_accepts_more_than_128_bodies_within_pair_budget() {
+        let bodies = (0..130).map(|index| NBody {
+            id: format!("body-{index}"),
+            mass_kg: 1.0e12,
+            position_m: [index as f64 * 1.0e7, 0.0, 0.0],
+            velocity_m_per_second: [0.0, index as f64 * 1.0e-3, 0.0],
+        }).collect::<Vec<_>>();
+        let result = integrate_n_body(&NBodyInput {
+            bodies,
+            time_step_seconds: 1.0,
+            steps: 1,
+        }).unwrap();
+        assert_eq!(result.bodies.len(), 130);
+        assert_eq!(result.steps_completed, 1);
     }
 
     #[test]
