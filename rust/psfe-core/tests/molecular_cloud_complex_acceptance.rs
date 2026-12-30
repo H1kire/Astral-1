@@ -56,7 +56,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         *satellite_multiplicity.entry(planet.satellite_count).or_default()+=1;
         maximum_satellites_per_planet=maximum_satellites_per_planet.max(planet.satellite_count);
         let mut orbital_order=planet.satellites.iter().collect::<Vec<_>>();
-        orbital_order.sort_by(|a,b|a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m));
+        orbital_order.sort_by(|a,b|a.semi_major_axis_m.unwrap_or(f64::INFINITY).total_cmp(&b.semi_major_axis_m.unwrap_or(f64::INFINITY)));
         for pair in orbital_order.windows(2) {
             let inner_axis=pair[0].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
             let outer_axis=pair[1].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
