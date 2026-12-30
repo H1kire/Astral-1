@@ -195,11 +195,11 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         }
         if total_weight<=0.0 {continue;}
         for (idx,overlap,weight) in contributors {
-            // Preserve the TypeScript reference weighting exactly: the
-            // geometric overlap fraction is multiplied by the normalized
-            // weighted-overlap fraction before the cell inventory is allocated.
-            let fraction=(overlap*weight)/cell_area.max(total_weight);
-            let share=(overlap/cell_area)*fraction;
+            // Allocate the source-cell inventory once, in proportion to each
+            // parent's overlap area and radial capture weight. Applying the
+            // overlap fraction a second time would square partial overlaps and
+            // systematically discard circumstellar material before capture.
+            let share=(overlap*weight)/cell_area.max(total_weight);
             let gas=annular_mass(i.gas_surface_density_kg_m2[cell],ci,co)*share;
             let dust=annular_mass(i.dust_surface_density_kg_m2[cell],ci,co)*share;
             parents[idx].gas_mass+=gas; parents[idx].solid_mass+=dust;
@@ -275,9 +275,10 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
             satellite_bulk_density_kg_m3:satellite_density,radial_edges_m:edges,solid_surface_density_kg_m2:sigma,
             disk_lifetime_seconds:i.disk_lifetime_seconds,evolution_duration_seconds:i.disk_lifetime_seconds,
             satellite_accretion_efficiency:Some(0.35),minimum_satellite_mass_kg:i.minimum_satellite_mass_kg,
-            // Conservative long-term packing: 20 mutual Hill radii keeps the
-            // resolved moon population from following the radial mesh cell count.
-            mutual_hill_spacing_factor:Some(20.0),migration_timescale_seconds:None
+            // Use the model's 5-mutual-Hill baseline rather than an arbitrary
+            // 20-Hill exclusion. Later N-body evolution evaluates actual
+            // stability, so the formation stage must not suppress moons early.
+            mutual_hill_spacing_factor:Some(5.0),migration_timescale_seconds:None
         })?;
         let count=formation.satellites.len();
         systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if count>0{"modeled"}else{"no-captured-solids"}.into(),
@@ -480,7 +481,7 @@ mod tests{
   assert!(form_circumplanetary_satellite_systems(&i).is_err());
  }
 
- #[test] fn single_feeding_zone_weighting_matches_typescript_reference(){
+ #[test] fn single_feeding_zone_weighting_applies_partial_overlap_once(){
   let edges:Vec<f64>=vec![1.0e10_f64,2.0e10_f64];
   let planet_mass: f64=1.0e27;let star_mass: f64=1.0e30;let orbit: f64=1.5e10;
   let hill=orbit*(planet_mass/(3.0*star_mass)).cbrt();let half=2.5*hill;
@@ -496,8 +497,13 @@ mod tests{
    disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),solid_capture_efficiency:Some(1.0)
   };
   let result=form_circumplanetary_satellite_systems(&input).unwrap();
-  // The two overlap factors intentionally mirror the existing TS reference.
-  let expected=100.0*overlap*(overlap/cell_area);
+  let overlap_inner=edges[0].max(orbit-half);
+  let overlap_outer=edges[1].min(orbit+half);
+  let overlap_centre=0.5*(overlap_inner+overlap_outer);
+  let radial_weight=(1.0-(overlap_centre-orbit).abs()/(hill*2.5)).max(0.0);
+  // The cell inventory is allocated by the overlap fraction exactly once.
+  let expected=100.0*overlap*radial_weight;
+  assert!(overlap < cell_area);
   assert!((result.planets[0].feeding_zone_solid_mass_kg-expected).abs()/expected<1e-10);
  }
 
