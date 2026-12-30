@@ -332,6 +332,15 @@ fn generate_ten_cloud_complex_and_component_population() {
             }
         }
     }
+    assert_eq!(result.total_satellite_count, satellite_radii_m.len(),
+        "every generated satellite must contribute to the physical radius audit");
+    assert_eq!(satellites_below_one_km, 0,
+        "the physical 1 km satellite-radius floor must survive the complete formation pipeline");
+    if pairwise_satellite_pairs > 0 {
+        assert!(minimum_pairwise_hill_spacing >= 10.0,
+            "post-growth satellite orbits must remain at least 10 mutual Hill radii apart; observed {:.3}",
+            minimum_pairwise_hill_spacing);
+    }
     satellite_atmosphere_records.sort_by(|a,b|b.0.total_cmp(&a.0));
     let top_atmosphere_moons=satellite_atmosphere_records.iter().take(5).map(|x|x.2.clone()).collect::<Vec<_>>();
     satellite_atmosphere_records.sort_by(|a,b|b.1.total_cmp(&a.1));
