@@ -508,6 +508,31 @@ mod tests{
  }
 
  #[test]
+ fn overlapping_feeding_zones_partition_each_source_cell_once() {
+  let edges=vec![1.0e10,2.0e10];
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:1.0e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:edges.clone(),gas_surface_density_kg_m2:vec![1.0e4],
+   dust_surface_density_kg_m2:vec![100.0],temperature_k:vec![100.0],
+   dust_stokes_number:vec![0.1],water_snow_line_radius_m:None,
+   planets:vec![
+    CircumplanetaryParent{id:"p1".into(),mass_kg:1.0e27,radius_m:1.0e7,
+     semi_major_axis_m:1.5e10,eccentricity:0.0,satellite_bulk_density_kg_m3:None},
+    CircumplanetaryParent{id:"p2".into(),mass_kg:1.0e27,radius_m:1.0e7,
+     semi_major_axis_m:1.5e10,eccentricity:0.0,satellite_bulk_density_kg_m3:None},
+   ],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),
+   solid_capture_efficiency:Some(1.0)
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  let available=annular_mass(100.0,edges[0],edges[1]);
+  let allocated:f64=result.planets.iter().map(|p|p.feeding_zone_solid_mass_kg).sum();
+  assert!((allocated-available).abs()/available<1.0e-10,
+   "overlapping feeding zones must partition the source cell once, not lose or duplicate its mass");
+  assert!((result.solid_mass_conservation_error_kg/available).abs()<1.0e-10);
+ }
+
+ #[test]
  fn sub_earth_mass_planet_is_allowed_to_have_zero_satellites() {
   let au=1.495978707e11;
   let input=CircumplanetaryFormationInput{
