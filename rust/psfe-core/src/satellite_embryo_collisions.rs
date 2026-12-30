@@ -334,6 +334,28 @@ mod evolution_tests {
             maximum_steps:Some(200),material_strength_pa:1.0,fragment_bins:Some(8),maximum_collision_events:Some(8)}
     }
     #[test]
+    fn satellite_collision_evolution_accepts_more_than_128_initial_bodies() {
+        let parent=CollisionBody{body:crate::n_body::NBody{id:"parent".into(),mass_kg:1.0e26,position_m:[0.0,0.0,0.0],velocity_m_per_second:[0.0,0.0,0.0]},physical_radius_m:1.0e7};
+        let mut bodies=vec![parent];
+        for index in 0..130 {
+            bodies.push(CollisionBody{body:crate::n_body::NBody{
+                id:format!("moon-{index}"),mass_kg:1.0e12,
+                position_m:[(index as f64+1.0)*1.0e7,0.0,0.0],
+                velocity_m_per_second:[0.0,0.0,0.0]
+            },physical_radius_m:100.0});
+        }
+        let request=SatelliteCollisionEvolutionInput{
+            parent_body_id:"parent".into(),bodies,duration_seconds:1.0,
+            maximum_time_step_seconds:1.0,maximum_steps:Some(10),
+            material_strength_pa:1.0e7,fragment_bins:Some(8),maximum_collision_events:Some(8)
+        };
+        let result=evolve_satellite_embryo_collision_system(&request).unwrap();
+        assert_eq!(result.initial_satellite_count,130);
+        assert_eq!(result.final_resolved_body_count,130);
+        assert_eq!(result.status,"completed-no-collisions");
+    }
+
+    #[test]
     fn generated_contact_is_resolved_and_nbody_continues(){
         let result=evolve_satellite_embryo_collision_system(&input(false)).unwrap();
         assert_eq!(result.status,"completed-with-resolved-collisions");
