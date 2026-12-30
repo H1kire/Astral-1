@@ -620,6 +620,21 @@ mod tests {
         assert!(form_satellites_from_circumplanetary_disk(&input).is_err());
     }
     #[test]
+    fn a_planetary_disk_with_no_available_solids_forms_zero_satellites() {
+        let mut input = sample();
+        input.solid_surface_density_kg_m2 = vec![0.0; input.solid_surface_density_kg_m2.len()];
+        input.minimum_satellite_mass_kg = None;
+
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert_eq!(result.satellites.len(), 0);
+        assert_eq!(result.candidate_annulus_count, 0);
+        assert_eq!(result.formed_satellite_mass_kg, 0.0);
+        assert_eq!(result.ring_reservoir_mass_kg, 0.0);
+        assert_eq!(result.remaining_disk_solid_mass_kg, 0.0);
+        assert_eq!(result.mass_conservation_error_kg, 0.0);
+    }
+
+    #[test]
     fn satellite_count_is_not_artificially_capped_by_a_fixed_limit() {
         let mut input = sample();
         let cell_count = 512usize;
