@@ -57,15 +57,19 @@ fn generate_ten_cloud_complex_and_component_population() {
         maximum_satellites_per_planet=maximum_satellites_per_planet.max(planet.satellite_count);
         let mut orbital_order=planet.satellites.iter().collect::<Vec<_>>();
         orbital_order.sort_by(|a,b|a.semi_major_axis_m.unwrap_or(f64::INFINITY).total_cmp(&b.semi_major_axis_m.unwrap_or(f64::INFINITY)));
-        for pair in orbital_order.windows(2) {
-            let inner_axis=pair[0].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
-            let outer_axis=pair[1].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
-            let mutual_hill=0.5*(inner_axis+outer_axis)
-                *((pair[0].mass_kg+pair[1].mass_kg)/(3.0*planet.mass_kg)).cbrt();
-            if mutual_hill>0.0 {
-                minimum_pairwise_hill_spacing=minimum_pairwise_hill_spacing.min(
-                    (outer_axis-inner_axis)/mutual_hill);
-                pairwise_satellite_pairs+=1;
+        for inner in 0..orbital_order.len() {
+            for outer in inner+1..orbital_order.len() {
+                let first=orbital_order[inner];
+                let second=orbital_order[outer];
+                let inner_axis=first.semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
+                let outer_axis=second.semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
+                let mutual_hill=0.5*(inner_axis+outer_axis)
+                    *((first.mass_kg+second.mass_kg)/(3.0*planet.mass_kg)).cbrt();
+                if mutual_hill>0.0 {
+                    minimum_pairwise_hill_spacing=minimum_pairwise_hill_spacing.min(
+                        (outer_axis-inner_axis)/mutual_hill);
+                    pairwise_satellite_pairs+=1;
+                }
             }
         }
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
