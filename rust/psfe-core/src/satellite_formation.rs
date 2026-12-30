@@ -286,16 +286,24 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     let mut local_peak_indices = Vec::new();
     let mut rejected_by_minimum_mass_count = 0usize;
     let mut rejected_by_minimum_mass_kg = 0.0;
+
+    // Local maxima remain diagnostics, but a smooth disk need not contain
+    // artificial annular bumps before it can form satellite embryo candidates.
     for index in 0..stable_cells.len() {
         let mass = stable_cells[index];
         let previous = if index > 0 { stable_cells[index - 1] } else { -1.0 };
         let next = stable_cells.get(index + 1).copied().unwrap_or(-1.0);
         let tolerance = mass.abs().max(previous.abs()).max(next.abs()).max(1.0)
             * LOCAL_MASS_PEAK_RELATIVE_TOLERANCE;
-        let is_local_peak = mass + tolerance >= previous && mass > next + tolerance;
-        if !is_local_peak { continue; }
-        local_peak_indices.push(index);
-        if minimum_mass.map(|limit| mass * efficiency < limit).unwrap_or(false) {
+        if mass + tolerance >= previous && mass > next + tolerance {
+            local_peak_indices.push(index);
+        }
+
+        if mass <= 0.0 {
+            continue;
+        }
+        let embryo_mass = mass * efficiency;
+        if minimum_mass.map(|limit| embryo_mass < limit).unwrap_or(false) {
             rejected_by_minimum_mass_count += 1;
             rejected_by_minimum_mass_kg += mass;
             continue;
@@ -373,7 +381,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         rejected_by_hill_spacing_mass_kg, migrated_into_ring_count: migrated_count, satellites,
         caveats: vec![
             "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
-            "Every resolved local annular solid-mass maximum is considered; there is no configured satellite-count ceiling. Mutual-Hill spacing, the Roche limit, available annular mass and migration determine which candidates survive. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
+            "Each non-empty stable annulus supplies one deterministic embryo candidate; local annular-mass maxima are diagnostics only and are not required for embryo formation. Candidate mass is limited to its source annulus, then mutual-Hill spacing, the Roche limit and migration determine survival. This is an annulus-seeded oligarchic proxy, not a resolved moonlet collision cascade.".into(),
             "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.".into(),
             "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.".into(),
             "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages.".into(),
@@ -428,7 +436,7 @@ mod tests {
         for pair in a.satellites.windows(2) {
             let mutual_hill = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m)
                 * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
-            assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m > 5.0 * mutual_hill);
+            assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m > input.mutual_hill_spacing_factor.unwrap_or(5.0) * mutual_hill);
         }
     }
     #[test]
@@ -444,11 +452,7 @@ mod tests {
         let explicitly_limited = form_satellites_from_circumplanetary_disk(&input).unwrap();
         assert_eq!(explicitly_limited.satellites.len(), 0);
         assert!(explicitly_limited.rejected_by_minimum_mass_count > 0);
-        assert!(explicitly_limited.local_peak_count >= explicitly_limited.candidate_annulus_count);
-        assert_eq!(
-            explicitly_limited.local_peak_count - explicitly_limited.candidate_annulus_count,
-            explicitly_limited.rejected_by_minimum_mass_count,
-        );
+        assert!(explicitly_limited.rejected_by_minimum_mass_count > 0);
         assert!(explicitly_limited.remaining_disk_solid_mass_kg > 0.0);
     }
 
