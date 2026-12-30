@@ -218,13 +218,22 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let scale_height=sound/omega;
         let geometry=(p.hill/(SQRT_TWO_PI*scale_height)).min(1.0);
         let mean_stokes=if p.solid_mass>0.0 {p.stokes_mass/p.solid_mass}else{0.0};
-        let drag=i.solid_capture_efficiency.unwrap_or_else(||aerodynamic_capture_efficiency(mean_stokes));
         let captured_gas=p.gas_mass*geometry;
-        let captured_solid=p.solid_mass*geometry*drag;
+        let mut captured_solid=0.0;
         for cell_index in 0..n-1 {
             captured_gas_by_cell[cell_index]+=p.gas_mass_by_cell[cell_index]*geometry;
-            captured_solid_by_cell[cell_index]+=p.solid_mass_by_cell[cell_index]*geometry*drag;
+            // Capture efficiency is nonlinear in Stokes number. Apply it to
+            // each source annulus before summing, rather than evaluating the
+            // nonlinear law once at a mass-weighted mean Stokes number.
+            let local_drag=i.solid_capture_efficiency.unwrap_or_else(||
+                aerodynamic_capture_efficiency(i.dust_stokes_number[cell_index]));
+            let captured=p.solid_mass_by_cell[cell_index]*geometry*local_drag;
+            captured_solid_by_cell[cell_index]+=captured;
+            captured_solid+=captured;
         }
+        let drag=if p.solid_mass>0.0 && geometry>0.0 {
+            captured_solid/(p.solid_mass*geometry)
+        } else { 0.0 };
         let satellite_density=p.parent.satellite_bulk_density_kg_m3.unwrap_or_else(||{
             if i.water_snow_line_radius_m.map(|r|p.parent.semi_major_axis_m>r).unwrap_or(false){1800.0}else{3000.0}
         });
