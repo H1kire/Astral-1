@@ -1677,7 +1677,7 @@ fn run_formation_pipeline_internal(
         // Smaller material remains in the residual CPD/ring small-body reservoirs;
         // this is a physical resolution boundary, not a cap on satellite count.
         minimum_satellite_mass_kg: Some(
-            (4.0 / 3.0) * std::f64::consts::PI * 1_800.0 * 1_000.0_f64.powi(3),
+            (4.0 / 3.0) * std::f64::consts::PI * 3_000.0 * 1_000.0_f64.powi(3),
         ),
         solid_capture_efficiency: None,
     })?;
