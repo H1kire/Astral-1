@@ -510,6 +510,14 @@ mod tests {
             assert!(moon.semi_major_axis_m <= result.stable_outer_radius_m);
             assert!(moon.physical_radius_m > 0.0 && moon.orbital_period_seconds > 0.0);
         }
+        for pair in result.satellites.windows(2) {
+            let first = &pair[0];
+            let second = &pair[1];
+            let mutual_hill = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m)
+                * ((first.mass_kg + second.mass_kg) / (3.0 * sample().parent_mass_kg)).cbrt();
+            assert!(second.semi_major_axis_m - first.semi_major_axis_m
+                >= 10.0 * mutual_hill * (1.0 - 1.0e-12));
+        }
         assert!(result.initial_disk_solid_mass_kg > 0.0);
         assert!((result.mass_conservation_error_kg / result.initial_disk_solid_mass_kg).abs() < 1e-12);
         assert!((result.ring_reservoir_mass_kg + result.formed_satellite_mass_kg + result.remaining_disk_solid_mass_kg
@@ -534,7 +542,7 @@ mod tests {
                 let mutual_hill = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m)
                     * ((first.mass_kg + second.mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
                 assert!(second.semi_major_axis_m - first.semi_major_axis_m
-                    > input.mutual_hill_spacing_factor.unwrap_or(5.0) * mutual_hill);
+                    > input.mutual_hill_spacing_factor.unwrap_or(10.0) * mutual_hill);
             }
         }
     }
