@@ -1673,8 +1673,12 @@ fn run_formation_pipeline_internal(
             .map(|result| result.elapsed_time_seconds)
             .unwrap_or(request.scenario.solid_growth_duration_seconds)
             .max(1.0),
-        // No artificial minimum moon mass: resolved CPD annuli and stability decide the inventory.
-        minimum_satellite_mass_kg: None,
+        // Do not export sub-kilometre numerical debris as resolved moons.
+        // Smaller material remains in the residual CPD/ring small-body reservoirs;
+        // this is a physical resolution boundary, not a cap on satellite count.
+        minimum_satellite_mass_kg: Some(
+            (4.0 / 3.0) * std::f64::consts::PI * 1_800.0 * 1_000.0_f64.powi(3),
+        ),
         solid_capture_efficiency: None,
     })?;
 
