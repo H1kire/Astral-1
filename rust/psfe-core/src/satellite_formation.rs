@@ -648,10 +648,11 @@ mod tests {
             .collect();
         input.solid_surface_density_kg_m2 = vec![1.0; cell_count];
         input.mutual_hill_spacing_factor = Some(20.0);
-        input.minimum_satellite_mass_kg = None;
+        input.minimum_satellite_mass_kg = Some((4.0 / 3.0) * std::f64::consts::PI * 3000.0 * 1.0e9);
         input.migration_timescale_seconds = None;
 
         let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(result.satellites.iter().all(|satellite| satellite.physical_radius_m >= 1_000.0));
         assert!(
             result.satellites.len() > 100,
             "a massive giant with a sufficiently supplied, resolved disk must not be count-limited; got {}",
