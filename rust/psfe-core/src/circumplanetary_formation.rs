@@ -548,4 +548,35 @@ mod tests{
    "Adaptive-FD radial resolution must increase with the source disk grid");
  }
 
+ #[test]
+ fn stokes_capture_efficiency_is_applied_per_source_annulus() {
+  let star_mass=1.0e30_f64;
+  let planet_mass=1.0e27_f64;
+  let orbit=1.0e10_f64;
+  let edges=vec![9.0e9_f64,1.0e10_f64,1.1e10_f64];
+  let hill=orbit*(planet_mass/(3.0*star_mass)).cbrt();
+  let feeding=2.5*hill;
+  let weight=1.0-(5.0e8/feeding);
+  let first_mass=100.0*annular_mass(1.0,edges[0],edges[1])*weight;
+  let second_mass=100.0*annular_mass(1.0,edges[1],edges[2])*weight;
+  let expected=(first_mass*aerodynamic_capture_efficiency(0.01)
+      +second_mass*aerodynamic_capture_efficiency(100.0))/(first_mass+second_mass);
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:star_mass,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:edges,gas_surface_density_kg_m2:vec![1.0e4;2],
+   dust_surface_density_kg_m2:vec![100.0;2],temperature_k:vec![100.0;2],
+   dust_stokes_number:vec![0.01,100.0],water_snow_line_radius_m:None,
+   planets:vec![CircumplanetaryParent{id:"p".into(),mass_kg:planet_mass,radius_m:1.0e7,
+    semi_major_axis_m:orbit,eccentricity:0.0,satellite_bulk_density_kg_m3:None}],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),
+   solid_capture_efficiency:None
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  let actual=result.planets[0].aerodynamic_capture_fraction;
+  assert!((actual-expected).abs()<1.0e-12,
+   "capture efficiency must be mass-weighted after evaluating each annulus; expected {expected}, got {actual}");
+  assert!(actual<aerodynamic_capture_efficiency(50.005),
+   "nonlinear capture must not be evaluated only at the mean Stokes number");
+ }
+
 }
