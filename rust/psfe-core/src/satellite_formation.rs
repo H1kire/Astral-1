@@ -527,10 +527,15 @@ mod tests {
         assert_eq!(a.candidate_annulus_count, b.candidate_annulus_count);
         assert!(a.candidate_annulus_count > 4);
         assert!(a.satellites.len() > 4);
-        for pair in a.satellites.windows(2) {
-            let mutual_hill = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m)
-                * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
-            assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m > input.mutual_hill_spacing_factor.unwrap_or(5.0) * mutual_hill);
+        for inner in 0..a.satellites.len() {
+            for outer in inner + 1..a.satellites.len() {
+                let first = &a.satellites[inner];
+                let second = &a.satellites[outer];
+                let mutual_hill = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m)
+                    * ((first.mass_kg + second.mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+                assert!(second.semi_major_axis_m - first.semi_major_axis_m
+                    > input.mutual_hill_spacing_factor.unwrap_or(5.0) * mutual_hill);
+            }
         }
     }
     #[test]
@@ -540,13 +545,17 @@ mod tests {
         input.migration_timescale_seconds = Some(1.0e8 * 365.25 * 24.0 * 3600.0);
         let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
         assert!(!result.satellites.is_empty());
-        for pair in result.satellites.windows(2) {
-            let mutual_hill = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m)
-                * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
-            let spacing = (pair[1].semi_major_axis_m - pair[0].semi_major_axis_m) / mutual_hill;
-            assert!(spacing >= 20.0 * (1.0 - 1.0e-12),
-                "post-migration pair {} / {} is only {:.3} mutual Hill radii apart",
-                pair[0].id, pair[1].id, spacing);
+        for inner in 0..result.satellites.len() {
+            for outer in inner + 1..result.satellites.len() {
+                let first = &result.satellites[inner];
+                let second = &result.satellites[outer];
+                let mutual_hill = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m)
+                    * ((first.mass_kg + second.mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+                let spacing = (second.semi_major_axis_m - first.semi_major_axis_m) / mutual_hill;
+                assert!(spacing >= 20.0 * (1.0 - 1.0e-12),
+                    "post-migration pair {} / {} is only {:.3} mutual Hill radii apart",
+                    first.id, second.id, spacing);
+            }
         }
         assert!(result.rejected_by_hill_spacing_count > 0 || result.satellites.len() > 1);
         assert!((result.mass_conservation_error_kg / result.initial_disk_solid_mass_kg).abs() < 1.0e-12);
