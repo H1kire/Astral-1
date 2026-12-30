@@ -27,6 +27,9 @@ pub struct CircumplanetarySolidAccretionInput {
     pub parent_id: String,
     pub dust_bin_id: String,
     pub parent_mass_kg: f64,
+    /// Optional post-growth mutual-Hill spacing guard for neighboring embryos.
+    #[serde(default)]
+    pub minimum_mutual_hill_spacing_factor: Option<f64>,
     pub radial_edges_m: Vec<f64>,
     pub azimuthal_cells: usize,
     pub gas_surface_density_kg_m2: Vec<f64>,
@@ -132,6 +135,11 @@ pub fn accrete_circumplanetary_solids(
     if input.dust_radial_velocity_m_s.iter().chain(input.dust_azimuthal_velocity_m_s.iter()).any(|v| !v.is_finite()) {
         return Err("Dust velocity fields must be finite.".into());
     }
+    if let Some(spacing) = input.minimum_mutual_hill_spacing_factor {
+        if !positive(spacing) {
+            return Err("minimumMutualHillSpacingFactor must be finite and positive.".into());
+        }
+    }
     let max_steps = input.maximum_time_steps.unwrap_or(500_000);
     if max_steps == 0 || max_steps > MAX_STEPS {
         return Err(format!("maximumTimeSteps must be 1..={MAX_STEPS}."));
@@ -219,10 +227,51 @@ pub fn accrete_circumplanetary_solids(
                 }
             }
         }
+        // Keep the post-growth mutual-Hill separation above the configured
+        // stability floor. The pair mass budget follows directly from
+        // delta_a >= spacing * a_mean * ((m_i + m_j)/(3 M_parent))^(1/3).
+        // Any solids that cannot be accreted without crossing this boundary
+        // remain in the conservative dust reservoir.
+        if let Some(spacing) = input.minimum_mutual_hill_spacing_factor {
+            let mut blocked = vec![false; embryos.len()];
+            for first in 0..embryos.len() {
+                for second in first + 1..embryos.len() {
+                    let delta_a = (embryos[second].semi_major_axis_m
+                        - embryos[first].semi_major_axis_m).abs();
+                    let mean_a = 0.5 * (embryos[first].semi_major_axis_m
+                        + embryos[second].semi_major_axis_m);
+                    let maximum_pair_mass = 3.0 * input.parent_mass_kg
+                        * (delta_a / (spacing * mean_a)).powi(3);
+                    let current_pair_mass = embryos[first].mass_kg + embryos[second].mass_kg;
+                    let available_pair_mass = maximum_pair_mass - current_pair_mass;
+                    let pair_rate = total_rate_by_embryo[first] + total_rate_by_embryo[second];
+                    let tolerance = maximum_pair_mass.max(current_pair_mass).max(1.0) * 1.0e-12;
+                    if available_pair_mass <= tolerance {
+                        blocked[first] = true;
+                        blocked[second] = true;
+                    } else if pair_rate > 0.0 {
+                        dt = dt.min((available_pair_mass / pair_rate) * (1.0 - 1.0e-10));
+                    }
+                }
+            }
+            if blocked.iter().any(|value| *value) {
+                total_rate_by_cell.fill(0.0);
+                total_rate_by_embryo.fill(0.0);
+                for cell in 0..n {
+                    for embryo in 0..embryos.len() {
+                        if blocked[embryo] {
+                            rates[cell][embryo] = 0.0;
+                        }
+                        total_rate_by_cell[cell] += rates[cell][embryo];
+                        total_rate_by_embryo[embryo] += rates[cell][embryo];
+                    }
+                }
+            }
+        }
         // The cell sink is integrated analytically as an exponential, so a
         // 10%-per-cell-depletion CFL limit is unnecessary and can force millions
-        // of redundant steps. Resolve the nonlinear feedback by limiting each
-        // embryo to at most 5% mass growth per step instead.
+        // of redundant steps. Resolve nonlinear feedback by limiting each
+        // embryo to at most 5% mass growth per step.
         for (j, rate) in total_rate_by_embryo.iter().enumerate() {
             if *rate > 0.0 {
                 dt = dt.min(0.05 * embryos[j].mass_kg / *rate);
@@ -281,6 +330,7 @@ pub fn accrete_circumplanetary_solids(
             "The model is vertically integrated and assumes the supplied Stokes number is locally valid; it does not yet resolve 3D particle trajectories, vertical settling, dust back-reaction, coagulation or fragmentation.".into(),
             "Embryo bulk density is held at its supplied initial value as its radius grows; composition/differentiation is not evolved.".into(),
             "Accretion is a reduced-order orbit-averaged closure, not a resolved embryo wake/spiral-wave hydrodynamics calculation; adaptive steps limit embryo mass growth to 5% while cell depletion is integrated exponentially.".into(),
+            "When configured, pairwise growth budgets prevent solid accretion from reducing neighboring embryos below the requested mutual-Hill stability spacing; blocked solids remain in the dust reservoir.".into(),
         ],
     })
 }
@@ -299,7 +349,8 @@ mod tests {
         let vk: Vec<f64> = radii.iter().flat_map(|r| (0..np).map(move |_| (G * parent_mass / *r).sqrt())).collect();
         CircumplanetarySolidAccretionInput {
             id: "accretion".into(), parent_id: "jupiter".into(), dust_bin_id: "dust".into(),
-            parent_mass_kg: parent_mass, radial_edges_m: edges, azimuthal_cells: np,
+            parent_mass_kg: parent_mass, minimum_mutual_hill_spacing_factor: None,
+            radial_edges_m: edges, azimuthal_cells: np,
             gas_surface_density_kg_m2: vec![1000.0; n], temperature_k: vec![150.0; n],
             mean_molecular_weight: 2.34, dust_surface_density_kg_m2: vec![10.0; n],
             stokes_number: vec![0.1; n], dust_radial_velocity_m_s: vec![0.0; n],
