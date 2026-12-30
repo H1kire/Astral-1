@@ -76,6 +76,10 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
     let mut stars = Vec::with_capacity(result.systems.len());
     let mut total_planets = 0usize;
     let mut total_satellites = 0usize;
+    let mut satellite_multiplicity = std::collections::BTreeMap::<usize, usize>::new();
+    let mut satellites_below_one_km = 0usize;
+    let mut minimum_satellite_radius_m = f64::INFINITY;
+    let mut maximum_satellites_per_planet = 0usize;
 
     for system in &result.systems {
         if !system.completed {
@@ -107,6 +111,14 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
         total_planets += system.planet_count;
         total_satellites += system.satellite_count;
         let planets = system.planets.iter().map(|planet| {
+            *satellite_multiplicity.entry(planet.satellite_count).or_default() += 1;
+            maximum_satellites_per_planet = maximum_satellites_per_planet.max(planet.satellite_count);
+            for moon in &planet.satellites {
+                minimum_satellite_radius_m = minimum_satellite_radius_m.min(moon.radius_m);
+                if moon.radius_m < 1_000.0 {
+                    satellites_below_one_km += 1;
+                }
+            }
             let class = planet.game_data.get("classification")
                 .and_then(|value| value.get("classification"))
                 .and_then(serde_json::Value::as_str)
@@ -173,6 +185,10 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             "incompleteSystems": result.incomplete_system_count,
             "totalPlanets": total_planets,
             "totalSatellites": total_satellites,
+            "satelliteMultiplicityCounts": satellite_multiplicity,
+            "maximumSatellitesPerPlanet": maximum_satellites_per_planet,
+            "minimumSatelliteRadiusM": if minimum_satellite_radius_m.is_finite() { Some(minimum_satellite_radius_m) } else { None },
+            "satellitesBelowOneKm": satellites_below_one_km,
             "actualStarFormationEfficiency": audit.global_star_formation_efficiency,
             "spectralClassCounts": spectral_classes,
             "finalEvolutionaryStageCounts": evolutionary_stages,
@@ -206,4 +222,10 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
     assert_eq!(result.completed_system_count, result.generated_star_count,
         "every formed star must finish; incomplete details were written to the report above");
     assert_eq!(result.incomplete_system_count, 0);
+    assert_eq!(
+        satellites_below_one_km,
+        0,
+        "sub-kilometre debris must remain in the small-body/ring reservoirs, not export as resolved moons",
+    );
+    assert!(minimum_satellite_radius_m.is_finite() || total_satellites == 0);
 }
