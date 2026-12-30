@@ -924,6 +924,11 @@ mod tests {
         }).unwrap();
         assert_eq!(result.bodies.len(), 130);
         assert_eq!(result.steps_completed, 1);
+        let adaptive = integrate_n_body_adaptive(
+            &result.bodies, 1.0, 1.0, 0.05, 10,
+        ).unwrap();
+        assert_eq!(adaptive.bodies.len(), 130);
+        assert!(adaptive.steps_completed > 0);
     }
 
     #[test]
