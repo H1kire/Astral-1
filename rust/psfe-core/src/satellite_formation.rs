@@ -539,6 +539,35 @@ mod tests {
         }
     }
     #[test]
+    fn formation_resolves_more_than_127_moons_when_the_disk_supports_them() {
+        let mut input = sample();
+        let cells = 200usize;
+        let inner = 2.0e8_f64;
+        let outer = 3.2e9_f64;
+        input.radial_edges_m = (0..=cells)
+            .map(|index| inner * (outer / inner).powf(index as f64 / cells as f64))
+            .collect();
+        input.solid_surface_density_kg_m2 = vec![10.0; cells];
+        input.minimum_satellite_mass_kg = None;
+        input.mutual_hill_spacing_factor = Some(2.0);
+
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(result.candidate_annulus_count > 127);
+        assert!(result.satellites.len() > 127,
+            "formation must not impose a hidden 127/128-moon ceiling when the disk supports more bodies");
+        assert!((result.mass_conservation_error_kg
+            / result.initial_disk_solid_mass_kg.max(1.0)).abs() < 1.0e-12);
+        for pair in result.satellites.windows(2) {
+            let first = &pair[0];
+            let second = &pair[1];
+            let mutual_hill = 0.5 * (first.semi_major_axis_m + second.semi_major_axis_m)
+                * ((first.mass_kg + second.mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+            assert!(second.semi_major_axis_m - first.semi_major_axis_m
+                > 2.0 * mutual_hill * (1.0 - 1.0e-12));
+        }
+    }
+
+    #[test]
     fn post_migration_satellites_obey_pairwise_mutual_hill_spacing() {
         let mut input = sample();
         input.mutual_hill_spacing_factor = Some(20.0);
