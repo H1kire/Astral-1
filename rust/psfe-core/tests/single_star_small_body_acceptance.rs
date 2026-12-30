@@ -161,6 +161,66 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
 
     let final_system = result.final_system.as_ref()
         .expect("the run must return the final stellar system");
+    let satellite_systems = final_system.get("satelliteSystems")
+        .and_then(serde_json::Value::as_object)
+        .expect("the final system must include circumplanetary satellite statistics");
+    let cpd_planets = satellite_systems.get("planets")
+        .and_then(serde_json::Value::as_array)
+        .expect("satellite statistics must include per-planet results");
+    let reported_satellite_count = satellite_systems.get("satelliteCount")
+        .and_then(serde_json::Value::as_u64)
+        .expect("satellite statistics must report the total moon count") as usize;
+    let actual_satellite_count: usize = cpd_planets.iter()
+        .map(|planet| planet.get("satellites").and_then(serde_json::Value::as_array)
+            .map_or(0, |satellites| satellites.len()))
+        .sum();
+    assert_eq!(reported_satellite_count, actual_satellite_count,
+        "system moon count must equal the sum of physically formed per-planet satellites");
+    let formed_satellite_mass_kg = cpd_planets.iter()
+        .flat_map(|planet| planet.get("satellites").and_then(serde_json::Value::as_array)
+            .into_iter().flatten())
+        .map(|moon| moon.get("massKg").and_then(serde_json::Value::as_f64).unwrap_or(0.0))
+        .sum::<f64>();
+    let reported_satellite_mass_kg = satellite_systems.get("totalSatelliteMassKg")
+        .and_then(serde_json::Value::as_f64)
+        .expect("satellite statistics must report formed moon mass");
+    assert!((formed_satellite_mass_kg - reported_satellite_mass_kg).abs()
+        <= reported_satellite_mass_kg.abs().max(1.0) * 1.0e-10,
+        "formed moon masses must close against the system satellite ledger");
+    for planet in cpd_planets {
+        if let Some(formation) = planet.get("formation").and_then(serde_json::Value::as_object) {
+            let roche = formation.get("fluidRocheLimitM").and_then(serde_json::Value::as_f64)
+                .expect("satellite formation must report its Roche limit");
+            let stable_outer = formation.get("stableOuterRadiusM").and_then(serde_json::Value::as_f64)
+                .expect("satellite formation must report its stable Hill boundary");
+            for moon in planet.get("satellites").and_then(serde_json::Value::as_array)
+                .into_iter().flatten() {
+                let axis = moon.get("semiMajorAxisM").and_then(serde_json::Value::as_f64)
+                    .expect("every formed moon must report its orbit");
+                assert!(axis > roche && axis <= stable_outer,
+                    "every formed moon must orbit outside Roche and inside the stable Hill region");
+                assert!(moon.get("massKg").and_then(serde_json::Value::as_f64).unwrap_or(0.0) > 0.0,
+                    "every exported moon must have positive physical mass");
+            }
+        }
+    }
+    let satellite_formation_summary = json!({
+        "planetCountWithCircumplanetaryResults": cpd_planets.len(),
+        "reportedSatelliteCount": reported_satellite_count,
+        "actualSatelliteCount": actual_satellite_count,
+        "formedSatelliteMassKg": formed_satellite_mass_kg,
+        "capturedSolidMassKg": satellite_systems.get("totalCapturedSolidMassKg"),
+        "initialCircumstellarSolidMassKg": satellite_systems.get("initialCircumstellarSolidMassKg"),
+        "remainingCircumstellarSolidMassKg": satellite_systems.get("remainingCircumstellarSolidMassKg"),
+        "solidMassConservationErrorKg": satellite_systems.get("solidMassConservationErrorKg"),
+        "perPlanet": cpd_planets.iter().map(|planet| json!({
+            "parentId": planet.get("parentId"),
+            "status": planet.get("status"),
+            "satelliteCount": planet.get("satelliteCount"),
+            "capturedSolidMassKg": planet.get("capturedSolidMassKg"),
+            "satellites": planet.get("satellites")
+        })).collect::<Vec<_>>()
+    });
     let small_bodies = final_system.get("smallBodyReservoirs")
         .and_then(serde_json::Value::as_object)
         .expect("the final system must include small-body population statistics");
@@ -208,6 +268,7 @@ fn one_cloud_core_forms_one_star_and_reports_small_body_populations() {
             "outerRadiusAu": request.disk.outer_radius_m / AU_M
         },
         "system": final_system,
+        "satelliteFormationSummary": satellite_formation_summary,
         "smallBodyPopulationSummary": {
             "asteroidExpectedObjectCount": asteroid_count,
             "classicalKuiperExpectedObjectCount": kuiper_count,
