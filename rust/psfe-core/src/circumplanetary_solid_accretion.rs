@@ -407,6 +407,45 @@ mod tests {
     }
 
     #[test]
+    fn pairwise_hill_budget_stops_growth_before_orbits_become_too_crowded() {
+        let mut input = fixture();
+        input.duration_seconds = 1.0e7;
+        input.maximum_time_steps = Some(1_000);
+        input.dust_surface_density_kg_m2.fill(1.0e6);
+        let seed_mass = 1.0e18;
+        let mean_axis = 1.85e8;
+        let mutual_hill = mean_axis
+            * ((2.0 * seed_mass) / (3.0 * input.parent_mass_kg)).cbrt();
+        let initial_spacing = 15.0;
+        let delta_axis = initial_spacing * mutual_hill;
+        let seed_radius = (3.0 * seed_mass / (4.0 * std::f64::consts::PI * 1_500.0)).cbrt();
+        input.embryos = vec![
+            SolidAccretionEmbryo {
+                id: "inner-moon".into(), mass_kg: seed_mass, physical_radius_m: seed_radius,
+                semi_major_axis_m: mean_axis - 0.5 * delta_axis,
+            },
+            SolidAccretionEmbryo {
+                id: "outer-moon".into(), mass_kg: seed_mass, physical_radius_m: seed_radius,
+                semi_major_axis_m: mean_axis + 0.5 * delta_axis,
+            },
+        ];
+        input.minimum_mutual_hill_spacing_factor = Some(10.0);
+
+        let result = accrete_circumplanetary_solids(&input).unwrap();
+        assert!(result.captured_solid_mass_kg > 0.0);
+        assert!(result.embryos.iter().all(|embryo| embryo.final_mass_kg > embryo.initial_mass_kg));
+        let final_pair_mass = result.embryos[0].final_mass_kg + result.embryos[1].final_mass_kg;
+        let final_mutual_hill = mean_axis
+            * (final_pair_mass / (3.0 * input.parent_mass_kg)).cbrt();
+        let final_spacing = delta_axis / final_mutual_hill;
+        assert!(final_spacing >= 10.0 * (1.0 - 1.0e-9),
+            "solid growth must stop before the pair falls below ten mutual Hill radii; got {final_spacing:.6}");
+        assert!(final_spacing < initial_spacing,
+            "the test must exercise the pair-mass budget rather than simply disable accretion");
+        assert!(result.mass_ledger_error_kg.abs() / result.initial_dust_mass_kg < 1.0e-9);
+    }
+
+    #[test]
     fn capture_rate_has_correct_mass_per_time_scaling_and_requires_gas_for_settling() {
         let mut with_gas = fixture();
         let gas_result = accrete_circumplanetary_solids(&with_gas).unwrap();
