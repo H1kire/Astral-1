@@ -126,7 +126,9 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
                     "moon {} must have positive finite mass", moon.id);
                 assert!(moon.radius_m.is_finite() && moon.radius_m > 0.0,
                     "moon {} must have positive finite radius", moon.id);
-                assert!(moon.semi_major_axis_m.is_finite() && moon.semi_major_axis_m > planet.radius_m,
+                let axis = moon.semi_major_axis_m
+                    .expect("every exported moon must include its semi-major axis");
+                assert!(axis.is_finite() && axis > planet.radius_m,
                     "moon {} must orbit outside its parent planet", moon.id);
                 minimum_satellite_radius_m = minimum_satellite_radius_m.min(moon.radius_m);
                 if moon.radius_m < 1_000.0 {
