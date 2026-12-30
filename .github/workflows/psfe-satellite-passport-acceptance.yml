@@ -3,6 +3,14 @@ on:
   push:
     branches: ["тест"]
     paths:
+      - ".github/workflows/psfe-satellite-passport-acceptance.yml"
+      - "rust/psfe-core/src/circumplanetary_formation.rs"
+      - "rust/psfe-core/src/circumplanetary_solid_accretion.rs"
+      - "rust/psfe-core/src/circumplanetary_small_bodies.rs"
+      - "rust/psfe-core/src/satellite_dynamics.rs"
+      - "rust/psfe-core/src/satellite_embryo_collisions.rs"
+      - "rust/psfe-core/src/satellite_interactions.rs"
+      - "rust/psfe-core/src/satellite_tides.rs"
       - "rust/psfe-core/src/molecular_cloud_complex.rs"
       - "rust/psfe-core/src/molecular_cloud_hydrodynamics.rs"
       - "rust/psfe-core/src/stellar_birth.rs"
