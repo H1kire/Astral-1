@@ -58,11 +58,13 @@ fn generate_ten_cloud_complex_and_component_population() {
         let mut orbital_order=planet.satellites.iter().collect::<Vec<_>>();
         orbital_order.sort_by(|a,b|a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m));
         for pair in orbital_order.windows(2) {
-            let mutual_hill=0.5*(pair[0].semi_major_axis_m+pair[1].semi_major_axis_m)
+            let inner_axis=pair[0].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
+            let outer_axis=pair[1].semi_major_axis_m.expect("formed satellite must have a bound semi-major axis");
+            let mutual_hill=0.5*(inner_axis+outer_axis)
                 *((pair[0].mass_kg+pair[1].mass_kg)/(3.0*planet.mass_kg)).cbrt();
             if mutual_hill>0.0 {
                 minimum_pairwise_hill_spacing=minimum_pairwise_hill_spacing.min(
-                    (pair[1].semi_major_axis_m-pair[0].semi_major_axis_m)/mutual_hill);
+                    (outer_axis-inner_axis)/mutual_hill);
                 pairwise_satellite_pairs+=1;
             }
         }
@@ -114,9 +116,9 @@ fn generate_ten_cloud_complex_and_component_population() {
         let passports=planet.game_data.get("satellitePassports").and_then(Value::as_object).expect("moon passport map");
         assert_eq!(passports.len(),planet.satellite_count);
         for moon in &planet.satellites {
-            satellite_radii_m.push(moon.physical_radius_m);
+            satellite_radii_m.push(moon.radius_m);
             satellite_masses_kg.push(moon.mass_kg);
-            if moon.physical_radius_m < 1_000.0 { satellites_below_one_km+=1; }
+            if moon.radius_m < 1_000.0 { satellites_below_one_km+=1; }
             let p=passports.get(&moon.id).expect("moon passport");
             moon_passports+=1;
             let interior=p.get("interior").expect("moon interior");
