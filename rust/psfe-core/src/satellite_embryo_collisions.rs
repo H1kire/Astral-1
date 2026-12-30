@@ -340,7 +340,7 @@ mod evolution_tests {
         for index in 0..130 {
             bodies.push(CollisionBody{body:crate::n_body::NBody{
                 id:format!("moon-{index}"),mass_kg:1.0e12,
-                position_m:[(index as f64+1.0)*1.0e7,0.0,0.0],
+                position_m:[(index as f64+3.0)*1.0e7,0.0,0.0],
                 velocity_m_per_second:[0.0,0.0,0.0]
             },physical_radius_m:100.0});
         }
