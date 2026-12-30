@@ -45,7 +45,27 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut total_planet_mass=0.0; let mut total_solid=0.0; let mut total_envelope=0.0; let mut total_atmosphere=0.0; let mut total_secondary_atmosphere=0.0; let mut ledger_count=0;
     let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
     let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut moon_calibrated_atmospheres=0; let mut planet_atmosphere_calibrations=0; let mut resolved_planet_atmospheres=0; let mut reference_pressure_planets=0; let mut ocean_candidates=0;
+    let mut satellite_multiplicity=BTreeMap::<usize,usize>::new();
+    let mut satellite_radii_m=Vec::<f64>::new();
+    let mut satellite_masses_kg=Vec::<f64>::new();
+    let mut minimum_pairwise_hill_spacing=f64::INFINITY;
+    let mut pairwise_satellite_pairs=0usize;
+    let mut maximum_satellites_per_planet=0usize;
+    let mut satellites_below_one_km=0usize;
     for system in &result.systems { for planet in &system.planets {
+        *satellite_multiplicity.entry(planet.satellite_count).or_default()+=1;
+        maximum_satellites_per_planet=maximum_satellites_per_planet.max(planet.satellite_count);
+        let mut orbital_order=planet.satellites.iter().collect::<Vec<_>>();
+        orbital_order.sort_by(|a,b|a.semi_major_axis_m.total_cmp(&b.semi_major_axis_m));
+        for pair in orbital_order.windows(2) {
+            let mutual_hill=0.5*(pair[0].semi_major_axis_m+pair[1].semi_major_axis_m)
+                *((pair[0].mass_kg+pair[1].mass_kg)/(3.0*planet.mass_kg)).cbrt();
+            if mutual_hill>0.0 {
+                minimum_pairwise_hill_spacing=minimum_pairwise_hill_spacing.min(
+                    (pair[1].semi_major_axis_m-pair[0].semi_major_axis_m)/mutual_hill);
+                pairwise_satellite_pairs+=1;
+            }
+        }
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
         *classes.entry(class.clone()).or_default()+=1;
         total_planet_mass+=planet.mass_kg;
@@ -94,6 +114,9 @@ fn generate_ten_cloud_complex_and_component_population() {
         let passports=planet.game_data.get("satellitePassports").and_then(Value::as_object).expect("moon passport map");
         assert_eq!(passports.len(),planet.satellite_count);
         for moon in &planet.satellites {
+            satellite_radii_m.push(moon.physical_radius_m);
+            satellite_masses_kg.push(moon.mass_kg);
+            if moon.physical_radius_m < 1_000.0 { satellites_below_one_km+=1; }
             let p=passports.get(&moon.id).expect("moon passport");
             moon_passports+=1;
             let interior=p.get("interior").expect("moon interior");
@@ -115,6 +138,23 @@ fn generate_ten_cloud_complex_and_component_population() {
     assert_eq!(moon_passports,result.total_satellite_count);
     assert_eq!(moon_interiors,result.total_satellite_count);
     assert_eq!(rocky+icy,result.total_satellite_count);
+    assert_eq!(satellite_radii_m.len(),result.total_satellite_count);
+    assert_eq!(satellite_masses_kg.len(),result.total_satellite_count);
+    assert_eq!(satellites_below_one_km,0,
+        "sub-kilometre debris must remain in ring/small-body reservoirs, not export as resolved moons");
+    let mut satellite_radii= satellite_radii_m.clone();
+    let satellite_radius_p10=quantile(&mut satellite_radii,0.1);
+    let mut satellite_radii= satellite_radii_m.clone();
+    let satellite_radius_median=quantile(&mut satellite_radii,0.5);
+    let mut satellite_radii= satellite_radii_m.clone();
+    let satellite_radius_p90=quantile(&mut satellite_radii,0.9);
+    let mut satellite_masses= satellite_masses_kg.clone();
+    let satellite_mass_p10=quantile(&mut satellite_masses,0.1);
+    let mut satellite_masses= satellite_masses_kg.clone();
+    let satellite_mass_median=quantile(&mut satellite_masses,0.5);
+    let mut satellite_masses= satellite_masses_kg.clone();
+    let satellite_mass_p90=quantile(&mut satellite_masses,0.9);
+    assert!(minimum_pairwise_hill_spacing.is_finite() || pairwise_satellite_pairs==0);
 
     let mut disk_ratios=Vec::new(); let mut stellar_mass=0.0; let mut disk_mass=0.0; let mut gas_mass=0.0; let mut dust_mass=0.0;
     for s in &result.systems{
@@ -222,7 +262,23 @@ fn generate_ten_cloud_complex_and_component_population() {
         "ringReservoirMassKg":satellite_diag.get("ringReservoirMassKg").copied().unwrap_or(0.0),
         "formedSatelliteMassKg":satellite_diag.get("formedSatelliteMassKg").copied().unwrap_or(0.0),
         "remainingDiskSolidMassKg":satellite_diag.get("remainingDiskSolidMassKg").copied().unwrap_or(0.0),
-        "massConservationErrorKg":satellite_diag.get("massConservationErrorKg").copied().unwrap_or(0.0)
+        "massConservationErrorKg":satellite_diag.get("massConservationErrorKg").copied().unwrap_or(0.0),
+        "candidateAnnulusToSatelliteRatio":satellite_diag.get("candidateAnnulusCount").copied().unwrap_or(0.0)
+            /result.total_satellite_count.max(1) as f64
+    });
+    let satellite_system_structure=json!({
+        "planetSatelliteMultiplicityCounts":satellite_multiplicity,
+        "maximumSatellitesPerPlanet":maximum_satellites_per_planet,
+        "meanSatellitesPerPlanet":result.total_satellite_count as f64/result.total_planet_count.max(1) as f64,
+        "minimumPairwiseMutualHillSpacing":if minimum_pairwise_hill_spacing.is_finite(){minimum_pairwise_hill_spacing}else{0.0},
+        "pairwiseSatellitePairsChecked":pairwise_satellite_pairs,
+        "satellitesBelowOneKm":satellites_below_one_km,
+        "radiusDistributionM":{"sampleCount":satellite_radii_m.len(),"p10":satellite_radius_p10,"median":satellite_radius_median,"p90":satellite_radius_p90,
+            "min":satellite_radii_m.iter().copied().fold(f64::INFINITY,f64::min),
+            "max":satellite_radii_m.iter().copied().fold(0.0_f64,f64::max)},
+        "massDistributionKg":{"sampleCount":satellite_masses_kg.len(),"p10":satellite_mass_p10,"median":satellite_mass_median,"p90":satellite_mass_p90,
+            "min":satellite_masses_kg.iter().copied().fold(f64::INFINITY,f64::min),
+            "max":satellite_masses_kg.iter().copied().fold(0.0_f64,f64::max)}
     });
     let mut satellite_atmosphere_records: Vec<(f64,f64,serde_json::Value)> = Vec::new();
     let mut satellite_moon_count=0usize;
@@ -317,6 +373,7 @@ fn generate_ten_cloud_complex_and_component_population() {
         "planetAtmosphereCalibrationAudit":{"calibratedPlanetPassports":planet_atmosphere_calibrations,"resolvedPlanetAtmospheres":resolved_planet_atmospheres,"referencePressurePlanetPassports":reference_pressure_planets,"calibratedMoonAtmospheres":moon_calibrated_atmospheres},
         "terrestrialAtmosphereAudit":{"terrestrialClassCount":terrestrial_count,"terrestrialWithAnyAtmosphere":terrestrial_with_atmosphere,"terrestrialWithSecondaryAtmosphere":terrestrial_with_secondary,"earthMassRangeCount":earth_mass_range_count,"earthMassRangeWithAnyAtmosphere":earth_mass_range_with_atmosphere},
         "satelliteAudit":{"total":result.total_satellite_count,"withPassport":moon_passports,"withInterior":moon_interiors,"rockyCrust":rocky,"iceSurface":icy,"withAtmosphere":moon_atmospheres,"withCalibratedAtmosphere":moon_calibrated_atmospheres,"oceanCandidates":ocean_candidates},
+        "satelliteSystemStructure":satellite_system_structure,
         "satelliteFormationDiagnostics":satellite_formation_diagnostics,"satelliteAtmosphereDiagnostics":satellite_atmosphere_diagnostics,"hydrodynamics":hydrodynamics,
         "caveats":["Ten ordinary clouds are grouped spatially and their softened centre-of-mass gravity is integrated for 5 Myr.","Each ordinary cloud's PSFE generation remains an independent component run; gravity is not fed back into cloud fragmentation or planetary systems.","The complex hydrodynamics field contains one coarse isothermal 3-D SPH run from component job 1; its output is not yet fed back into the independent stellar-population generator.",
             "The SPH tier includes self-gravity, pressure forces and artificial viscosity, but not sink-particle formation, adaptive refinement, magnetic fields, chemistry or radiative feedback.","Disk and planetary-envelope audits are diagnostic; no formation parameters or classification thresholds are changed."]
