@@ -610,4 +610,32 @@ mod tests {
         input.disk_lifetime_seconds = input.evolution_duration_seconds * 2.0;
         assert!(form_satellites_from_circumplanetary_disk(&input).is_err());
     }
+    #[test]
+    fn satellite_count_is_not_artificially_capped_by_a_fixed_limit() {
+        let mut input = sample();
+        let cell_count = 512usize;
+        let inner = 2.0e8_f64;
+        let outer = 1.0e10_f64;
+        input.radial_edges_m = (0..=cell_count)
+            .map(|index| inner + (outer - inner) * index as f64 / cell_count as f64)
+            .collect();
+        input.solid_surface_density_kg_m2 = vec![1.0; cell_count];
+        input.mutual_hill_spacing_factor = Some(20.0);
+        input.minimum_satellite_mass_kg = None;
+
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(
+            result.satellites.len() > 22,
+            "a sufficiently resolved, low-mass disk must be able to form more than 22 satellites; got {}",
+            result.satellites.len()
+        );
+        for pair in result.satellites.windows(2) {
+            let mean_axis = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m);
+            let mutual_hill = mean_axis
+                * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+            let spacing = (pair[1].semi_major_axis_m - pair[0].semi_major_axis_m) / mutual_hill;
+            assert!(spacing >= 20.0 - 1.0e-9, "pair spacing fell to {spacing}");
+        }
+    }
+
 }
