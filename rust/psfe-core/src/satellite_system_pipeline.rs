@@ -494,6 +494,7 @@ pub fn run_satellite_system_pipeline_with_seeded_satellites(
             id: request.id.clone(), parent_id: request.parent_id.clone(),
             dust_bin_id: request.dust_bin_id.clone(),
             parent_mass_kg: gas_request.input.planet_mass_kg,
+            minimum_mutual_hill_spacing_factor: Some(10.0),
             radial_edges_m: gas_record.evolution.radial_edges_m.clone(),
             azimuthal_cells: gas_record.evolution.azimuthal_cells,
             gas_surface_density_kg_m2: gas_record.evolution.gas_surface_density_kg_m2.clone(),
