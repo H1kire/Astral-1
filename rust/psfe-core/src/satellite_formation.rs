@@ -422,6 +422,21 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
             migrated_count += 1;
             continue;
         }
+        // Re-check the actual post-migration osculating spacing. Feeding-zone
+        // intervals are the primary competition rule, but a final orbital check
+        // prevents future migration prescriptions from exporting an unstable pair.
+        let violates_pairwise_hill_spacing = satellites.last().is_some_and(|previous: &FormedSatellite| {
+            let mean_axis = 0.5 * (previous.semi_major_axis_m + migrated_axis);
+            let mutual_hill = mean_axis
+                * ((previous.mass_kg + candidate.mass_kg) / (3.0 * i.parent_mass_kg)).cbrt();
+            migrated_axis - previous.semi_major_axis_m
+                < spacing * mutual_hill * (1.0 - 1.0e-12)
+        });
+        if violates_pairwise_hill_spacing {
+            rejected += 1;
+            rejected_by_hill_spacing_mass_kg += candidate.mass_kg;
+            continue;
+        }
         let radius = (3.0 * candidate.mass_kg / (4.0 * std::f64::consts::PI * i.satellite_bulk_density_kg_m3)).cbrt();
         let period = 2.0 * std::f64::consts::PI * (migrated_axis.powi(3) / (G * i.parent_mass_kg)).sqrt();
         satellites.push(FormedSatellite {
@@ -460,6 +475,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         caveats: vec![
             "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
             "Annuli seed trial embryos, but each embryo accretes only from a self-consistent mutual-Hill feeding zone; overlapping feeding zones compete and cannot both survive. Candidate mass is not copied from a single grid cell, so radial mesh refinement does not directly create one moon per cell. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
+            "A final adjacent-pair mutual-Hill check is applied after migration; rejected embryos return to the residual disk ledger instead of being exported on overlapping orbits.".into(),
             "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.".into(),
             "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.".into(),
             "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages.".into(),
@@ -517,6 +533,25 @@ mod tests {
             assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m > input.mutual_hill_spacing_factor.unwrap_or(5.0) * mutual_hill);
         }
     }
+    #[test]
+    fn post_migration_satellites_obey_pairwise_mutual_hill_spacing() {
+        let mut input = sample();
+        input.mutual_hill_spacing_factor = Some(20.0);
+        input.migration_timescale_seconds = Some(1.0e8 * 365.25 * 24.0 * 3600.0);
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(!result.satellites.is_empty());
+        for pair in result.satellites.windows(2) {
+            let mutual_hill = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m)
+                * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+            let spacing = (pair[1].semi_major_axis_m - pair[0].semi_major_axis_m) / mutual_hill;
+            assert!(spacing >= 20.0 * (1.0 - 1.0e-12),
+                "post-migration pair {} / {} is only {:.3} mutual Hill radii apart",
+                pair[0].id, pair[1].id, spacing);
+        }
+        assert!(result.rejected_by_hill_spacing_count > 0 || result.satellites.len() > 1);
+        assert!((result.mass_conservation_error_kg / result.initial_disk_solid_mass_kg).abs() < 1.0e-12);
+    }
+
     #[test]
     fn no_default_minimum_mass_discards_resolved_satellite_candidates() {
         let mut input = sample();
