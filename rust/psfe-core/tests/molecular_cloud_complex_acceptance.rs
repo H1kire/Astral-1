@@ -206,6 +206,15 @@ fn generate_ten_cloud_complex_and_component_population() {
         let Some(snapshot)=system.satellite_systems.as_ref() else {continue;};
         let Some(parents)=snapshot.get("planets").and_then(Value::as_array) else {continue;};
         for parent in parents {
+            let feeding=parent.get("feedingZoneSolidMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            let captured=parent.get("capturedSolidMassKg").and_then(Value::as_f64).unwrap_or(0.0);
+            let geometry=parent.get("hillCaptureGeometryFraction").and_then(Value::as_f64).unwrap_or(0.0);
+            let drag=parent.get("aerodynamicCaptureFraction").and_then(Value::as_f64).unwrap_or(0.0);
+            assert!(geometry.is_finite() && (0.0..=1.0).contains(&geometry));
+            assert!(drag.is_finite() && (0.0..=1.0).contains(&drag));
+            assert!(captured >= 0.0 && captured <= feeding*geometry*(1.0+1.0e-10),
+                "captured solid mass must not exceed the geometrically accessible source mass for {}",
+                parent.get("parentId").and_then(Value::as_str).unwrap_or("unknown"));
             let Some(formation)=parent.get("formation").filter(|x|!x.is_null()) else {continue;};
             radial_cells.push(formation.get("radialCellCount").and_then(Value::as_f64).unwrap_or(0.0));
             if let Some(masses)=formation.get("annularSolidMassKg").and_then(Value::as_array) {
