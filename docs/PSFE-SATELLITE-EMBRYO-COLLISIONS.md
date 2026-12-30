@@ -21,7 +21,7 @@ Each impact reports mass closure, linear-momentum error, angular-momentum closur
 ## Limits and interpretation
 
 - Fragment bins are numerical super-particles, not a physical moon-count ceiling. Their pair symmetry preserves zero net debris momentum; their mass weights approximate a declining fragment spectrum.
-- The current N-body engine supports at most 128 simultaneous bodies and the collision evolution has an explicit step/event budget. These are numerical resource limits, not formation caps.
+- The satellite N-body and collision-continuation paths accept more than 128 simultaneous bodies; there is no fixed satellite/body-count ceiling. Integration-step and collision-event budgets remain explicit numerical safety budgets. Exhaustion returns an error instead of truncating the satellite population or silently discarding debris.
 - Parent impacts are returned as unresolved events for the separate planetary-impact pathway.
 - The impact closure is reduced-order. It is not SPH, shock-resolved hydrodynamics or a material-specific equation-of-state calculation; shape deformation, melting/vaporization, fragment self-gravity, gas drag, reaccretion hydrodynamics and a calibrated collisional-cascade size distribution remain outside the model.
 - A zero-collision result is valid and is not treated as a failure.
