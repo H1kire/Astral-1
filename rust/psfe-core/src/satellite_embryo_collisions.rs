@@ -215,10 +215,9 @@ pub fn evolve_satellite_embryo_collision_system(
 ) -> Result<SatelliteCollisionEvolutionResult, String> {
     use crate::n_body::CollisionAwareNBodyInput;
     use std::collections::{BTreeMap, BTreeSet};
-    const MAX_BODIES: usize = 128;
     const MAX_STEPS: u64 = 2_000_000;
     if input.parent_body_id.trim().is_empty() { return Err("parentBodyId must not be empty.".into()); }
-    if !(2..=MAX_BODIES).contains(&input.bodies.len()) { return Err("Collision evolution requires 2..=128 initial bodies.".into()); }
+    if input.bodies.len() < 2 { return Err("Collision evolution requires at least two initial bodies.".into()); }
     positive(input.duration_seconds, "durationSeconds")?;
     positive(input.maximum_time_step_seconds, "maximumTimeStepSeconds")?;
     positive(input.material_strength_pa, "materialStrengthPa")?;
@@ -295,7 +294,6 @@ pub fn evolve_satellite_embryo_collision_system(
                     physical_radius_m:fragment.physical_radius_m,
                 });
             }
-            if current.len()>MAX_BODIES { return Err(format!("Post-impact body count {} exceeds N-body limit {MAX_BODIES}; debris is not discarded.",current.len())); }
             history.push(impact);
         } else {
             steps_consumed=steps_consumed.saturating_add(integrated.integration.steps_completed);
