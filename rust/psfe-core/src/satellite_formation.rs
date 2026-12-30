@@ -250,7 +250,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
     }
     let efficiency = i.satellite_accretion_efficiency.unwrap_or(0.35);
     let minimum_mass = i.minimum_satellite_mass_kg;
-    let spacing = i.mutual_hill_spacing_factor.unwrap_or(5.0);
+    let spacing = i.mutual_hill_spacing_factor.unwrap_or(10.0);
     fraction(efficiency, "satelliteAccretionEfficiency")?;
     if let Some(limit) = minimum_mass { positive(limit, "minimumSatelliteMassKg")?; }
     positive(spacing, "mutualHillSpacingFactor")?;
