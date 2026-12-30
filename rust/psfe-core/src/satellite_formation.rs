@@ -422,9 +422,9 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
             migrated_count += 1;
             continue;
         }
-        // Re-check the actual post-migration osculating spacing. Feeding-zone
-        // intervals are the primary competition rule, but a final orbital check
-        // prevents future migration prescriptions from exporting an unstable pair.
+        // Re-check every post-migration osculating pair. Feeding-zone intervals are
+        // the primary competition rule, but a global orbital check prevents
+        // non-adjacent massive bodies from hiding a mutual-Hill violation.
         let violates_pairwise_hill_spacing = satellites.iter().any(|previous: &FormedSatellite| {
             let mean_axis = 0.5 * (previous.semi_major_axis_m + migrated_axis);
             let mutual_hill = mean_axis
@@ -475,7 +475,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         caveats: vec![
             "The circumplanetary disk is supplied as a one-dimensional solid surface-density profile; gas hydrodynamics, vertical structure and dust growth within the circumplanetary disk are not solved.".into(),
             "Annuli seed trial embryos, but each embryo accretes only from a self-consistent mutual-Hill feeding zone; overlapping feeding zones compete and cannot both survive. Candidate mass is not copied from a single grid cell, so radial mesh refinement does not directly create one moon per cell. This remains a deterministic oligarchic proxy, not a resolved moonlet collision cascade.".into(),
-            "A final adjacent-pair mutual-Hill check is applied after migration; rejected embryos return to the residual disk ledger instead of being exported on overlapping orbits.".into(),
+            "A final all-pairs mutual-Hill check is applied after migration; rejected embryos return to the residual disk ledger instead of being exported on unstable orbits.".into(),
             "The 0.4 Hill-radius stability boundary and fluid Roche limit are first-order circular-orbit criteria; parent eccentricity, inclination, oblateness and stellar perturbations are omitted.".into(),
             "Optional inward migration is an exponential parameterization and does not solve disk torques or resonant migration.".into(),
             "New satellites begin on circular, coplanar orbits. Their eccentricity, inclination, spin and mutual resonances are left to later formation stages.".into(),
