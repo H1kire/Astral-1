@@ -274,10 +274,10 @@ fn generate_ten_cloud_complex_and_component_population() {
         "pairwiseSatellitePairsChecked":pairwise_satellite_pairs,
         "satellitesBelowOneKm":satellites_below_one_km,
         "radiusDistributionM":{"sampleCount":satellite_radii_m.len(),"p10":satellite_radius_p10,"median":satellite_radius_median,"p90":satellite_radius_p90,
-            "min":satellite_radii_m.iter().copied().fold(f64::INFINITY,f64::min),
+            "min":if satellite_radii_m.is_empty(){0.0}else{satellite_radii_m.iter().copied().fold(f64::INFINITY,f64::min)},
             "max":satellite_radii_m.iter().copied().fold(0.0_f64,f64::max)},
         "massDistributionKg":{"sampleCount":satellite_masses_kg.len(),"p10":satellite_mass_p10,"median":satellite_mass_median,"p90":satellite_mass_p90,
-            "min":satellite_masses_kg.iter().copied().fold(f64::INFINITY,f64::min),
+            "min":if satellite_masses_kg.is_empty(){0.0}else{satellite_masses_kg.iter().copied().fold(f64::INFINITY,f64::min)},
             "max":satellite_masses_kg.iter().copied().fold(0.0_f64,f64::max)}
     });
     let mut satellite_atmosphere_records: Vec<(f64,f64,serde_json::Value)> = Vec::new();
