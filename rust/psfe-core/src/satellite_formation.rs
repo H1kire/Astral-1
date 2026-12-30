@@ -425,7 +425,7 @@ pub fn form_satellites_from_circumplanetary_disk(i: &SatelliteDiskInput) -> Resu
         // Re-check the actual post-migration osculating spacing. Feeding-zone
         // intervals are the primary competition rule, but a final orbital check
         // prevents future migration prescriptions from exporting an unstable pair.
-        let violates_pairwise_hill_spacing = satellites.last().is_some_and(|previous: &FormedSatellite| {
+        let violates_pairwise_hill_spacing = satellites.iter().any(|previous: &FormedSatellite| {
             let mean_axis = 0.5 * (previous.semi_major_axis_m + migrated_axis);
             let mutual_hill = mean_axis
                 * ((previous.mass_kg + candidate.mass_kg) / (3.0 * i.parent_mass_kg)).cbrt();
