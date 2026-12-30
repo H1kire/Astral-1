@@ -67,8 +67,8 @@ pub fn detect_swept_collision_candidates(
     if !input.drift_duration_seconds.is_finite() || input.drift_duration_seconds <= 0.0 {
         return Err("Collision drift duration must be finite and positive.".into());
     }
-    if input.bodies.len() < 2 || input.bodies.len() > 128 {
-        return Err("Collision detection requires 2..=128 bodies.".into());
+    if input.bodies.len() < 2 {
+        return Err("Collision detection requires at least two bodies.".into());
     }
 
     let mut ids = std::collections::HashSet::new();
@@ -178,6 +178,15 @@ mod tests {
 
     fn input(bodies: Vec<CollisionBody>, duration: f64) -> SweptCollisionInput {
         SweptCollisionInput { bodies, drift_duration_seconds: duration }
+    }
+
+    #[test]
+    fn collision_detection_accepts_more_than_128_non_overlapping_bodies() {
+        let bodies=(0..130).map(|index|body(
+            &format!("body-{index}"),index as f64*1.0e7,0.0,1.0
+        )).collect();
+        let result=detect_swept_collision_candidates(&input(bodies,1.0)).unwrap();
+        assert!(result.candidates.is_empty());
     }
 
     #[test]
