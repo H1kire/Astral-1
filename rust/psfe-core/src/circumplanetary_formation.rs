@@ -386,7 +386,7 @@ fn orbital_packing_count(inner:f64,outer:f64,parent_mass:f64,satellite_mass:f64,
 }
 pub fn estimate_satellite_system_capacity(i:&SatelliteCapacityInput)->Result<SatelliteSystemCapacityResult,String>{
     positive(i.stellar_mass_kg,"stellarMassKg")?;positive(i.satellite_bulk_density_kg_m3,"satelliteBulkDensityKgM3")?;
-    let feeding=i.feeding_zone_hill_radii.unwrap_or(2.5);let spacing=i.mutual_hill_spacing_factor.unwrap_or(5.0);
+    let feeding=i.feeding_zone_hill_radii.unwrap_or(2.5);let spacing=i.mutual_hill_spacing_factor.unwrap_or(10.0);
     positive(feeding,"feedingZoneHillRadii")?;positive(spacing,"mutualHillSpacingFactor")?;
     if i.radial_edges_m.len()<2 || i.residual_dust_surface_density_kg_m2.len()!=i.radial_edges_m.len()-1{
         return Err("Radial edges must contain exactly one more value than dust surface-density cells.".into());
