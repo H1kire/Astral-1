@@ -119,10 +119,12 @@ function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void 
   for(let i=0;i<bands.length;i++){
     const band=bands[i];
     const ring=new THREE.Mesh(
-      new THREE.RingGeometry(radius*band.inner,radius*band.outer,48),
-      new THREE.MeshStandardMaterial({color:band.color,roughness:.92,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false})
+      new THREE.RingGeometry(band.inner,band.outer,96),
+      new THREE.MeshBasicMaterial({color:band.color,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false,toneMapped:false})
     );
-    ring.userData.ringLod={innerRadius:radius*band.inner,outerRadius:radius*band.outer,baseGeometry:ring.geometry,highGeometry:null as THREE.BufferGeometry|null};
+    // The ring is a child of the planet mesh, so its radii must be local
+    // multiples of the planet radius. The parent mesh applies the physical scale.
+    ring.userData.ringLod={innerRadius:band.inner,outerRadius:band.outer,baseGeometry:ring.geometry,highGeometry:null as THREE.BufferGeometry|null};
     // RingGeometry lies in XY; rotate it into the planet's equatorial XZ plane.
     // It is a child of the tilted planet, so the complete ring plane follows the true spin axis.
     ring.rotation.x=-Math.PI/2;
@@ -507,9 +509,11 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const cameraForward=new THREE.Vector3();
   camera.updateMatrixWorld(true);
   camera.getWorldDirection(cameraForward);
-  const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number}>=[];
+  const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number;resolution:number}>=[];
   for(const body of [...allPlanets,...SATELLITES]){
     if(body.radiusM<1e6||upgradedSurfaceIds.has(body.id))continue;
+    const targetResolution=body.id==="earth"||body.id==="mars"?16384:2048;
+    const minimumProjectedRadius=targetResolution===16384?96:24;
     const soi=soiById.get(body.id);
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
     if(!soi||!visual)continue;
@@ -525,13 +529,13 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(alignment<=0)continue;
     const projectedRadius=(body.radiusM/AU)*viewportHeight/
       (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU);
-    if(projectedRadius<24)continue;
+    if(projectedRadius<minimumProjectedRadius)continue;
     const center=visual.mesh.position.clone().project(camera);
     const radiusNdcY=projectedRadius*2/viewportHeight;
     const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
     if(center.z< -1||center.z>1||
       Math.abs(center.x)>1+radiusNdcX||Math.abs(center.y)>1+radiusNdcY)continue;
-    candidates.push({body,mesh:visual.mesh,alignment,projectedRadius});
+    candidates.push({body,mesh:visual.mesh,alignment,projectedRadius,resolution:targetResolution});
   }
   if(!candidates.length)return;
   // Prefer the body closest to the camera's viewing axis; use apparent size as
@@ -539,14 +543,14 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   candidates.sort((a,b)=>b.alignment-a.alignment||b.projectedRadius-a.projectedRadius);
   const selected=candidates[0];
   surfaceUpgradeInProgress=true;
-  textureUpgradeStatus.textContent=`SURFACE: GENERATING 2048PX · ${selected.body.id.toUpperCase()}`;
-  console.info(`[Astral] 2048px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
+  textureUpgradeStatus.textContent=`SURFACE: GENERATING ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
+  console.info(`[Astral] ${selected.resolution}px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
-    const upgraded=await upgradePlanetTexture(selected.mesh,selected.body);
+    const upgraded=await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
-      textureUpgradeStatus.textContent=`SURFACE READY · 2048PX · ${selected.body.id.toUpperCase()}`;
-      console.info(`[Astral] Surface texture upgraded to 2048px: ${selected.body.id}`);
+      textureUpgradeStatus.textContent=`SURFACE READY · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
+      console.info(`[Astral] Surface texture upgraded to ${selected.resolution}px: ${selected.body.id}`);
     }else{
       upgradedSurfaceIds.add(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;

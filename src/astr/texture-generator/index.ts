@@ -110,67 +110,104 @@ function noise2D(u: number, v: number, seed: number, horizontalPeriod: number): 
   return THREE.MathUtils.lerp(a, b, fy) * 2 - 1;
 }
 
-function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = Math.max(2, Math.floor(size / 2));
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Canvas 2D context is unavailable for procedural surface generation.");
-  const image = context.createImageData(canvas.width, canvas.height);
-  const palette = PALETTES[family];
-  const gas = family === "gas-giant" || family === "ice-giant";
-  const low = palette.low, mid = palette.mid, high = palette.high;
-  const ocean = palette.ocean;
-  const height = canvas.height;
-  for (let y = 0; y < height; y++) {
-    const latitude = Math.PI * (0.5 - y / (height - 1));
-    const sinLat = Math.sin(latitude);
-    for (let x = 0; x < canvas.width; x++) {
-      const u = x / canvas.width;
-      const v = y / (height - 1);
-      // Two seamless periodic noise octaves are enough for albedo breakup;
-      // expensive 3D fractal noise is reserved for the much smaller vertex set.
-      // Giant-planet cloud decks are zonal structures, not pixel-scale noise.
-      // Keep only low-frequency turbulence so the atmosphere shell cannot read as speckling.
-      const broad = gas
-        ? noise2D(u * 3, v * 2, seed, 3)
-        : noise2D(u * 8, v * 5, seed, 8);
-      const detailScale = size / 512;
-      const fine = gas ? 0 : noise2D(u * 32 * detailScale, v * 20 * detailScale, seed + 91, 32 * detailScale);
-      let elevation = broad * 0.76 + fine * 0.24;
-      if (gas) {
-        const bandFrequency = family === "gas-giant" ? 31 : 17;
-        const band = Math.sin(latitude * bandFrequency + broad * 0.38);
-        elevation = band * 0.88 + broad * 0.12;
-      }
-      const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 0.95), 0, 1);
-      const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
-      let r = t < 0.5 ? low.r + (mid.r - low.r) * blend : mid.r + (high.r - mid.r) * blend;
-      let g = t < 0.5 ? low.g + (mid.g - low.g) * blend : mid.g + (high.g - mid.g) * blend;
-      let b = t < 0.5 ? low.b + (mid.b - low.b) * blend : mid.b + (high.b - mid.b) * blend;
-      if (family === "oceanic" && ocean) {
-        const land = smooth(THREE.MathUtils.clamp((elevation + 0.08) * 3.5, 0, 1));
-        r = ocean.r + (r - ocean.r) * land;
-        g = ocean.g + (g - ocean.g) * land;
-        b = ocean.b + (b - ocean.b) * land;
-      }
-      if (family === "icy" || family === "ice-giant") {
-        const polar = Math.pow(Math.abs(sinLat), 12) * 0.28;
-        r += (high.r - r) * polar;
-        g += (high.g - g) * polar;
-        b += (high.b - b) * polar;
-      }
-      const index = (y * canvas.width + x) * 4;
-      image.data[index] = Math.round(r * 255);
-      image.data[index + 1] = Math.round(g * 255);
-      image.data[index + 2] = Math.round(b * 255);
-      image.data[index + 3] = 255;
-    }
+const EARTH_TERRAIN = {
+  deepOcean: new THREE.Color("#061b3b"),
+  shelfOcean: new THREE.Color("#176184"),
+  lowland: new THREE.Color("#477247"),
+  temperate: new THREE.Color("#8a9560"),
+  highland: new THREE.Color("#a58a68"),
+  mountain: new THREE.Color("#c2b9a5"),
+  ice: new THREE.Color("#f0f3f2")
+};
+const MARS_TERRAIN = {
+  lowland: new THREE.Color("#71392d"),
+  midland: new THREE.Color("#a84e35"),
+  highland: new THREE.Color("#d27b4d"),
+  basalt: new THREE.Color("#49352f"),
+  dust: new THREE.Color("#d99a68"),
+  ice: new THREE.Color("#e4ded4")
+};
+
+function mixColor(a: THREE.Color, b: THREE.Color, amount: number): [number, number, number] {
+  const t = THREE.MathUtils.clamp(amount, 0, 1);
+  return [
+    THREE.MathUtils.lerp(a.r, b.r, t),
+    THREE.MathUtils.lerp(a.g, b.g, t),
+    THREE.MathUtils.lerp(a.b, b.b, t)
+  ];
+}
+
+interface SurfaceSample { color: [number, number, number]; height: number; }
+
+function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number): SurfaceSample {
+  const warp = noise3(dx * 1.7, dy * 1.7, dz * 1.7, seed + 17);
+  const wx = dx + warp * 0.12, wy = dy + warp * 0.12, wz = dz + warp * 0.12;
+  const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
+  const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
+  const fine = noise3(dx * 62, dy * 62, dz * 62, seed + 149);
+  const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
+  const sinLat = Math.sin(latitude);
+  const id = bodyId.toLowerCase();
+
+  if (id === "earth") {
+    const continent = broad * 0.78 + medium * 0.22;
+    const landMask = smooth(THREE.MathUtils.clamp((continent - 0.035) * 7.2 + 0.5, 0, 1));
+    const shelf = smooth(THREE.MathUtils.clamp((continent + 0.48) * 1.7, 0, 1));
+    const ocean = mixColor(EARTH_TERRAIN.deepOcean, EARTH_TERRAIN.shelfOcean, shelf);
+    const terrain = THREE.MathUtils.clamp(0.5 + broad * 0.72 + medium * 0.22 + fine * 0.12, 0, 1);
+    const vegetation = mixColor(EARTH_TERRAIN.lowland, EARTH_TERRAIN.temperate, smooth(terrain * 1.35));
+    const highland = mixColor(EARTH_TERRAIN.highland, EARTH_TERRAIN.mountain, smooth((terrain - 0.55) * 2.1));
+    const land = terrain < 0.55 ? vegetation : highland;
+    const color: [number, number, number] = [
+      THREE.MathUtils.lerp(ocean[0], land[0], landMask),
+      THREE.MathUtils.lerp(ocean[1], land[1], landMask),
+      THREE.MathUtils.lerp(ocean[2], land[2], landMask)
+    ];
+    const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.82) * 8, 0, 1));
+    const finalColor = mixColor(new THREE.Color().setRGB(color[0], color[1], color[2]), EARTH_TERRAIN.ice, polarIce);
+    const mountainRelief = smooth(THREE.MathUtils.clamp((fine * 0.55 + medium * 0.45 - 0.38) * 4, 0, 1));
+    const height = THREE.MathUtils.clamp(0.34 + landMask * (0.32 + terrain * 0.2 + mountainRelief * 0.14), 0, 1);
+    return { color: finalColor, height };
   }
-  context.putImageData(image, 0, 0);
+
+  if (id === "mars") {
+    const regionalHeight = broad * 0.68 + medium * 0.32;
+    const terrain = THREE.MathUtils.clamp(0.5 + regionalHeight * 0.72 + fine * 0.12, 0, 1);
+    const lowToMid = mixColor(MARS_TERRAIN.lowland, MARS_TERRAIN.midland, smooth(terrain * 1.5));
+    const midToHigh = mixColor(MARS_TERRAIN.midland, MARS_TERRAIN.highland, smooth((terrain - 0.45) * 1.8));
+    const base = terrain < 0.45 ? lowToMid : midToHigh;
+    const basaltMask = smooth(THREE.MathUtils.clamp((-medium - 0.25) * 3.2, 0, 1)) * 0.52;
+    const colorWithBasalt = mixColor(new THREE.Color().setRGB(base[0], base[1], base[2]), MARS_TERRAIN.basalt, basaltMask);
+    const dustVariation = smooth(THREE.MathUtils.clamp((fine + 0.4) * 1.5, 0, 1)) * 0.16;
+    const dusty = mixColor(new THREE.Color().setRGB(...colorWithBasalt), MARS_TERRAIN.dust, dustVariation);
+    const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.91) * 18, 0, 1));
+    const finalColor = mixColor(new THREE.Color().setRGB(...dusty), MARS_TERRAIN.ice, polarIce);
+    const crateredRelief = 1 - Math.abs(fine);
+    const height = THREE.MathUtils.clamp(0.42 + regionalHeight * 0.3 + crateredRelief * 0.12, 0, 1);
+    return { color: finalColor, height };
+  }
+
+  const gas = family === "gas-giant" || family === "ice-giant";
+  let elevation = broad * 0.58 + medium * 0.27 + fine * 0.15;
+  if (gas) {
+    const bandFrequency = family === "gas-giant" ? 31 : 17;
+    const band = Math.sin(latitude * bandFrequency + broad * 0.42 + medium * 0.12);
+    elevation = band * 0.86 + broad * 0.1 + medium * 0.04;
+  }
+  const palette = PALETTES[family];
+  const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 1.08), 0, 1);
+  const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+  let color = mixColor(palette.low, palette.mid, t < 0.5 ? blend : 1);
+  if (t >= 0.5) color = mixColor(palette.mid, palette.high, blend);
+  if ((family === "icy" || family === "ice-giant") && Math.abs(sinLat) > 0.7) {
+    color = mixColor(new THREE.Color().setRGB(...color), palette.high, Math.pow(Math.abs(sinLat), 10) * 0.28);
+  }
+  return { color, height: THREE.MathUtils.clamp(0.5 + elevation * 0.32, 0, 1) };
+}
+
+function makeCanvasTexture(canvas: HTMLCanvasElement, colorData: boolean): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
-  // Pixel bytes are written in linear RGB from Three.Color values.
-  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.colorSpace = colorData ? THREE.LinearSRGBColorSpace : THREE.NoColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.anisotropy = 8;
@@ -178,6 +215,31 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   return texture;
+}
+
+function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number, size: number): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = Math.max(2, Math.floor(size / 2));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas 2D context is unavailable for procedural surface generation.");
+  const image = context.createImageData(canvas.width, canvas.height);
+  const height = canvas.height;
+  for (let y = 0; y < height; y++) {
+    const latitude = Math.PI * (0.5 - y / (height - 1));
+    const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+    for (let x = 0; x < canvas.width; x++) {
+      const longitude = (x / canvas.width) * Math.PI * 2;
+      const sample = sampleSurface(family, bodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const index = (y * canvas.width + x) * 4;
+      image.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
+      image.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
+      image.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return makeCanvasTexture(canvas, true);
 }
 
 function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null {
@@ -209,97 +271,94 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
  * avoids the stretched, rectangular and visibly tiled look of latitude/longitude noise.
  * Rows are yielded to the browser so a 2K bake does not monopolize one frame.
  */
-async function makeDetailedSurfaceTexture(family: SurfaceFamily, seed: number, size: number): Promise<THREE.CanvasTexture> {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = Math.max(2, Math.floor(size / 2));
-  const context = canvas.getContext("2d", { willReadFrequently: true });
+interface DetailedSurfaceTextures {
+  color: THREE.CanvasTexture;
+  height: THREE.CanvasTexture;
+}
+
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Promise<DetailedSurfaceTextures> {
+  const family = classifySurface(body);
+  const seed = hashString(body.id);
+  // 16K is the uploaded texture size; generate its coherent landforms at 4K
+  // and upscale smoothly. This avoids a multi-gigabyte CPU-side pixel buffer.
+  const workingSize = size >= 16384 ? 4096 : size;
+  const workingCanvas = document.createElement("canvas");
+  workingCanvas.width = workingSize;
+  workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
+  const context = workingCanvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Canvas 2D context is unavailable for detailed surface generation.");
-  const image = context.createImageData(canvas.width, canvas.height);
-  const palette = PALETTES[family];
-  const gas = family === "gas-giant" || family === "ice-giant";
-  const { low, mid, high, ocean } = palette;
-  const height = canvas.height;
-  const rowChunk = 12;
+  const image = context.createImageData(workingCanvas.width, workingCanvas.height);
+  const heightImage = context.createImageData(workingCanvas.width, workingCanvas.height);
+  const width = workingCanvas.width, height = workingCanvas.height;
+  const rowChunk = 8;
   for (let y0 = 0; y0 < height; y0 += rowChunk) {
     const yEnd = Math.min(height, y0 + rowChunk);
     for (let y = y0; y < yEnd; y++) {
       const latitude = Math.PI * (0.5 - y / (height - 1));
       const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
-      for (let x = 0; x < canvas.width; x++) {
-        const longitude = (x / canvas.width) * Math.PI * 2;
-        const dx = cosLat * Math.cos(longitude), dy = sinLat, dz = cosLat * Math.sin(longitude);
-        // Four spherical noise bands give continents, regional terrain, fine relief and micro-detail.
-        // A single 3D lattice sample per band is much cheaper than nested FBM at 2K.
-        const broad = noise3(dx * 3.4, dy * 3.4, dz * 3.4, seed);
-        const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
-        const fine = noise3(dx * 64, dy * 64, dz * 64, seed + 149);
-        const micro = noise3(dx * 190, dy * 190, dz * 190, seed + 307);
-        let elevation = broad * 0.48 + medium * 0.27 + fine * 0.17 + micro * 0.08;
-        if (gas) {
-          const bandFrequency = family === "gas-giant" ? 31 : 17;
-          const band = Math.sin(latitude * bandFrequency + broad * 0.42 + medium * 0.12);
-          elevation = band * 0.86 + broad * 0.1 + medium * 0.04;
-        }
-        const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 1.12), 0, 1);
-        const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
-        let r = t < 0.5 ? low.r + (mid.r - low.r) * blend : mid.r + (high.r - mid.r) * blend;
-        let g = t < 0.5 ? low.g + (mid.g - low.g) * blend : mid.g + (high.g - mid.g) * blend;
-        let b = t < 0.5 ? low.b + (mid.b - low.b) * blend : mid.b + (high.b - mid.b) * blend;
-        if (family === "oceanic" && ocean) {
-          const land = smooth(THREE.MathUtils.clamp((elevation + 0.06) * 4.2, 0, 1));
-          r = ocean.r + (r - ocean.r) * land;
-          g = ocean.g + (g - ocean.g) * land;
-          b = ocean.b + (b - ocean.b) * land;
-        }
-        if (family === "icy" || family === "ice-giant") {
-          const polar = Math.pow(Math.abs(sinLat), 10) * 0.24;
-          r += (high.r - r) * polar;
-          g += (high.g - g) * polar;
-          b += (high.b - b) * polar;
-        }
-        // Subtle high-frequency mineral/ice variation breaks up smooth color bands without pixel noise.
-        const grain = micro * (gas ? 0.008 : 0.035);
-        const index = (y * canvas.width + x) * 4;
-        image.data[index] = Math.round(THREE.MathUtils.clamp(r + grain, 0, 1) * 255);
-        image.data[index + 1] = Math.round(THREE.MathUtils.clamp(g + grain, 0, 1) * 255);
-        image.data[index + 2] = Math.round(THREE.MathUtils.clamp(b + grain, 0, 1) * 255);
+      for (let x = 0; x < width; x++) {
+        const longitude = (x / width) * Math.PI * 2;
+        const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+        const index = (y * width + x) * 4;
+        image.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
+        image.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
+        image.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
         image.data[index + 3] = 255;
+        const h = Math.round(THREE.MathUtils.clamp(sample.height, 0, 1) * 255);
+        heightImage.data[index] = h;
+        heightImage.data[index + 1] = h;
+        heightImage.data[index + 2] = h;
+        heightImage.data[index + 3] = 255;
       }
     }
     if (yEnd < height) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   }
   context.putImageData(image, 0, 0);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.LinearSRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.anisotropy = 8;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  return texture;
+  const heightCanvas = document.createElement("canvas");
+  heightCanvas.width = width;
+  heightCanvas.height = height;
+  const heightContext = heightCanvas.getContext("2d");
+  if (!heightContext) throw new Error("Canvas 2D context is unavailable for terrain height generation.");
+  heightContext.putImageData(heightImage, 0, 0);
+
+  let colorCanvas = workingCanvas;
+  if (size !== workingSize) {
+    colorCanvas = document.createElement("canvas");
+    colorCanvas.width = size;
+    colorCanvas.height = Math.max(2, Math.floor(size / 2));
+    const colorContext = colorCanvas.getContext("2d");
+    if (!colorContext) throw new Error("Canvas 2D context is unavailable for 16K texture assembly.");
+    colorContext.imageSmoothingEnabled = true;
+    colorContext.imageSmoothingQuality = "high";
+    colorContext.drawImage(workingCanvas, 0, 0, colorCanvas.width, colorCanvas.height);
+  }
+  return {
+    color: makeCanvasTexture(colorCanvas, true),
+    height: makeCanvasTexture(heightCanvas, false)
+  };
 }
 
 /**
  * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
  * The same seeded procedural recipe is used, so the surface pattern remains stable.
  */
-export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): Promise<boolean> {
+export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, resolution = 2048): Promise<boolean> {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
-  if (mesh.userData.surfaceTextureResolution >= 2048) return false;
-  const highResolution = await makeDetailedSurfaceTexture(classifySurface(body), hashString(body.id), 2048);
-  const previous = material.map;
-  material.map = highResolution;
+  if (mesh.userData.surfaceTextureResolution >= resolution) return false;
+  const detailed = await makeDetailedSurfaceTexture(body, resolution);
+  const previousMap = material.map;
+  const previousBump = material instanceof THREE.MeshStandardMaterial ? material.bumpMap : null;
+  material.map = detailed.color;
   if (material instanceof THREE.MeshStandardMaterial) {
-    material.emissiveMap = highResolution;
-    material.bumpMap = highResolution;
-    material.bumpScale = body.massKg > 8e25 ? 0.0008 : 0.004;
+    material.emissiveMap = detailed.color;
+    material.bumpMap = detailed.height;
+    material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
   }
   material.needsUpdate = true;
-  mesh.userData.surfaceTextureResolution = 2048;
-  previous?.dispose();
+  mesh.userData.surfaceTextureResolution = resolution;
+  previousMap?.dispose();
+  if (previousBump && previousBump !== previousMap) previousBump.dispose();
   return true;
 }
 
@@ -330,7 +389,7 @@ export function generatePlanetTexture(
     position.needsUpdate = true;
     geometry.computeVertexNormals();
   }
-  const texture = makeSurfaceTexture(family, seed, size);
+  const texture = makeSurfaceTexture(family, body.id, seed, size);
   const material = new THREE.MeshStandardMaterial({
     map: texture,
     // A restrained self-lit albedo floor keeps procedural surface detail visible
