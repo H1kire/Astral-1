@@ -69,7 +69,7 @@ export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiu
   if (ICE_IDS.has(id)) return "icy";
   if (ROCKY_IDS.has(id)) return "rocky";
   const density = body.massKg / Math.max(1, (4 / 3) * Math.PI * body.radiusM ** 3);
-  if (body.massKg > 8e25) return density < 2.2 ? "ice-giant" : "gas-giant";
+  if (body.massKg > 8e25) return density < 1.0 ? "gas-giant" : "ice-giant";
   if (body.massKg > 8e24 && density < 2.2) return "ice-giant";
   if (density < 1.8) return "icy";
   return "rocky";
