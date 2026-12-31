@@ -22,7 +22,7 @@ This avoids a costly renderer migration and lets ASTR be introduced incrementall
 
 - rust/astr-core: Rust/WASM ABI, effect configuration and deterministic graphics-side calculations.
 - src/astr/bridge: future WASM loading and lifecycle boundary.
-- src/astr/scene: scene graph and render-neutral scene contracts.
+- src/astr/scene: scene graph, render-neutral scene contracts, and view-adapted stellar-lighting helpers.
 - src/astr/renderer: Three.js WebGPU/WebGL2 backend adapter.
 - src/astr/effects: visual effects, currently including compact nearest-star solar corona with restrained four-point diffraction, faint lens ghosts, apparent-angular-size scaling with camera distance and celestial-body occlusion; no artificial background star points are rendered.
 - src/astr/materials: material contracts and resource handles.
@@ -46,7 +46,7 @@ Texture generation is deferred. The material/texture boundary will use stable re
 
 1. Black vacuum background and physically attenuated stellar lighting.
 2. Multi-layer nearest-star sunflare, optical ghosts, diffraction rays and occlusion by bodies.
-3. Physically based surface response with inverse-square stellar illumination calibrated to solar illuminance in AU coordinates, restrained hemispheric environment fill, and dynamically ranged stellar shadows.
+3. Physically based surface response with inverse-square stellar illumination and camera-distance exposure compensation for outer-planet close-ups, restrained hemispheric environment fill, and dynamically ranged stellar shadows.
 4. Ring illumination, ring shadows and shadow reception.
 5. Planetary atmospheric rim/scattering.
 6. Volumetric-looking cloud layers and cloud shadows.
