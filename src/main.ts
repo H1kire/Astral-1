@@ -79,6 +79,9 @@ const sunLabel=createBodyLabel("Солнце","label-star");
 sunLabel.position.set(SUN_RADIUS/AU*10,SUN_RADIUS/AU*8,0);
 sunMesh.add(sunLabel);
 let sunLabelWasVisible:boolean|undefined;
+const sunLabelRight=new THREE.Vector3();
+const sunLabelUp=new THREE.Vector3();
+const sunLabelOffset=new THREE.Vector3();
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
@@ -316,6 +319,7 @@ function update(now:number):void {
   // A small, distance-independent environment fill models unresolved reflected
   // light and keeps the night sides legible; direct sunlight itself still follows
   // inverse-square attenuation through the point light's decay=2.
+  const focusSunDistanceAU=sunMesh.position.length();
   const shadowFar=Math.max(0.02,focusSunDistanceAU+distance*2.5+0.02);
   const shadowNear=Math.max(0.00001,shadowFar*0.00001);
   if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001
@@ -328,6 +332,13 @@ function update(now:number):void {
   // other body labels, rather than being permanently pinned above the flare.
   const viewportHeight=Math.max(1,host.clientHeight);
   const sunViewDistance=camera.position.distanceTo(sunMesh.position);
+  // Keep the label a fixed screen-space distance outside the flare at every zoom level.
+  const sunLabelWorldPerPixel=2*sunViewDistance*Math.tan(THREE.MathUtils.degToRad(camera.fov*0.5))/viewportHeight;
+  sunLabelRight.set(1,0,0).applyQuaternion(camera.quaternion);
+  sunLabelUp.set(0,1,0).applyQuaternion(camera.quaternion);
+  sunLabelOffset.copy(sunLabelRight).multiplyScalar(sunLabelWorldPerPixel*84)
+    .addScaledVector(sunLabelUp,sunLabelWorldPerPixel*36);
+  sunLabel.position.copy(sunLabelOffset);
   const sunProjectedRadius=projectedOrbitRadius(SUN_RADIUS/AU,viewportHeight,sunViewDistance);
   const sunLabelVisibility=projectedOrbitVisibility(sunProjectedRadius,sunLabelWasVisible);
   sunLabelWasVisible=sunLabelVisibility.visible;
