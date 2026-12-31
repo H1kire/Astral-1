@@ -8,7 +8,7 @@ interface CachedSurface {
 
 /**
  * Compressed CPU-side cache for procedural planetary surfaces.
- * Color maps use lossy WebP; grayscale height maps use lossless PNG.
+ * Color and grayscale height maps use high-quality lossy WebP.
  * GPU textures are recreated only while a body is inside its own SOI.
  */
 export class CompressedSurfaceCache {
@@ -35,6 +35,8 @@ export class CompressedSurfaceCache {
     if (!colorCanvas || !heightCanvas || typeof colorCanvas.toBlob !== "function" ||
         typeof heightCanvas.toBlob !== "function") return false;
 
+    // Count active canvas backing stores even if compression later fails.
+    this.trackDecodedSource(id, (colorCanvas.width * colorCanvas.height + heightCanvas.width * heightCanvas.height) * 4);
     // WebP keeps the CPU cache compact. The height map uses maximum quality to
     // minimize quantization artifacts in the terrain bump channel.
     const [colorBlob, heightBlob] = await Promise.all([
@@ -46,7 +48,6 @@ export class CompressedSurfaceCache {
 
     const previous = this.entries.get(id);
     if (previous) this.bytes -= previous.bytes;
-    this.trackDecodedSource(id, (colorCanvas.width * colorCanvas.height + heightCanvas.width * heightCanvas.height) * 4);
     this.entries.set(id, { color: colorBlob, height: heightBlob, bytes });
     this.bytes += bytes;
     this.touch(id);
