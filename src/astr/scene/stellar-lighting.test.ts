@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { viewAdjustedStellarIntensity } from "./stellar-lighting";
+import {
+  STELLAR_AMBIENT_INTENSITY,
+  STELLAR_DIRECT_INTENSITY,
+  STELLAR_HEMISPHERE_INTENSITY,
+} from "./stellar-lighting";
 
-describe("viewAdjustedStellarIntensity", () => {
-  it("preserves the reference illumination at the current target", () => {
-    for (const distanceAU of [1, 5.2, 9.54, 19.2, 30.1]) {
-      const intensity = viewAdjustedStellarIntensity(distanceAU);
-      expect(intensity / (distanceAU * distanceAU)).toBeCloseTo(4, 8);
+describe("AU-scale stellar lighting", () => {
+  it("provides positive finite direct and environment illumination", () => {
+    for (const intensity of [
+      STELLAR_DIRECT_INTENSITY,
+      STELLAR_HEMISPHERE_INTENSITY,
+      STELLAR_AMBIENT_INTENSITY,
+    ]) {
+      expect(Number.isFinite(intensity)).toBe(true);
+      expect(intensity).toBeGreaterThan(0);
     }
   });
 
-  it("does not compensate below one AU or beyond its safety ceiling", () => {
-    expect(viewAdjustedStellarIntensity(0.4)).toBe(4);
-    expect(viewAdjustedStellarIntensity(100)).toBe(10_000);
-  });
-
-  it("returns a safe reference for invalid distances", () => {
-    expect(viewAdjustedStellarIntensity(Number.NaN)).toBe(4);
-    expect(viewAdjustedStellarIntensity(0)).toBe(4);
+  it("keeps direct starlight stronger than the environment fill", () => {
+    expect(STELLAR_DIRECT_INTENSITY).toBeGreaterThan(STELLAR_HEMISPHERE_INTENSITY);
+    expect(STELLAR_DIRECT_INTENSITY).toBeGreaterThan(STELLAR_AMBIENT_INTENSITY);
   });
 });

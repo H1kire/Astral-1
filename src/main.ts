@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
-import { viewAdjustedStellarIntensity } from "./astr/scene/stellar-lighting";
+import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
 import { generatePlanetTexture } from "./astr/texture-generator";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
@@ -57,15 +57,14 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-// A visible hemispheric fill prevents surfaces from collapsing to black on the night side
-// or on backends with weaker point-light support, while retaining the direct-light gradient.
-const ambient=new THREE.HemisphereLight(0x526b88,0x17131a,0.22);scene.add(ambient);
-// Solar illumination uses inverse-square attenuation in AU scene coordinates.
-// Calibrate the source against the scene target's distance from the star, not
-// the camera's orbit radius: camera zoom must never change planetary exposure.
-const sunLight=new THREE.PointLight(0xfff2df,4,0,2);
-// A point-light shadow frustum covering the complete AU-scale system cannot
-// resolve a planet's radius and causes severe self-shadowing/black surfaces.
+// Solar-system distances are measured in AU, not metres. Physical inverse-square
+// attenuation with a small candela value makes distant planets effectively black.
+// Use a stable game-lighting profile: a bright star point light without distance
+// falloff, plus hemisphere and ambient fill so every surface remains readable.
+const ambient=new THREE.HemisphereLight(0x526b88,0x17131a,STELLAR_HEMISPHERE_INTENSITY);scene.add(ambient);
+const ambientFill=new THREE.AmbientLight(0x596273,STELLAR_AMBIENT_INTENSITY);scene.add(ambientFill);
+const sunLight=new THREE.PointLight(0xfff2df,STELLAR_DIRECT_INTENSITY,0,0);
+// Global AU-scale shadows cannot resolve planetary radii; local shadow maps can be added later.
 sunLight.castShadow=false;
 scene.add(sunLight);
 const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new THREE.MeshBasicMaterial({color:0xffd18a,toneMapped:false}));
@@ -360,12 +359,9 @@ function update(now:number):void {
       }
     }
   }
+  // The star follows the camera-relative origin. decay=0 intentionally keeps
+  // its illumination stable across AU-scale distances and prevents black planets.
   sunLight.position.copy(sunMesh.position);
-  const targetDistanceFromStarAU=sunMesh.position.length();
-  sunLight.intensity=viewAdjustedStellarIntensity(targetDistanceFromStarAU);
-  // A small, distance-independent environment fill models unresolved reflected
-  // light and keeps the night sides legible; direct sunlight itself still follows
-  // inverse-square attenuation through the point light's decay=2.
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   const viewportHeight=Math.max(1,host.clientHeight);
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
