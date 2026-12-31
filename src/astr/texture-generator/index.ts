@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { OrbitalBody } from "../../physics";
+import type { CompressedSurfaceCache } from "./surface-cache";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
@@ -338,6 +339,11 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, 
   const detailed = await makeDetailedSurfaceTexture(body, safeResolution);
   const previousMap = material.map;
   const previousBump = material instanceof THREE.MeshStandardMaterial ? material.bumpMap : null;
+  // Keep the original low-resolution map as an always-resident fallback.
+  mesh.userData.baseSurfaceMap ??= previousMap;
+  mesh.userData.baseSurfaceBumpMap ??= previousBump;
+  mesh.userData.highSurfaceColorMap = detailed.color;
+  mesh.userData.highSurfaceHeightMap = detailed.height;
   material.map = detailed.color;
   if (material instanceof THREE.MeshStandardMaterial) {
     material.emissiveMap = detailed.color;
@@ -346,8 +352,54 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, 
   }
   material.needsUpdate = true;
   mesh.userData.surfaceTextureResolution = safeResolution;
-  previousMap?.dispose();
-  if (previousBump && previousBump !== previousMap) previousBump.dispose();
+  return true;
+}
+
+/** Restores a previously compressed high-resolution surface without regenerating it. */
+export async function restorePlanetTexture(
+  mesh: THREE.Mesh,
+  body: OrbitalBody,
+  cache: CompressedSurfaceCache,
+  resolution: number
+): Promise<boolean> {
+  const material = mesh.material;
+  if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
+  const cached = await cache.restore(body.id);
+  if (!cached) return false;
+  mesh.userData.baseSurfaceMap ??= material.map;
+  mesh.userData.highSurfaceColorMap = cached.color;
+  mesh.userData.highSurfaceHeightMap = cached.height;
+  material.map = cached.color;
+  if (material instanceof THREE.MeshStandardMaterial) {
+    material.emissiveMap = cached.color;
+    material.bumpMap = cached.height;
+    material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
+  }
+  material.needsUpdate = true;
+  mesh.userData.surfaceTextureResolution = resolution;
+  return true;
+}
+
+/** Returns a body to its quick fallback map and releases its GPU-side high-resolution maps. */
+export function downgradePlanetTexture(mesh: THREE.Mesh, bodyId: string, cache: CompressedSurfaceCache): boolean {
+  const material = mesh.material;
+  if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
+  const baseMap = mesh.userData.baseSurfaceMap as THREE.Texture | undefined;
+  const highColor = mesh.userData.highSurfaceColorMap as THREE.Texture | undefined;
+  const highHeight = mesh.userData.highSurfaceHeightMap as THREE.Texture | undefined;
+  if (!baseMap || !highColor) return false;
+  material.map = baseMap;
+  if (material instanceof THREE.MeshStandardMaterial) {
+    material.emissiveMap = baseMap;
+    material.bumpMap = null;
+  }
+  material.needsUpdate = true;
+  highColor.dispose();
+  if (highHeight && highHeight !== highColor) highHeight.dispose();
+  cache.releaseGpu(bodyId);
+  delete mesh.userData.highSurfaceColorMap;
+  delete mesh.userData.highSurfaceHeightMap;
+  mesh.userData.surfaceTextureResolution = 256;
   return true;
 }
 
