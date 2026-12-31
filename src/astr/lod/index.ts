@@ -62,6 +62,7 @@ interface PendingRequest {
 }
 interface QueuedRequest {
   id: number;
+  ownerId: string;
   request: TileRequest;
   priority: number;
   resolve: PendingRequest["resolve"];
@@ -168,11 +169,11 @@ function tileDirection(face: number, x: number, y: number, grid: number): THREE.
   const v = ((y + 0.5) / grid) * 2 - 1;
   return basis.normal.clone().addScaledVector(basis.u, u).addScaledVector(basis.v, v).normalize();
 }
-function requestTile(request: TileRequest, priority: number): Promise<RustLodBuffers> {
+function requestTile(request: TileRequest, priority: number, ownerId: string): Promise<RustLodBuffers> {
   if (!worker) return Promise.reject(new Error("ASTR tile worker has not been initialized."));
   const id = nextRequestId++;
   return new Promise((resolve, reject) => {
-    requestQueue.push({ id, request, priority, resolve, reject });
+    requestQueue.push({ id, ownerId, request, priority, resolve, reject });
     dispatchNextRequest();
   });
 }
@@ -267,7 +268,7 @@ export class PlanetLodManager {
         void requestTile({
           face: tile.face, level: tile.level, tileX: tile.x, tileY: tile.y,
           tilesPerFace: 1 << tile.depth, seed: entry.seed, family,
-        }, tile.priority).then((buffers) => {
+        }, tile.priority, entry.id).then((buffers) => {
           entry.requested.delete(tile.cacheKey);
           this.rememberTile(entry, tile.cacheKey, buffers);
         }).catch((error: unknown) => {
@@ -373,6 +374,14 @@ export class PlanetLodManager {
   private releaseGpuTiles(entry: LodEntry): void {
     if (!entry.active && !entry.renderedMesh && !entry.transition) return;
     entry.active = false;
+    entry.desired.clear();
+    for (let i = requestQueue.length - 1; i >= 0; i--) {
+      if (requestQueue[i].ownerId === entry.id) {
+        const [cancelled] = requestQueue.splice(i, 1);
+        cancelled.reject(new Error("ASTR LOD request superseded after SOI exit."));
+      }
+    }
+    for (const key of entry.requested) entry.requested.delete(key);
     if (entry.transition) {
       if (entry.transition.oldMesh) disposeMesh(entry.transition.oldMesh);
       disposeMesh(entry.transition.newMesh);
