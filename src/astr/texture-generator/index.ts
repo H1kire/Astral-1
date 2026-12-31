@@ -277,39 +277,39 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
   workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
   const context = workingCanvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Canvas 2D context is unavailable for detailed surface generation.");
-  const image = context.createImageData(workingCanvas.width, workingCanvas.height);
-  const heightImage = context.createImageData(workingCanvas.width, workingCanvas.height);
   const width = workingCanvas.width, height = workingCanvas.height;
-  const rowChunk = 8;
-  for (let y0 = 0; y0 < height; y0 += rowChunk) {
-    const yEnd = Math.min(height, y0 + rowChunk);
-    for (let y = y0; y < yEnd; y++) {
-      const latitude = Math.PI * (0.5 - y / (height - 1));
-      const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
-      for (let x = 0; x < width; x++) {
-        const longitude = (x / width) * Math.PI * 2;
-        const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
-        const index = (y * width + x) * 4;
-        image.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
-        image.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
-        image.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
-        image.data[index + 3] = 255;
-        const h = Math.round(THREE.MathUtils.clamp(sample.height, 0, 1) * 255);
-        heightImage.data[index] = h;
-        heightImage.data[index + 1] = h;
-        heightImage.data[index + 2] = h;
-        heightImage.data[index + 3] = 255;
-      }
-    }
-    if (yEnd < height) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-  }
-  context.putImageData(image, 0, 0);
   const heightCanvas = document.createElement("canvas");
   heightCanvas.width = width;
   heightCanvas.height = height;
   const heightContext = heightCanvas.getContext("2d");
   if (!heightContext) throw new Error("Canvas 2D context is unavailable for terrain height generation.");
-  heightContext.putImageData(heightImage, 0, 0);
+
+  // Keep only one scanline of RGBA data in JS memory instead of two full 8K
+  // ImageData buffers (~256 MiB combined). Yield between rows so a slow CPU
+  // cannot monopolize the main thread for a long frame.
+  for (let y = 0; y < height; y++) {
+    const colorRow = context.createImageData(width, 1);
+    const heightRow = heightContext.createImageData(width, 1);
+    const latitude = Math.PI * (0.5 - y / (height - 1));
+    const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+    for (let x = 0; x < width; x++) {
+      const longitude = (x / width) * Math.PI * 2;
+      const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const index = x * 4;
+      colorRow.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
+      colorRow.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
+      colorRow.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
+      colorRow.data[index + 3] = 255;
+      const h = Math.round(THREE.MathUtils.clamp(sample.height, 0, 1) * 255);
+      heightRow.data[index] = h;
+      heightRow.data[index + 1] = h;
+      heightRow.data[index + 2] = h;
+      heightRow.data[index + 3] = 255;
+    }
+    context.putImageData(colorRow, 0, y);
+    heightContext.putImageData(heightRow, 0, y);
+    if (y + 1 < height) await new Promise<void>(resolve => setTimeout(resolve, 0));
+  }
 
   let colorCanvas = workingCanvas;
   if (workingSize !== width) {
