@@ -60,8 +60,8 @@ export async function encodeSurfaceKtx2Tiles(
     throw new RangeError("Color and height surfaces must have identical dimensions.");
   }
 
-  const tileWidth = options.tileWidth ?? 4096;
-  const tileHeight = options.tileHeight ?? 2048;
+  const tileWidth = options.tileWidth ?? Math.min(4096, Math.max(1, Math.floor(colorCanvas.width / 2)));
+  const tileHeight = options.tileHeight ?? Math.min(2048, Math.max(1, Math.floor(colorCanvas.height / 2)));
   const maxTilePixels = options.maxTilePixels ?? 12 * 1024 * 1024;
   if (!Number.isSafeInteger(maxTilePixels) || maxTilePixels <= 0) {
     throw new RangeError("KTX2 maxTilePixels must be a positive safe integer.");
