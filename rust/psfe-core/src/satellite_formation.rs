@@ -616,6 +616,40 @@ mod tests {
     }
 
     #[test]
+    fn terrestrial_mass_planets_can_form_satellites_when_a_physical_disk_is_supplied() {
+        // Satellite formation has no parent-mass exclusion band: a 0.75–1.0
+        // Earth-mass planet may form moons when its resolved circumplanetary
+        // disk contains enough material outside the Roche limit and inside
+        // the stable Hill region. This does not force a moon when no disk exists.
+        for earth_masses in [0.75_f64, 0.8, 1.0] {
+            let mut input = sample();
+            input.id = format!("terrestrial-{earth_masses:.2}-earth-mass");
+            input.parent_mass_kg = earth_masses * 5.9722e24;
+            input.parent_radius_m = 6.371e6 * earth_masses.cbrt();
+            input.parent_semi_major_axis_m = 1.495978707e11;
+            input.radial_edges_m = vec![1.0e8, 1.5e8, 2.0e8, 2.5e8, 3.0e8, 3.5e8, 4.0e8, 4.5e8, 5.0e8];
+            input.solid_surface_density_kg_m2 = vec![1.0e4; 8];
+            input.minimum_satellite_mass_kg = None;
+            input.mutual_hill_spacing_factor = Some(10.0);
+
+            let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+            assert!(
+                !result.satellites.is_empty(),
+                "a {earth_masses:.2} Earth-mass planet with an explicitly supplied, viable disk must not be excluded by parent mass"
+            );
+            assert!((result.mass_conservation_error_kg
+                / result.initial_disk_solid_mass_kg.max(1.0)).abs() < 1.0e-12);
+            for pair in result.satellites.windows(2) {
+                let mean_axis = 0.5 * (pair[0].semi_major_axis_m + pair[1].semi_major_axis_m);
+                let mutual_hill = mean_axis
+                    * ((pair[0].mass_kg + pair[1].mass_kg) / (3.0 * input.parent_mass_kg)).cbrt();
+                assert!(pair[1].semi_major_axis_m - pair[0].semi_major_axis_m
+                    >= 10.0 * mutual_hill * (1.0 - 1.0e-12));
+            }
+        }
+    }
+
+    #[test]
     fn low_mass_terrestrial_planet_is_not_forced_to_form_ten_satellites() {
         let mut input = sample();
         input.id = "one-hundredth-earth-mass-planet".into();
