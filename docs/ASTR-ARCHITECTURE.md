@@ -24,7 +24,7 @@ This avoids a costly renderer migration and lets ASTR be introduced incrementall
 - src/astr/bridge: future WASM loading and lifecycle boundary.
 - src/astr/scene: scene graph and render-neutral scene contracts.
 - src/astr/renderer: Three.js WebGPU/WebGL2 backend adapter.
-- src/astr/effects: visual effects, beginning with the procedural starfield.
+- src/astr/effects: visual effects, currently including nearest-star optical glare; no artificial background star points are rendered.
 - src/astr/materials: material contracts and resource handles.
 - src/astr/textures: future texture resource pipeline; no procedural texture generator yet.
 - src/astr/atmosphere, clouds, rings, terrain, space, lod: staged visual subsystems.
@@ -44,13 +44,17 @@ Texture generation is deferred. The material/texture boundary will use stable re
 
 ## Initial effect sequence
 
-1. Procedural starfield and background composition.
-2. Star glow and bloom, with GPU capability-aware quality levels.
+1. Black vacuum background and physically attenuated stellar lighting.
+2. Nearest-star optical glare and controlled bloom.
 3. Planetary atmospheric rim/scattering.
 4. Volumetric-looking cloud layers and cloud shadows.
 5. Ring shading and shadow interaction.
-6. Nebulae, dust and distant stellar populations.
+6. Nebulae, dust and distant stellar populations when generated star objects are integrated.
 7. LOD, batching, GPU memory budgets and quality presets.
+
+## Scene presentation primitives
+
+Body-name labels and orbit-line visual primitives live under `src/astr/scene`. The application still supplies orbital state and updates line geometry from N-body results; ASTR owns only their presentation primitives. This keeps labels/orbits visually unchanged while preventing ASTR from acquiring a dependency on PSFE or the physics engine.
 
 ## Quality and compatibility
 
