@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import * as THREE from "three";
+import type { Texture } from "three";
 import { CompressedSurfaceCache } from "./surface-cache";
 
-function fakeCanvasTexture(bytes: number): THREE.Texture {
+function fakeCanvasTexture(bytes: number): Texture {
   const image = {
     toBlob(callback: BlobCallback, type?: string) {
       callback(new Blob([new Uint8Array(bytes)], { type: type ?? "image/png" }));
     }
   };
-  return { image } as unknown as THREE.Texture;
+  return { image } as unknown as Texture;
 }
 
 describe("compressed planetary surface cache", () => {
