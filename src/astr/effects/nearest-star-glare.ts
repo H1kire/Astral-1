@@ -96,6 +96,20 @@ function makeGhostTexture(): THREE.CanvasTexture {
   ]);
 }
 
+/**
+ * Scale the flare by the star's apparent angular radius.
+ * The reference is the same star viewed from 1 AU; the viewport cap prevents
+ * close-up views from letting the optical effect overwhelm the scene.
+ */
+export function apparentFlareScale(radius: number, distance: number, viewportHeight: number): number {
+  if (!(radius > 0) || !(distance > 0) || !(viewportHeight > 0)) return 0.06;
+  const referenceAngularRadius = Math.atan(radius);
+  const apparentAngularRadius = Math.atan(radius / distance);
+  const distanceScale = apparentAngularRadius / referenceAngularRadius;
+  const viewportLimit = Math.max(1, viewportHeight * 0.42 / 360);
+  return THREE.MathUtils.clamp(distanceScale, 0.06, Math.min(3.5, viewportLimit));
+}
+
 /** Multi-element optical sunflare with manually evaluated celestial-body occlusion. */
 export class NearestStarGlare {
   readonly sprite = new THREE.Group();
@@ -163,6 +177,9 @@ export class NearestStarGlare {
     const flareCenter = nearest.position.clone().addScaledVector(towardCamera, nearest.radius * 1.25);
     const worldHeight = 2 * nearestDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const worldPerPixel = worldHeight / viewportHeight;
+    // Keep the flare tied to the star's apparent angular size: zooming toward
+    // the star enlarges every optical layer, while moving away shrinks it.
+    const apparentScale = apparentFlareScale(nearest.radius, nearestDistance, viewportHeight);
     const apparentFlux = Math.max(0, nearest.luminosity ?? 1) / Math.max(nearestDistance * nearestDistance, nearest.radius * nearest.radius);
     const brightness = THREE.MathUtils.clamp(Math.sqrt(apparentFlux / (apparentFlux + 0.0015)), 0, 1);
     const alignmentFade = THREE.MathUtils.smoothstep(nearestAlignment, 0.5, 0.96);
@@ -173,7 +190,7 @@ export class NearestStarGlare {
       layer.sprite.position.set(0, 0, 0);
       const pulse = 1 + 0.035 * Math.sin(timeSeconds * 0.73 + layer.phase)
         + 0.018 * Math.sin(timeSeconds * 1.91 + layer.phase * 2.3);
-      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * pulse);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * apparentScale * pulse);
       layer.material.rotation = i === 1
         ? 0.08 + timeSeconds * 0.018
         : i === 2 ? Math.sin(timeSeconds * 0.11) * 0.035 : 0;
@@ -187,7 +204,7 @@ export class NearestStarGlare {
       ).unproject(camera);
       layer.sprite.position.copy(ghostWorld).sub(this.sprite.position);
       const shimmer = 0.9 + 0.1 * Math.sin(timeSeconds * 0.48 + layer.phase);
-      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * shimmer);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * apparentScale * shimmer);
       layer.material.opacity = layer.opacity * strength * shimmer;
     }
     this.sprite.visible = strength > 0.001;
