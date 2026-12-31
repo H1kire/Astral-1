@@ -1,0 +1,226 @@
+import * as THREE from "three";
+import type { OrbitalBody } from "../../physics";
+
+export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
+
+export interface TextureGeneratorOptions {
+  seed?: string;
+  textureSize?: number;
+  atmosphere?: boolean;
+}
+
+export interface GeneratedSurface {
+  mesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
+  atmosphere: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null;
+  family: SurfaceFamily;
+  /** The generated shell is a visual envelope only; it contains no crust or mantle data. */
+  renderDomain: "surface-to-atmosphere-top";
+}
+
+const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "charon"]);
+const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid"]);
+const OCEAN_IDS = new Set(["earth", "europa", "enceladus"]);
+const GAS_IDS = new Set(["jupiter", "saturn"]);
+const ICE_GIANT_IDS = new Set(["uranus", "neptune"]);
+
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function hash3(x: number, y: number, z: number, seed: number): number {
+  let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(z | 0, 2147483647) + seed;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function smooth(t: number): number { return t * t * (3 - 2 * t); }
+
+function noise3(x: number, y: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = smooth(x - ix), fy = smooth(y - iy), fz = smooth(z - iz);
+  const a = THREE.MathUtils.lerp(hash3(ix, iy, iz, seed), hash3(ix + 1, iy, iz, seed), fx);
+  const b = THREE.MathUtils.lerp(hash3(ix, iy + 1, iz, seed), hash3(ix + 1, iy + 1, iz, seed), fx);
+  const c = THREE.MathUtils.lerp(hash3(ix, iy, iz + 1, seed), hash3(ix + 1, iy, iz + 1, seed), fx);
+  const d = THREE.MathUtils.lerp(hash3(ix, iy + 1, iz + 1, seed), hash3(ix + 1, iy + 1, iz + 1, seed), fx);
+  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, fy), THREE.MathUtils.lerp(c, d, fy), fz) * 2 - 1;
+}
+
+function fbm(x: number, y: number, z: number, seed: number, octaves = 5): number {
+  let sum = 0, amplitude = 0.5, norm = 0, frequency = 1;
+  for (let i = 0; i < octaves; i++) {
+    sum += noise3(x * frequency, y * frequency, z * frequency, seed + i * 1013) * amplitude;
+    norm += amplitude;
+    amplitude *= 0.5;
+    frequency *= 2.03;
+  }
+  return sum / norm;
+}
+
+export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiusM">): SurfaceFamily {
+  const id = body.id.toLowerCase();
+  if (GAS_IDS.has(id)) return "gas-giant";
+  if (ICE_GIANT_IDS.has(id)) return "ice-giant";
+  if (OCEAN_IDS.has(id)) return "oceanic";
+  if (ICE_IDS.has(id)) return "icy";
+  if (ROCKY_IDS.has(id)) return "rocky";
+  const density = body.massKg / Math.max(1, (4 / 3) * Math.PI * body.radiusM ** 3);
+  if (body.massKg > 8e25) return density < 2.2 ? "ice-giant" : "gas-giant";
+  if (body.massKg > 8e24 && density < 2.2) return "ice-giant";
+  if (density < 1.8) return "icy";
+  return "rocky";
+}
+
+const PALETTES: Record<SurfaceFamily, { low: THREE.Color; mid: THREE.Color; high: THREE.Color; ocean?: THREE.Color }> = {
+  rocky: { low: new THREE.Color("#292b2d"), mid: new THREE.Color("#927b62"), high: new THREE.Color("#d2c8b5") },
+  icy: { low: new THREE.Color("#35414a"), mid: new THREE.Color("#aabac4"), high: new THREE.Color("#f1f4f4") },
+  oceanic: { low: new THREE.Color("#102d4a"), mid: new THREE.Color("#347a91"), high: new THREE.Color("#c8c5ad"), ocean: new THREE.Color("#123e69") },
+  "gas-giant": { low: new THREE.Color("#765744"), mid: new THREE.Color("#c6a17e"), high: new THREE.Color("#ead8b6") },
+  "ice-giant": { low: new THREE.Color("#285c78"), mid: new THREE.Color("#68b0c1"), high: new THREE.Color("#c4e2e4") }
+};
+
+function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: number): number {
+  const broad = fbm(direction.x * 3.2, direction.y * 3.2, direction.z * 3.2, seed, 6);
+  const detail = fbm(direction.x * 19, direction.y * 19, direction.z * 19, seed + 71, 4);
+  const ridges = 1 - Math.abs(fbm(direction.x * 9, direction.y * 9, direction.z * 9, seed + 149, 4));
+  const amplitude = family === "icy" ? 0.0032 : family === "oceanic" ? 0.0012 : 0.0022;
+  return amplitude * (broad * 0.72 + detail * 0.18 + (ridges - 0.5) * 0.1);
+}
+
+function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = Math.max(2, Math.floor(size / 2));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas 2D context is unavailable for procedural surface generation.");
+  const image = context.createImageData(canvas.width, canvas.height);
+  const palette = PALETTES[family];
+  const gas = family === "gas-giant" || family === "ice-giant";
+  for (let y = 0; y < canvas.height; y++) {
+    const latitude = Math.PI * (0.5 - y / (canvas.height - 1));
+    const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+    for (let x = 0; x < canvas.width; x++) {
+      const longitude = 2 * Math.PI * x / canvas.width;
+      const direction = new THREE.Vector3(cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude));
+      const broad = fbm(direction.x * 3.5, direction.y * 3.5, direction.z * 3.5, seed, 5);
+      const fine = fbm(direction.x * 17, direction.y * 17, direction.z * 17, seed + 91, 4);
+      let elevation = broad * 0.7 + fine * 0.3;
+      if (gas) {
+        const band = Math.sin(latitude * (family === "gas-giant" ? 31 : 17) + broad * 1.9 + fine * 0.6);
+        elevation = band * 0.56 + broad * 0.3 + fine * 0.14;
+      }
+      const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 0.95), 0, 1);
+      let color = t < 0.5
+        ? palette.low.clone().lerp(palette.mid, t * 2)
+        : palette.mid.clone().lerp(palette.high, (t - 0.5) * 2);
+      if (family === "oceanic") {
+        const land = smooth(THREE.MathUtils.clamp((elevation + 0.08) * 3.5, 0, 1));
+        color = palette.ocean!.clone().lerp(color, land);
+      }
+      const polar = Math.pow(Math.abs(sinLat), 12);
+      if (family === "icy" || family === "ice-giant") color.lerp(palette.high, polar * 0.28);
+      const index = (y * canvas.width + x) * 4;
+      image.data[index] = Math.round(color.r * 255);
+      image.data[index + 1] = Math.round(color.g * 255);
+      image.data[index + 2] = Math.round(color.b * 255);
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 8;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+function makeAtmosphere(radius: number, family: SurfaceFamily): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null {
+  const atmospheric = new Set<SurfaceFamily>(["oceanic", "gas-giant", "ice-giant"]);
+  if (!atmospheric.has(family) && family !== "rocky") return null;
+  const color = family === "gas-giant" ? new THREE.Color("#e8cda7")
+    : family === "ice-giant" ? new THREE.Color("#78c6e2")
+    : family === "rocky" ? new THREE.Color("#d39a72") : new THREE.Color("#5b9ed6");
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    uniforms: { atmosphereColor: { value: color }, opacity: { value: family === "gas-giant" ? 0.24 : family === "ice-giant" ? 0.2 : 0.16 } },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewPosition;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewPosition = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 atmosphereColor;
+      uniform float opacity;
+      varying vec3 vNormal;
+      varying vec3 vViewPosition;
+      void main() {
+        vec3 viewDirection = normalize(vViewPosition);
+        float fresnel = pow(1.0 - max(dot(normalize(vNormal), viewDirection), 0.0), 2.4);
+        float limb = smoothstep(0.02, 0.92, fresnel);
+        float glow = pow(fresnel, 1.35);
+        gl_FragColor = vec4(atmosphereColor, opacity * (limb * 0.78 + glow * 0.22));
+      }
+    `
+  });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.018, 64, 48), material);
+  shell.renderOrder = 3;
+  shell.frustumCulled = false;
+  return shell;
+}
+
+/**
+ * Generates the complete visible envelope: displaced surface/top-of-clouds plus
+ * a static atmospheric scattering shell. It deliberately has no API or import
+ * path for crust, mantle, core, or subsurface layers.
+ */
+export function generatePlanetTexture(
+  body: OrbitalBody,
+  options: TextureGeneratorOptions = {}
+): GeneratedSurface {
+  const family = classifySurface(body);
+  const seed = hashString(options.seed ?? body.id);
+  const radius = body.radiusM;
+  const size = options.textureSize ?? (radius >= 1e6 ? 1024 : 512);
+  const gas = family === "gas-giant" || family === "ice-giant";
+  const geometry = new THREE.SphereGeometry(1, gas ? 96 : 128, gas ? 64 : 96);
+  if (!gas) {
+    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const direction = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      direction.fromBufferAttribute(position, i).normalize();
+      const relief = surfaceHeight(direction, family, seed);
+      position.setXYZ(i, direction.x * (1 + relief), direction.y * (1 + relief), direction.z * (1 + relief));
+    }
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+  }
+  const texture = makeSurfaceTexture(family, seed, size);
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    color: 0xffffff,
+    roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
+    metalness: 0,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.scale.setScalar(radius);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  const atmosphere = options.atmosphere === false ? null : makeAtmosphere(radius, family);
+  if (atmosphere) mesh.add(atmosphere);
+  return { mesh, atmosphere, family, renderDomain: "surface-to-atmosphere-top" };
+}
