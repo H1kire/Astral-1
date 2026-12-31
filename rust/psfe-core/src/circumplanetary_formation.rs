@@ -52,7 +52,8 @@ pub struct CircumplanetaryFormationInput {
 pub struct CircumplanetaryPlanetResult {
     pub parent_id: String, pub status: String, pub feeding_zone_gas_mass_kg: f64,
     pub feeding_zone_solid_mass_kg: f64, pub mean_incoming_stokes_number: f64,
-    pub hill_capture_geometry_fraction: f64, pub aerodynamic_capture_fraction: f64,
+    pub hill_capture_geometry_fraction: f64, pub bondi_radius_m: f64, pub effective_capture_radius_m: f64,
+    pub capture_regime: String, pub aerodynamic_capture_fraction: f64,
     pub captured_gas_mass_kg: f64, pub captured_solid_mass_kg: f64,
     pub circularized_solid_mass_kg: f64, pub uncircularized_solid_mass_kg: f64,
     pub satellite_count: usize, pub satellites: Vec<crate::satellite_formation::FormedSatellite>,
@@ -81,7 +82,8 @@ pub struct CircumplanetaryFormationResult {
 }
 
 struct ParentWork {
-    parent: CircumplanetaryParent, hill: f64, zone_inner: f64, zone_outer: f64,
+    parent: CircumplanetaryParent, hill: f64, bondi_radius: f64, capture_radius: f64,
+    zone_inner: f64, zone_outer: f64,
     gas_mass: f64, solid_mass: f64, stokes_mass: f64,
     gas_mass_by_cell: Vec<f64>, solid_mass_by_cell: Vec<f64>,
 }
@@ -174,8 +176,16 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         positive(p.semi_major_axis_m,&format!("{}.semiMajorAxisM",p.id))?;
         if !p.eccentricity.is_finite() || !(0.0..1.0).contains(&p.eccentricity){return Err(format!("{}.eccentricity must be in [0, 1).",p.id));}
         let hill=p.semi_major_axis_m*(p.mass_kg/(3.0*i.stellar_mass_kg)).cbrt();
+        let cell=nearest_cell(&i.radial_edges_m,p.semi_major_axis_m);
+        let omega=(G*i.stellar_mass_kg/p.semi_major_axis_m.powi(3)).sqrt();
+        let sound=(KB*i.temperature_k[cell]/(mu*MP)).sqrt();
+        let scale_height=sound/omega;
+        let bondi_radius=G*p.mass_kg/sound.powi(2);
+        let capture_radius=hill.min(bondi_radius);
+        // Feeding-zone inventory remains Hill-defined, while actual capture is
+        // limited by the smaller Bondi/Hill gravitational sphere.
         let half=feeding*hill;
-        parents.push(ParentWork{parent:p.clone(),hill,zone_inner:i.radial_edges_m[0].max(p.semi_major_axis_m-half),
+        parents.push(ParentWork{parent:p.clone(),hill,bondi_radius,capture_radius,zone_inner:i.radial_edges_m[0].max(p.semi_major_axis_m-half),
             zone_outer:i.radial_edges_m[n-1].min(p.semi_major_axis_m+half),gas_mass:0.0,solid_mass:0.0,stokes_mass:0.0,
             gas_mass_by_cell:vec![0.0;n-1],solid_mass_by_cell:vec![0.0;n-1]});
     }
@@ -216,7 +226,9 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let omega=(G*i.stellar_mass_kg/p.parent.semi_major_axis_m.powi(3)).sqrt();
         let sound=(KB*i.temperature_k[cell]/(mu*MP)).sqrt();
         let scale_height=sound/omega;
-        let geometry=(p.hill/(SQRT_TWO_PI*scale_height)).min(1.0);
+        let vertical_capture=(p.capture_radius/(SQRT_TWO_PI*scale_height)).min(1.0);
+        let radial_capture=(p.capture_radius/p.hill).min(1.0);
+        let geometry=radial_capture*vertical_capture;
         let mean_stokes=if p.solid_mass>0.0 {p.stokes_mass/p.solid_mass}else{0.0};
         let captured_gas=p.gas_mass*geometry;
         let mut captured_solid=0.0;
@@ -248,23 +260,28 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let inner=1.05*p.parent.radius_m;
         let outer=stable.min(p.hill/3.0);
         let common_assumptions=vec![
-            "Hill-cross-section geometry and bounded Stokes-coupling capture are reduced-order closures, not resolved CPD trajectories.".into(),
+            "Bondi radius limits capture for low-mass planets; the Hill radius limits capture for giant planets.".into(),
+            "The Bondi/Hill cross-section and bounded Stokes-coupling capture are reduced-order closures, not resolved CPD trajectories.".into(),
             "Circularization radii use Hill-shear specific angular momentum.".into(),
             "Long-term moon-moon collisions, resonances, tides and billion-year survival are not integrated by this formation stage.".into()
         ];
         if outer<=inner || captured_solid<=0.0 {
             systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if outer>inner{"no-captured-solids"}else{"no-stable-circumplanetary-region"}.into(),
                 feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
-                hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+                hill_capture_geometry_fraction:geometry,bondi_radius_m:p.bondi_radius,effective_capture_radius_m:p.capture_radius,
+                 capture_regime:if p.bondi_radius<p.hill{"bondi-limited".into()}else{"hill-limited".into()},
+                 aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
                 captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:0.0,uncircularized_solid_mass_kg:captured_solid,
                 satellite_count:0,satellites:vec![],formation:None,assumptions:common_assumptions});
             continue;
         }
-        let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.hill,inner,outer,captured_solid,omega,n-1);
+        let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.capture_radius,inner,outer,captured_solid,omega,n-1);
         if circularized<=0.0 {
             systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:"no-captured-solids".into(),
                 feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
-                hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+                hill_capture_geometry_fraction:geometry,bondi_radius_m:p.bondi_radius,effective_capture_radius_m:p.capture_radius,
+                 capture_regime:if p.bondi_radius<p.hill{"bondi-limited".into()}else{"hill-limited".into()},
+                 aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
                 captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:0.0,uncircularized_solid_mass_kg:captured_solid,
                 satellite_count:0,satellites:vec![],formation:None,assumptions:common_assumptions});
             continue;
@@ -283,7 +300,9 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let count=formation.satellites.len();
         systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:if count>0{"modeled"}else{"no-captured-solids"}.into(),
             feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
-            hill_capture_geometry_fraction:geometry,aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
+            hill_capture_geometry_fraction:geometry,bondi_radius_m:p.bondi_radius,effective_capture_radius_m:p.capture_radius,
+                 capture_regime:if p.bondi_radius<p.hill{"bondi-limited".into()}else{"hill-limited".into()},
+                 aerodynamic_capture_fraction:drag,captured_gas_mass_kg:captured_gas,
             captured_solid_mass_kg:captured_solid,circularized_solid_mass_kg:circularized,
             uncircularized_solid_mass_kg:captured_solid-circularized,satellite_count:count,
             satellites:formation.satellites.clone(),formation:Some(formation),assumptions:common_assumptions});
