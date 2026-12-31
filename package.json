@@ -1,5 +1,5 @@
 {
-  "name":"astral-1","version":"0.2.0","private":true,"type":"module",
+  "name":"astral-1","version":"0.3.0","private":true,"type":"module",
   "description":"Astral-1 browser-based Solar System simulation",
   "scripts":{"dev":"vite --host 0.0.0.0","build":"tsc --noEmit && vite build","test":"vitest run","check":"tsc --noEmit && vitest run && vite build"},
   "dependencies":{"three":"^0.180.0"},
