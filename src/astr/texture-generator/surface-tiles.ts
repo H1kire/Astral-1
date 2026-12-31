@@ -73,12 +73,12 @@ export interface CompressedTileLevel {
 }
 
 /**
- * Reassembles the four block-compressed top-level tiles into one full-width
- * compressed mip level. The tiles are ordered top-left, top-right, bottom-left,
- * bottom-right. Mip tails must be generated from a downscaled full source image,
- * not by independently shrinking the tiles (their aspect ratios converge at 1px).
+ * Reassembles raw fixed-rate GPU block payloads (for example, a raw BC/ETC level).
+ * This is NOT a KTX2/Basis container merger: KTX2 has per-file headers, level
+ * indexes and supercompression metadata, so independent KTX2 files must remain
+ * independent textures. Mip tails must be generated from the full source image.
  */
-export function mergeCompressedTopLevelTiles(
+export function mergeRawBlockCompressedTopLevelTiles(
   tiles: readonly CompressedTileLevel[],
   blockWidth: number,
   blockHeight: number,
