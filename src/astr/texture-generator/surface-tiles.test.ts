@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getSurfaceTileRects,
-  mergeCompressedTopLevelTiles
+  mergeRawBlockCompressedTopLevelTiles
 } from "./surface-tiles";
 
 describe("high-resolution surface tiling", () => {
@@ -32,7 +32,7 @@ describe("high-resolution surface tiling", () => {
       }
       return { data, width: 8, height: 8 };
     };
-    const merged = mergeCompressedTopLevelTiles(
+    const merged = mergeRawBlockCompressedTopLevelTiles(
       [makeTile(10), makeTile(20), makeTile(30), makeTile(40)],
       4, 4, 8
     );
@@ -50,6 +50,6 @@ describe("high-resolution surface tiling", () => {
 
   it("rejects malformed compressed tile payloads", () => {
     const tile = { data: new Uint8Array(7), width: 4, height: 4 };
-    expect(() => mergeCompressedTopLevelTiles([tile, tile, tile, tile], 4, 4, 8)).toThrow(/payload/);
+    expect(() => mergeRawBlockCompressedTopLevelTiles([tile, tile, tile, tile], 4, 4, 8)).toThrow(/payload/);
   });
 });
