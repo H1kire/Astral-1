@@ -266,7 +266,12 @@ renderer.domElement.addEventListener("pointermove",(e:PointerEvent)=>{
 });
 renderer.domElement.addEventListener("pointerup",(e:PointerEvent)=>{if(!drag||drag.pointerId!==e.pointerId)return;if(!drag.moved&&drag.button===0)pickPlanet(e);drag=null;});
 renderer.domElement.addEventListener("pointercancel",()=>drag=null);
-renderer.domElement.addEventListener("wheel",(e:WheelEvent)=>{e.preventDefault();distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),1e-10,1e4);},{passive:false});
+renderer.domElement.addEventListener("wheel",(e:WheelEvent)=>{
+  e.preventDefault();
+  const focusedBody=focusId?allPlanets.find(body=>body.id===focusId)??SATELLITES.find(body=>body.id===focusId):undefined;
+  const minimumSurfaceDistance=focusedBody?(focusedBody.radiusM+32_500)/AU:1e-10;
+  distance=THREE.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),minimumSurfaceDistance,1e4);
+},{passive:false});
 renderer.domElement.addEventListener("keydown",(e:KeyboardEvent)=>{if(e.key==="Home"){target.set(0,0,0);yaw=defaultYaw;pitch=defaultPitch;distance=defaultDistance;focusId=null;}});
 
 function pickPlanet(e:PointerEvent):void {
