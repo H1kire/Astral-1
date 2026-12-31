@@ -163,6 +163,28 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
                 let b = a + 1;
                 let c = a + resolution + 1;
                 let d = c + 1;
+                let mut corners = [a, b, c, d];
+                let longitudes = corners.map(|index| uvs[index as usize * 2]);
+                let min_u = longitudes.iter().copied().fold(f32::INFINITY, f32::min);
+                let max_u = longitudes.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                // Duplicate only the few seam-crossing quad vertices so equirectangular
+                // texture interpolation follows the short path across U=0/1.
+                if max_u - min_u > 0.5 {
+                    for corner in 0..4 {
+                        if longitudes[corner] < 0.5 {
+                            let source = corners[corner] as usize;
+                            let p = [positions[source * 3], positions[source * 3 + 1], positions[source * 3 + 2]];
+                            let n = [normals[source * 3], normals[source * 3 + 1], normals[source * 3 + 2]];
+                            let v = uvs[source * 2 + 1];
+                            let duplicate = (positions.len() / 3) as u32;
+                            positions.extend_from_slice(&p);
+                            normals.extend_from_slice(&n);
+                            uvs.extend_from_slice(&[longitudes[corner] + 1.0, v]);
+                            corners[corner] = duplicate;
+                        }
+                    }
+                }
+                let [a, b, c, d] = corners;
                 indices.extend_from_slice(&[a, b, c, b, d, c]);
             }
         }
