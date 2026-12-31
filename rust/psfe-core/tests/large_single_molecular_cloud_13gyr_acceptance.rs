@@ -26,7 +26,9 @@ fn generate_one_150000_solar_mass_cloud_and_evolve_population_to_13_gyr() {
             .unwrap_or_else(|_| "astral1-single-cloud-30pc-150000msun-13gyr-v1".into()),
         scenario: PopulationScenario::MolecularCloud,
         star_count: 0,
-        parallelism: 1,
+        // Each system is deterministic and independent; allow bounded native workers
+        // so this large acceptance run can finish within the hosted-runner lifetime.
+        parallelism: 4,
         // A diffuse, cloud-scale stellar birth environment; the cloud radius
         // and gas mass are the requested values, not a 10-cloud surrogate.
         cluster_half_mass_radius_pc: 8.0,
