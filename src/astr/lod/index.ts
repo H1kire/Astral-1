@@ -138,10 +138,38 @@ function familyCode(family: SurfaceFamily): number {
     case "ice-giant": return 4;
   }
 }
+/**
+ * Repairs malformed worker normals before they reach MeshStandardMaterial.
+ * Keep valid relief gradients, but guarantee finite, normalized, outward-facing
+ * normals so a streamed LOD tile cannot turn black after a camera-driven rebuild.
+ */
+export function sanitizeLodNormals(positions: Float32Array, sourceNormals: Float32Array): Float32Array {
+  const normals = new Float32Array(sourceNormals.length);
+  const vertexCount = Math.min(Math.floor(positions.length / 3), Math.floor(sourceNormals.length / 3));
+  for (let i = 0; i < vertexCount; i++) {
+    const offset = i * 3;
+    const px = positions[offset], py = positions[offset + 1], pz = positions[offset + 2];
+    const radialLength = Math.hypot(px, py, pz);
+    let nx = sourceNormals[offset], ny = sourceNormals[offset + 1], nz = sourceNormals[offset + 2];
+    const normalLength = Math.hypot(nx, ny, nz);
+    if (!Number.isFinite(radialLength) || radialLength < 1e-12) continue;
+    if (!Number.isFinite(normalLength) || normalLength < 1e-8) {
+      nx = px / radialLength; ny = py / radialLength; nz = pz / radialLength;
+    } else {
+      nx /= normalLength; ny /= normalLength; nz /= normalLength;
+      if (px * nx + py * ny + pz * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    }
+    normals[offset] = nx;
+    normals[offset + 1] = ny;
+    normals[offset + 2] = nz;
+  }
+  return normals;
+}
+
 function makeGeometry(buffers: RustLodBuffers): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(buffers.positions, 3));
-  geometry.setAttribute("normal", new THREE.BufferAttribute(buffers.normals, 3));
+  geometry.setAttribute("normal", new THREE.BufferAttribute(sanitizeLodNormals(buffers.positions, buffers.normals), 3));
   geometry.setAttribute("uv", new THREE.BufferAttribute(buffers.uvs, 2));
   geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
   geometry.computeBoundingSphere();
