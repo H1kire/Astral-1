@@ -98,15 +98,51 @@ fn crater_field(direction: [f32; 3], seed: u32, family: u8) -> f32 {
     value
 }
 
-fn terrain_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
-    if family >= 3 { return 0.0; } // Gas and ice giants have cloud tops, not solid terrain.
+fn terrain_base_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
+    if family >= 3 { return 0.0; }
     let broad = fbm(direction[0] * 3.0, direction[1] * 3.0, direction[2] * 3.0, seed, 4);
     let detail = fbm(direction[0] * 17.0, direction[1] * 17.0, direction[2] * 17.0, seed.wrapping_add(71), 3);
     let ridge_noise = fbm(direction[0] * 8.0, direction[1] * 8.0, direction[2] * 8.0, seed.wrapping_add(149), 3);
     let ridges = 1.0 - ridge_noise.abs();
-    let crater = crater_field(direction, seed.wrapping_add(0x51ed), family);
     let amplitude = match family { 1 => 0.0032, 2 => 0.0008, _ => 0.0022 };
-    amplitude * (broad * 0.55 + detail * 0.18 + (ridges - 0.5) * 0.10) + crater
+    amplitude * (broad * 0.55 + detail * 0.18 + (ridges - 0.5) * 0.10)
+}
+
+fn terrain_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
+    terrain_base_height(direction, seed, family) + crater_field(direction, seed.wrapping_add(0x51ed), family)
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn terrain_normal(direction: [f32; 3], seed: u32, family: u8) -> [f32; 3] {
+    if family >= 3 { return direction; }
+    // Estimate the tangent-space height gradient in Rust so relief affects
+    // lighting as well as the silhouette, without a JS-side normal pass.
+    let reference = if direction[1].abs() < 0.85 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let tangent_u = normalize(cross(reference, direction));
+    let tangent_v = normalize(cross(direction, tangent_u));
+    let epsilon = 0.003;
+    let sample = |tangent: [f32; 3], sign: f32| {
+        let offset = [
+            direction[0] + tangent[0] * epsilon * sign,
+            direction[1] + tangent[1] * epsilon * sign,
+            direction[2] + tangent[2] * epsilon * sign,
+        ];
+        terrain_base_height(normalize(offset), seed, family)
+    };
+    let gradient_u = (sample(tangent_u, 1.0) - sample(tangent_u, -1.0)) / (2.0 * epsilon);
+    let gradient_v = (sample(tangent_v, 1.0) - sample(tangent_v, -1.0)) / (2.0 * epsilon);
+    normalize([
+        direction[0] - tangent_u[0] * gradient_u - tangent_v[0] * gradient_v,
+        direction[1] - tangent_u[1] * gradient_u - tangent_v[1] * gradient_v,
+        direction[2] - tangent_u[2] * gradient_u - tangent_v[2] * gradient_v,
+    ])
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -117,7 +153,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>) {
     // Cube-sphere topology avoids the severe polar stretching of a UV sphere.
     // A single uniform level per body has crack-free edges between its six faces.
-    let resolution = [8_u32, 16, 32, 64, 96][level.min(4) as usize];
+    let resolution = [8_u32, 16, 32, 64, 128][level.min(4) as usize];
     let vertices_per_face = (resolution + 1) * (resolution + 1);
     let mut positions = Vec::with_capacity((vertices_per_face * 18) as usize);
     let mut normals = Vec::with_capacity((vertices_per_face * 18) as usize);
@@ -149,7 +185,8 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
                 let py = direction[1] * radius;
                 let pz = direction[2] * radius;
                 positions.extend_from_slice(&[px, py, pz]);
-                normals.extend_from_slice(&direction);
+                let surface_normal = terrain_normal(direction, seed, family);
+                normals.extend_from_slice(&surface_normal);
                 let longitude = pz.atan2(px) / std::f32::consts::TAU + 0.5;
                 let latitude = py.clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
                 uvs.extend_from_slice(&[longitude, latitude]);
@@ -262,6 +299,20 @@ mod tests {
             let max_u = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             assert!(max_u - min_u <= 0.50001, "UV seam crossed without vertex duplication: triangle={:?}, u={:?}", triangle, values);
         }
+    }
+
+    #[test]
+    fn rocky_terrain_normals_encode_relief_gradients() {
+        let (positions, normals, _, _) = generate_buffers(2, 31415, 0);
+        let mut has_relief_normal = false;
+        for (position, normal) in positions.chunks_exact(3).zip(normals.chunks_exact(3)) {
+            let radius = (position[0] * position[0] + position[1] * position[1] + position[2] * position[2]).sqrt();
+            let radial_dot = (position[0] * normal[0] + position[1] * normal[1] + position[2] * normal[2]) / radius;
+            let normal_length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            assert!((normal_length - 1.0).abs() < 1e-4);
+            if radial_dot < 0.99999 { has_relief_normal = true; }
+        }
+        assert!(has_relief_normal, "rocky terrain normals must follow relief gradients");
     }
 
     #[test]
