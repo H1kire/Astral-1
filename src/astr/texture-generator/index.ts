@@ -284,12 +284,12 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
   const heightContext = heightCanvas.getContext("2d");
   if (!heightContext) throw new Error("Canvas 2D context is unavailable for terrain height generation.");
 
-  // Keep only one scanline of RGBA data in JS memory instead of two full 8K
-  // ImageData buffers (~256 MiB combined). Yield between rows so a slow CPU
-  // cannot monopolize the main thread for a long frame.
+  // Reuse two scanline buffers instead of allocating thousands of short-lived
+  // ImageData objects or two full-resolution buffers (~256 MiB combined).
+  const colorRow = context.createImageData(width, 1);
+  const heightRow = heightContext.createImageData(width, 1);
+  let sliceStartedAt = performance.now();
   for (let y = 0; y < height; y++) {
-    const colorRow = context.createImageData(width, 1);
-    const heightRow = heightContext.createImageData(width, 1);
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
@@ -308,7 +308,12 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
     }
     context.putImageData(colorRow, 0, y);
     heightContext.putImageData(heightRow, 0, y);
-    if (y + 1 < height) await new Promise<void>(resolve => setTimeout(resolve, 0));
+    // Yield after a small CPU time slice. This avoids 4K timer wakeups when
+    // several rows fit comfortably into one frame budget on faster machines.
+    if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      sliceStartedAt = performance.now();
+    }
   }
 
   let colorCanvas = workingCanvas;
