@@ -169,7 +169,7 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
                 // texture interpolation follows the short path across U=0/1.
                 if max_u - min_u > 0.5 {
                     for corner in 0..4 {
-                        if longitudes[corner] < 0.5 {
+                        if longitudes[corner] <= 0.5 {
                             let source = corners[corner] as usize;
                             let p = [positions[source * 3], positions[source * 3 + 1], positions[source * 3 + 2]];
                             let n = [normals[source * 3], normals[source * 3 + 1], normals[source * 3 + 2]];
