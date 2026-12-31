@@ -6,6 +6,33 @@ interface CachedSurface {
   bytes: number;
 }
 
+interface CachedKtx2Tile {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  column: number;
+  row: number;
+  color: Blob;
+  heightMap: Blob;
+}
+
+interface CachedKtx2Surface {
+  tiles: CachedKtx2Tile[];
+  bytes: number;
+}
+
+export interface Ktx2SurfaceTileData {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  column: number;
+  row: number;
+  color: Uint8Array;
+  heightMap: Uint8Array;
+}
+
 /**
  * Compressed CPU-side cache for procedural planetary surfaces.
  * Color and grayscale height maps use high-quality lossy WebP.
@@ -13,6 +40,7 @@ interface CachedSurface {
  */
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
+  private readonly ktx2Entries = new Map<string, CachedKtx2Surface>();
   private readonly bitmaps = new Map<string, ImageBitmap[]>();
   private readonly decodedSizes = new Map<string, number>();
   private bytes = 0;
@@ -26,8 +54,62 @@ export class CompressedSurfaceCache {
   get sizeBytes(): number { return this.bytes; }
   /** Estimated decoded canvas/bitmap backing-store bytes for high-resolution surfaces. */
   get decodedSizeBytes(): number { return this.decodedBytes; }
-  get count(): number { return this.entries.size; }
-  has(id: string): boolean { return this.entries.has(id); }
+  get count(): number { return this.entries.size + this.ktx2Entries.size; }
+  has(id: string): boolean { return this.entries.has(id) || this.ktx2Entries.has(id); }
+
+  /** Store independently encoded KTX2 tiles under the same compressed RAM budget. */
+  storeKtx2(id: string, tiles: readonly Ktx2SurfaceTileData[]): boolean {
+    if (tiles.length === 0) return false;
+    const cachedTiles: CachedKtx2Tile[] = tiles.map(tile => ({
+      x: tile.x,
+      y: tile.y,
+      width: tile.width,
+      height: tile.height,
+      column: tile.column,
+      row: tile.row,
+      color: new Blob([tile.color], { type: "image/ktx2" }),
+      heightMap: new Blob([tile.heightMap], { type: "image/ktx2" })
+    }));
+    const bytes = cachedTiles.reduce((sum, tile) => sum + tile.color.size + tile.heightMap.size, 0);
+    if (bytes > this.maxBytes) return false;
+
+    this.removeCompressedEntry(id);
+    this.ktx2Entries.set(id, { tiles: cachedTiles, bytes });
+    this.bytes += bytes;
+    this.touch(id);
+    this.trim(id);
+    return this.ktx2Entries.has(id);
+  }
+
+  /** Return KTX2 tile payloads without decoding them into CPU bitmaps. */
+  async restoreKtx2(id: string): Promise<Ktx2SurfaceTileData[] | null> {
+    const entry = this.ktx2Entries.get(id);
+    if (!entry) return null;
+    this.touch(id);
+    return Promise.all(entry.tiles.map(async tile => ({
+      x: tile.x,
+      y: tile.y,
+      width: tile.width,
+      height: tile.height,
+      column: tile.column,
+      row: tile.row,
+      color: new Uint8Array(await tile.color.arrayBuffer()),
+      heightMap: new Uint8Array(await tile.heightMap.arrayBuffer())
+    })));
+  }
+
+  private removeCompressedEntry(id: string): void {
+    const webp = this.entries.get(id);
+    if (webp) {
+      this.bytes -= webp.bytes;
+      this.entries.delete(id);
+    }
+    const ktx2 = this.ktx2Entries.get(id);
+    if (ktx2) {
+      this.bytes -= ktx2.bytes;
+      this.ktx2Entries.delete(id);
+    }
+  }
 
   async store(id: string, color: THREE.Texture, height: THREE.Texture): Promise<boolean> {
     const colorCanvas = color.image as HTMLCanvasElement | undefined;
@@ -46,8 +128,7 @@ export class CompressedSurfaceCache {
     const bytes = colorBlob.size + heightBlob.size;
     if (bytes > this.maxBytes) return false;
 
-    const previous = this.entries.get(id);
-    if (previous) this.bytes -= previous.bytes;
+    this.removeCompressedEntry(id);
     this.entries.set(id, { color: colorBlob, height: heightBlob, bytes });
     this.bytes += bytes;
     this.touch(id);
@@ -124,15 +205,13 @@ export class CompressedSurfaceCache {
     while (this.bytes > this.maxBytes && this.entries.size > 0) {
       let oldestId: string | null = null;
       let oldest = Number.POSITIVE_INFINITY;
-      for (const [id, entry] of this.entries) {
+      for (const id of [...this.entries.keys(), ...this.ktx2Entries.keys()]) {
         if (id === protectedId) continue;
         const used = this.lastUsed.get(id) ?? 0;
         if (used < oldest) { oldest = used; oldestId = id; }
       }
       if (!oldestId) break;
-      const removed = this.entries.get(oldestId);
-      if (removed) this.bytes -= removed.bytes;
-      this.entries.delete(oldestId);
+      this.removeCompressedEntry(oldestId);
       this.lastUsed.delete(oldestId);
     }
   }
