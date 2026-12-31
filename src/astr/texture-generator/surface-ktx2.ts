@@ -86,10 +86,13 @@ export async function encodeSurfaceKtx2Tiles(
       // to reduce quantization artifacts that would otherwise affect bump detail.
       const color = await encodeToKTX2(colorPng, {
         isUASTC: false,
+        qualityLevel: 128,
+        isKTX2File: true,
         generateMipmap: true
       });
       const heightMap = await encodeToKTX2(heightPng, {
         isUASTC: true,
+        isKTX2File: true,
         generateMipmap: true,
         isNormalMap: false
       });
