@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { generatePlanetTexture } from "./astr/texture-generator";
+import { generatePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -152,7 +152,7 @@ function refreshOrbit(line:THREE.Line,bodyId:string,parentId:string):void {
   line.geometry.computeBoundingSphere();
   line.userData.orbitValid=true;
 }
-function initializeSceneAssets():void {
+async function initializeSceneAssets():Promise<void> {
 for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
@@ -172,6 +172,7 @@ for(const body of allPlanets){
   addPlanetRings(body.id,radius,mesh);
   mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
+  await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
@@ -190,6 +191,7 @@ for(const moon of SATELLITES){
   const rotationAxis=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(orbitNormal.x,orbitNormal.y,orbitNormal.z).normalize());
   mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label,rotationAxis});
+  await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
 }
 }
 
@@ -453,8 +455,8 @@ async function start():Promise<void>{
   startProgress.textContent="Подготовка графического движка и ресурсов сцены";
   status.innerHTML='<span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ';
   try{
-    startProgress.textContent="Генерация поверхностей планет и спутников";
-    initializeSceneAssets();
+    startProgress.textContent="Подготовка поверхностей планет (быстрая загрузка текстур)";
+    await initializeSceneAssets();
     if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
     startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
     await renderer.init();
@@ -469,6 +471,7 @@ async function start():Promise<void>{
     ].join("\n");
     requestAnimationFrame(update);
     startScreen.hidden=true;
+    if(!unlitSurfaceDebug)void upgradeHighResolutionTextures();
   }
   catch(error){
     enterGameButton.disabled=false;
@@ -485,6 +488,16 @@ async function start():Promise<void>{
     panel.append(heading,detail);
     host.append(panel);
     console.error("Astral renderer initialization failed",error);
+  }
+}
+
+async function upgradeHighResolutionTextures():Promise<void> {
+  // Upgrade one planet per animation frame to avoid a long main-thread texture-build stall.
+  for(const body of allPlanets){
+    if(body.radiusM<1e6)continue;
+    const visual=planetVisuals.get(body.id);
+    if(visual)upgradePlanetTexture(visual.mesh,body);
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }
 }
 enterGameButton.addEventListener("click",()=>{void start();});

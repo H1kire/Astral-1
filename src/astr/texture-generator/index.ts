@@ -202,6 +202,22 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
   return shell;
 }
 
+
+/**
+ * Replaces the quick 256px albedo with a 512px texture after the scene is interactive.
+ * The same seeded procedural recipe is used, so the surface pattern remains stable.
+ */
+export function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): void {
+  const material = mesh.material;
+  if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return;
+  const highResolution = makeSurfaceTexture(classifySurface(body), hashString(body.id), 512);
+  const previous = material.map;
+  material.map = highResolution;
+  if (material instanceof THREE.MeshStandardMaterial) material.emissiveMap = highResolution;
+  material.needsUpdate = true;
+  previous?.dispose();
+}
+
 /**
  * Generates the complete visible envelope: displaced surface/top-of-clouds plus
  * a static atmospheric scattering shell. It deliberately has no API or import
@@ -214,7 +230,7 @@ export function generatePlanetTexture(
   const family = classifySurface(body);
   const seed = hashString(options.seed ?? body.id);
   const radius = body.radiusM;
-  const size = options.textureSize ?? (radius >= 1e6 ? 512 : 256);
+  const size = options.textureSize ?? 256;
   const gas = family === "gas-giant" || family === "ice-giant";
   const largeBody = radius >= 1e6;
   const geometry = new THREE.SphereGeometry(1, gas ? 96 : largeBody ? 128 : 48, gas ? 64 : largeBody ? 96 : 32);
@@ -236,7 +252,7 @@ export function generatePlanetTexture(
     // even when the AU-scale direct-light path is temporarily underpowered.
     emissive: 0xffffff,
     emissiveMap: texture,
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.07,
     color: 0xffffff,
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
