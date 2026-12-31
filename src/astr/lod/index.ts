@@ -31,7 +31,6 @@ interface LodEntry {
 }
 
 interface TileRequest {
-  id: number;
   face: number;
   level: number;
   tileX: number;
@@ -209,7 +208,6 @@ export class PlanetLodManager {
             } else if (!entry.requested.has(cacheKey)) {
               entry.requested.add(cacheKey);
               void requestTile({
-                id: 0,
                 face,
                 level,
                 tileX: x,
