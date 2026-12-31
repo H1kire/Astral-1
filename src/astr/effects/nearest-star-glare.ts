@@ -165,7 +165,7 @@ export class NearestStarGlare {
     const worldPerPixel = worldHeight / viewportHeight;
     const apparentFlux = Math.max(0, nearest.luminosity ?? 1) / Math.max(nearestDistance * nearestDistance, nearest.radius * nearest.radius);
     const brightness = THREE.MathUtils.clamp(Math.sqrt(apparentFlux / (apparentFlux + 0.0015)), 0, 1);
-    const alignmentFade = THREE.MathUtils.smoothstep(nearestAlignment, 0.82, 0.999);
+    const alignmentFade = THREE.MathUtils.smoothstep(nearestAlignment, 0.5, 0.96);
     const strength = brightness * alignmentFade;
     this.sprite.position.copy(flareCenter);
     for (let i = 0; i < this.layers.length; i++) {
