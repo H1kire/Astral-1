@@ -248,7 +248,7 @@ mod tests {
     fn cube_sphere_uv_triangles_do_not_cross_the_texture_seam() {
         let (_, _, uvs, indices) = generate_buffers(2, 2026, 0);
         for triangle in indices.chunks_exact(3) {
-            let values = triangle.map(|index| uvs[index as usize * 2]);
+            let values = [uvs[triangle[0] as usize * 2], uvs[triangle[1] as usize * 2], uvs[triangle[2] as usize * 2]];
             let min_u = values.iter().copied().fold(f32::INFINITY, f32::min);
             let max_u = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             assert!(max_u - min_u <= 0.50001, "UV seam crossed without vertex duplication");
