@@ -573,6 +573,67 @@ mod tests{
   assert!(result.solid_mass_conservation_error_kg.abs()/result.initial_circumstellar_solid_mass_kg.max(1.0)<1.0e-10);
  }
 
+ #[test]
+ fn low_mass_planet_capture_is_bondi_limited_and_cannot_make_a_wide_cpd() {
+  let au=1.495978707e11_f64;
+  let cells=64usize;
+  let edges=(0..=cells).map(|index|(0.8+0.4*index as f64/cells as f64)*au).collect::<Vec<_>>();
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:edges,gas_surface_density_kg_m2:vec![1.0e4;cells],
+   dust_surface_density_kg_m2:vec![100.0;cells],temperature_k:vec![100.0;cells],
+   dust_stokes_number:vec![0.1;cells],water_snow_line_radius_m:None,
+   planets:vec![CircumplanetaryParent{
+    id:"one-hundredth-earth-mass-at-one-au".into(),mass_kg:0.01*5.9722e24,
+    radius_m:0.01_f64.cbrt()*6.371e6,semi_major_axis_m:au,eccentricity:0.0,
+    satellite_bulk_density_kg_m3:Some(3000.0)
+   }],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:None,solid_capture_efficiency:Some(1.0)
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  let planet=&result.planets[0];
+  let hill=au*(0.01*5.9722e24/(3.0*input.stellar_mass_kg)).cbrt();
+  assert_eq!(planet.capture_regime,"bondi-limited");
+  assert!(planet.bondi_radius_m<hill);
+  assert!((planet.effective_capture_radius_m-planet.bondi_radius_m).abs()/planet.bondi_radius_m<1.0e-12);
+  assert!(planet.hill_capture_geometry_fraction<1.0e-3);
+  assert!(planet.captured_solid_mass_kg>0.0);
+  assert_eq!(planet.satellite_count,0,
+   "a 0.01 Earth-mass planet must not build a broad Hill-sized moon-forming disk from Bondi-limited capture");
+  assert!((planet.uncircularized_solid_mass_kg-planet.captured_solid_mass_kg).abs()
+      /planet.captured_solid_mass_kg<1.0e-12);
+  assert!(result.solid_mass_conservation_error_kg.abs()
+      /result.initial_circumstellar_solid_mass_kg.max(1.0)<1.0e-10);
+ }
+
+ #[test]
+ fn giant_planet_capture_remains_hill_limited() {
+  let au=1.495978707e11_f64;
+  let orbit=5.2*au;
+  let cells=64usize;
+  let edges=(0..=cells).map(|index|(4.0+2.4*index as f64/cells as f64)*au).collect::<Vec<_>>();
+  let input=CircumplanetaryFormationInput{
+   stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
+   radial_edges_m:edges,gas_surface_density_kg_m2:vec![1.0e4;cells],
+   dust_surface_density_kg_m2:vec![100.0;cells],temperature_k:vec![100.0;cells],
+   dust_stokes_number:vec![0.1;cells],water_snow_line_radius_m:None,
+   planets:vec![CircumplanetaryParent{
+    id:"jupiter-mass-at-5au".into(),mass_kg:1.898e27,radius_m:7.1492e7,
+    semi_major_axis_m:orbit,eccentricity:0.0,satellite_bulk_density_kg_m3:Some(1800.0)
+   }],
+   disk_lifetime_seconds:1.0e12,minimum_satellite_mass_kg:Some(1.0e30),solid_capture_efficiency:Some(1.0)
+  };
+  let result=form_circumplanetary_satellite_systems(&input).unwrap();
+  let planet=&result.planets[0];
+  let hill=orbit*(1.898e27/(3.0*input.stellar_mass_kg)).cbrt();
+  assert_eq!(planet.capture_regime,"hill-limited");
+  assert!(planet.bondi_radius_m>=hill);
+  assert!((planet.effective_capture_radius_m-hill).abs()/hill<1.0e-12);
+  assert!(planet.captured_solid_mass_kg>0.0);
+  assert!(result.solid_mass_conservation_error_kg.abs()
+      /result.initial_circumstellar_solid_mass_kg.max(1.0)<1.0e-10);
+ }
+
  #[test] fn cpd_feeding_zones_partition_shared_annuli_and_preserve_zero_moon_outcomes(){
   let i=CircumplanetaryFormationInput{
    stellar_mass_kg:1.98847e30,mean_molecular_weight:None,feeding_zone_hill_radii:Some(2.5),
