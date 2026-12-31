@@ -17,7 +17,15 @@ interface EncodeFailure {
   error: string;
 }
 
-self.onmessage = async (event: MessageEvent<EncodeRequest>) => {
+interface EncoderWorkerScope {
+  onmessage: ((event: MessageEvent<EncodeRequest>) => void) | null;
+  postMessage(message: EncodeSuccess | EncodeFailure, transfer?: Transferable[]): void;
+}
+
+// The project TypeScript config includes DOM types rather than the separate WebWorker lib.
+const workerScope = globalThis as unknown as EncoderWorkerScope;
+
+workerScope.onmessage = async (event: MessageEvent<EncodeRequest>) => {
   const { id, colorPng, heightPng } = event.data;
   try {
     // Basis Universal runs away from the render thread so large tiles cannot freeze the scene.
@@ -35,15 +43,15 @@ self.onmessage = async (event: MessageEvent<EncodeRequest>) => {
     });
     const response: EncodeSuccess = {
       id,
-      color: color.buffer.slice(color.byteOffset, color.byteOffset + color.byteLength),
-      heightMap: heightMap.buffer.slice(heightMap.byteOffset, heightMap.byteOffset + heightMap.byteLength)
+      color: color.buffer.slice(color.byteOffset, color.byteOffset + color.byteLength) as ArrayBuffer,
+      heightMap: heightMap.buffer.slice(heightMap.byteOffset, heightMap.byteOffset + heightMap.byteLength) as ArrayBuffer
     };
-    self.postMessage(response, [response.color, response.heightMap]);
+    workerScope.postMessage(response, [response.color, response.heightMap]);
   } catch (error) {
     const response: EncodeFailure = {
       id,
       error: error instanceof Error ? error.message : String(error)
     };
-    self.postMessage(response);
+    workerScope.postMessage(response);
   }
 };
