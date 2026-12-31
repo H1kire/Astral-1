@@ -11,7 +11,7 @@ export interface TextureGeneratorOptions {
 
 export interface GeneratedSurface {
   mesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
-  atmosphere: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null;
+  atmosphere: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null;
   family: SurfaceFamily;
   /** The generated shell is a visual envelope only; it contains no crust or mantle data. */
   renderDomain: "surface-to-atmosphere-top";
@@ -179,41 +179,22 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
   return texture;
 }
 
-function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null {
+function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null {
   const gasFamily = family === "gas-giant" || family === "ice-giant";
   if (!gasFamily && !ATMOSPHERE_IDS.has(bodyId.toLowerCase())) return null;
   const color = family === "gas-giant" ? new THREE.Color("#e8cda7")
     : family === "ice-giant" ? new THREE.Color("#78c6e2")
     : family === "rocky" ? new THREE.Color("#d39a72") : new THREE.Color("#5b9ed6");
-  const material = new THREE.ShaderMaterial({
+  // WebGPURenderer does not support GLSL ShaderMaterial, including on its WebGL2 fallback.
+  // A built-in material keeps the atmospheric limb compatible with both renderer backends.
+  const material = new THREE.MeshBasicMaterial({
+    color,
     transparent: true,
+    opacity: family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
     depthWrite: false,
     depthTest: true,
     side: THREE.BackSide,
-    uniforms: { atmosphereColor: { value: color }, opacity: { value: family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16 } },
-    vertexShader: `
-      varying vec3 vNormal;
-      varying vec3 vViewPosition;
-      void main() {
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vViewPosition = -mvPosition.xyz;
-        gl_Position = projectionMatrix * mvPosition;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 atmosphereColor;
-      uniform float opacity;
-      varying vec3 vNormal;
-      varying vec3 vViewPosition;
-      void main() {
-        vec3 viewDirection = normalize(vViewPosition);
-        float fresnel = pow(1.0 - max(dot(normalize(vNormal), viewDirection), 0.0), 2.4);
-        float limb = smoothstep(0.02, 0.92, fresnel);
-        float glow = pow(fresnel, 1.35);
-        gl_FragColor = vec4(atmosphereColor, opacity * (limb * 0.78 + glow * 0.22));
-      }
-    `
+    toneMapped: false,
   });
   const shell = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.018, 64, 48), material);
   shell.renderOrder = 3;

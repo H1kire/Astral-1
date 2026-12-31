@@ -12,7 +12,7 @@ ASTR does not calculate physical formation or evolution. It does not import PSFE
 
 - Three.js remains the current rendering facade and WebGPU backend.
 - WebGPU is the preferred backend; the existing Three.js backend selection keeps a WebGL2 fallback.
-- WGSL is the target language for custom WebGPU shaders when a custom shader is justified.
+- TSL/node materials are required for custom shaders shared by WebGPU and its WebGL2 fallback; GLSL `ShaderMaterial` and `RawShaderMaterial` are unsupported by `WebGPURenderer`.
 - Rust/WASM owns deterministic effect calculations, validation, effect configuration and renderer-neutral preparation. GPU shaders perform massively parallel rendering work.
 - Do not replace the existing renderer or introduce a second graphics API until an audited requirement demonstrates a measurable benefit.
 
