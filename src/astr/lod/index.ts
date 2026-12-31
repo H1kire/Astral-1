@@ -261,6 +261,7 @@ export class PlanetLodManager {
     if (previous?.level === level) return;
     const geometry = makeGeometry(buffers);
     const material = entry.material.clone();
+    material.visible = true;
     material.side = THREE.DoubleSide;
     const mesh = new THREE.Mesh(geometry, material);
     // A minute outward bias prevents z-fighting against the coarse fallback sphere.
