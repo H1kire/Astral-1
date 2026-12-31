@@ -174,7 +174,6 @@ function requestTile(request: TileRequest, priority: number, ownerId: string): P
   const id = nextRequestId++;
   return new Promise((resolve, reject) => {
     requestQueue.push({ id, ownerId, request, priority, resolve, reject });
-    dispatchNextRequest();
   });
 }
 function materialOf(mesh: THREE.Mesh): THREE.Material {
@@ -256,6 +255,13 @@ export class PlanetLodManager {
       }
 
       const leaves = [...entry.desired.values()].sort((a, b) => a.priority - b.priority);
+      const desiredCacheKeys = new Set(leaves.map(tile => tile.cacheKey));
+      for (let i = requestQueue.length - 1; i >= 0; i--) {
+        const queued = requestQueue[i];
+        if (queued.ownerId === entry.id && !desiredCacheKeys.has(queued.request.face + ":" + Math.log2(queued.request.tilesPerFace) + ":" + queued.request.tileX + ":" + queued.request.tileY + "@" + queued.request.level)) {
+          requestQueue.splice(i, 1)[0].reject(new Error("ASTR LOD request superseded by camera movement."));
+        }
+      }
       for (const tile of leaves) {
         if (entry.cache.has(tile.cacheKey)) {
           const buffers = entry.cache.get(tile.cacheKey)!;
@@ -293,6 +299,7 @@ export class PlanetLodManager {
       }
       if (!entry.renderedMesh && !entry.transition) entry.material.visible = true;
     }
+    dispatchNextRequest();
   }
 
   releaseAll(): void { for (const entry of this.entries.values()) this.releaseGpuTiles(entry); }
