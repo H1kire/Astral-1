@@ -248,7 +248,7 @@ mod tests {
             let values = [uvs[triangle[0] as usize * 2], uvs[triangle[1] as usize * 2], uvs[triangle[2] as usize * 2]];
             let min_u = values.iter().copied().fold(f32::INFINITY, f32::min);
             let max_u = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            assert!(max_u - min_u <= 0.50001, "UV seam crossed without vertex duplication");
+            assert!(max_u - min_u <= 0.50001, "UV seam crossed without vertex duplication: triangle={:?}, u={:?}", triangle, values);
         }
     }
 
