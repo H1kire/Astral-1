@@ -4,6 +4,8 @@ import { CompressedSurfaceCache } from "./surface-cache";
 
 function fakeCanvasTexture(bytes: number): Texture {
   const image = {
+    width: 2,
+    height: 2,
     toBlob(callback: BlobCallback, type?: string) {
       callback(new Blob([new Uint8Array(bytes)], { type: type ?? "image/png" }));
     }
