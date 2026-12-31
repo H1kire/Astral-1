@@ -77,14 +77,6 @@ export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiu
   return "rocky";
 }
 
-const PALETTES: Record<SurfaceFamily, { low: THREE.Color; mid: THREE.Color; high: THREE.Color; ocean?: THREE.Color }> = {
-  rocky: { low: new THREE.Color("#292b2d"), mid: new THREE.Color("#927b62"), high: new THREE.Color("#d2c8b5") },
-  icy: { low: new THREE.Color("#35414a"), mid: new THREE.Color("#aabac4"), high: new THREE.Color("#f1f4f4") },
-  oceanic: { low: new THREE.Color("#102d4a"), mid: new THREE.Color("#347a91"), high: new THREE.Color("#c8c5ad"), ocean: new THREE.Color("#123e69") },
-  "gas-giant": { low: new THREE.Color("#765744"), mid: new THREE.Color("#c6a17e"), high: new THREE.Color("#ead8b6") },
-  "ice-giant": { low: new THREE.Color("#285c78"), mid: new THREE.Color("#68b0c1"), high: new THREE.Color("#c4e2e4") }
-};
-
 function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: number): number {
   const broad = fbm(direction.x * 3.2, direction.y * 3.2, direction.z * 3.2, seed, 6);
   const detail = fbm(direction.x * 19, direction.y * 19, direction.z * 19, seed + 71, 4);
