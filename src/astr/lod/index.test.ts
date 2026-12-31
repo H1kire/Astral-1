@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectPlanetLodLevel, selectTileDepth, selectTileDepthForScreenError } from "./index";
+import { selectPlanetLodLevel, selectPlanetLodLevelForScreenError, selectTileDepth, selectTileDepthForScreenError } from "./index";
 
 describe("planetary LOD selection", () => {
   it.each([
@@ -51,5 +51,22 @@ describe("screen-space quadtree error", () => {
   it("returns a safe coarse level for invalid projection inputs", () => {
     expect(selectTileDepthForScreenError(Number.NaN, 700)).toBe(0);
     expect(selectTileDepthForScreenError(1, 0)).toBe(0);
+  });
+});
+
+
+describe("screen-space mesh resolution", () => {
+  it("increases mesh resolution when a tile occupies more pixels", () => {
+    const far = selectPlanetLodLevelForScreenError(96, 700, 0);
+    const near = selectPlanetLodLevelForScreenError(2, 700, 3);
+    expect(near).toBeGreaterThan(far);
+  });
+
+  it("caps mesh resolution at the finest supported level", () => {
+    expect(selectPlanetLodLevelForScreenError(0.001, 700, 3)).toBe(4);
+  });
+
+  it("uses the coarsest level for invalid projection values", () => {
+    expect(selectPlanetLodLevelForScreenError(1, Number.NaN, 0)).toBe(0);
   });
 });
