@@ -57,6 +57,7 @@ export class CompressedSurfaceCache {
   get decodedSizeBytes(): number { return this.decodedBytes; }
   get count(): number { return this.entries.size + this.ktx2Entries.size; }
   has(id: string): boolean { return this.entries.has(id) || this.ktx2Entries.has(id); }
+  hasKtx2(id: string): boolean { return this.ktx2Entries.has(id); }
 
   /** Store independently encoded KTX2 tiles under the same compressed RAM budget. */
   storeKtx2(id: string, tiles: readonly Ktx2SurfaceTileData[]): boolean {
