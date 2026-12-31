@@ -18,8 +18,8 @@ export interface GeneratedSurface {
 }
 
 const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "charon"]);
-const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid"]);
-const OCEAN_IDS = new Set(["earth", "europa", "enceladus"]);
+const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid", "titan"]);
+const OCEAN_IDS = new Set(["earth"]);
 const GAS_IDS = new Set(["jupiter", "saturn"]);
 const ICE_GIANT_IDS = new Set(["uranus", "neptune"]);
 const ATMOSPHERE_IDS = new Set(["earth", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "titan"]);
@@ -196,9 +196,10 @@ export function generatePlanetTexture(
   const family = classifySurface(body);
   const seed = hashString(options.seed ?? body.id);
   const radius = body.radiusM;
-  const size = options.textureSize ?? (radius >= 1e6 ? 1024 : 512);
+  const size = options.textureSize ?? (radius >= 1e6 ? 512 : 256);
   const gas = family === "gas-giant" || family === "ice-giant";
-  const geometry = new THREE.SphereGeometry(1, gas ? 96 : 128, gas ? 64 : 96);
+  const largeBody = radius >= 1e6;
+  const geometry = new THREE.SphereGeometry(1, gas ? 96 : largeBody ? 128 : 48, gas ? 64 : largeBody ? 96 : 32);
   if (!gas) {
     const position = geometry.getAttribute("position") as THREE.BufferAttribute;
     const direction = new THREE.Vector3();
