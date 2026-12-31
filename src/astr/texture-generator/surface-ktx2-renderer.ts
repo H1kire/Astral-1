@@ -14,7 +14,7 @@ function parseKtx2(loader: KTX2Loader, bytes: Uint8Array): Promise<THREE.Compres
   });
 }
 
-function createTiledGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
+export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
@@ -125,7 +125,7 @@ export class Ktx2PlanetSurfaceRenderer {
       }
 
       const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
-      const tiledGeometry = createTiledGeometry(sourceGeometry);
+      const tiledGeometry = createKtx2TiledGeometry(sourceGeometry);
       const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
       const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
       if (previousGeometry) previousGeometry.dispose();
