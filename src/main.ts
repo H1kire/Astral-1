@@ -74,14 +74,6 @@ const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new T
 sunMesh.frustumCulled=false;
 scene.add(sunMesh);
 const nearestStarGlare=new NearestStarGlare();scene.add(nearestStarGlare.sprite);
-const sunLabel=createBodyLabel("Солнце","label-star");
-// Keep the text outside the compact corona/diffraction footprint.
-sunLabel.position.set(SUN_RADIUS/AU*10,SUN_RADIUS/AU*8,0);
-sunMesh.add(sunLabel);
-let sunLabelWasVisible:boolean|undefined;
-const sunLabelRight=new THREE.Vector3();
-const sunLabelUp=new THREE.Vector3();
-const sunLabelOffset=new THREE.Vector3();
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
@@ -328,23 +320,6 @@ function update(now:number):void {
     sunLight.shadow.camera.near=shadowNear;
     sunLight.shadow.camera.updateProjectionMatrix();
   }
-  // The Sun name uses the same screen-space visibility and distance fade as
-  // other body labels, rather than being permanently pinned above the flare.
-  const viewportHeight=Math.max(1,host.clientHeight);
-  const sunViewDistance=camera.position.distanceTo(sunMesh.position);
-  // Keep the label a fixed screen-space distance outside the flare at every zoom level.
-  const sunLabelWorldPerPixel=2*sunViewDistance*Math.tan(THREE.MathUtils.degToRad(camera.fov*0.5))/viewportHeight;
-  sunLabelRight.set(1,0,0).applyQuaternion(camera.quaternion);
-  sunLabelUp.set(0,1,0).applyQuaternion(camera.quaternion);
-  sunLabelOffset.copy(sunLabelRight).multiplyScalar(sunLabelWorldPerPixel*84)
-    .addScaledVector(sunLabelUp,sunLabelWorldPerPixel*36);
-  sunLabel.position.copy(sunLabelOffset);
-  const sunProjectedRadius=projectedOrbitRadius(SUN_RADIUS/AU,viewportHeight,sunViewDistance);
-  const sunLabelVisibility=projectedOrbitVisibility(sunProjectedRadius,sunLabelWasVisible);
-  sunLabelWasVisible=sunLabelVisibility.visible;
-  const sunLabelOpacity=labelsVisible&&sunLabelVisibility.visible
-    ?sunLabelVisibility.opacity*heliocentricVisibility(sunViewDistance):0;
-  sunLabel.element.style.opacity=String(sunLabelOpacity);
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
