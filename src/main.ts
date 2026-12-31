@@ -213,6 +213,9 @@ let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
+let lastSurfaceUpgradeCheck=0;
+let surfaceUpgradeInProgress=false;
+const upgradedSurfaceIds=new Set<string>();
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
@@ -344,6 +347,7 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
+  if(!unlitSurfaceDebug)void upgradeVisibleSOISurface(now);
   // The active high-detail render domain is the nearest star-orbiting planet's
   // Laplace SOI. All its satellites and ring systems share the same GPU residency.
   let activePrimarySOI:string|null=null;
@@ -475,7 +479,7 @@ async function start():Promise<void>{
     ].join("\n");
     requestAnimationFrame(update);
     startScreen.hidden=true;
-    if(!unlitSurfaceDebug)void upgradeHighResolutionTextures();
+    textureUpgradeStatus.textContent="SURFACE: WAITING FOR BODY IN VIEW + SOI";
   }
   catch(error){
     enterGameButton.disabled=false;
@@ -495,24 +499,63 @@ async function start():Promise<void>{
   }
 }
 
-async function upgradeHighResolutionTextures():Promise<void> {
-  // Upgrade planets and substantial moons one per frame; expose progress in the scene status.
-  const candidates=[...allPlanets,...SATELLITES].filter(body=>body.radiusM>=1e6);
-  let upgraded=0;
-  let processed=0;
-  textureUpgradeStatus.textContent=`SURFACE: 0/${candidates.length} · 512PX`;
-  console.info(`[Astral] Surface texture upgrade started: ${candidates.length} bodies eligible for 2048px.`);
-  for(const body of candidates){
+async function upgradeVisibleSOISurface(now:number):Promise<void> {
+  if(surfaceUpgradeInProgress||now-lastSurfaceUpgradeCheck<350)return;
+  lastSurfaceUpgradeCheck=now;
+  const viewportWidth=Math.max(1,host.clientWidth);
+  const viewportHeight=Math.max(1,host.clientHeight);
+  const cameraForward=new THREE.Vector3();
+  camera.updateMatrixWorld(true);
+  camera.getWorldDirection(cameraForward);
+  const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number}>=[];
+  for(const body of [...allPlanets,...SATELLITES]){
+    if(body.radiusM<1e6||upgradedSurfaceIds.has(body.id))continue;
+    const soi=soiById.get(body.id);
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
-    if(visual&&upgradePlanetTexture(visual.mesh,body)){
-      upgraded++;
-      console.info(`[Astral] Surface texture upgraded to 2048px: ${body.id}`);
-    }
-    processed++;
-    textureUpgradeStatus.textContent=`SURFACE: ${processed}/${candidates.length} · ${upgraded} UPGRADED`;
-    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    if(!soi||!visual)continue;
+    const toBody=visual.mesh.position.clone().sub(camera.position);
+    const distanceAU=toBody.length();
+    if(distanceAU<=0)continue;
+    const distanceM=distanceAU*AU;
+    // A body can receive its 2K surface only while the camera is inside that
+    // body's own Laplace sphere, not merely inside the planetary system.
+    if(distanceM>soi.soiRadiusM)continue;
+    toBody.multiplyScalar(1/distanceAU);
+    const alignment=cameraForward.dot(toBody);
+    if(alignment<=0)continue;
+    const projectedRadius=(body.radiusM/AU)*viewportHeight/
+      (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU);
+    if(projectedRadius<24)continue;
+    const center=visual.mesh.position.clone().project(camera);
+    const radiusNdcY=projectedRadius*2/viewportHeight;
+    const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
+    if(center.z< -1||center.z>1||
+      Math.abs(center.x)>1+radiusNdcX||Math.abs(center.y)>1+radiusNdcY)continue;
+    candidates.push({body,mesh:visual.mesh,alignment,projectedRadius});
   }
-  textureUpgradeStatus.textContent=`SURFACE READY: ${upgraded}/${candidates.length} · 512PX`;
-  console.info(`[Astral] Surface texture upgrade complete: ${upgraded}/${candidates.length} bodies upgraded to 2048px.`);
+  if(!candidates.length)return;
+  // Prefer the body closest to the camera's viewing axis; use apparent size as
+  // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
+  candidates.sort((a,b)=>b.alignment-a.alignment||b.projectedRadius-a.projectedRadius);
+  const selected=candidates[0];
+  surfaceUpgradeInProgress=true;
+  textureUpgradeStatus.textContent=`SURFACE: GENERATING 2048PX · ${selected.body.id.toUpperCase()}`;
+  console.info(`[Astral] 2048px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
+  try{
+    const upgraded=await upgradePlanetTexture(selected.mesh,selected.body);
+    if(upgraded){
+      upgradedSurfaceIds.add(selected.body.id);
+      textureUpgradeStatus.textContent=`SURFACE READY · 2048PX · ${selected.body.id.toUpperCase()}`;
+      console.info(`[Astral] Surface texture upgraded to 2048px: ${selected.body.id}`);
+    }else{
+      upgradedSurfaceIds.add(selected.body.id);
+      textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;
+    }
+  }catch(error){
+    textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
+    console.error(`[Astral] 2048px surface generation failed for ${selected.body.id}`,error);
+  }finally{
+    surfaceUpgradeInProgress=false;
+  }
 }
 enterGameButton.addEventListener("click",()=>{void start();});
