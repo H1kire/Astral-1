@@ -286,6 +286,58 @@ fn generate_tile_buffers(face_index: u8, level: u8, tile_x: u8, tile_y: u8, tile
             indices.extend_from_slice(&[a, b, c, b, d, c]);
         }
     }
+
+    // Add inward skirts around each tile edge. Adjacent tiles may use different
+    // LOD resolutions; the skirts cover the resulting T-junction cracks.
+    let mut edges: Vec<Vec<u32>> = Vec::with_capacity(4);
+    edges.push((0..=resolution).map(|x| x).collect());
+    edges.push((0..=resolution).map(|y| y * (resolution + 1) + resolution).collect());
+    edges.push((0..=resolution).map(|x| resolution * (resolution + 1) + (resolution - x)).collect());
+    edges.push((0..=resolution).map(|y| (resolution - y) * (resolution + 1)).collect());
+    for edge in edges {
+        let mut lower = Vec::with_capacity(edge.len());
+        for source_index in edge {
+            let source = source_index as usize;
+            let p = [positions[source * 3], positions[source * 3 + 1], positions[source * 3 + 2]];
+            let n = [normals[source * 3], normals[source * 3 + 1], normals[source * 3 + 2]];
+            let uv = [uvs[source * 2], uvs[source * 2 + 1]];
+            let lower_index = (positions.len() / 3) as u32;
+            let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-6);
+            let skirt_radius = (length - 0.006).max(0.9);
+            positions.extend_from_slice(&[p[0] / length * skirt_radius, p[1] / length * skirt_radius, p[2] / length * skirt_radius]);
+            normals.extend_from_slice(&n);
+            uvs.extend_from_slice(&uv);
+            lower.push(lower_index);
+        }
+        // Double-sided tile materials make the skirt winding robust on all faces.
+        // The two triangles form a narrow wall below the terrain edge.
+        // Store edge indices in order by reconstructing the source sequence.
+        let edge_len = lower.len();
+        for i in 0..edge_len.saturating_sub(1) {
+            let top_a = match i {
+                _ => {
+                    let lower_index = lower[i] as usize;
+                    // The original edge vertex immediately precedes its skirt copy.
+                    // Its coordinates are matched by the copied UV and position.
+                    (0..positions.len() / 3).find(|candidate| {
+                        *candidate < lower_index
+                            && uvs[*candidate * 2] == uvs[lower_index * 2]
+                            && uvs[*candidate * 2 + 1] == uvs[lower_index * 2 + 1]
+                    }).unwrap_or(0) as u32
+                }
+            };
+            let top_b = {
+                let lower_index = lower[i + 1] as usize;
+                (0..positions.len() / 3).find(|candidate| {
+                    *candidate < lower_index
+                        && uvs[*candidate * 2] == uvs[lower_index * 2]
+                        && uvs[*candidate * 2 + 1] == uvs[lower_index * 2 + 1]
+                }).unwrap_or(0) as u32
+            };
+            indices.extend_from_slice(&[top_a, top_b, lower[i], top_b, lower[i + 1], lower[i]]);
+        }
+    }
+
     // Keep each triangle on one side of the equirectangular longitude seam.
     for triangle in indices.chunks_exact_mut(3) {
         let original = [uvs[triangle[0] as usize * 2], uvs[triangle[1] as usize * 2], uvs[triangle[2] as usize * 2]];
