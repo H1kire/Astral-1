@@ -152,6 +152,7 @@ function refreshOrbit(line:THREE.Line,bodyId:string,parentId:string):void {
   line.geometry.computeBoundingSphere();
   line.userData.orbitValid=true;
 }
+function initializeSceneAssets():void {
 for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
@@ -190,6 +191,8 @@ for(const moon of SATELLITES){
   mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label,rotationAxis});
 }
+}
+
 
 // Match Cosmo-riders' familiar system-map camera framing.
 const defaultYaw=.72,defaultPitch=1.28,defaultDistance=38;
@@ -450,6 +453,8 @@ async function start():Promise<void>{
   startProgress.textContent="Подготовка графического движка и ресурсов сцены";
   status.innerHTML='<span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ';
   try{
+    startProgress.textContent="Генерация поверхностей планет и спутников";
+    initializeSceneAssets();
     if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
     startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
     await renderer.init();
