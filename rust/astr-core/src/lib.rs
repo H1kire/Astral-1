@@ -71,14 +71,11 @@ fn fbm(x: f32, y: f32, z: f32, seed: u32, octaves: usize) -> f32 {
     if norm > 0.0 { sum / norm } else { 0.0 }
 }
 
-#[derive(Clone, Copy)]
-struct Crater { x: f32, y: f32, z: f32, radius: f32, depth: f32 }
-
 fn crater_field(direction: [f32; 3], seed: u32, family: u8) -> f32 {
     let count = if family == 1 { 56 } else if family == 0 { 32 } else { 14 };
     let mut value = 0.0_f32;
     for index in 0..count {
-        let s = seed.wrapping_add(index * 0x9e37_79b9);
+        let s = seed.wrapping_add(index.wrapping_mul(0x9e37_79b9));
         let z = hash3(index as i32, 17, 3, s) * 2.0 - 1.0;
         let angle = hash3(index as i32, 29, 7, s) * std::f32::consts::TAU;
         let radial = (1.0 - z * z).max(0.0).sqrt();
