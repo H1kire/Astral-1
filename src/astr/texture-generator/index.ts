@@ -205,14 +205,89 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
 
 
 /**
+ * Builds a high-detail spherical albedo map. Sampling 3D noise on the unit sphere
+ * avoids the stretched, rectangular and visibly tiled look of latitude/longitude noise.
+ * Rows are yielded to the browser so a 2K bake does not monopolize one frame.
+ */
+async function makeDetailedSurfaceTexture(family: SurfaceFamily, seed: number, size: number): Promise<THREE.CanvasTexture> {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = Math.max(2, Math.floor(size / 2));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas 2D context is unavailable for detailed surface generation.");
+  const image = context.createImageData(canvas.width, canvas.height);
+  const palette = PALETTES[family];
+  const gas = family === "gas-giant" || family === "ice-giant";
+  const { low, mid, high, ocean } = palette;
+  const height = canvas.height;
+  const rowChunk = 12;
+  for (let y0 = 0; y0 < height; y0 += rowChunk) {
+    const yEnd = Math.min(height, y0 + rowChunk);
+    for (let y = y0; y < yEnd; y++) {
+      const latitude = Math.PI * (0.5 - y / (height - 1));
+      const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+      for (let x = 0; x < canvas.width; x++) {
+        const longitude = (x / canvas.width) * Math.PI * 2;
+        const dx = cosLat * Math.cos(longitude), dy = sinLat, dz = cosLat * Math.sin(longitude);
+        const broad = fbm(dx * 3.4, dy * 3.4, dz * 3.4, seed, 5);
+        const medium = fbm(dx * 15, dy * 15, dz * 15, seed + 71, 4);
+        const fine = fbm(dx * 64, dy * 64, dz * 64, seed + 149, 3);
+        const micro = fbm(dx * 190, dy * 190, dz * 190, seed + 307, 2);
+        let elevation = broad * 0.48 + medium * 0.27 + fine * 0.17 + micro * 0.08;
+        if (gas) {
+          const bandFrequency = family === "gas-giant" ? 31 : 17;
+          const band = Math.sin(latitude * bandFrequency + broad * 0.42 + medium * 0.12);
+          elevation = band * 0.86 + broad * 0.1 + medium * 0.04;
+        }
+        const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 1.12), 0, 1);
+        const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+        let r = t < 0.5 ? low.r + (mid.r - low.r) * blend : mid.r + (high.r - mid.r) * blend;
+        let g = t < 0.5 ? low.g + (mid.g - low.g) * blend : mid.g + (high.g - mid.g) * blend;
+        let b = t < 0.5 ? low.b + (mid.b - low.b) * blend : mid.b + (high.b - mid.b) * blend;
+        if (family === "oceanic" && ocean) {
+          const land = smooth(THREE.MathUtils.clamp((elevation + 0.06) * 4.2, 0, 1));
+          r = ocean.r + (r - ocean.r) * land;
+          g = ocean.g + (g - ocean.g) * land;
+          b = ocean.b + (b - ocean.b) * land;
+        }
+        if (family === "icy" || family === "ice-giant") {
+          const polar = Math.pow(Math.abs(sinLat), 10) * 0.24;
+          r += (high.r - r) * polar;
+          g += (high.g - g) * polar;
+          b += (high.b - b) * polar;
+        }
+        // Subtle high-frequency mineral/ice variation breaks up smooth color bands without pixel noise.
+        const grain = micro * (gas ? 0.008 : 0.035);
+        const index = (y * canvas.width + x) * 4;
+        image.data[index] = Math.round(THREE.MathUtils.clamp(r + grain, 0, 1) * 255);
+        image.data[index + 1] = Math.round(THREE.MathUtils.clamp(g + grain, 0, 1) * 255);
+        image.data[index + 2] = Math.round(THREE.MathUtils.clamp(b + grain, 0, 1) * 255);
+        image.data[index + 3] = 255;
+      }
+    }
+    if (yEnd < height) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 8;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+/**
  * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
  * The same seeded procedural recipe is used, so the surface pattern remains stable.
  */
-export function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): boolean {
+export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): Promise<boolean> {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
   if (mesh.userData.surfaceTextureResolution >= 2048) return false;
-  const highResolution = makeSurfaceTexture(classifySurface(body), hashString(body.id), 2048);
+  const highResolution = await makeDetailedSurfaceTexture(classifySurface(body), hashString(body.id), 2048);
   const previous = material.map;
   material.map = highResolution;
   if (material instanceof THREE.MeshStandardMaterial) material.emissiveMap = highResolution;
