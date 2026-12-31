@@ -57,38 +57,32 @@ async function encodePairOnMainThread(colorPng: Uint8Array, heightPng: Uint8Arra
   return { color, heightMap };
 }
 
-/** Encode one color/height pair in an isolated worker, transferring rather than copying PNG data. */
+/** Reuse one worker for the whole surface so Basis/WASM initialization happens only once. */
 async function encodePairOffThread(
+  worker: Worker,
   colorPng: Uint8Array,
   heightPng: Uint8Array
 ): Promise<{ color: Uint8Array; heightMap: Uint8Array }> {
-  if (typeof Worker === "undefined") return encodePairOnMainThread(colorPng, heightPng);
-
-  const worker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
   const id = ++nextWorkerRequestId;
-  try {
-    const colorBuffer = colorPng.buffer.slice(colorPng.byteOffset, colorPng.byteOffset + colorPng.byteLength) as ArrayBuffer;
-    const heightBuffer = heightPng.buffer.slice(heightPng.byteOffset, heightPng.byteOffset + heightPng.byteLength) as ArrayBuffer;
-    return await new Promise((resolve, reject) => {
-      worker.onmessage = (event: MessageEvent<{ id: number; color?: ArrayBuffer; heightMap?: ArrayBuffer; error?: string }>) => {
-        const result = event.data;
-        if (result.id !== id) return;
-        if (result.error) {
-          reject(new Error(`Basis KTX2 worker failed: ${result.error}`));
-          return;
-        }
-        if (!result.color || !result.heightMap) {
-          reject(new Error("Basis KTX2 worker returned an incomplete texture pair."));
-          return;
-        }
-        resolve({ color: new Uint8Array(result.color), heightMap: new Uint8Array(result.heightMap) });
-      };
-      worker.onerror = event => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`));
-      worker.postMessage({ id, colorPng: colorBuffer, heightPng: heightBuffer }, [colorBuffer, heightBuffer]);
-    });
-  } finally {
-    worker.terminate();
-  }
+  const colorBuffer = colorPng.buffer.slice(colorPng.byteOffset, colorPng.byteOffset + colorPng.byteLength) as ArrayBuffer;
+  const heightBuffer = heightPng.buffer.slice(heightPng.byteOffset, heightPng.byteOffset + heightPng.byteLength) as ArrayBuffer;
+  return new Promise((resolve, reject) => {
+    worker.onmessage = (event: MessageEvent<{ id: number; color?: ArrayBuffer; heightMap?: ArrayBuffer; error?: string }>) => {
+      const result = event.data;
+      if (result.id !== id) return;
+      if (result.error) {
+        reject(new Error(`Basis KTX2 worker failed: ${result.error}`));
+        return;
+      }
+      if (!result.color || !result.heightMap) {
+        reject(new Error("Basis KTX2 worker returned an incomplete texture pair."));
+        return;
+      }
+      resolve({ color: new Uint8Array(result.color), heightMap: new Uint8Array(result.heightMap) });
+    };
+    worker.onerror = event => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`));
+    worker.postMessage({ id, colorPng: colorBuffer, heightPng: heightBuffer }, [colorBuffer, heightBuffer]);
+  });
 }
 
 /**
@@ -120,13 +114,19 @@ export async function encodeSurfaceKtx2Tiles(
   }
 
   const encoded: EncodedSurfaceKtx2Tile[] = [];
-  for (const rect of rects) {
+  const worker = typeof Worker !== "undefined"
+    ? new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" })
+    : null;
+  try {
+    for (const rect of rects) {
     const colorTile = makeTileCanvas(colorCanvas, rect);
     const heightTile = makeTileCanvas(heightCanvas, rect);
     try {
       const colorPng = await canvasToPngBytes(colorTile);
       const heightPng = await canvasToPngBytes(heightTile);
-      const pair = await encodePairOffThread(colorPng, heightPng);
+      const pair = worker
+        ? await encodePairOffThread(worker, colorPng, heightPng)
+        : await encodePairOnMainThread(colorPng, heightPng);
       encoded.push({ ...rect, ...pair });
     } finally {
       colorTile.width = 0;
@@ -134,6 +134,9 @@ export async function encodeSurfaceKtx2Tiles(
       heightTile.width = 0;
       heightTile.height = 0;
     }
+  }
+  } finally {
+    worker?.terminate();
   }
   return encoded;
 }
