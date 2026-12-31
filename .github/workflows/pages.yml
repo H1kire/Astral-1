@@ -6,6 +6,7 @@ on:
       - "index.html"
       - "styles.css"
       - "src/main.ts"
+      - "src/astr/**"
       - "src/physics.ts"
       - "src/render-visibility.ts"
       - "public/**"
