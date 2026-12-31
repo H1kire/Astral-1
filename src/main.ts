@@ -636,8 +636,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         }catch(cacheRestoreError){
           console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
         }
-      }else{
+      }else if(selected.resolution<=2048){
         restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution);
+      }else{
+        // Older WebP entries may contain full 8K decoded maps. Do not upload them
+        // through the legacy path; regenerate with tiled KTX2 instead.
+        console.info(`[Astral] Skipping legacy WebP cache for ${selected.body.id}; using tiled KTX2 path.`);
       }
     }
     let upgraded=restored;
