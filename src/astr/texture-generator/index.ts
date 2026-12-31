@@ -251,6 +251,11 @@ export function generatePlanetTexture(
   const texture = makeSurfaceTexture(family, seed, size);
   const material = new THREE.MeshStandardMaterial({
     map: texture,
+    // A restrained self-lit albedo floor keeps procedural surface detail visible
+    // even when the AU-scale direct-light path is temporarily underpowered.
+    emissive: 0xffffff,
+    emissiveMap: texture,
+    emissiveIntensity: 0.18,
     color: 0xffffff,
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
