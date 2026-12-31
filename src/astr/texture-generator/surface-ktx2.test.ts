@@ -1,25 +1,37 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { encodeMock } = vi.hoisted(() => ({
-  encodeMock: vi.fn(async (_bytes: Uint8Array, options: Record<string, unknown>) => {
-    return new Uint8Array([options.isUASTC ? 2 : 1]);
-  })
-}));
-vi.mock("ktx2-encoder", () => ({ encodeToKTX2: encodeMock }));
-
 import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
 
 function fakeCanvas(width: number, height: number): HTMLCanvasElement {
   return { width, height } as HTMLCanvasElement;
 }
 
-describe("Basis Universal surface tile encoding", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    encodeMock.mockClear();
-  });
+function stubEncodingWorker(): { instances: Array<{ messages: unknown[]; terminated: boolean }> } {
+  const instances: Array<{ messages: unknown[]; terminated: boolean }> = [];
+  class FakeWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    messages: unknown[] = [];
+    terminated = false;
+    constructor() { instances.push(this); }
+    postMessage(message: { id: number }): void {
+      this.messages.push(message);
+      const color = new Uint8Array([1, 2]).buffer;
+      const heightMap = new Uint8Array([3, 4]).buffer;
+      queueMicrotask(() => this.onmessage?.({
+        data: { id: message.id, color, heightMap }
+      } as MessageEvent));
+    }
+    terminate(): void { this.terminated = true; }
+  }
+  vi.stubGlobal("Worker", FakeWorker);
+  return { instances };
+}
 
-  it("encodes an 8192×4096 surface as four full-resolution KTX2 tile pairs", async () => {
+describe("Basis Universal surface tile encoding", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("encodes an 8192×4096 surface as four full-resolution KTX2 tile pairs in a worker", async () => {
     const drawImage = vi.fn();
     const createElement = vi.fn(() => ({
       width: 0,
@@ -27,7 +39,8 @@ describe("Basis Universal surface tile encoding", () => {
       getContext: () => ({ drawImage }),
       toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([7, 8, 9])], { type: "image/png" }))
     }));
-    stubEncodingWorker();\n    vi.stubGlobal("document", { createElement });
+    const { instances } = stubEncodingWorker();
+    vi.stubGlobal("document", { createElement });
 
     const tiles = await encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(8192, 4096));
 
@@ -39,14 +52,16 @@ describe("Basis Universal surface tile encoding", () => {
       [4096, 2048, 4096, 2048]
     ]);
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(8192 * 4096);
-    expect(encodeMock).toHaveBeenCalledTimes(8);
-    expect(encodeMock.mock.calls.every(([, options]) => options.isKTX2File === true)).toBe(true);
-    expect(encodeMock.mock.calls[0][1]).toMatchObject({ isUASTC: false, qualityLevel: 128, generateMipmap: true });
-    expect(encodeMock.mock.calls[1][1]).toMatchObject({ isUASTC: true, isNormalMap: false, generateMipmap: true });
+    expect(instances).toHaveLength(1);
+    expect(instances[0].messages).toHaveLength(4);
+    expect(instances[0].terminated).toBe(true);
     expect(drawImage).toHaveBeenCalledTimes(8);
+    expect(tiles[0].color).toEqual(new Uint8Array([1, 2]));
+    expect(tiles[0].heightMap).toEqual(new Uint8Array([3, 4]));
   });
 
   it("splits a 2048×1024 surface into four adaptive tiles", async () => {
+    stubEncodingWorker();
     vi.stubGlobal("document", {
       createElement: () => ({
         width: 0,
@@ -64,7 +79,13 @@ describe("Basis Universal surface tile encoding", () => {
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(2048 * 1024);
   });
 
-  it("refuses to fall back to main-thread encoding when workers are unavailable", async () => {\n    vi.stubGlobal("Worker", undefined);\n    await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))\n      .rejects.toThrow(/requires Web Worker support/);\n    expect(encodeMock).not.toHaveBeenCalled();\n  });\n\n  it("rejects mismatched color and height source dimensions", async () => {
+  it("refuses to encode on the render thread when workers are unavailable", async () => {
+    vi.stubGlobal("Worker", undefined);
+    await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
+      .rejects.toThrow(/requires Web Worker support/);
+  });
+
+  it("rejects mismatched color and height source dimensions", async () => {
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(4096, 2048)))
       .rejects.toThrow(/identical dimensions/);
   });
