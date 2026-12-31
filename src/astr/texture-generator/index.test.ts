@@ -9,6 +9,8 @@ describe("procedural surface family classification", () => {
     ["earth", 5.9722e24, 6_371_008, "oceanic"],
     ["moon", 7.342e22, 1_737_400, "rocky"],
     ["europa", 4.8e22, 1_560_800, "icy"],
+    ["enceladus", 1.08e20, 252_100, "icy"],
+    ["titan", 1.345e23, 2_574_760, "icy"],
     ["jupiter", 1.8982e27, 69_911_000, "gas-giant"],
     ["saturn", 5.6834e26, 58_232_000, "gas-giant"],
     ["uranus", 8.681e25, 25_362_000, "ice-giant"],
