@@ -69,3 +69,9 @@ Tile edges include inward skirts to conceal T-junction cracks when adjacent patc
 A requested tile is deduplicated while generation is in flight. If the camera moves and selects another LOD before a previous request finishes, the stale result is cached but is not allowed to replace the currently desired tile level.
 
 \n\n## LOD profiling\n\nAppend `?lodDebug=1` to the game URL to display an opt-in runtime overlay with frame-rate estimate, active bodies and quadtree leaves, worker queue depth, generated tile count, CPU cache bytes, and estimated resident geometry bytes. GPU memory is an estimate from geometry buffer sizes, not a driver-reported VRAM measurement. The overlay is disabled by default.\n
+
+## Screen-space LOD and quadtree balancing
+
+Adaptive terrain subdivision now combines the existing camera-to-surface distance thresholds with projected patch diameter in pixels. The renderer passes the live viewport height and camera vertical field of view to the LOD manager, which derives focal length in pixels. Patches that occupy more than the 180 px target are subdivided, subject to the existing maximum depth of three; gas and ice giants remain capped at depth two. This makes detail respond to viewport size and camera projection rather than using a distance-only heuristic.
+
+Within each cube face, neighboring quadtree leaves are balanced so their depths differ by no more than one level. Cube-face seams continue to use Rust-generated inward skirts because their adjacency requires cube-face coordinate transforms. The screen-space target is a patch-selection heuristic, not a claim that the renderer guarantees a fixed geometric pixel-error bound.
