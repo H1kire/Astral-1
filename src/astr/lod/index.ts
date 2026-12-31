@@ -269,6 +269,21 @@ function disposeMesh(mesh: THREE.Mesh): void {
   if (Array.isArray(material)) material.forEach((item) => item.dispose());
   else material.dispose();
 }
+/**
+ * Clone the source surface for a streamed mesh.
+ * The source material is hidden after the first completed transition; later
+ * camera-driven LOD rebuilds must explicitly restore visibility on every clone.
+ */
+export function createLodMaterial(source: THREE.Material): THREE.Material {
+  const material = source.clone();
+  material.visible = true;
+  material.side = THREE.DoubleSide;
+  if ("transparent" in material) (material as THREE.Material & { transparent: boolean }).transparent = true;
+  if ("depthWrite" in material) (material as THREE.Material & { depthWrite: boolean }).depthWrite = false;
+  if ("opacity" in material) (material as THREE.Material & { opacity: number }).opacity = 0;
+  return material;
+}
+
 function createMergedMesh(entry: LodEntry, tiles: DesiredTile[]): THREE.Mesh {
   const geometries: THREE.BufferGeometry[] = [];
   for (const tile of tiles) {
@@ -279,11 +294,7 @@ function createMergedMesh(entry: LodEntry, tiles: DesiredTile[]): THREE.Mesh {
   for (const geometry of geometries) geometry.dispose();
   if (!merged) throw new Error(`Could not merge ASTR LOD geometry for ${entry.id}.`);
   merged.computeBoundingSphere();
-  const material = entry.material.clone();
-  material.side = THREE.DoubleSide;
-  if ("transparent" in material) (material as THREE.Material & { transparent: boolean }).transparent = true;
-  if ("depthWrite" in material) (material as THREE.Material & { depthWrite: boolean }).depthWrite = false;
-  if ("opacity" in material) (material as THREE.Material & { opacity: number }).opacity = 0;
+  const material = createLodMaterial(entry.material);
   const mesh = new THREE.Mesh(merged, material);
   mesh.scale.setScalar(1.000015);
   mesh.frustumCulled = false;

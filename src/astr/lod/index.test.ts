@@ -1,5 +1,6 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { sanitizeLodNormals, selectPlanetLodLevel, selectPlanetLodLevelForScreenError, selectTileDepth, selectTileDepthForScreenError } from "./index";
+import { createLodMaterial, sanitizeLodNormals, selectPlanetLodLevel, selectPlanetLodLevelForScreenError, selectTileDepth, selectTileDepthForScreenError } from "./index";
 
 describe("planetary LOD selection", () => {
   it.each([
@@ -84,5 +85,20 @@ describe("streamed LOD normal safety", () => {
     const normals = sanitizeLodNormals(positions, new Float32Array([0, 0, 0, Number.NaN, 1, 0, 0, 0, 1]));
     expect([...normals]).toEqual([1, 0, 0, 0, 1, 0, 0, 0, -1]);
     for (let i = 0; i < normals.length; i++) expect(Number.isFinite(normals[i])).toBe(true);
+  });
+});
+
+
+describe("streamed LOD material cloning", () => {
+  it("restores visibility when the source material was hidden by a previous transition", () => {
+    const source = new THREE.MeshStandardMaterial();
+    source.visible = false;
+    const streamed = createLodMaterial(source);
+    expect(streamed.visible).toBe(true);
+    expect(streamed.transparent).toBe(true);
+    expect(streamed.depthWrite).toBe(false);
+    expect(streamed.opacity).toBe(0);
+    source.dispose();
+    streamed.dispose();
   });
 });
