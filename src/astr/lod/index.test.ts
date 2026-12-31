@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectPlanetLodLevel, selectTileDepth } from "./index";
+import { selectPlanetLodLevel, selectTileDepth, selectTileDepthForScreenError } from "./index";
 
 describe("planetary LOD selection", () => {
   it.each([
@@ -29,5 +29,27 @@ describe("adaptive quadtree subdivision", () => {
     [5, 0],
   ])("selects quadtree depth %i at altitude/radius %f", (altitudeRatio, expected) => {
     expect(selectTileDepth(altitudeRatio)).toBe(expected);
+  });
+});
+
+
+describe("screen-space quadtree error", () => {
+  it("keeps distant small projected patches coarse", () => {
+    expect(selectTileDepthForScreenError(96, 700)).toBe(0);
+  });
+
+  it("increases subdivision as projected patch size grows", () => {
+    const far = selectTileDepthForScreenError(12, 700);
+    const near = selectTileDepthForScreenError(2, 700);
+    expect(near).toBeGreaterThan(far);
+  });
+
+  it("respects the maximum quadtree depth", () => {
+    expect(selectTileDepthForScreenError(0.001, 700)).toBe(3);
+  });
+
+  it("returns a safe coarse level for invalid projection inputs", () => {
+    expect(selectTileDepthForScreenError(Number.NaN, 700)).toBe(0);
+    expect(selectTileDepthForScreenError(1, 0)).toBe(0);
   });
 });
