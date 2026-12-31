@@ -29,27 +29,72 @@ function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   });
 }
 
-function makeTileCanvas(
-  source: HTMLCanvasElement,
-  rect: SurfaceTileRect
-): HTMLCanvasElement {
+function makeTileCanvas(source: HTMLCanvasElement, rect: SurfaceTileRect): HTMLCanvasElement {
   const tile = document.createElement("canvas");
   tile.width = rect.width;
   tile.height = rect.height;
   const context = tile.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Canvas 2D context is unavailable while preparing KTX2 tile.");
-  context.drawImage(
-    source,
-    rect.x, rect.y, rect.width, rect.height,
-    0, 0, rect.width, rect.height
-  );
+  context.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
   return tile;
+}
+
+let nextWorkerRequestId = 0;
+
+async function encodePairOnMainThread(colorPng: Uint8Array, heightPng: Uint8Array): Promise<{ color: Uint8Array; heightMap: Uint8Array }> {
+  const color = await encodeToKTX2(colorPng, {
+    isUASTC: false,
+    qualityLevel: 128,
+    isKTX2File: true,
+    generateMipmap: true
+  });
+  const heightMap = await encodeToKTX2(heightPng, {
+    isUASTC: true,
+    isKTX2File: true,
+    generateMipmap: true,
+    isNormalMap: false
+  });
+  return { color, heightMap };
+}
+
+/** Encode one color/height pair in an isolated worker, transferring rather than copying PNG data. */
+async function encodePairOffThread(
+  colorPng: Uint8Array,
+  heightPng: Uint8Array
+): Promise<{ color: Uint8Array; heightMap: Uint8Array }> {
+  if (typeof Worker === "undefined") return encodePairOnMainThread(colorPng, heightPng);
+
+  const worker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const id = ++nextWorkerRequestId;
+  try {
+    const colorBuffer = colorPng.buffer.slice(colorPng.byteOffset, colorPng.byteOffset + colorPng.byteLength) as ArrayBuffer;
+    const heightBuffer = heightPng.buffer.slice(heightPng.byteOffset, heightPng.byteOffset + heightPng.byteLength) as ArrayBuffer;
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent<{ id: number; color?: ArrayBuffer; heightMap?: ArrayBuffer; error?: string }>) => {
+        const result = event.data;
+        if (result.id !== id) return;
+        if (result.error) {
+          reject(new Error(`Basis KTX2 worker failed: ${result.error}`));
+          return;
+        }
+        if (!result.color || !result.heightMap) {
+          reject(new Error("Basis KTX2 worker returned an incomplete texture pair."));
+          return;
+        }
+        resolve({ color: new Uint8Array(result.color), heightMap: new Uint8Array(result.heightMap) });
+      };
+      worker.onerror = event => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`));
+      worker.postMessage({ id, colorPng: colorBuffer, heightPng: heightBuffer }, [colorBuffer, heightBuffer]);
+    });
+  } finally {
+    worker.terminate();
+  }
 }
 
 /**
  * Encodes an equirectangular surface as independent Basis Universal KTX2 tiles.
- * Tiles are encoded sequentially to avoid allocating all temporary RGBA canvases
- * at once. The original full-resolution source is never downscaled.
+ * PNG preparation remains asynchronous on the browser; CPU-heavy Basis encoding
+ * runs in a dedicated worker so it cannot monopolize the render thread.
  */
 export async function encodeSurfaceKtx2Tiles(
   colorCanvas: HTMLCanvasElement,
@@ -81,24 +126,9 @@ export async function encodeSurfaceKtx2Tiles(
     try {
       const colorPng = await canvasToPngBytes(colorTile);
       const heightPng = await canvasToPngBytes(heightTile);
-
-      // ETC1S is compact for albedo; UASTC is retained for the height channel
-      // to reduce quantization artifacts that would otherwise affect bump detail.
-      const color = await encodeToKTX2(colorPng, {
-        isUASTC: false,
-        qualityLevel: 128,
-        isKTX2File: true,
-        generateMipmap: true
-      });
-      const heightMap = await encodeToKTX2(heightPng, {
-        isUASTC: true,
-        isKTX2File: true,
-        generateMipmap: true,
-        isNormalMap: false
-      });
-      encoded.push({ ...rect, color, heightMap });
+      const pair = await encodePairOffThread(colorPng, heightPng);
+      encoded.push({ ...rect, ...pair });
     } finally {
-      // Release temporary RGBA backing stores before moving to the next tile.
       colorTile.width = 0;
       colorTile.height = 0;
       heightTile.width = 0;
