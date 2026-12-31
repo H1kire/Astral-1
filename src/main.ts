@@ -189,6 +189,9 @@ let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
+const lodDebugEnabled=new URLSearchParams(window.location.search).get("lodDebug")==="1";
+const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
+let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
 let lastSOIPanelId:string|null=null;
 const orbitVisibilityStates=new Map<string,boolean>();
@@ -332,7 +335,19 @@ function update(now:number):void {
       activeSOIRadius=soi.soiRadiusM;
     }
   }
-  planetLodManager?.update(camera.position,activePrimarySOI);
+  planetLodManager?.update(camera.position,activePrimarySOI,dt);
+  if(lodDebugEnabled&&now-lastLodStatsUpdate>=500){
+    lastLodStatsUpdate=now;
+    const stats=planetLodManager?.getPerformanceStats();
+    if(stats)lodDebugOverlay.textContent=[
+      "ASTR LOD PROFILER",
+      "FPS: "+(1/Math.max(dt,1e-6)).toFixed(1),
+      "Bodies: "+stats.activeBodies+" · tiles: "+stats.activeTiles,
+      "Worker queue: "+stats.queuedRequests+" · generated: "+stats.generatedTiles,
+      "CPU cache: "+(stats.cachedBytes/1048576).toFixed(1)+" MiB · GPU geometry est.: "+(stats.estimatedGpuBytes/1048576).toFixed(1)+" MiB",
+      "Merged bodies: "+stats.mergedBodies
+    ].join("\\n");
+  }
   // Ring systems keep a light far-view mesh; detailed annuli are GPU-resident
   // only while the camera is inside that planet's SOI and return to CPU cache on exit.
   for(const [planetId,visual] of planetVisuals){
