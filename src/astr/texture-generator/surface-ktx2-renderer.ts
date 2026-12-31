@@ -108,7 +108,8 @@ export class Ktx2PlanetSurfaceRenderer {
         textures.push(color);
         const height = await parseKtx2(this.loader, tile.heightMap);
         textures.push(height);
-        color.colorSpace = THREE.SRGBColorSpace;
+        // Source pixels are already linear RGB values (matching the existing CanvasTexture).
+        color.colorSpace = THREE.LinearSRGBColorSpace;
         color.wrapS = THREE.ClampToEdgeWrapping;
         color.wrapT = THREE.ClampToEdgeWrapping;
         height.colorSpace = THREE.NoColorSpace;
