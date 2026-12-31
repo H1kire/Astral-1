@@ -242,6 +242,17 @@ mod tests {
     }
 
     #[test]
+    fn cube_sphere_uv_triangles_do_not_cross_the_texture_seam() {
+        let (_, _, uvs, indices) = generate_buffers(2, 2026, 0);
+        for triangle in indices.chunks_exact(3) {
+            let values = triangle.map(|index| uvs[index as usize * 2]);
+            let min_u = values.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_u = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            assert!(max_u - min_u <= 0.50001, "UV seam crossed without vertex duplication");
+        }
+    }
+
+    #[test]
     fn gas_giant_cloud_top_mesh_has_no_solid_terrain_displacement() {
         let (positions, _, _, _) = generate_buffers(1, 9876, 3);
         for vertex in positions.chunks_exact(3) {
