@@ -116,14 +116,14 @@ export class NearestStarGlare {
     this.sprite.visible = false;
   }
 
-  private addLayer(texture: THREE.Texture, pixels: number, opacity: number, ghost = false): void {
+  private addLayer(texture: THREE.Texture, pixels: number, opacity: number, ghost = false, phase = 0): void {
     const material = new THREE.SpriteMaterial({
       map: texture, color: ghost ? 0xc9ddff : 0xffffff, transparent: true, opacity: 0,
       blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false,
     });
     const sprite = new THREE.Sprite(material);
     sprite.renderOrder = 20; sprite.scale.setScalar(1); this.sprite.add(sprite);
-    const layer = { sprite, material, pixels, opacity };
+    const layer = { sprite, material, pixels, opacity, phase };
     (ghost ? this.ghosts : this.layers).push(layer);
   }
 
