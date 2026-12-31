@@ -273,7 +273,9 @@ export class PlanetLodManager {
     if (previous) {
       entry.mesh.remove(previous.mesh);
       previous.mesh.geometry.dispose();
-      previous.mesh.material.dispose();
+      const previousMaterial = previous.mesh.material;
+      if (Array.isArray(previousMaterial)) previousMaterial.forEach((item) => item.dispose());
+      else previousMaterial.dispose();
     }
     entry.tiles.set(key, { mesh, level });
     if (entry.tiles.size === 6 * TILE_GRID * TILE_GRID) entry.material.visible = false;
@@ -287,7 +289,9 @@ export class PlanetLodManager {
     for (const tile of entry.tiles.values()) {
       entry.mesh.remove(tile.mesh);
       tile.mesh.geometry.dispose();
-      tile.mesh.material.dispose();
+      const tileMaterial = tile.mesh.material;
+      if (Array.isArray(tileMaterial)) tileMaterial.forEach((item) => item.dispose());
+      else tileMaterial.dispose();
     }
     entry.tiles.clear();
   }
