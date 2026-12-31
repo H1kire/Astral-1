@@ -346,7 +346,7 @@ function update(now:number):void {
       "Worker queue: "+stats.queuedRequests+" · generated: "+stats.generatedTiles,
       "CPU cache: "+(stats.cachedBytes/1048576).toFixed(1)+" MiB · GPU geometry est.: "+(stats.estimatedGpuBytes/1048576).toFixed(1)+" MiB",
       "Merged bodies: "+stats.mergedBodies
-    ].join("\\n");
+    ].join("\n");
   }
   // Ring systems keep a light far-view mesh; detailed annuli are GPU-resident
   // only while the camera is inside that planet's SOI and return to CPU cache on exit.
