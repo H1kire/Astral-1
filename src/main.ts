@@ -536,7 +536,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(noLongerNeeded){
       if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
         upgradedSurfaceIds.delete(id);
-        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; compressed RAM cache retained (${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB).`);
+        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded bitmap RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
       }
     }else{
       surfaceCache.touch(id);
@@ -591,13 +591,13 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         if(material.map&&material.bumpMap){
           try{
             const cached=await surfaceCache.store(selected.body.id,material.map,material.bumpMap);
-            console.info(`[Astral] Compressed surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
+            console.info(`[Astral] Compressed surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
           }catch(cacheError){
             console.warn(`[Astral] Could not compress surface cache for ${selected.body.id}; GPU surface remains active.`,cacheError);
           }
         }
       }else{
-        console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id}`);
+        console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
       textureUpgradeStatus.textContent=`SURFACE READY · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface texture active at ${selected.resolution}px: ${selected.body.id}`);
