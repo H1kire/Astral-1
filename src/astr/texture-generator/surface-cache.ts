@@ -24,7 +24,7 @@ export class CompressedSurfaceCache {
 
   /** Compressed Blob bytes retained in RAM. */
   get sizeBytes(): number { return this.bytes; }
-  /** Decoded ImageBitmap bytes retained while restored GPU textures are resident. */
+  /** Estimated decoded canvas/bitmap backing-store bytes for high-resolution surfaces. */
   get decodedSizeBytes(): number { return this.decodedBytes; }
   get count(): number { return this.entries.size; }
   has(id: string): boolean { return this.entries.has(id); }
