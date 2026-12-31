@@ -93,47 +93,43 @@ function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: nu
   return amplitude * (broad * 0.72 + detail * 0.18 + (ridges - 0.5) * 0.1);
 }
 
-function hash2(x: number, y: number, seed: number): number {
-  let h = Math.imul(x | 0, 0x1f123bb5) ^ Math.imul(y | 0, 0x5f356495) ^ seed;
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967295;
-}
 
-function noise2D(u: number, v: number, seed: number, horizontalPeriod: number): number {
-  const ix = Math.floor(u), iy = Math.floor(v);
-  const fx = smooth(u - ix), fy = smooth(v - iy);
-  const wrap = (x: number) => ((x % horizontalPeriod) + horizontalPeriod) % horizontalPeriod;
-  const x0 = wrap(ix), x1 = wrap(ix + 1);
-  const a = THREE.MathUtils.lerp(hash2(x0, iy, seed), hash2(x1, iy, seed), fx);
-  const b = THREE.MathUtils.lerp(hash2(x0, iy + 1, seed), hash2(x1, iy + 1, seed), fx);
-  return THREE.MathUtils.lerp(a, b, fy) * 2 - 1;
-}
-
+type RGB = readonly [number, number, number];
+const toRgb = (hex: string): RGB => {
+  const color = new THREE.Color(hex);
+  return [color.r, color.g, color.b];
+};
 const EARTH_TERRAIN = {
-  deepOcean: new THREE.Color("#061b3b"),
-  shelfOcean: new THREE.Color("#176184"),
-  lowland: new THREE.Color("#477247"),
-  temperate: new THREE.Color("#8a9560"),
-  highland: new THREE.Color("#a58a68"),
-  mountain: new THREE.Color("#c2b9a5"),
-  ice: new THREE.Color("#f0f3f2")
+  deepOcean: toRgb("#061b3b"),
+  shelfOcean: toRgb("#176184"),
+  lowland: toRgb("#477247"),
+  temperate: toRgb("#8a9560"),
+  highland: toRgb("#a58a68"),
+  mountain: toRgb("#c2b9a5"),
+  ice: toRgb("#f0f3f2")
 };
 const MARS_TERRAIN = {
-  lowland: new THREE.Color("#71392d"),
-  midland: new THREE.Color("#a84e35"),
-  highland: new THREE.Color("#d27b4d"),
-  basalt: new THREE.Color("#49352f"),
-  dust: new THREE.Color("#d99a68"),
-  ice: new THREE.Color("#e4ded4")
+  lowland: toRgb("#71392d"),
+  midland: toRgb("#a84e35"),
+  highland: toRgb("#d27b4d"),
+  basalt: toRgb("#49352f"),
+  dust: toRgb("#d99a68"),
+  ice: toRgb("#e4ded4")
+};
+const PALETTE_RGB: Record<SurfaceFamily, { low: RGB; mid: RGB; high: RGB }> = {
+  rocky: { low: toRgb("#292b2d"), mid: toRgb("#927b62"), high: toRgb("#d2c8b5") },
+  icy: { low: toRgb("#35414a"), mid: toRgb("#aabac4"), high: toRgb("#f1f4f4") },
+  oceanic: { low: toRgb("#102d4a"), mid: toRgb("#347a91"), high: toRgb("#c8c5ad") },
+  "gas-giant": { low: toRgb("#765744"), mid: toRgb("#c6a17e"), high: toRgb("#ead8b6") },
+  "ice-giant": { low: toRgb("#285c78"), mid: toRgb("#68b0c1"), high: toRgb("#c4e2e4") }
 };
 
-function mixColor(a: THREE.Color, b: THREE.Color, amount: number): [number, number, number] {
+function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
   const t = THREE.MathUtils.clamp(amount, 0, 1);
   return [
-    THREE.MathUtils.lerp(a.r, b.r, t),
-    THREE.MathUtils.lerp(a.g, b.g, t),
-    THREE.MathUtils.lerp(a.b, b.b, t)
+    THREE.MathUtils.lerp(a[0], b[0], t),
+    THREE.MathUtils.lerp(a[1], b[1], t),
+    THREE.MathUtils.lerp(a[2], b[2], t)
   ];
 }
 
@@ -145,8 +141,8 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
   const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
   const fine = noise3(dx * 62, dy * 62, dz * 62, seed + 149);
-  const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
-  const sinLat = Math.sin(latitude);
+  const sinLat = dy;
+  const latitude = family === "gas-giant" || family === "ice-giant" ? Math.asin(THREE.MathUtils.clamp(dy, -1, 1)) : 0;
   const id = bodyId.toLowerCase();
 
   if (id === "earth") {
@@ -164,7 +160,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
       THREE.MathUtils.lerp(ocean[2], land[2], landMask)
     ];
     const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.82) * 8, 0, 1));
-    const finalColor = mixColor(new THREE.Color().setRGB(color[0], color[1], color[2]), EARTH_TERRAIN.ice, polarIce);
+    const finalColor = mixColor(color, EARTH_TERRAIN.ice, polarIce);
     const mountainRelief = smooth(THREE.MathUtils.clamp((fine * 0.55 + medium * 0.45 - 0.38) * 4, 0, 1));
     const height = THREE.MathUtils.clamp(0.34 + landMask * (0.32 + terrain * 0.2 + mountainRelief * 0.14), 0, 1);
     return { color: finalColor, height };
@@ -177,11 +173,11 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const midToHigh = mixColor(MARS_TERRAIN.midland, MARS_TERRAIN.highland, smooth((terrain - 0.45) * 1.8));
     const base = terrain < 0.45 ? lowToMid : midToHigh;
     const basaltMask = smooth(THREE.MathUtils.clamp((-medium - 0.25) * 3.2, 0, 1)) * 0.52;
-    const colorWithBasalt = mixColor(new THREE.Color().setRGB(base[0], base[1], base[2]), MARS_TERRAIN.basalt, basaltMask);
+    const colorWithBasalt = mixColor(base, MARS_TERRAIN.basalt, basaltMask);
     const dustVariation = smooth(THREE.MathUtils.clamp((fine + 0.4) * 1.5, 0, 1)) * 0.16;
-    const dusty = mixColor(new THREE.Color().setRGB(...colorWithBasalt), MARS_TERRAIN.dust, dustVariation);
+    const dusty = mixColor(colorWithBasalt, MARS_TERRAIN.dust, dustVariation);
     const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.91) * 18, 0, 1));
-    const finalColor = mixColor(new THREE.Color().setRGB(...dusty), MARS_TERRAIN.ice, polarIce);
+    const finalColor = mixColor(dusty, MARS_TERRAIN.ice, polarIce);
     const crateredRelief = 1 - Math.abs(fine);
     const height = THREE.MathUtils.clamp(0.42 + regionalHeight * 0.3 + crateredRelief * 0.12, 0, 1);
     return { color: finalColor, height };
@@ -194,13 +190,13 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const band = Math.sin(latitude * bandFrequency + broad * 0.42 + medium * 0.12);
     elevation = band * 0.86 + broad * 0.1 + medium * 0.04;
   }
-  const palette = PALETTES[family];
+  const palette = PALETTE_RGB[family];
   const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 1.08), 0, 1);
   const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
   let color = mixColor(palette.low, palette.mid, t < 0.5 ? blend : 1);
   if (t >= 0.5) color = mixColor(palette.mid, palette.high, blend);
   if ((family === "icy" || family === "ice-giant") && Math.abs(sinLat) > 0.7) {
-    color = mixColor(new THREE.Color().setRGB(...color), palette.high, Math.pow(Math.abs(sinLat), 10) * 0.28);
+    color = mixColor(color, palette.high, Math.pow(Math.abs(sinLat), 10) * 0.28);
   }
   return { color, height: THREE.MathUtils.clamp(0.5 + elevation * 0.32, 0, 1) };
 }
@@ -269,7 +265,7 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
 /**
  * Builds a high-detail spherical albedo map. Sampling 3D noise on the unit sphere
  * avoids the stretched, rectangular and visibly tiled look of latitude/longitude noise.
- * Rows are yielded to the browser so a 2K bake does not monopolize one frame.
+ * Rows are yielded to the browser so high-resolution bakes do not monopolize one frame.
  */
 interface DetailedSurfaceTextures {
   color: THREE.CanvasTexture;

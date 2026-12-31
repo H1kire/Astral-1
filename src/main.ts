@@ -521,8 +521,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const distanceAU=toBody.length();
     if(distanceAU<=0)continue;
     const distanceM=distanceAU*AU;
-    // A body can receive its 2K surface only while the camera is inside that
-    // body's own Laplace sphere, not merely inside the planetary system.
+    // A body can receive its high-resolution surface only while the camera is inside
+    // that body's own Laplace sphere, not merely inside the planetary system.
     if(distanceM>soi.soiRadiusM)continue;
     toBody.multiplyScalar(1/distanceAU);
     const alignment=cameraForward.dot(toBody);
@@ -557,7 +557,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
   }catch(error){
     textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
-    console.error(`[Astral] 2048px surface generation failed for ${selected.body.id}`,error);
+    console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
   }finally{
     surfaceUpgradeInProgress=false;
   }
