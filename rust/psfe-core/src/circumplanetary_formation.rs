@@ -180,6 +180,9 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let omega=(G*i.stellar_mass_kg/p.semi_major_axis_m.powi(3)).sqrt();
         let sound=(KB*i.temperature_k[cell]/(mu*MP)).sqrt();
         let bondi_radius=G*p.mass_kg/sound.powi(2);
+        if !bondi_radius.is_finite() || bondi_radius<=0.0 {
+            return Err(format!("{}. Bondi radius must be finite and positive.",p.id));
+        }
         let capture_radius=hill.min(bondi_radius);
         // Feeding-zone inventory remains Hill-defined, while actual capture is
         // limited by the smaller Bondi/Hill gravitational sphere.
@@ -227,7 +230,10 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let scale_height=sound/omega;
         let vertical_capture=(p.capture_radius/(SQRT_TWO_PI*scale_height)).min(1.0);
         let radial_capture=(p.capture_radius/p.hill).min(1.0);
-        let geometry=radial_capture*vertical_capture;
+        // A Bondi sphere buried inside the physical planet cannot sustain a CPD.
+        let geometry=if p.capture_radius>p.parent.radius_m {
+            radial_capture*vertical_capture
+        } else { 0.0 };
         let mean_stokes=if p.solid_mass>0.0 {p.stokes_mass/p.solid_mass}else{0.0};
         let captured_gas=p.gas_mass*geometry;
         let mut captured_solid=0.0;
