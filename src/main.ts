@@ -184,7 +184,10 @@ let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
-const lodDebugEnabled=new URLSearchParams(window.location.search).get("lodDebug")==="1";
+const sceneQuery=new URLSearchParams(window.location.search);
+const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
+// Diagnostic escape hatch: keep the original procedural sphere/material and skip streamed LOD.
+const lodDisabled=sceneQuery.get("lodOff")==="1";
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
@@ -330,7 +333,8 @@ function update(now:number):void {
       activeSOIRadius=soi.soiRadiusM;
     }
   }
-  planetLodManager?.update(camera.position,activePrimarySOI,dt,Math.max(1,host.clientHeight),camera.fov);
+  if(!lodDisabled)planetLodManager?.update(camera.position,activePrimarySOI,dt,Math.max(1,host.clientHeight),camera.fov);
+  if(lodDisabled&&lodDebugEnabled)lodDebugOverlay.textContent="ASTR LOD DISABLED · ORIGINAL PROCEDURAL SPHERE";
   if(lodDebugEnabled&&now-lastLodStatsUpdate>=500){
     lastLodStatsUpdate=now;
     const stats=planetLodManager?.getPerformanceStats();

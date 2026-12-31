@@ -159,9 +159,10 @@ export function sanitizeLodNormals(positions: Float32Array, sourceNormals: Float
       nx /= normalLength; ny /= normalLength; nz /= normalLength;
       if (px * nx + py * ny + pz * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
     }
-    normals[offset] = nx;
-    normals[offset + 1] = ny;
-    normals[offset + 2] = nz;
+    // Canonicalize signed zero so geometry buffers remain deterministic in tests and diagnostics.
+    normals[offset] = nx === 0 ? 0 : nx;
+    normals[offset + 1] = ny === 0 ? 0 : ny;
+    normals[offset + 2] = nz === 0 ? 0 : nz;
   }
   return normals;
 }
