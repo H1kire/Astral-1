@@ -80,6 +80,12 @@ const allPlanets=[...PLANETS,...DWARF_PLANETS];
 const parentById=new Map<string,OrbitalBody>(allPlanets.map(p=>[p.id,p]));
 const lodBodyEntries:Array<{body:OrbitalBody;mesh:THREE.Mesh;family:ReturnType<typeof generatePlanetTexture>["family"]}>=[];
 const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
+const sceneQuery=new URLSearchParams(window.location.search);
+// Keep the proven procedural sphere active by default until streamed LOD has passed visual validation.
+// Opt in to the streamed cube-sphere with ?lod=on; ?lodOff=1 remains a hard override.
+const lodEnabled=sceneQuery.get("lod")==="on"&&sceneQuery.get("lodOff")!=="1";
+const unlitSurfaceDebug=sceneQuery.get("surface")==="unlit";
+const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
 function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
   // Radii are approximate multiples of each planet's equatorial radius.
   // Each band is a separate annulus so the major gaps and faint outer rings remain visible.
@@ -147,9 +153,9 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const generated=generatePlanetTexture(body);const mesh=generated.mesh;
+  const generated=generatePlanetTexture(body);const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
-    const source=mesh.material;
+    const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
     source.dispose();
   }
@@ -165,9 +171,9 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh=generated.mesh;
+  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
-    const source=mesh.material;
+    const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
     source.dispose();
   }
@@ -196,12 +202,6 @@ let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
-const sceneQuery=new URLSearchParams(window.location.search);
-// Keep the proven procedural sphere active by default until streamed LOD has passed visual validation.
-// Opt in to the streamed cube-sphere with ?lod=on; ?lodOff=1 remains a hard override.
-const lodEnabled=sceneQuery.get("lod")==="on"&&sceneQuery.get("lodOff")!=="1";
-const unlitSurfaceDebug=sceneQuery.get("surface")==="unlit";
-const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
