@@ -50,6 +50,30 @@ describe("compressed planetary surface cache", () => {
     expect(close).toHaveBeenCalledTimes(2);
   });
 
+  it("stores and restores KTX2 tiles under the shared compressed RAM budget", async () => {
+    const cache = new CompressedSurfaceCache(16);
+    const tile = (value: number) => ({
+      x: 0, y: 0, width: 4, height: 4, column: 0, row: 0,
+      color: new Uint8Array([value, value + 1, value + 2, value + 3]),
+      heightMap: new Uint8Array([value + 4, value + 5, value + 6, value + 7])
+    });
+
+    expect(cache.storeKtx2("earth", [tile(1)])).toBe(true);
+    expect(cache.storeKtx2("mars", [tile(11)])).toBe(true);
+    cache.touch("earth");
+    expect(cache.storeKtx2("venus", [tile(21)])).toBe(true);
+
+    expect(cache.has("earth")).toBe(true);
+    expect(cache.has("mars")).toBe(false);
+    expect(cache.has("venus")).toBe(true);
+    expect(cache.sizeBytes).toBe(16);
+
+    const restored = await cache.restoreKtx2("earth");
+    expect(restored).toHaveLength(1);
+    expect(Array.from(restored![0].color)).toEqual([1, 2, 3, 4]);
+    expect(Array.from(restored![0].heightMap)).toEqual([5, 6, 7, 8]);
+  });
+
   it("rejects a single surface larger than the complete cache budget", async () => {
     const cache = new CompressedSurfaceCache(7);
     const stored = await cache.store("earth", fakeCanvasTexture(4), fakeCanvasTexture(4));
