@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import initAstrCore, { generate_lod_mesh } from "../wasm/pkg/astr_core.js";
 import type { SurfaceFamily } from "../texture-generator";
 import type { OrbitalBody } from "../../physics";
 import { AU } from "../../physics";
@@ -11,6 +10,11 @@ interface RustLodBuffers {
   indices: Uint32Array;
 }
 
+interface LodTile {
+  mesh: THREE.Mesh;
+  level: number;
+}
+
 interface LodEntry {
   id: string;
   parentId: string;
@@ -18,16 +22,64 @@ interface LodEntry {
   family: SurfaceFamily;
   seed: number;
   mesh: THREE.Mesh;
-  baseGeometry: THREE.BufferGeometry;
-  activeLevel: number | null;
-  cache: Map<number, RustLodBuffers>;
+  material: THREE.Material;
+  tiles: Map<string, LodTile>;
+  cache: Map<string, RustLodBuffers>;
+  active: boolean;
 }
 
-let wasmReady: Promise<void> | null = null;
+interface TileRequest {
+  id: number;
+  face: number;
+  level: number;
+  tileX: number;
+  tileY: number;
+  tilesPerFace: number;
+  seed: number;
+  family: number;
+}
+
+interface TileResponse {
+  id: number;
+  buffers?: RustLodBuffers;
+  error?: string;
+}
+
+const TILE_GRID = 2;
+const MAX_CACHED_TILES_PER_BODY = 48;
+const FACE_BASIS: Array<{ normal: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3 }> = [
+  { normal: new THREE.Vector3(1, 0, 0), u: new THREE.Vector3(0, 0, -1), v: new THREE.Vector3(0, 1, 0) },
+  { normal: new THREE.Vector3(-1, 0, 0), u: new THREE.Vector3(0, 0, 1), v: new THREE.Vector3(0, 1, 0) },
+  { normal: new THREE.Vector3(0, 1, 0), u: new THREE.Vector3(1, 0, 0), v: new THREE.Vector3(0, 0, -1) },
+  { normal: new THREE.Vector3(0, -1, 0), u: new THREE.Vector3(1, 0, 0), v: new THREE.Vector3(0, 0, 1) },
+  { normal: new THREE.Vector3(0, 0, 1), u: new THREE.Vector3(1, 0, 0), v: new THREE.Vector3(0, 1, 0) },
+  { normal: new THREE.Vector3(0, 0, -1), u: new THREE.Vector3(-1, 0, 0), v: new THREE.Vector3(0, 1, 0) },
+];
+
+let worker: Worker | null = null;
+let nextRequestId = 1;
+const pending = new Map<number, { resolve: (buffers: RustLodBuffers) => void; reject: (error: Error) => void }>();
 
 export function initializeAstrLodWasm(): Promise<void> {
-  if (!wasmReady) wasmReady = initAstrCore().then(() => undefined);
-  return wasmReady;
+  if (!worker) {
+    worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name: "astr-planet-lod" });
+    worker.onmessage = (event: MessageEvent<TileResponse>) => {
+      const request = pending.get(event.data.id);
+      if (!request) return;
+      pending.delete(event.data.id);
+      if (event.data.error || !event.data.buffers) {
+        request.reject(new Error(event.data.error ?? "ASTR tile worker returned no geometry."));
+      } else {
+        request.resolve(event.data.buffers);
+      }
+    };
+    worker.onerror = (event) => {
+      const error = new Error(event.message || "ASTR tile worker failed.");
+      for (const request of pending.values()) request.reject(error);
+      pending.clear();
+    };
+  }
+  return Promise.resolve();
 }
 
 function hashSeed(value: string): number {
@@ -67,16 +119,39 @@ export function selectPlanetLodLevel(altitudeToRadius: number): number {
   return 0;
 }
 
+function tileKey(face: number, x: number, y: number): string {
+  return `${face}:${x}:${y}`;
+}
+
+function tileDirection(face: number, x: number, y: number): THREE.Vector3 {
+  const basis = FACE_BASIS[face];
+  const u = ((x + 0.5) / TILE_GRID) * 2 - 1;
+  const v = ((y + 0.5) / TILE_GRID) * 2 - 1;
+  return basis.normal.clone().addScaledVector(basis.u, u).addScaledVector(basis.v, v).normalize();
+}
+
+function requestTile(request: TileRequest): Promise<RustLodBuffers> {
+  if (!worker) return Promise.reject(new Error("ASTR tile worker has not been initialized."));
+  const id = nextRequestId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    worker!.postMessage({ ...request, id });
+  });
+}
+
 /**
- * Keeps high-detail geometry and its CPU buffers only for the active major-planet
- * Laplace SOI. Leaving that SOI releases GPU geometry but retains typed arrays in
- * ordinary JS RAM, so re-entry can rebuild GPU buffers without rerunning Rust.
+ * Camera-local terrain streaming. Each cube face is split into four independently
+ * selected tiles. Rust builds tile buffers in a module Worker; cached CPU arrays
+ * survive SOI exits while GPU meshes are detached and disposed.
  */
 export class PlanetLodManager {
   private readonly entries = new Map<string, LodEntry>();
+  private readonly cameraDirection = new THREE.Vector3();
+  private readonly tileCenter = new THREE.Vector3();
 
   constructor(bodies: Array<{ body: OrbitalBody; mesh: THREE.Mesh; family: SurfaceFamily }>) {
     for (const { body, mesh, family } of bodies) {
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       this.entries.set(body.id, {
         id: body.id,
         parentId: body.parentId,
@@ -84,9 +159,10 @@ export class PlanetLodManager {
         family,
         seed: hashSeed(body.id),
         mesh,
-        baseGeometry: mesh.geometry,
-        activeLevel: null,
+        material,
+        tiles: new Map(),
         cache: new Map(),
+        active: false,
       });
     }
   }
@@ -96,33 +172,59 @@ export class PlanetLodManager {
       const belongsToActiveSystem = activePrimaryId !== null
         && (entry.id === activePrimaryId || entry.parentId === activePrimaryId);
       if (!belongsToActiveSystem) {
-        this.releaseGpuGeometry(entry);
+        this.releaseGpuTiles(entry);
         continue;
       }
 
       const radiusScene = entry.radiusM / AU;
-      const distanceScene = cameraLocalPosition.distanceTo(entry.mesh.position);
-      const distanceInRadii = distanceScene / Math.max(radiusScene, 1e-20);
+      const cameraOffset = this.cameraDirection.copy(cameraLocalPosition).sub(entry.mesh.position);
+      const distanceInRadii = cameraOffset.length() / Math.max(radiusScene, 1e-20);
       if (!Number.isFinite(distanceInRadii) || distanceInRadii > 96) {
-        this.releaseGpuGeometry(entry);
+        this.releaseGpuTiles(entry);
         continue;
       }
+      this.cameraDirection.copy(cameraOffset).normalize();
+      entry.active = true;
 
-      const altitudeToRadius = Math.max(0, distanceInRadii - 1);
-      const level = selectPlanetLodLevel(altitudeToRadius);
-      if (entry.activeLevel === level) continue;
-
-      const buffers = this.getBuffers(entry, level);
-      const previous = entry.mesh.geometry;
-      entry.mesh.geometry = makeGeometry(buffers);
-      entry.activeLevel = level;
-      if (previous !== entry.baseGeometry) previous.dispose();
+      for (let face = 0; face < 6; face++) {
+        for (let y = 0; y < TILE_GRID; y++) {
+          for (let x = 0; x < TILE_GRID; x++) {
+            const key = tileKey(face, x, y);
+            const direction = tileDirection(face, x, y);
+            const cosine = THREE.MathUtils.clamp(direction.dot(this.cameraDirection), -1, 1);
+            const centerDistance = Math.sqrt(Math.max(0, distanceInRadii * distanceInRadii + 1 - 2 * distanceInRadii * cosine));
+            const tileAltitude = Math.max(0, centerDistance - 1);
+            const level = selectPlanetLodLevel(tileAltitude);
+            const current = entry.tiles.get(key);
+            if (current?.level === level) continue;
+            const cached = entry.cache.get(`${key}@${level}`);
+            if (cached) {
+              this.installTile(entry, key, level, cached);
+            } else {
+              void requestTile({
+                id: 0,
+                face,
+                level,
+                tileX: x,
+                tileY: y,
+                tilesPerFace: TILE_GRID,
+                seed: entry.seed,
+                family: familyCode(entry.family),
+              }).then((buffers) => {
+                this.rememberTile(entry, `${key}@${level}`, buffers);
+                if (entry.active) this.installTile(entry, key, level, buffers);
+              }).catch((error: unknown) => {
+                console.error("ASTR tile generation failed:", error);
+              });
+            }
+          }
+        }
+      }
     }
   }
 
-  /** Releases every generated GPU geometry while preserving all CPU cache entries. */
   releaseAll(): void {
-    for (const entry of this.entries.values()) this.releaseGpuGeometry(entry);
+    for (const entry of this.entries.values()) this.releaseGpuTiles(entry);
   }
 
   getCachedBodyCount(): number {
@@ -131,26 +233,51 @@ export class PlanetLodManager {
     return count;
   }
 
-  private getBuffers(entry: LodEntry, level: number): RustLodBuffers {
-    const cached = entry.cache.get(level);
-    if (cached) return cached;
-    const result = generate_lod_mesh(level, entry.seed, familyCode(entry.family)) as RustLodBuffers;
-    if (!(result.positions instanceof Float32Array)
-      || !(result.normals instanceof Float32Array)
-      || !(result.uvs instanceof Float32Array)
-      || !(result.indices instanceof Uint32Array)) {
-      throw new Error("ASTR Rust LOD generator returned invalid typed-array buffers.");
-    }
-    const buffers: RustLodBuffers = result;
-    entry.cache.set(level, buffers);
-    return buffers;
+  getActiveTileCount(): number {
+    let count = 0;
+    for (const entry of this.entries.values()) count += entry.tiles.size;
+    return count;
   }
 
-  private releaseGpuGeometry(entry: LodEntry): void {
-    if (entry.activeLevel === null) return;
-    const generated = entry.mesh.geometry;
-    entry.mesh.geometry = entry.baseGeometry;
-    entry.activeLevel = null;
-    generated.dispose();
+  private rememberTile(entry: LodEntry, key: string, buffers: RustLodBuffers): void {
+    entry.cache.delete(key);
+    entry.cache.set(key, buffers);
+    while (entry.cache.size > MAX_CACHED_TILES_PER_BODY) {
+      const oldest = entry.cache.keys().next().value as string | undefined;
+      if (!oldest) break;
+      entry.cache.delete(oldest);
+    }
+  }
+
+  private installTile(entry: LodEntry, key: string, level: number, buffers: RustLodBuffers): void {
+    const previous = entry.tiles.get(key);
+    if (previous?.level === level) return;
+    const geometry = makeGeometry(buffers);
+    const material = entry.material.clone();
+    material.side = THREE.DoubleSide;
+    const mesh = new THREE.Mesh(geometry, material);
+    // A minute outward bias prevents z-fighting against the coarse fallback sphere.
+    mesh.scale.setScalar(1.000015);
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    entry.mesh.add(mesh);
+    if (previous) {
+      entry.mesh.remove(previous.mesh);
+      previous.mesh.geometry.dispose();
+      previous.mesh.material.dispose();
+    }
+    entry.tiles.set(key, { mesh, level });
+  }
+
+  private releaseGpuTiles(entry: LodEntry): void {
+    if (!entry.active && entry.tiles.size === 0) return;
+    entry.active = false;
+    for (const tile of entry.tiles.values()) {
+      entry.mesh.remove(tile.mesh);
+      tile.mesh.geometry.dispose();
+      tile.mesh.material.dispose();
+    }
+    entry.tiles.clear();
   }
 }
