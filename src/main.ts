@@ -321,6 +321,7 @@ function update(now:number):void {
     sunLight.shadow.camera.updateProjectionMatrix();
   }
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
+  const viewportHeight=Math.max(1,host.clientHeight);
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
     const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
