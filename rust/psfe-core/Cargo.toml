@@ -1,6 +1,6 @@
 [package]
 name = "psfe-core"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "Client-side stellar-cluster and planetary-system formation core for Astral-1"
 license = "UNLICENSED"
