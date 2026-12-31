@@ -219,8 +219,21 @@ let planetLodManager:PlanetLodManager|null=null;
 let lastSurfaceUpgradeCheck=0;
 let surfaceUpgradeInProgress=false;
 const upgradedSurfaceIds=new Set<string>();
-// Compressed CPU cache is deliberately separate from GPU residency; 192 MiB bounds RAM use.
+// CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
+const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
+const surfaceGpuBytes=new Map<string,number>();
+const surfaceGpuLastUsed=new Map<string,number>();
+let surfaceGpuClock=0;
+function estimateSurfaceGpuBytes(resolution:number):number {
+  // Two RGBA maps (albedo + height) plus a complete mip chain (~4/3).
+  return Math.ceil(resolution*(resolution/2)*4*2*(4/3));
+}
+function currentSurfaceGpuBytes():number {
+  let total=0;
+  for(const bytes of surfaceGpuBytes.values())total+=bytes;
+  return total;
+}
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
@@ -536,10 +549,13 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(noLongerNeeded){
       if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
         upgradedSurfaceIds.delete(id);
-        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded bitmap RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
+        surfaceGpuBytes.delete(id);
+        surfaceGpuLastUsed.delete(id);
+        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
       }
     }else{
       surfaceCache.touch(id);
+      surfaceGpuLastUsed.set(id,++surfaceGpuClock);
     }
   }
 
@@ -576,6 +592,27 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
   candidates.sort((a,b)=>b.alignment-a.alignment||b.projectedRadius-a.projectedRadius);
   const selected=candidates[0];
+  const selectedGpuBytes=estimateSurfaceGpuBytes(selected.resolution);
+  // Enforce a conservative GPU budget before allocating another high-detail pair.
+  while(currentSurfaceGpuBytes()+selectedGpuBytes>SURFACE_GPU_BUDGET_BYTES){
+    let victimId:string|null=null;
+    let oldest=Number.POSITIVE_INFINITY;
+    for(const [id,lastUsed] of surfaceGpuLastUsed){
+      if(id!==selected.body.id&&lastUsed<oldest){oldest=lastUsed;victimId=id;}
+    }
+    if(!victimId)break;
+    const victim=planetVisuals.get(victimId)??satelliteVisuals.get(victimId);
+    if(!victim||!downgradePlanetTexture(victim.mesh,victimId,surfaceCache)){
+      surfaceGpuLastUsed.delete(victimId);
+      surfaceGpuBytes.delete(victimId);
+      upgradedSurfaceIds.delete(victimId);
+      continue;
+    }
+    upgradedSurfaceIds.delete(victimId);
+    surfaceGpuBytes.delete(victimId);
+    surfaceGpuLastUsed.delete(victimId);
+    console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
+  }
   surfaceUpgradeInProgress=true;
   textureUpgradeStatus.textContent=`SURFACE: GENERATING ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] ${selected.resolution}px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
@@ -586,6 +623,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const upgraded=restored||await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
+      surfaceGpuBytes.set(selected.body.id,selectedGpuBytes);
+      surfaceGpuLastUsed.set(selected.body.id,++surfaceGpuClock);
       if(!restored){
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
         if(material.map&&material.bumpMap){
