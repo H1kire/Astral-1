@@ -1,0 +1,164 @@
+import * as THREE from "three";
+import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
+import type { Ktx2SurfaceTileData } from "./surface-cache";
+
+const TILE_MATERIAL_COUNT = 4;
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+function parseKtx2(loader: KTX2Loader, bytes: Uint8Array): Promise<THREE.CompressedTexture> {
+  return new Promise((resolve, reject) => {
+    loader.parse(toArrayBuffer(bytes), resolve, reject);
+  });
+}
+
+function createTiledGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geometry = source.index ? source.toNonIndexed() : source.clone();
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
+  if (!position || !normal || !uv || position.count % 3 !== 0) {
+    geometry.dispose();
+    throw new Error("KTX2 surface tiling requires a triangle geometry with position, normal and UV attributes.");
+  }
+
+  const buckets: number[][][] = Array.from({ length: TILE_MATERIAL_COUNT }, () => [[], [], []]);
+  for (let vertex = 0; vertex < position.count; vertex += 3) {
+    const centerU = (uv.getX(vertex) + uv.getX(vertex + 1) + uv.getX(vertex + 2)) / 3;
+    const centerV = (uv.getY(vertex) + uv.getY(vertex + 1) + uv.getY(vertex + 2)) / 3;
+    const column = Math.min(1, Math.floor(centerU * 2));
+    const row = centerV >= 0.5 ? 0 : 1;
+    const tileIndex = row * 2 + column;
+    for (let corner = 0; corner < 3; corner++) {
+      const index = vertex + corner;
+      buckets[tileIndex][0].push(position.getX(index), position.getY(index), position.getZ(index));
+      buckets[tileIndex][1].push(normal.getX(index), normal.getY(index), normal.getZ(index));
+      const u = uv.getX(index);
+      const v = uv.getY(index);
+      buckets[tileIndex][2].push(
+        THREE.MathUtils.clamp((u - column * 0.5) * 2, 0, 1),
+        THREE.MathUtils.clamp((v - (row === 0 ? 0.5 : 0)) * 2, 0, 1)
+      );
+    }
+  }
+
+  const tiled = new THREE.BufferGeometry();
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  for (let tile = 0; tile < TILE_MATERIAL_COUNT; tile++) {
+    const start = positions.length / 3;
+    positions.push(...buckets[tile][0]);
+    normals.push(...buckets[tile][1]);
+    uvs.push(...buckets[tile][2]);
+    const count = positions.length / 3 - start;
+    if (count > 0) tiled.addGroup(start, count, tile);
+  }
+  tiled.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  tiled.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  tiled.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  tiled.computeBoundingSphere();
+  geometry.dispose();
+  return tiled;
+}
+
+export class Ktx2PlanetSurfaceRenderer {
+  private readonly loader: KTX2Loader;
+  private initialized = false;
+
+  constructor(transcoderPath: string) {
+    this.loader = new KTX2Loader();
+    this.loader.setTranscoderPath(transcoderPath);
+    this.loader.setWorkerLimit(2);
+  }
+
+  initialize(renderer: THREE.WebGLRenderer | THREE.WebGPURenderer): void {
+    if (this.initialized) return;
+    this.loader.detectSupport(renderer);
+    this.initialized = true;
+  }
+
+  async apply(
+    mesh: THREE.Mesh,
+    tiles: readonly Ktx2SurfaceTileData[],
+    bumpScale: number
+  ): Promise<void> {
+    if (!this.initialized) throw new Error("KTX2 surface renderer must be initialized after the graphics renderer.");
+    if (tiles.length !== TILE_MATERIAL_COUNT) throw new RangeError("A streamed 8K surface must contain exactly four KTX2 tiles.");
+
+    const ordered = [...tiles].sort((a, b) => a.row - b.row || a.column - b.column);
+    const textures: THREE.CompressedTexture[] = [];
+    try {
+      const materials: THREE.MeshStandardMaterial[] = [];
+      const original = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!(original instanceof THREE.MeshStandardMaterial)) {
+        throw new Error("KTX2 planetary surfaces require a MeshStandardMaterial base.");
+      }
+      for (const tile of ordered) {
+        const color = await parseKtx2(this.loader, tile.color);
+        textures.push(color);
+        const height = await parseKtx2(this.loader, tile.heightMap);
+        textures.push(height);
+        color.colorSpace = THREE.SRGBColorSpace;
+        color.wrapS = THREE.ClampToEdgeWrapping;
+        color.wrapT = THREE.ClampToEdgeWrapping;
+        height.colorSpace = THREE.NoColorSpace;
+        height.wrapS = THREE.ClampToEdgeWrapping;
+        height.wrapT = THREE.ClampToEdgeWrapping;
+        const material = original.clone();
+        material.map = color;
+        material.emissiveMap = color;
+        material.bumpMap = height;
+        material.bumpScale = bumpScale;
+        material.needsUpdate = true;
+        materials.push(material);
+      }
+
+      const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
+      const tiledGeometry = createTiledGeometry(sourceGeometry);
+      const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
+      const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
+      if (previousGeometry) previousGeometry.dispose();
+      if (previousMaterials) for (const material of previousMaterials) material.dispose();
+
+      mesh.userData.baseSurfaceGeometry ??= sourceGeometry;
+      mesh.userData.baseSurfaceMaterial ??= original;
+      mesh.userData.highSurfaceGeometry = tiledGeometry;
+      mesh.userData.highSurfaceMaterials = materials;
+      mesh.geometry = tiledGeometry;
+      mesh.material = materials;
+      mesh.userData.surfaceTextureResolution = Math.max(...ordered.map(tile => tile.width * 2));
+    } catch (error) {
+      for (const texture of textures) texture.dispose();
+      throw error;
+    }
+  }
+
+  restoreBase(mesh: THREE.Mesh): boolean {
+    const baseGeometry = mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined;
+    const baseMaterial = mesh.userData.baseSurfaceMaterial as THREE.Material | undefined;
+    const highGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
+    const highMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
+    if (!baseGeometry || !baseMaterial || !highGeometry || !highMaterials) return false;
+    mesh.geometry = baseGeometry;
+    mesh.material = baseMaterial;
+    highGeometry.dispose();
+    for (const material of highMaterials) {
+      const standard = material as THREE.MeshStandardMaterial;
+      standard.map?.dispose();
+      standard.bumpMap?.dispose();
+      material.dispose();
+    }
+    delete mesh.userData.highSurfaceGeometry;
+    delete mesh.userData.highSurfaceMaterials;
+    mesh.userData.surfaceTextureResolution = 256;
+    return true;
+  }
+
+  dispose(): void {
+    this.loader.dispose();
+    this.initialized = false;
+  }
+}
