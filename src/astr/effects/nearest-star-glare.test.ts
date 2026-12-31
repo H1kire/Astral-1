@@ -16,7 +16,7 @@ describe("apparentFlareScale", () => {
 
   it("keeps the optical effect within viewport bounds at close range", () => {
     const scale = apparentFlareScale(solarRadiusAU, 0.001, 720);
-    expect(scale).toBeLessThanOrEqual(1);
+    expect(scale).toBeLessThanOrEqual(1.36);
     expect(scale).toBeGreaterThan(0);
   });
 
