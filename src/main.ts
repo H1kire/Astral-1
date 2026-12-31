@@ -1,6 +1,7 @@
 import "../styles.css";
 import * as THREE from "three";
-import { createStarfield } from "./astr/effects/starfield";
+import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
+import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
@@ -19,11 +20,14 @@ const dragHandle=document.querySelector<HTMLElement>("#nav-drag-handle")!;
 const menuContent=document.querySelector<HTMLElement>("#nav-content")!;
 
 const scene=new THREE.Scene();
-scene.background=new THREE.Color("#070d18");
-const astrStarfield=createStarfield({count:1800,radius:145,brightness:0.8});
-scene.add(astrStarfield);
+scene.background=new THREE.Color(0x000000);
 const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
 const renderer=new WebGPURenderer({antialias:true,alpha:false});
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.0;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
 renderer.setPixelRatio(renderPixelRatio);
 function getSafeRenderSize():{width:number;height:number} {
@@ -39,7 +43,7 @@ function getSafeRenderSize():{width:number;height:number} {
 }
 const initialRenderSize=getSafeRenderSize();
 renderer.setSize(initialRenderSize.width,initialRenderSize.height,false);
-renderer.domElement.style.backgroundColor="#070d18";
+renderer.domElement.style.backgroundColor="#000000";
 renderer.domElement.id="solar-scene";
 renderer.domElement.setAttribute("aria-label","Трёхмерная сцена Солнечной системы");
 host.querySelector("#solar-scene")?.remove();
@@ -48,11 +52,21 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-const ambient=new THREE.HemisphereLight(0x9bb9e5,0x172033,1.25);scene.add(ambient);
-const sunLight=new THREE.PointLight(0xffe0b0,3,0,0);scene.add(sunLight);
-const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,32,24),new THREE.MeshBasicMaterial({color:0xffc77d}));
+const ambient=new THREE.HemisphereLight(0x26303d,0x000000,0.025);scene.add(ambient);
+const sunLight=new THREE.PointLight(0xfff2df,127500,0,2);
+sunLight.castShadow=true;
+sunLight.shadow.mapSize.set(1024,1024);
+sunLight.shadow.camera.near=0.001;
+sunLight.shadow.camera.far=120;
+sunLight.shadow.bias=-0.00002;
+sunLight.shadow.normalBias=0.0002;
+sunLight.shadow.radius=3;
+scene.add(sunLight);
+const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new THREE.MeshBasicMaterial({color:0xffd18a,toneMapped:false}));
+sunMesh.frustumCulled=false;
 scene.add(sunMesh);
-const sunLabel=makeLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
+const nearestStarGlare=new NearestStarGlare();scene.add(nearestStarGlare.sprite);
+const sunLabel=createBodyLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
@@ -61,11 +75,6 @@ const satelliteVisuals=new Map<string,VisualSatellite>();
 const allPlanets=[...PLANETS,...DWARF_PLANETS];
 const parentById=new Map<string,OrbitalBody>(allPlanets.map(p=>[p.id,p]));
 const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
-function makeLabel(name:string,kind="label-body"):CSS2DObject {
-  const el=document.createElement("div");el.className=`body-label ${kind}`;el.textContent=name;
-  return new CSS2DObject(el);
-}
-
 function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
   // Radii are approximate multiples of each planet's equatorial radius.
   // Each band is a separate annulus so the major gaps and faint outer rings remain visible.
@@ -105,10 +114,7 @@ function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void 
 }
 
 function makeOrbit(body:OrbitalBody):THREE.Line {
-  const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute("position",new THREE.Float32BufferAttribute(new Float32Array(257*3),3));
-  const material=new THREE.LineBasicMaterial({color:body.parentId==="sun"?0x536984:0x8293a7,transparent:true,opacity:0.28,depthWrite:false});
-  return new THREE.Line(geometry,material);
+  return createOrbitLine(body.parentId==="sun"?0x536984:0x8293a7);
 }
 function refreshOrbit(line:THREE.Line,bodyId:string,parentId:string):void {
   const bodyIndex=nBodyIndex.get(bodyId),parentIndex=nBodyIndex.get(parentId);
@@ -138,18 +144,20 @@ for(const body of allPlanets){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
-  const label=makeLabel(body.name);
+  const label=createBodyLabel(body.name);
   label.position.set(0,radius*1.8,0);mesh.add(label);
   addPlanetRings(body.id,radius,mesh);
+  mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
 }
 for(const moon of SATELLITES){
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
   const orbit=makeOrbit(moon);
-  const label=makeLabel(moon.name,"label-moon");
+  const label=createBodyLabel(moon.name,"label-moon");
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);
   const orbitNormal=moon.tidalLock?satelliteOrbitalNormal(moon):{x:0,y:1,z:0};
   const rotationAxis=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(orbitNormal.x,orbitNormal.y,orbitNormal.z).normalize());
+  mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);satelliteVisuals.set(moon.id,{data:moon,mesh,orbit,label,rotationAxis});
 }
 
@@ -333,7 +341,7 @@ function update(now:number):void {
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
-  astrStarfield.position.copy(camera.position);
+  nearestStarGlare.update(camera,[{position:sunMesh.position,radius:SUN_RADIUS/AU,luminosity:1}],Math.max(1,host.clientHeight));
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
