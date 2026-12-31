@@ -457,6 +457,19 @@ mod tests {
         assert_ne!(a, b, "tile geometry must depend on its deterministic seed");
     }
 
+
+    #[test]
+    fn neighboring_tiles_share_identical_boundary_vertices() {
+        let resolution = 16usize;
+        let (left, _, _, _) = generate_tile_buffers(0, 1, 0, 0, 2, 808, 0);
+        let (right, _, _, _) = generate_tile_buffers(0, 1, 1, 0, 2, 808, 0);
+        for y in 0..=resolution {
+            let left_index = (y * (resolution + 1) + resolution) * 3;
+            let right_index = (y * (resolution + 1)) * 3;
+            assert_eq!(&left[left_index..left_index + 3], &right[right_index..right_index + 3]);
+        }
+    }
+
     #[test]
     fn gas_giant_cloud_top_mesh_has_no_solid_terrain_displacement() {
         let (positions, _, _, _) = generate_buffers(1, 9876, 3);
