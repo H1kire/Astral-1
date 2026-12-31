@@ -613,11 +613,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     surfaceGpuLastUsed.delete(victimId);
     console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
   }
+  const hasCachedSurface=surfaceCache.has(selected.body.id);
   surfaceUpgradeInProgress=true;
-  textureUpgradeStatus.textContent=`SURFACE: GENERATING ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
-  console.info(`[Astral] ${selected.resolution}px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
+  textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
+  console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
-    const restored=surfaceCache.has(selected.body.id)
+    const restored=hasCachedSurface
       ? await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution)
       : false;
     const upgraded=restored||await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
