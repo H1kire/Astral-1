@@ -59,7 +59,7 @@ function makeGeometry(buffers: RustLodBuffers): THREE.BufferGeometry {
   return geometry;
 }
 
-function chooseLevel(altitudeToRadius: number): number {
+export function selectPlanetLodLevel(altitudeToRadius: number): number {
   if (altitudeToRadius < 0.012) return 4;
   if (altitudeToRadius < 0.045) return 3;
   if (altitudeToRadius < 0.16) return 2;
@@ -109,7 +109,7 @@ export class PlanetLodManager {
       }
 
       const altitudeToRadius = Math.max(0, distanceInRadii - 1);
-      const level = chooseLevel(altitudeToRadius);
+      const level = selectPlanetLodLevel(altitudeToRadius);
       if (entry.activeLevel === level) continue;
 
       const buffers = this.getBuffers(entry, level);
