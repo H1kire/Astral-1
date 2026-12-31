@@ -36,7 +36,9 @@ jobs:
       - run: cargo test --manifest-path rust/psfe-core/Cargo.toml --lib -- --skip cluster::tests --skip stellar_population::tests
   large-single-cloud-13gyr:
     name: One 150,000 Msun molecular cloud evolved to 13 Gyr
-    runs-on: ubuntu-latest
+    # Pin this long-running acceptance to the stable 22.04 image after repeated
+    # ubuntu-latest hosted-runner shutdowns (the test itself did not fail).
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
