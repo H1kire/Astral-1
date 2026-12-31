@@ -2,6 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
+import { viewAdjustedStellarIntensity } from "./astr/scene/stellar-lighting";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
@@ -57,10 +58,9 @@ const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.022);scene.add(ambie
 // Solar illumination uses inverse-square attenuation in AU scene coordinates.
 // At 1 AU the light keeps the previous reference intensity; closer/farther
 // bodies now receive correspondingly stronger/weaker direct illumination.
-// The scene's distance unit is 1 AU. 127,500 cd gives approximately the
-// solar illuminance at 1 AU; decay=2 then naturally dims the outer planets
-// by the inverse-square law without starving them of direct light.
-const sunLight=new THREE.PointLight(0xfff2df,127500,0,2);
+// The light keeps inverse-square decay; its source intensity is adapted to
+// camera distance so close-up views of outer planets retain readable surfaces.
+const sunLight=new THREE.PointLight(0xfff2df,1.25,0,2);
 sunLight.castShadow=true;
 sunLight.shadow.mapSize.set(2048,2048);
 sunLight.shadow.camera.near=0.00001;
@@ -311,7 +311,8 @@ function update(now:number):void {
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.copy(sunMesh.position);
-  const focusSunDistanceAU=sunMesh.position.length();
+  const cameraSunDistanceAU=camera.position.distanceTo(sunMesh.position);
+  sunLight.intensity=viewAdjustedStellarIntensity(cameraSunDistanceAU);
   // A small, distance-independent environment fill models unresolved reflected
   // light and keeps the night sides legible; direct sunlight itself still follows
   // inverse-square attenuation through the point light's decay=2.
