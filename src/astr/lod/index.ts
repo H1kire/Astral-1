@@ -26,6 +26,7 @@ interface LodEntry {
   tiles: Map<string, LodTile>;
   cache: Map<string, RustLodBuffers>;
   active: boolean;
+  requested: Set<string>;
 }
 
 interface TileRequest {
@@ -163,6 +164,7 @@ export class PlanetLodManager {
         tiles: new Map(),
         cache: new Map(),
         active: false,
+        requested: new Set(),
       });
     }
   }
@@ -197,10 +199,12 @@ export class PlanetLodManager {
             const level = selectPlanetLodLevel(tileAltitude);
             const current = entry.tiles.get(key);
             if (current?.level === level) continue;
-            const cached = entry.cache.get(`${key}@${level}`);
+            const cacheKey = `${key}@${level}`;
+            const cached = entry.cache.get(cacheKey);
             if (cached) {
               this.installTile(entry, key, level, cached);
-            } else {
+            } else if (!entry.requested.has(cacheKey)) {
+              entry.requested.add(cacheKey);
               void requestTile({
                 id: 0,
                 face,
@@ -211,9 +215,11 @@ export class PlanetLodManager {
                 seed: entry.seed,
                 family: familyCode(entry.family),
               }).then((buffers) => {
-                this.rememberTile(entry, `${key}@${level}`, buffers);
+                entry.requested.delete(cacheKey);
+                this.rememberTile(entry, cacheKey, buffers);
                 if (entry.active) this.installTile(entry, key, level, buffers);
               }).catch((error: unknown) => {
+                entry.requested.delete(cacheKey);
                 console.error("ASTR tile generation failed:", error);
               });
             }
@@ -268,11 +274,13 @@ export class PlanetLodManager {
       previous.mesh.material.dispose();
     }
     entry.tiles.set(key, { mesh, level });
+    if (entry.tiles.size === 6 * TILE_GRID * TILE_GRID) entry.material.visible = false;
   }
 
   private releaseGpuTiles(entry: LodEntry): void {
     if (!entry.active && entry.tiles.size === 0) return;
     entry.active = false;
+    entry.material.visible = true;
     for (const tile of entry.tiles.values()) {
       entry.mesh.remove(tile.mesh);
       tile.mesh.geometry.dispose();
