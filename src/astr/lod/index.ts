@@ -160,6 +160,36 @@ export function selectTileDepth(altitudeToRadius: number): number {
   if (altitudeToRadius < 0.28) return 1;
   return 0;
 }
+
+/** Selects quadtree depth from projected patch size, measured in CSS pixels. */
+export function selectTileDepthForScreenError(
+  centerDistanceInRadii: number,
+  focalLengthPixels: number,
+  targetPatchPixels = 180,
+): number {
+  if (!Number.isFinite(centerDistanceInRadii) || !Number.isFinite(focalLengthPixels)
+    || centerDistanceInRadii <= 0 || focalLengthPixels <= 0 || targetPatchPixels <= 0) return 0;
+  for (let depth = 0; depth <= MAX_TREE_DEPTH; depth++) {
+    const patchRadius = 1.35 / (1 << depth);
+    const projectedDiameter = (2 * patchRadius * focalLengthPixels)
+      / Math.max(centerDistanceInRadii, patchRadius);
+    if (projectedDiameter <= targetPatchPixels) return depth;
+  }
+  return MAX_TREE_DEPTH;
+}
+
+function tilesShareEdge(a: DesiredTile, b: DesiredTile): boolean {
+  if (a.face !== b.face) return false;
+  const scaleA = 1 << (MAX_TREE_DEPTH - a.depth);
+  const scaleB = 1 << (MAX_TREE_DEPTH - b.depth);
+  const ax0 = a.x * scaleA, ax1 = (a.x + 1) * scaleA;
+  const ay0 = a.y * scaleA, ay1 = (a.y + 1) * scaleA;
+  const bx0 = b.x * scaleB, bx1 = (b.x + 1) * scaleB;
+  const by0 = b.y * scaleB, by1 = (b.y + 1) * scaleB;
+  const verticalTouch = (ax1 === bx0 || bx1 === ax0) && Math.max(ay0, by0) < Math.min(ay1, by1);
+  const horizontalTouch = (ay1 === by0 || by1 === ay0) && Math.max(ax0, bx0) < Math.min(ax1, bx1);
+  return verticalTouch || horizontalTouch;
+}
 function tileKey(face: number, depth: number, x: number, y: number): string {
   return `${face}:${depth}:${x}:${y}`;
 }
@@ -234,7 +264,14 @@ export class PlanetLodManager {
     }
   }
 
-  update(cameraLocalPosition: THREE.Vector3, activePrimaryId: string | null, deltaSeconds = 1 / 60): void {
+  update(
+    cameraLocalPosition: THREE.Vector3,
+    activePrimaryId: string | null,
+    deltaSeconds = 1 / 60,
+    viewportHeight = 720,
+    verticalFovDegrees = 60,
+  ): void {
+    const focalLengthPixels = Math.max(1, viewportHeight) / (2 * Math.tan(THREE.MathUtils.degToRad(verticalFovDegrees) / 2));
     for (const entry of this.entries.values()) {
       this.advanceTransition(entry, deltaSeconds);
       const belongsToActiveSystem = activePrimaryId !== null
@@ -251,8 +288,9 @@ export class PlanetLodManager {
 
       const family = familyCode(entry.family);
       for (let face = 0; face < 6; face++) {
-        this.collectLeaves(entry, face, 0, 0, 0, distanceInRadii, this.cameraDirection, family);
+        this.collectLeaves(entry, face, 0, 0, 0, distanceInRadii, this.cameraDirection, family, focalLengthPixels);
       }
+      this.balanceSameFaceNeighbors(entry, distanceInRadii, this.cameraDirection, family, focalLengthPixels);
 
       const leaves = [...entry.desired.values()].sort((a, b) => a.priority - b.priority);
       const desiredCacheKeys = new Set(leaves.map(tile => tile.cacheKey));
@@ -331,7 +369,11 @@ export class PlanetLodManager {
     return { activeBodies, activeTiles: this.getActiveTileCount(), cachedTiles, cachedBytes, estimatedGpuBytes, queuedRequests: requestQueue.length + (activeRequestId === null ? 0 : 1), generatedTiles: generatedTileCount, mergedBodies: mergedBodyCount };
   }
 
-  private collectLeaves(entry: LodEntry, face: number, depth: number, x: number, y: number, distance: number, cameraDirection: THREE.Vector3, family: number): void {
+  private collectLeaves(
+    entry: LodEntry, face: number, depth: number, x: number, y: number,
+    distance: number, cameraDirection: THREE.Vector3, family: number,
+    focalLengthPixels: number, minimumDepth = 0,
+  ): void {
     const grid = 1 << depth;
     const direction = tileDirection(face, x, y, grid);
     const cosine = THREE.MathUtils.clamp(direction.dot(cameraDirection), -1, 1);
@@ -340,18 +382,51 @@ export class PlanetLodManager {
     const closestAngle = Math.max(0, Math.acos(cosine) - angularRadius);
     const closestDistance = Math.sqrt(Math.max(0, distance * distance + 1 - 2 * distance * Math.cos(closestAngle)));
     const altitude = Math.max(0, closestDistance - 1);
-    const wantedDepth = family >= 3 ? Math.min(2, selectTileDepth(altitude)) : selectTileDepth(altitude);
-    if (depth < Math.min(MAX_TREE_DEPTH, wantedDepth)) {
-      this.collectLeaves(entry, face, depth + 1, x * 2, y * 2, distance, cameraDirection, family);
-      this.collectLeaves(entry, face, depth + 1, x * 2 + 1, y * 2, distance, cameraDirection, family);
-      this.collectLeaves(entry, face, depth + 1, x * 2, y * 2 + 1, distance, cameraDirection, family);
-      this.collectLeaves(entry, face, depth + 1, x * 2 + 1, y * 2 + 1, distance, cameraDirection, family);
+    const distanceBasedDepth = selectTileDepth(altitude);
+    const screenErrorDepth = selectTileDepthForScreenError(centerDistance, focalLengthPixels);
+    const wantedDepth = family >= 3
+      ? Math.min(2, Math.max(distanceBasedDepth, screenErrorDepth))
+      : Math.max(distanceBasedDepth, screenErrorDepth);
+    if (depth < Math.min(MAX_TREE_DEPTH, Math.max(wantedDepth, minimumDepth))) {
+      this.collectLeaves(entry, face, depth + 1, x * 2, y * 2, distance, cameraDirection, family, focalLengthPixels);
+      this.collectLeaves(entry, face, depth + 1, x * 2 + 1, y * 2, distance, cameraDirection, family, focalLengthPixels);
+      this.collectLeaves(entry, face, depth + 1, x * 2, y * 2 + 1, distance, cameraDirection, family, focalLengthPixels);
+      this.collectLeaves(entry, face, depth + 1, x * 2 + 1, y * 2 + 1, distance, cameraDirection, family, focalLengthPixels);
       return;
     }
     const level = selectPlanetLodLevel(altitude + 0.12 / grid);
     const key = tileKey(face, depth, x, y);
     const cacheKey = `${key}@${level}`;
     entry.desired.set(key, { key, cacheKey, face, depth, x, y, level, priority: Math.max(0, centerDistance - 1) });
+  }
+
+  private balanceSameFaceNeighbors(
+    entry: LodEntry, distance: number, cameraDirection: THREE.Vector3,
+    family: number, focalLengthPixels: number,
+  ): void {
+    // Keep adjacent leaves on a cube face within one quadtree level. Cube-face
+    // boundaries retain inward skirts as their seam protection.
+    for (let pass = 0; pass < MAX_TREE_DEPTH; pass++) {
+      const leaves = [...entry.desired.values()];
+      const split = new Set<string>();
+      for (let i = 0; i < leaves.length; i++) {
+        for (let j = i + 1; j < leaves.length; j++) {
+          const a = leaves[i], b = leaves[j];
+          if (Math.abs(a.depth - b.depth) <= 1 || !tilesShareEdge(a, b)) continue;
+          split.add(a.depth < b.depth ? a.key : b.key);
+        }
+      }
+      if (split.size === 0) break;
+      for (const key of split) {
+        const coarse = entry.desired.get(key);
+        if (!coarse || coarse.depth >= MAX_TREE_DEPTH) continue;
+        entry.desired.delete(key);
+        this.collectLeaves(
+          entry, coarse.face, coarse.depth, coarse.x, coarse.y,
+          distance, cameraDirection, family, focalLengthPixels, coarse.depth + 1,
+        );
+      }
+    }
   }
 
   private advanceTransition(entry: LodEntry, deltaSeconds: number): void {
