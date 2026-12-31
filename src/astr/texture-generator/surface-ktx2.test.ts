@@ -46,6 +46,24 @@ describe("Basis Universal surface tile encoding", () => {
     expect(drawImage).toHaveBeenCalledTimes(8);
   });
 
+  it("splits a 2048×1024 surface into four adaptive tiles", async () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: vi.fn() }),
+        toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1])], { type: "image/png" }))
+      })
+    });
+
+    const tiles = await encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024));
+    expect(tiles).toHaveLength(4);
+    expect(tiles.map(tile => [tile.width, tile.height])).toEqual([
+      [1024, 512], [1024, 512], [1024, 512], [1024, 512]
+    ]);
+    expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(2048 * 1024);
+  });
+
   it("rejects mismatched color and height source dimensions", async () => {
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(4096, 2048)))
       .rejects.toThrow(/identical dimensions/);
