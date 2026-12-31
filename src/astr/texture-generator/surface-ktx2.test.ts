@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const encodeMock = vi.fn(async (_bytes: Uint8Array, options: Record<string, unknown>) => {
-  return new Uint8Array([options.isUASTC ? 2 : 1]);
-});
+const { encodeMock } = vi.hoisted(() => ({
+  encodeMock: vi.fn(async (_bytes: Uint8Array, options: Record<string, unknown>) => {
+    return new Uint8Array([options.isUASTC ? 2 : 1]);
+  })
+}));
 vi.mock("ktx2-encoder", () => ({ encodeToKTX2: encodeMock }));
 
 import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
