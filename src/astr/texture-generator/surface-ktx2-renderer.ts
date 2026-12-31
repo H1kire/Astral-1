@@ -74,7 +74,7 @@ export class Ktx2PlanetSurfaceRenderer {
     this.loader.setWorkerLimit(2);
   }
 
-  initialize(renderer: THREE.WebGLRenderer | THREE.WebGPURenderer): void {
+  initialize(renderer: Parameters<KTX2Loader["detectSupport"]>[0]): void {
     if (this.initialized) return;
     this.loader.detectSupport(renderer);
     this.initialized = true;
@@ -95,6 +95,13 @@ export class Ktx2PlanetSurfaceRenderer {
       const original = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       if (!(original instanceof THREE.MeshStandardMaterial)) {
         throw new Error("KTX2 planetary surfaces require a MeshStandardMaterial base.");
+      }
+      const baseMap = mesh.userData.baseSurfaceMap as THREE.Texture | undefined;
+      const baseBumpMap = mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined;
+      if (baseMap) {
+        original.map = baseMap;
+        original.emissiveMap = baseMap;
+        original.bumpMap = baseBumpMap ?? null;
       }
       for (const tile of ordered) {
         const color = await parseKtx2(this.loader, tile.color);
