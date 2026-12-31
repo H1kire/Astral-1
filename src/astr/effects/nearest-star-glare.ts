@@ -51,16 +51,16 @@ function makeDiffractionTexture(): THREE.CanvasTexture {
   glow.addColorStop(1, "rgba(255,160,100,0)");
   context.fillStyle = glow; context.fillRect(0, 0, size, size);
   context.save(); context.translate(center, center);
-  for (let i = 0; i < 8; i++) {
-    context.rotate(Math.PI / 4);
-    const ray = context.createLinearGradient(0, 0, 0, center);
-    ray.addColorStop(0, "rgba(255,255,235,.82)");
-    ray.addColorStop(.08, "rgba(255,238,205,.3)");
-    ray.addColorStop(.45, "rgba(255,190,140,.045)");
-    ray.addColorStop(1, "rgba(255,160,120,0)");
+  for (let i = 0; i < 4; i++) {
+    context.rotate(Math.PI / 2);
+    const ray = context.createLinearGradient(0, 0, 0, center * 0.72);
+    ray.addColorStop(0, "rgba(255,255,245,.42)");
+    ray.addColorStop(.06, "rgba(255,244,220,.16)");
+    ray.addColorStop(.34, "rgba(255,210,160,.025)");
+    ray.addColorStop(1, "rgba(255,190,140,0)");
     context.fillStyle = ray; context.beginPath();
-    context.moveTo(-2.2, 0); context.lineTo(-.7, -center);
-    context.lineTo(.7, -center); context.lineTo(2.2, 0);
+    context.moveTo(-1.1, 0); context.lineTo(-.35, -center * 0.72);
+    context.lineTo(.35, -center * 0.72); context.lineTo(1.1, 0);
     context.closePath(); context.fill();
   }
   context.restore();
@@ -122,10 +122,10 @@ export class NearestStarGlare {
 
   constructor() {
     this.sprite.name = "ASTR.NearestStarSunflare";
-    this.addLayer(makeHaloTexture(), 210, 0.9, false, 0.2);
-    this.addLayer(makeDiffractionTexture(), 360, 0.62, false, 0);
-    this.addLayer(makeLensRingTexture(), 270, 0.42, false, -0.12);
-    for (const [pixels, opacity, phase] of [[86, 0.34, 0.4], [58, 0.24, 1.2], [112, 0.16, 2.1], [44, 0.2, 2.8]] as const) {
+    // Compact solar corona: a tight photospheric glow and faint four-point diffraction.
+    this.addLayer(makeHaloTexture(), 68, 0.58, false, 0.2);
+    this.addLayer(makeDiffractionTexture(), 104, 0.14, false, 0);
+    for (const [pixels, opacity, phase] of [[34, 0.075, 0.4], [24, 0.045, 1.2]] as const) {
       this.addLayer(makeGhostTexture(), pixels, opacity, true, phase);
     }
     this.sprite.visible = false;
@@ -188,15 +188,15 @@ export class NearestStarGlare {
     for (let i = 0; i < this.layers.length; i++) {
       const layer = this.layers[i];
       layer.sprite.position.set(0, 0, 0);
-      const pulse = 1 + 0.035 * Math.sin(timeSeconds * 0.73 + layer.phase)
-        + 0.018 * Math.sin(timeSeconds * 1.91 + layer.phase * 2.3);
+      const pulse = 1 + 0.012 * Math.sin(timeSeconds * 0.73 + layer.phase)
+        + 0.006 * Math.sin(timeSeconds * 1.91 + layer.phase * 2.3);
       layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * apparentScale * pulse);
       layer.material.rotation = i === 1
         ? 0.08 + timeSeconds * 0.018
         : i === 2 ? Math.sin(timeSeconds * 0.11) * 0.035 : 0;
       layer.material.opacity = layer.opacity * strength * pulse;
     }
-    const ghostFactors = [-0.42, 0.28, 0.72, 1.18];
+    const ghostFactors = [-0.28, 0.38];
     for (let i = 0; i < this.ghosts.length; i++) {
       const layer = this.ghosts[i], factor = ghostFactors[i];
       const ghostWorld = new THREE.Vector3(
