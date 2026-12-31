@@ -72,7 +72,7 @@ fn fbm(x: f32, y: f32, z: f32, seed: u32, octaves: usize) -> f32 {
 }
 
 fn crater_field(direction: [f32; 3], seed: u32, family: u8) -> f32 {
-    let count = if family == 1 { 56 } else if family == 0 { 32 } else { 14 };
+    let count: u32 = if family == 1 { 56 } else if family == 0 { 32 } else { 14 };
     let mut value = 0.0_f32;
     for index in 0..count {
         let s = seed.wrapping_add(index.wrapping_mul(0x9e37_79b9));
