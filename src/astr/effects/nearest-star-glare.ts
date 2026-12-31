@@ -6,91 +6,190 @@ export interface LuminousBody {
   luminosity?: number;
 }
 
-function createGlowTexture(): THREE.CanvasTexture {
+interface FlareLayer {
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  pixels: number;
+  opacity: number;
+}
+
+function radialTexture(size: number, stops: readonly [number, string][]): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("ASTR could not create the star-glare texture.");
-  const gradient = context.createRadialGradient(128, 128, 2, 128, 128, 126);
-  gradient.addColorStop(0, "rgba(255,255,245,1)");
-  gradient.addColorStop(0.035, "rgba(255,246,220,0.92)");
-  gradient.addColorStop(0.12, "rgba(255,210,150,0.42)");
-  gradient.addColorStop(0.32, "rgba(255,166,92,0.13)");
-  gradient.addColorStop(0.62, "rgba(255,145,80,0.035)");
-  gradient.addColorStop(1, "rgba(255,130,70,0)");
+  if (!context) throw new Error("ASTR could not create a sunflare texture.");
+  const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
   context.fillStyle = gradient;
-  context.fillRect(0, 0, 256, 256);
+  context.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
-/** A camera-facing, soft optical halo driven by the nearest registered luminous body. */
+function makeHaloTexture(): THREE.CanvasTexture {
+  return radialTexture(512, [
+    [0, "rgba(255,255,248,1)"], [0.025, "rgba(255,249,228,.98)"],
+    [0.07, "rgba(255,224,174,.72)"], [0.18, "rgba(255,177,105,.30)"],
+    [0.38, "rgba(255,142,82,.10)"], [0.7, "rgba(255,124,72,.025)"],
+    [1, "rgba(255,110,60,0)"],
+  ]);
+}
+
+function makeDiffractionTexture(): THREE.CanvasTexture {
+  const size = 512, center = size / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("ASTR could not create the diffraction texture.");
+  const glow = context.createRadialGradient(center, center, 0, center, center, center);
+  glow.addColorStop(0, "rgba(255,255,240,.72)");
+  glow.addColorStop(.025, "rgba(255,239,205,.3)");
+  glow.addColorStop(.18, "rgba(255,190,130,.08)");
+  glow.addColorStop(1, "rgba(255,160,100,0)");
+  context.fillStyle = glow; context.fillRect(0, 0, size, size);
+  context.save(); context.translate(center, center);
+  for (let i = 0; i < 8; i++) {
+    context.rotate(Math.PI / 4);
+    const ray = context.createLinearGradient(0, 0, 0, center);
+    ray.addColorStop(0, "rgba(255,255,235,.82)");
+    ray.addColorStop(.08, "rgba(255,238,205,.3)");
+    ray.addColorStop(.45, "rgba(255,190,140,.045)");
+    ray.addColorStop(1, "rgba(255,160,120,0)");
+    context.fillStyle = ray; context.beginPath();
+    context.moveTo(-2.2, 0); context.lineTo(-.7, -center);
+    context.lineTo(.7, -center); context.lineTo(2.2, 0);
+    context.closePath(); context.fill();
+  }
+  context.restore();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeLensRingTexture(): THREE.CanvasTexture {
+  const size = 512, center = size / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("ASTR could not create the lens-ring texture.");
+  const glow = context.createRadialGradient(center, center, 90, center, center, 238);
+  glow.addColorStop(0, "rgba(255,210,160,0)");
+  glow.addColorStop(.72, "rgba(255,190,135,.015)");
+  glow.addColorStop(.9, "rgba(255,205,160,.16)");
+  glow.addColorStop(1, "rgba(255,170,115,0)");
+  context.fillStyle = glow; context.fillRect(0, 0, size, size);
+  context.strokeStyle = "rgba(255,222,180,.15)"; context.lineWidth = 2;
+  context.beginPath(); context.arc(center, center, 190, 0, Math.PI * 2); context.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeGhostTexture(): THREE.CanvasTexture {
+  return radialTexture(256, [
+    [0, "rgba(190,225,255,.30)"], [.12, "rgba(155,205,255,.16)"],
+    [.45, "rgba(120,175,255,.045)"], [.82, "rgba(130,175,255,.012)"],
+    [1, "rgba(120,160,255,0)"],
+  ]);
+}
+
+/** Multi-element optical sunflare with manually evaluated celestial-body occlusion. */
 export class NearestStarGlare {
-  readonly sprite: THREE.Sprite;
-  private readonly material: THREE.SpriteMaterial;
+  readonly sprite = new THREE.Group();
+  private readonly layers: FlareLayer[] = [];
+  private readonly ghosts: FlareLayer[] = [];
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly cameraPosition = new THREE.Vector3();
+  private readonly cameraDirection = new THREE.Vector3();
+  private readonly projected = new THREE.Vector3();
 
   constructor() {
-    this.material = new THREE.SpriteMaterial({
-      map: createGlowTexture(),
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-    });
-    this.sprite = new THREE.Sprite(this.material);
-    this.sprite.name = "ASTR.NearestStarGlare";
-    this.sprite.renderOrder = 5;
+    this.sprite.name = "ASTR.NearestStarSunflare";
+    this.addLayer(makeHaloTexture(), 210, 0.9);
+    this.addLayer(makeDiffractionTexture(), 360, 0.62);
+    this.addLayer(makeLensRingTexture(), 270, 0.42);
+    for (const [pixels, opacity] of [[86, 0.34], [58, 0.24], [112, 0.16], [44, 0.2]] as const) {
+      this.addLayer(makeGhostTexture(), pixels, opacity, true);
+    }
     this.sprite.visible = false;
   }
 
-  update(camera: THREE.PerspectiveCamera, stars: readonly LuminousBody[], viewportHeight: number): void {
-    if (stars.length === 0 || viewportHeight <= 0) {
-      this.sprite.visible = false;
-      return;
-    }
+  private addLayer(texture: THREE.Texture, pixels: number, opacity: number, ghost = false): void {
+    const material = new THREE.SpriteMaterial({
+      map: texture, color: ghost ? 0xc9ddff : 0xffffff, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.renderOrder = 20; sprite.scale.setScalar(1); this.sprite.add(sprite);
+    const layer = { sprite, material, pixels, opacity };
+    (ghost ? this.ghosts : this.layers).push(layer);
+  }
 
-    const cameraDirection = camera.getWorldDirection(new THREE.Vector3());
-    const cameraPosition = camera.getWorldPosition(new THREE.Vector3());
+  update(
+    camera: THREE.PerspectiveCamera,
+    stars: readonly LuminousBody[],
+    viewportHeight: number,
+    occluders: readonly THREE.Object3D[] = [],
+  ): void {
+    this.sprite.visible = false;
+    if (stars.length === 0 || viewportHeight <= 0) return;
+    camera.getWorldPosition(this.cameraPosition);
+    camera.getWorldDirection(this.cameraDirection);
     let nearest: LuminousBody | undefined;
     let nearestDistance = Number.POSITIVE_INFINITY;
     let nearestAlignment = -1;
-
     for (const star of stars) {
-      const offset = star.position.clone().sub(cameraPosition);
+      const offset = star.position.clone().sub(this.cameraPosition);
       const distance = offset.length();
-      if (distance <= 0) continue;
-      const alignment = offset.normalize().dot(cameraDirection);
+      if (distance <= star.radius || distance <= 0) continue;
+      const alignment = offset.normalize().dot(this.cameraDirection);
       if (alignment > 0 && distance < nearestDistance) {
-        nearest = star;
-        nearestDistance = distance;
-        nearestAlignment = alignment;
+        nearest = star; nearestDistance = distance; nearestAlignment = alignment;
       }
     }
+    if (!nearest) return;
+    this.raycaster.set(this.cameraPosition, nearest.position.clone().sub(this.cameraPosition).normalize());
+    this.raycaster.near = camera.near;
+    this.raycaster.far = Math.max(camera.near, nearestDistance - nearest.radius * 0.08);
+    if (occluders.length && this.raycaster.intersectObjects([...occluders], true).length > 0) return;
+    this.projected.copy(nearest.position).project(camera);
+    if (Math.abs(this.projected.x) >= 1.35 || Math.abs(this.projected.y) >= 1.35) return;
 
-    if (!nearest) {
-      this.sprite.visible = false;
-      return;
-    }
-
-    const towardCamera = cameraPosition.sub(nearest.position).normalize();
-    this.sprite.position.copy(nearest.position).addScaledVector(towardCamera, nearest.radius * 1.15);
+    const towardCamera = this.cameraPosition.clone().sub(nearest.position).normalize();
+    const flareCenter = nearest.position.clone().addScaledVector(towardCamera, nearest.radius * 1.25);
     const worldHeight = 2 * nearestDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-    const haloWorldSize = worldHeight * (112 / viewportHeight);
-    const physicalDiscSize = nearest.radius * 3.2;
-    const luminosity = Math.max(0.01, nearest.luminosity ?? 1);
-    const distanceAttenuation = luminosity / (luminosity + nearestDistance * nearestDistance * 0.08);
-    this.sprite.scale.setScalar(Math.max(haloWorldSize, physicalDiscSize));
-    this.material.opacity = THREE.MathUtils.clamp((0.12 + distanceAttenuation * 0.48) * nearestAlignment, 0, 0.62);
-    this.sprite.visible = true;
+    const worldPerPixel = worldHeight / viewportHeight;
+    const apparentFlux = Math.max(0, nearest.luminosity ?? 1) / Math.max(nearestDistance * nearestDistance, nearest.radius * nearest.radius);
+    const brightness = THREE.MathUtils.clamp(Math.sqrt(apparentFlux / (apparentFlux + 0.0015)), 0, 1);
+    const alignmentFade = THREE.MathUtils.smoothstep(nearestAlignment, 0.82, 0.999);
+    const strength = brightness * alignmentFade;
+    this.sprite.position.copy(flareCenter);
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i];
+      layer.sprite.position.set(0, 0, 0);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels);
+      layer.material.rotation = i === 1 ? 0.08 : 0;
+      layer.material.opacity = layer.opacity * strength;
+    }
+    const ghostFactors = [-0.42, 0.28, 0.72, 1.18];
+    for (let i = 0; i < this.ghosts.length; i++) {
+      const layer = this.ghosts[i], factor = ghostFactors[i];
+      const ghostWorld = new THREE.Vector3(
+        -this.projected.x * factor, -this.projected.y * factor, this.projected.z,
+      ).unproject(camera);
+      layer.sprite.position.copy(ghostWorld).sub(this.sprite.position);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels);
+      layer.material.opacity = layer.opacity * strength;
+    }
+    this.sprite.visible = strength > 0.001;
   }
 
   dispose(): void {
-    this.material.map?.dispose();
-    this.material.dispose();
+    for (const layer of [...this.layers, ...this.ghosts]) {
+      layer.material.map?.dispose(); layer.material.dispose();
+    }
+    this.sprite.clear();
   }
 }
