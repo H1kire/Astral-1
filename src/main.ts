@@ -3,7 +3,8 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { downgradePlanetTexture, generatePlanetTexture, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { downgradePlanetTexture, generateKtx2PlanetSurface, generatePlanetTexture, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
@@ -221,6 +222,7 @@ let surfaceUpgradeInProgress=false;
 const upgradedSurfaceIds=new Set<string>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
+let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
 const surfaceGpuBytes=new Map<string,number>();
 const surfaceGpuLastUsed=new Map<string,number>();
@@ -485,6 +487,8 @@ async function start():Promise<void>{
     if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
     startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
     await renderer.init();
+    ktx2SurfaceRenderer=new Ktx2PlanetSurfaceRenderer(new URL("basis/",document.baseURI).toString());
+    ktx2SurfaceRenderer.initialize(renderer);
     const backendName=renderer.backend?.constructor?.name??"AUTO";
     const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
     status.innerHTML='<span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE");
@@ -614,19 +618,53 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
   }
   const hasCachedSurface=surfaceCache.has(selected.body.id);
+  const hasCachedKtx2=surfaceCache.hasKtx2(selected.body.id);
   surfaceUpgradeInProgress=true;
   textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
-    const restored=hasCachedSurface
-      ? await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution)
-      : false;
-    const upgraded=restored||await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
+    let restored=false;
+    if(hasCachedSurface){
+      if(hasCachedKtx2&&ktx2SurfaceRenderer){
+        try{
+          const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id);
+          if(cachedTiles){
+            const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
+            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale);
+            restored=true;
+          }
+        }catch(cacheRestoreError){
+          console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
+        }
+      }else{
+        restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution);
+      }
+    }
+    let upgraded=restored;
+    let generatedKtx2=false;
+    if(!upgraded&&ktx2SurfaceRenderer){
+      try{
+        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution);
+        const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
+        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale);
+        generatedKtx2=true;
+        upgraded=true;
+        try{
+          const cached=surfaceCache.storeKtx2(selected.body.id,tiles);
+          console.info(`[Astral] KTX2 surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
+        }catch(cacheError){
+          console.warn(`[Astral] Could not cache KTX2 surface for ${selected.body.id}; GPU surface remains active.`,cacheError);
+        }
+      }catch(ktx2Error){
+        console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);
+      }
+    }
+    if(!upgraded)upgraded=await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
       surfaceGpuBytes.set(selected.body.id,selectedGpuBytes);
       surfaceGpuLastUsed.set(selected.body.id,++surfaceGpuClock);
-      if(!restored){
+      if(!restored&&!generatedKtx2&&!Array.isArray(selected.mesh.material)){
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
         if(material.map&&material.bumpMap){
           try{
@@ -636,7 +674,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
             console.warn(`[Astral] Could not compress surface cache for ${selected.body.id}; GPU surface remains active.`,cacheError);
           }
         }
-      }else{
+      }else if(restored){
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
       textureUpgradeStatus.textContent=`SURFACE READY · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
