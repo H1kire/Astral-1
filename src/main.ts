@@ -520,11 +520,26 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const soi=soiById.get(id);
     if(!body||!visual||!soi)continue;
     const cameraDistanceM=camera.position.distanceTo(visual.mesh.position)*AU;
-    if(cameraDistanceM>soi.soiRadiusM*1.08){
+    const toBody=visual.mesh.position.clone().sub(camera.position);
+    const distanceAU=toBody.length();
+    const alignment=distanceAU>0?cameraForward.dot(toBody.multiplyScalar(1/distanceAU)):0;
+    const minimumProjectedRadius=id==="earth"||id==="mars"?96:24;
+    const projectedRadius=distanceAU>0?(body.radiusM/AU)*viewportHeight/
+      (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU):0;
+    const center=visual.mesh.position.clone().project(camera);
+    const radiusNdcY=projectedRadius*2/viewportHeight;
+    const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
+    const onScreen=center.z>=-1&&center.z<=1&&
+      Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
+    const noLongerNeeded=cameraDistanceM>soi.soiRadiusM*1.08||
+      alignment<=0||projectedRadius<minimumProjectedRadius||!onScreen;
+    if(noLongerNeeded){
       if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
         upgradedSurfaceIds.delete(id);
         console.info(`[Astral] High-resolution GPU surface evicted: ${id}; compressed RAM cache retained (${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB).`);
       }
+    }else{
+      surfaceCache.touch(id);
     }
   }
 
