@@ -133,7 +133,8 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
   }
   context.putImageData(image, 0, 0);
   const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  // Pixel bytes are written in linear RGB from Three.Color values.
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.anisotropy = 8;
