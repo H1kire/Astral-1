@@ -69,10 +69,11 @@ export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiu
   if (OCEAN_IDS.has(id)) return "oceanic";
   if (ICE_IDS.has(id)) return "icy";
   if (ROCKY_IDS.has(id)) return "rocky";
-  const density = body.massKg / Math.max(1, (4 / 3) * Math.PI * body.radiusM ** 3);
-  if (body.massKg > 8e25) return density < 1.0 ? "gas-giant" : "ice-giant";
-  if (body.massKg > 8e24 && density < 2.2) return "ice-giant";
-  if (density < 1.8) return "icy";
+  // Density is calculated in kg/m³; thresholds below use the same SI unit.
+  const densityKgM3 = body.massKg / Math.max(1, (4 / 3) * Math.PI * body.radiusM ** 3);
+  if (body.massKg > 8e25) return densityKgM3 < 1_000 ? "gas-giant" : "ice-giant";
+  if (body.massKg > 8e24 && densityKgM3 < 2_200) return "ice-giant";
+  if (densityKgM3 < 1_800) return "icy";
   return "rocky";
 }
 
