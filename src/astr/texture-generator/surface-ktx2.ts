@@ -68,7 +68,9 @@ async function encodePairOffThread(
         finish(() => reject(new Error("Basis KTX2 worker returned an incomplete texture pair.")));
         return;
       }
-      finish(() => resolve({ color: new Uint8Array(result.color), heightMap: new Uint8Array(result.heightMap) }));
+      const color = result.color;
+      const heightMap = result.heightMap;
+      finish(() => resolve({ color: new Uint8Array(color), heightMap: new Uint8Array(heightMap) }));
     };
     worker.onerror = event => finish(() => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`)));
     worker.postMessage({ id, colorPng: colorBuffer, heightPng: heightBuffer }, [colorBuffer, heightBuffer]);
