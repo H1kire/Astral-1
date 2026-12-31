@@ -219,6 +219,8 @@ const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
 let lastSurfaceUpgradeCheck=0;
 let surfaceUpgradeInProgress=false;
+let activeSurfaceUpgradeController:AbortController|null=null;
+let activeSurfaceUpgradeBodyId:string|null=null;
 const upgradedSurfaceIds=new Set<string>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
@@ -251,6 +253,7 @@ function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   return new THREE.Vector3();
 }
 function teleportTo(id:string):void {
+  activeSurfaceUpgradeController?.abort();
   const data=allPlanets.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
   // Match Cosmo-riders: focus the selected body immediately, without a camera transition.
@@ -367,7 +370,7 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
-  if(!unlitSurfaceDebug)void upgradeVisibleSOISurface(now);
+  if(!unlitSurfaceDebug){cancelSurfaceUpgradeIfOutOfSOI();void upgradeVisibleSOISurface(now);}
   // The active high-detail render domain is the nearest star-orbiting planet's
   // Laplace SOI. All its satellites and ring systems share the same GPU residency.
   let activePrimarySOI:string|null=null;
@@ -521,6 +524,29 @@ async function start():Promise<void>{
   }
 }
 
+function cancelSurfaceUpgradeIfOutOfSOI():void {
+  const controller=activeSurfaceUpgradeController;
+  const id=activeSurfaceUpgradeBodyId;
+  if(!controller||!id||controller.signal.aborted)return;
+  const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
+  const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
+  const soi=soiById.get(id);
+  if(!body||!visual||!soi){controller.abort();return;}
+  const distanceM=camera.position.distanceTo(visual.mesh.position)*AU;
+  const direction=visual.mesh.position.clone().sub(camera.position);
+  const distanceAU=direction.length();
+  const forward=new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  const alignment=distanceAU>0?forward.dot(direction.multiplyScalar(1/distanceAU)):0;
+  const minRadius=id==="earth"||id==="mars"?96:24;
+  const projectedRadius=distanceAU>0?(body.radiusM/AU)*Math.max(1,host.clientHeight)/
+    (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU):0;
+  if(distanceM>soi.soiRadiusM*1.02||alignment<=0||projectedRadius<minRadius){
+    console.info(`[Astral] Canceling surface work for ${id}: camera left its active Laplace-SOI viewing conditions.`);
+    controller.abort();
+  }
+}
+
 async function upgradeVisibleSOISurface(now:number):Promise<void> {
   if(surfaceUpgradeInProgress||now-lastSurfaceUpgradeCheck<350)return;
   lastSurfaceUpgradeCheck=now;
@@ -620,6 +646,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const hasCachedSurface=surfaceCache.has(selected.body.id);
   const hasCachedKtx2=surfaceCache.hasKtx2(selected.body.id);
   surfaceUpgradeInProgress=true;
+  const upgradeController=new AbortController();
+  activeSurfaceUpgradeController=upgradeController;
+  activeSurfaceUpgradeBodyId=selected.body.id;
+  const upgradeSignal=upgradeController.signal;
   textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
@@ -631,6 +661,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           if(cachedTiles){
             const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
             await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale);
+            if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
             restored=true;
           }
         }catch(cacheRestoreError){
@@ -638,6 +669,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         }
       }else if(selected.resolution<=2048){
         restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution);
+        if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
       }else{
         // Older WebP entries may contain full 8K decoded maps. Do not upload them
         // through the legacy path; regenerate with tiled KTX2 instead.
@@ -648,9 +680,11 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
-        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution);
+        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal);
+        if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
         await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale);
+        if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
         try{
@@ -660,6 +694,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           console.warn(`[Astral] Could not cache KTX2 surface for ${selected.body.id}; GPU surface remains active.`,cacheError);
         }
       }catch(ktx2Error){
+        if(upgradeSignal.aborted)throw ktx2Error;
         console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);
       }
     }
@@ -668,7 +703,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       // Legacy CanvasTexture is a compatibility fallback, not the 8K production path.
       // Keep it at 2K so a failed worker cannot reintroduce a huge main-thread/GPU upload.
       activeResolution=Math.min(selected.resolution,2048);
-      upgraded=await upgradePlanetTexture(selected.mesh,selected.body,activeResolution);
+      upgraded=await upgradePlanetTexture(selected.mesh,selected.body,activeResolution,upgradeSignal);
+      if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
     }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
@@ -694,9 +730,15 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;
     }
   }catch(error){
+    if(upgradeSignal.aborted||(error instanceof DOMException&&error.name==="AbortError")){
+      textureUpgradeStatus.textContent=`SURFACE CANCELED · ${selected.body.id.toUpperCase()}`;
+      console.info(`[Astral] Surface work canceled cleanly: ${selected.body.id}; fallback texture retained.`);
+    }else{
     textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
     console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
+    }
   }finally{
+    if(activeSurfaceUpgradeController===upgradeController){activeSurfaceUpgradeController=null;activeSurfaceUpgradeBodyId=null;}
     surfaceUpgradeInProgress=false;
   }
 }

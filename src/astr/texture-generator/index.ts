@@ -216,6 +216,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   const image = context.createImageData(canvas.width, canvas.height);
   const height = canvas.height;
   for (let y = 0; y < height; y++) {
+    if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
@@ -266,7 +267,7 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
@@ -312,6 +313,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
     // several rows fit comfortably into one frame budget on faster machines.
     if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
       sliceStartedAt = performance.now();
     }
   }
@@ -340,14 +342,16 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
  */
 export async function generateKtx2PlanetSurface(
   body: OrbitalBody,
-  resolution = 8192
+  resolution = 8192,
+  signal?: AbortSignal
 ): Promise<Ktx2SurfaceTileData[]> {
   const safeResolution = Math.min(resolution, 8192);
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution);
+  if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
-    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas);
+    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas, { signal });
   } finally {
     detailed.color.dispose();
     detailed.height.dispose();
@@ -362,12 +366,12 @@ export async function generateKtx2PlanetSurface(
  * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
  * The same seeded procedural recipe is used, so the surface pattern remains stable.
  */
-export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, resolution = 2048): Promise<boolean> {
+export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, resolution = 2048, signal?: AbortSignal): Promise<boolean> {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
   const safeResolution = Math.min(resolution, 8192);
   if (mesh.userData.surfaceTextureResolution >= safeResolution) return false;
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal);
   const previousMap = material.map;
   const previousBump = material instanceof THREE.MeshStandardMaterial ? material.bumpMap : null;
   // Keep the original low-resolution map as an always-resident fallback.
