@@ -388,7 +388,6 @@ export class PlanetLodManager {
         cancelled.reject(new Error("ASTR LOD request superseded after SOI exit."));
       }
     }
-    for (const key of entry.requested) entry.requested.delete(key);
     if (entry.transition) {
       if (entry.transition.oldMesh) disposeMesh(entry.transition.oldMesh);
       disposeMesh(entry.transition.newMesh);
