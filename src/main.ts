@@ -335,7 +335,7 @@ function update(now:number):void {
       activeSOIRadius=soi.soiRadiusM;
     }
   }
-  planetLodManager?.update(camera.position,activePrimarySOI,dt);
+  planetLodManager?.update(camera.position,activePrimarySOI,dt,Math.max(1,host.clientHeight),camera.fov);
   if(lodDebugEnabled&&now-lastLodStatsUpdate>=500){
     lastLodStatsUpdate=now;
     const stats=planetLodManager?.getPerformanceStats();
