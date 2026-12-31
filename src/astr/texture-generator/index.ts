@@ -252,7 +252,7 @@ export function generatePlanetTexture(
     // even when the AU-scale direct-light path is temporarily underpowered.
     emissive: 0xffffff,
     emissiveMap: texture,
-    emissiveIntensity: 0.07,
+    emissiveIntensity: 0.015,
     color: 0xffffff,
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,

@@ -123,9 +123,9 @@ export class NearestStarGlare {
   constructor() {
     this.sprite.name = "ASTR.NearestStarSunflare";
     // Compact solar corona: a tight photospheric glow and faint four-point diffraction.
-    this.addLayer(makeHaloTexture(), 68, 0.58, false, 0.2);
-    this.addLayer(makeDiffractionTexture(), 104, 0.14, false, 0);
-    for (const [pixels, opacity, phase] of [[34, 0.075, 0.4], [24, 0.045, 1.2]] as const) {
+    this.addLayer(makeHaloTexture(), 68, 0.22, false, 0.2);
+    this.addLayer(makeDiffractionTexture(), 104, 0.045, false, 0);
+    for (const [pixels, opacity, phase] of [[34, 0.025, 0.4], [24, 0.015, 1.2]] as const) {
       this.addLayer(makeGhostTexture(), pixels, opacity, true, phase);
     }
     this.sprite.visible = false;
