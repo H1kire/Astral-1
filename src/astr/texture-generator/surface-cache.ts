@@ -87,7 +87,7 @@ export class CompressedSurfaceCache {
     });
   }
 
-  private touch(id: string): void {
+  touch(id: string): void {
     this.lastUsed.set(id, ++this.clock);
   }
 
