@@ -6,6 +6,7 @@ import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE
 import { downgradePlanetTexture, generateKtx2PlanetSurface, generatePlanetTexture, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
+import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -532,6 +533,7 @@ function cancelSurfaceUpgradeIfOutOfSOI():void {
   const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
   const soi=soiById.get(id);
   if(!body||!visual||!soi){controller.abort();return;}
+  camera.updateMatrixWorld(true);
   const distanceM=camera.position.distanceTo(visual.mesh.position)*AU;
   const direction=visual.mesh.position.clone().sub(camera.position);
   const distanceAU=direction.length();
@@ -539,9 +541,16 @@ function cancelSurfaceUpgradeIfOutOfSOI():void {
   camera.getWorldDirection(forward);
   const alignment=distanceAU>0?forward.dot(direction.multiplyScalar(1/distanceAU)):0;
   const minRadius=id==="earth"||id==="mars"?96:24;
-  const projectedRadius=distanceAU>0?(body.radiusM/AU)*Math.max(1,host.clientHeight)/
+  const viewportWidth=Math.max(1,host.clientWidth);
+  const viewportHeight=Math.max(1,host.clientHeight);
+  const projectedRadius=distanceAU>0?(body.radiusM/AU)*viewportHeight/
     (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU):0;
-  if(distanceM>soi.soiRadiusM*1.02||alignment<=0||projectedRadius<minRadius){
+  const center=visual.mesh.position.clone().project(camera);
+  const radiusNdcY=projectedRadius*2/viewportHeight;
+  const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
+  const onScreen=center.z>=-1&&center.z<=1&&
+    Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
+  if(!isSurfaceViewEligible({distanceM,soiRadiusM:soi.soiRadiusM,alignment,projectedRadius,minimumProjectedRadius:minRadius,onScreen},1.02)){
     console.info(`[Astral] Canceling surface work for ${id}: camera left its active Laplace-SOI viewing conditions.`);
     controller.abort();
   }
@@ -574,8 +583,14 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
     const onScreen=center.z>=-1&&center.z<=1&&
       Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
-    const noLongerNeeded=cameraDistanceM>soi.soiRadiusM*1.08||
-      alignment<=0||projectedRadius<minimumProjectedRadius||!onScreen;
+    const noLongerNeeded=!isSurfaceViewEligible({
+      distanceM:cameraDistanceM,
+      soiRadiusM:soi.soiRadiusM,
+      alignment,
+      projectedRadius,
+      minimumProjectedRadius,
+      onScreen
+    },1.08);
     if(noLongerNeeded){
       if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
         upgradedSurfaceIds.delete(id);
@@ -603,18 +618,16 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const distanceM=distanceAU*AU;
     // A body can receive its high-resolution surface only while the camera is inside
     // that body's own Laplace sphere, not merely inside the planetary system.
-    if(distanceM>soi.soiRadiusM)continue;
     toBody.multiplyScalar(1/distanceAU);
     const alignment=cameraForward.dot(toBody);
-    if(alignment<=0)continue;
     const projectedRadius=(body.radiusM/AU)*viewportHeight/
       (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU);
-    if(projectedRadius<minimumProjectedRadius)continue;
     const center=visual.mesh.position.clone().project(camera);
     const radiusNdcY=projectedRadius*2/viewportHeight;
     const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
-    if(center.z< -1||center.z>1||
-      Math.abs(center.x)>1+radiusNdcX||Math.abs(center.y)>1+radiusNdcY)continue;
+    const onScreen=center.z>=-1&&center.z<=1&&
+      Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
+    if(!isSurfaceViewEligible({distanceM,soiRadiusM:soi.soiRadiusM,alignment,projectedRadius,minimumProjectedRadius,onScreen}))continue;
     candidates.push({body,mesh:visual.mesh,alignment,projectedRadius,resolution:targetResolution});
   }
   if(!candidates.length)return;
@@ -727,7 +740,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface texture active at ${activeResolution}px: ${selected.body.id}`);
     }else{
-      upgradedSurfaceIds.add(selected.body.id);
+      // Do not mark an unchanged fallback as upgraded: it must remain eligible
+      // for a later retry instead of becoming permanently invisible to streaming.
       textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;
     }
   }catch(error){
