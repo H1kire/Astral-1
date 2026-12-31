@@ -3,7 +3,8 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { generatePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { downgradePlanetTexture, generatePlanetTexture, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -218,6 +219,8 @@ let planetLodManager:PlanetLodManager|null=null;
 let lastSurfaceUpgradeCheck=0;
 let surfaceUpgradeInProgress=false;
 const upgradedSurfaceIds=new Set<string>();
+// Compressed CPU cache is deliberately separate from GPU residency; 192 MiB bounds RAM use.
+const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
@@ -509,6 +512,22 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const cameraForward=new THREE.Vector3();
   camera.updateMatrixWorld(true);
   camera.getWorldDirection(cameraForward);
+
+  // Leave a small hysteresis margin so the surface does not flicker at the SOI boundary.
+  for(const id of [...upgradedSurfaceIds]){
+    const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
+    const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
+    const soi=soiById.get(id);
+    if(!body||!visual||!soi)continue;
+    const cameraDistanceM=camera.position.distanceTo(visual.mesh.position)*AU;
+    if(cameraDistanceM>soi.soiRadiusM*1.08){
+      if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
+        upgradedSurfaceIds.delete(id);
+        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; compressed RAM cache retained (${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB).`);
+      }
+    }
+  }
+
   const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number;resolution:number}>=[];
   for(const body of [...allPlanets,...SATELLITES]){
     if(body.radiusM<1e6||upgradedSurfaceIds.has(body.id))continue;
@@ -546,11 +565,27 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   textureUpgradeStatus.textContent=`SURFACE: GENERATING ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] ${selected.resolution}px surface generation started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
-    const upgraded=await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
+    const restored=surfaceCache.has(selected.body.id)
+      ? await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution)
+      : false;
+    const upgraded=restored||await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
+      if(!restored){
+        const material=selected.mesh.material as THREE.MeshStandardMaterial;
+        if(material.map&&material.bumpMap){
+          try{
+            const cached=await surfaceCache.store(selected.body.id,material.map,material.bumpMap);
+            console.info(`[Astral] Compressed surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
+          }catch(cacheError){
+            console.warn(`[Astral] Could not compress surface cache for ${selected.body.id}; GPU surface remains active.`,cacheError);
+          }
+        }
+      }else{
+        console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id}`);
+      }
       textureUpgradeStatus.textContent=`SURFACE READY · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
-      console.info(`[Astral] Surface texture upgraded to ${selected.resolution}px: ${selected.body.id}`);
+      console.info(`[Astral] Surface texture active at ${selected.resolution}px: ${selected.body.id}`);
     }else{
       upgradedSurfaceIds.add(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;
