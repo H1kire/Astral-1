@@ -92,7 +92,7 @@ const sceneQuery=new URLSearchParams(window.location.search);
 const lodEnabled=sceneQuery.get("lod")==="on"&&sceneQuery.get("lodOff")!=="1";
 const unlitSurfaceDebug=sceneQuery.get("surface")==="unlit";
 const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
-function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
+function addPlanetRings(bodyId:string,planetMesh:THREE.Mesh):void {
   // Radii are approximate multiples of each planet's equatorial radius.
   // Each band is a separate annulus so the major gaps and faint outer rings remain visible.
   const profiles:Record<string,{inner:number;outer:number;color:number;opacity:number}[]> = {
@@ -174,7 +174,7 @@ for(const body of allPlanets){
   const orbit=makeOrbit(body);
   const label=createBodyLabel(body.name);
   label.position.set(0,radius*1.8,0);mesh.add(label);
-  addPlanetRings(body.id,radius,mesh);
+  addPlanetRings(body.id,mesh);
   mesh.castShadow=true;mesh.receiveShadow=true;
   scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
   await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));

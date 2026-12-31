@@ -279,9 +279,9 @@ interface DetailedSurfaceTextures {
 async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
-  // 16K is the uploaded texture size; generate its coherent landforms at 4K
+  // 16K is the uploaded texture size; generate its coherent landforms at 8K
   // and upscale smoothly. This avoids a multi-gigabyte CPU-side pixel buffer.
-  const workingSize = size >= 16384 ? 4096 : size;
+  const workingSize = size >= 16384 ? 8192 : size;
   const workingCanvas = document.createElement("canvas");
   workingCanvas.width = workingSize;
   workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
