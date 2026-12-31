@@ -39,10 +39,10 @@ scope.onmessage = (event) => {
       request.family
     ) as TileBuffers;
     scope.postMessage({ id: request.id, buffers }, [
-      buffers.positions.buffer,
-      buffers.normals.buffer,
-      buffers.uvs.buffer,
-      buffers.indices.buffer
+      buffers.positions.buffer as ArrayBuffer,
+      buffers.normals.buffer as ArrayBuffer,
+      buffers.uvs.buffer as ArrayBuffer,
+      buffers.indices.buffer as ArrayBuffer
     ]);
   })().catch((error: unknown) => {
     scope.postMessage({ id: request.id, error: error instanceof Error ? error.message : String(error) });
