@@ -87,7 +87,7 @@ struct ParentWork {
     gas_mass: f64, solid_mass: f64, stokes_mass: f64,
     gas_mass_by_cell: Vec<f64>, solid_mass_by_cell: Vec<f64>,
 }
-fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
+fn angular_momentum_profile(parent_mass: f64, impact_radius: f64, inner: f64, outer: f64,
     solid_mass: f64, omega: f64, source_radial_cells: usize) -> (Vec<f64>, Vec<f64>, f64) {
     // Adaptive-FD source sampling scales with the resolved circumstellar-disk
     // grid. The 4096-sample floor preserves baseline smoothness, while every
@@ -97,7 +97,7 @@ fn angular_momentum_profile(parent_mass: f64, hill: f64, inner: f64, outer: f64,
     let portion = solid_mass / sample_count as f64;
     let mut radii = Vec::with_capacity(sample_count);
     for sample in 0..sample_count {
-        let impact = hill * (((sample as f64 + 0.5) / sample_count as f64).sqrt());
+        let impact = impact_radius * (((sample as f64 + 0.5) / sample_count as f64).sqrt());
         let specific = omega * impact.powi(2);
         let radius = specific.powi(2) / (G * parent_mass);
         if radius.is_finite() && radius >= inner && radius < outer {
@@ -179,7 +179,6 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         let cell=nearest_cell(&i.radial_edges_m,p.semi_major_axis_m);
         let omega=(G*i.stellar_mass_kg/p.semi_major_axis_m.powi(3)).sqrt();
         let sound=(KB*i.temperature_k[cell]/(mu*MP)).sqrt();
-        let scale_height=sound/omega;
         let bondi_radius=G*p.mass_kg/sound.powi(2);
         let capture_radius=hill.min(bondi_radius);
         // Feeding-zone inventory remains Hill-defined, while actual capture is
@@ -277,7 +276,7 @@ pub fn form_circumplanetary_satellite_systems(i: &CircumplanetaryFormationInput)
         }
         let (edges,sigma,circularized)=angular_momentum_profile(p.parent.mass_kg,p.capture_radius,inner,outer,captured_solid,omega,n-1);
         if circularized<=0.0 {
-            systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:"no-captured-solids".into(),
+            systems.push(CircumplanetaryPlanetResult{parent_id:p.parent.id,status:"no-circularized-solids".into(),
                 feeding_zone_gas_mass_kg:p.gas_mass,feeding_zone_solid_mass_kg:p.solid_mass,mean_incoming_stokes_number:mean_stokes,
                 hill_capture_geometry_fraction:geometry,bondi_radius_m:p.bondi_radius,effective_capture_radius_m:p.capture_radius,
                  capture_regime:if p.bondi_radius<p.hill{"bondi-limited".into()}else{"hill-limited".into()},
@@ -600,6 +599,7 @@ mod tests{
   assert!(planet.captured_solid_mass_kg>0.0);
   assert_eq!(planet.satellite_count,0,
    "a 0.01 Earth-mass planet must not build a broad Hill-sized moon-forming disk from Bondi-limited capture");
+  assert_eq!(planet.status,"no-circularized-solids");
   assert!((planet.uncircularized_solid_mass_kg-planet.captured_solid_mass_kg).abs()
       /planet.captured_solid_mass_kg<1.0e-12);
   assert!(result.solid_mass_conservation_error_kg.abs()
