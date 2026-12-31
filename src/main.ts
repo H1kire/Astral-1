@@ -57,14 +57,13 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-// A restrained hemispheric fill keeps unlit terrain readable without flattening the day/night boundary.
-const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.045);scene.add(ambient);
+// A visible hemispheric fill prevents surfaces from collapsing to black on the night side
+// or on backends with weaker point-light support, while retaining the direct-light gradient.
+const ambient=new THREE.HemisphereLight(0x526b88,0x17131a,0.22);scene.add(ambient);
 // Solar illumination uses inverse-square attenuation in AU scene coordinates.
-// At 1 AU the light keeps the previous reference intensity; closer/farther
-// bodies now receive correspondingly stronger/weaker direct illumination.
-// The light keeps inverse-square decay; its source intensity is adapted to
-// camera distance so close-up views of outer planets retain readable surfaces.
-const sunLight=new THREE.PointLight(0xfff2df,1.25,0,2);
+// Calibrate the source against the scene target's distance from the star, not
+// the camera's orbit radius: camera zoom must never change planetary exposure.
+const sunLight=new THREE.PointLight(0xfff2df,4,0,2);
 // A point-light shadow frustum covering the complete AU-scale system cannot
 // resolve a planet's radius and causes severe self-shadowing/black surfaces.
 sunLight.castShadow=false;
@@ -362,8 +361,8 @@ function update(now:number):void {
     }
   }
   sunLight.position.copy(sunMesh.position);
-  const cameraSunDistanceAU=camera.position.distanceTo(sunMesh.position);
-  sunLight.intensity=viewAdjustedStellarIntensity(cameraSunDistanceAU);
+  const targetDistanceFromStarAU=sunMesh.position.length();
+  sunLight.intensity=viewAdjustedStellarIntensity(targetDistanceFromStarAU);
   // A small, distance-independent environment fill models unresolved reflected
   // light and keeps the night sides legible; direct sunlight itself still follows
   // inverse-square attenuation through the point light's decay=2.
