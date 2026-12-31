@@ -27,7 +27,7 @@ renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.shadowMap.type=THREE.VSMShadowMap;
 const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
 renderer.setPixelRatio(renderPixelRatio);
 function getSafeRenderSize():{width:number;height:number} {
