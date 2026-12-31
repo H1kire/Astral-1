@@ -106,7 +106,7 @@ export function apparentFlareScale(radius: number, distance: number, viewportHei
   const referenceAngularRadius = Math.atan(radius);
   const apparentAngularRadius = Math.atan(radius / distance);
   const distanceScale = apparentAngularRadius / referenceAngularRadius;
-  const viewportLimit = Math.max(1, viewportHeight * 0.42 / 360);
+  const viewportLimit = Math.max(1, viewportHeight * 0.68 / 360);
   return THREE.MathUtils.clamp(distanceScale, 0.06, Math.min(3.5, viewportLimit));
 }
 
