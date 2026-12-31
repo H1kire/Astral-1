@@ -13,7 +13,8 @@ interface CachedSurface {
  */
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
-  private readonly bitmaps = new Map<string, { images: ImageBitmap[]; bytes: number }>();
+  private readonly bitmaps = new Map<string, ImageBitmap[]>();
+  private readonly decodedSizes = new Map<string, number>();
   private bytes = 0;
   private decodedBytes = 0;
   private clock = 0;
@@ -45,6 +46,7 @@ export class CompressedSurfaceCache {
 
     const previous = this.entries.get(id);
     if (previous) this.bytes -= previous.bytes;
+    this.trackDecodedSource(id, (colorCanvas.width * colorCanvas.height + heightCanvas.width * heightCanvas.height) * 4);
     this.entries.set(id, { color: colorBlob, height: heightBlob, bytes });
     this.bytes += bytes;
     this.touch(id);
@@ -67,9 +69,8 @@ export class CompressedSurfaceCache {
       const height = this.makeTexture(heightBitmap, false);
       // A repeated restore must not leave an older decoded pair alive.
       this.releaseGpu(id);
-      const decodedBytes = (colorBitmap.width * colorBitmap.height + heightBitmap.width * heightBitmap.height) * 4;
-      this.bitmaps.set(id, { images: [colorBitmap, heightBitmap], bytes: decodedBytes });
-      this.decodedBytes += decodedBytes;
+      this.bitmaps.set(id, [colorBitmap, heightBitmap]);
+      this.trackDecodedSource(id, (colorBitmap.width * colorBitmap.height + heightBitmap.width * heightBitmap.height) * 4);
       return { color, height };
     } catch (error) {
       colorBitmap?.close();
@@ -79,12 +80,20 @@ export class CompressedSurfaceCache {
   }
 
   releaseGpu(id: string): void {
-    const decoded = this.bitmaps.get(id);
-    if (decoded) {
-      for (const bitmap of decoded.images) bitmap.close();
-      this.decodedBytes = Math.max(0, this.decodedBytes - decoded.bytes);
+    const images = this.bitmaps.get(id);
+    if (images) {
+      for (const bitmap of images) bitmap.close();
       this.bitmaps.delete(id);
     }
+    const decodedSize = this.decodedSizes.get(id) ?? 0;
+    this.decodedBytes = Math.max(0, this.decodedBytes - decodedSize);
+    this.decodedSizes.delete(id);
+  }
+
+  private trackDecodedSource(id: string, bytes: number): void {
+    const previous = this.decodedSizes.get(id) ?? 0;
+    this.decodedSizes.set(id, bytes);
+    this.decodedBytes += bytes - previous;
   }
 
   private makeTexture(bitmap: ImageBitmap, colorData: boolean): THREE.CanvasTexture {
