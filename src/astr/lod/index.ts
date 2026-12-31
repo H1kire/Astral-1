@@ -305,13 +305,22 @@ export class PlanetLodManager {
     for (const entry of this.entries.values()) count += entry.activeTileCount;
     return count;
   }
-  getPerformanceStats(): { activeBodies: number; activeTiles: number; cachedTiles: number; queuedRequests: number; generatedTiles: number; mergedBodies: number } {
-    let activeBodies = 0, cachedTiles = 0;
+  getPerformanceStats(): { activeBodies: number; activeTiles: number; cachedTiles: number; cachedBytes: number; estimatedGpuBytes: number; queuedRequests: number; generatedTiles: number; mergedBodies: number } {
+    let activeBodies = 0, cachedTiles = 0, cachedBytes = 0, estimatedGpuBytes = 0;
     for (const entry of this.entries.values()) {
       if (entry.active) activeBodies++;
       cachedTiles += entry.cache.size;
+      for (const buffers of entry.cache.values()) cachedBytes += buffers.positions.byteLength + buffers.normals.byteLength + buffers.uvs.byteLength + buffers.indices.byteLength;
+      const meshes = [entry.renderedMesh, entry.transition?.oldMesh ?? null, entry.transition?.newMesh ?? null].filter((mesh): mesh is THREE.Mesh => mesh !== null);
+      for (const mesh of new Set(meshes)) {
+        for (const attribute of Object.values(mesh.geometry.attributes)) {
+          const array = (attribute as THREE.BufferAttribute).array as ArrayLike<number> & { BYTES_PER_ELEMENT?: number };
+          estimatedGpuBytes += array.length * (array.BYTES_PER_ELEMENT ?? 4);
+        }
+        if (mesh.geometry.index) estimatedGpuBytes += mesh.geometry.index.array.byteLength;
+      }
     }
-    return { activeBodies, activeTiles: this.getActiveTileCount(), cachedTiles, queuedRequests: requestQueue.length + (activeRequestId === null ? 0 : 1), generatedTiles: generatedTileCount, mergedBodies: mergedBodyCount };
+    return { activeBodies, activeTiles: this.getActiveTileCount(), cachedTiles, cachedBytes, estimatedGpuBytes, queuedRequests: requestQueue.length + (activeRequestId === null ? 0 : 1), generatedTiles: generatedTileCount, mergedBodies: mergedBodyCount };
   }
 
   private collectLeaves(entry: LodEntry, face: number, depth: number, x: number, y: number, distance: number, cameraDirection: THREE.Vector3, family: number): void {
