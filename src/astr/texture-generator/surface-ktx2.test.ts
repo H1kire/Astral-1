@@ -27,7 +27,7 @@ describe("Basis Universal surface tile encoding", () => {
       getContext: () => ({ drawImage }),
       toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([7, 8, 9])], { type: "image/png" }))
     }));
-    vi.stubGlobal("document", { createElement });
+    stubEncodingWorker();\n    vi.stubGlobal("document", { createElement });
 
     const tiles = await encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(8192, 4096));
 
@@ -64,7 +64,7 @@ describe("Basis Universal surface tile encoding", () => {
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(2048 * 1024);
   });
 
-  it("rejects mismatched color and height source dimensions", async () => {
+  it("refuses to fall back to main-thread encoding when workers are unavailable", async () => {\n    vi.stubGlobal("Worker", undefined);\n    await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))\n      .rejects.toThrow(/requires Web Worker support/);\n    expect(encodeMock).not.toHaveBeenCalled();\n  });\n\n  it("rejects mismatched color and height source dimensions", async () => {
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(4096, 2048)))
       .rejects.toThrow(/identical dimensions/);
   });
