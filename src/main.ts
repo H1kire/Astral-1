@@ -161,7 +161,7 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const mesh=generatePlanetTexture(moon,{textureSize:512}).mesh;
+  const mesh=generatePlanetTexture(moon,{textureSize:256}).mesh;
   mesh.scale.setScalar(moonRadius);
   const orbit=makeOrbit(moon);
   const label=createBodyLabel(moon.name,"label-moon");
