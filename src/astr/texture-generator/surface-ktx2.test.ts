@@ -40,6 +40,9 @@ describe("Basis Universal surface tile encoding", () => {
     ]);
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(8192 * 4096);
     expect(encodeMock).toHaveBeenCalledTimes(8);
+    expect(encodeMock.mock.calls.every(([, options]) => options.isKTX2File === true)).toBe(true);
+    expect(encodeMock.mock.calls[0][1]).toMatchObject({ isUASTC: false, qualityLevel: 128, generateMipmap: true });
+    expect(encodeMock.mock.calls[1][1]).toMatchObject({ isUASTC: true, isNormalMap: false, generateMipmap: true });
     expect(drawImage).toHaveBeenCalledTimes(8);
   });
 
