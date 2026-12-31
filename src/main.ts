@@ -29,8 +29,10 @@ const renderer=new WebGPURenderer({antialias:true,alpha:false});
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
-renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=THREE.VSMShadowMap;
+// Solar-system AU scale makes a single global point-light shadow map too coarse
+// to resolve planetary surfaces (the map spans tens of AU while planets are tiny).
+// Keep direct sunlight and material shading, but do not self-shadow every planet.
+renderer.shadowMap.enabled=false;
 const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
 renderer.setPixelRatio(renderPixelRatio);
 function getSafeRenderSize():{width:number;height:number} {
@@ -56,21 +58,16 @@ labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
 // A restrained hemispheric fill keeps unlit terrain readable without flattening the day/night boundary.
-const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.022);scene.add(ambient);
+const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.045);scene.add(ambient);
 // Solar illumination uses inverse-square attenuation in AU scene coordinates.
 // At 1 AU the light keeps the previous reference intensity; closer/farther
 // bodies now receive correspondingly stronger/weaker direct illumination.
 // The light keeps inverse-square decay; its source intensity is adapted to
 // camera distance so close-up views of outer planets retain readable surfaces.
 const sunLight=new THREE.PointLight(0xfff2df,1.25,0,2);
-sunLight.castShadow=true;
-sunLight.shadow.mapSize.set(2048,2048);
-sunLight.shadow.camera.near=0.00001;
-sunLight.shadow.camera.far=120;
-sunLight.shadow.bias=-0.000001;
-sunLight.shadow.normalBias=0.0000002;
-sunLight.shadow.radius=2;
-sunLight.shadow.autoUpdate=true;
+// A point-light shadow frustum covering the complete AU-scale system cannot
+// resolve a planet's radius and causes severe self-shadowing/black surfaces.
+sunLight.castShadow=false;
 scene.add(sunLight);
 const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new THREE.MeshBasicMaterial({color:0xffd18a,toneMapped:false}));
 sunMesh.frustumCulled=false;
@@ -370,15 +367,6 @@ function update(now:number):void {
   // A small, distance-independent environment fill models unresolved reflected
   // light and keeps the night sides legible; direct sunlight itself still follows
   // inverse-square attenuation through the point light's decay=2.
-  const focusSunDistanceAU=sunMesh.position.length();
-  const shadowFar=Math.max(0.02,focusSunDistanceAU+distance*2.5+0.02);
-  const shadowNear=Math.max(0.00001,shadowFar*0.00001);
-  if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001
-    ||Math.abs(sunLight.shadow.camera.near-shadowNear)>0.00000001){
-    sunLight.shadow.camera.far=shadowFar;
-    sunLight.shadow.camera.near=shadowNear;
-    sunLight.shadow.camera.updateProjectionMatrix();
-  }
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   const viewportHeight=Math.max(1,host.clientHeight);
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
