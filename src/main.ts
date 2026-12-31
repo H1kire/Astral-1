@@ -659,7 +659,13 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);
       }
     }
-    if(!upgraded)upgraded=await upgradePlanetTexture(selected.mesh,selected.body,selected.resolution);
+    let activeResolution=selected.resolution;
+    if(!upgraded){
+      // Legacy CanvasTexture is a compatibility fallback, not the 8K production path.
+      // Keep it at 2K so a failed worker cannot reintroduce a huge main-thread/GPU upload.
+      activeResolution=Math.min(selected.resolution,2048);
+      upgraded=await upgradePlanetTexture(selected.mesh,selected.body,activeResolution);
+    }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
       surfaceGpuBytes.set(selected.body.id,selectedGpuBytes);
@@ -677,8 +683,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       }else if(restored){
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
-      textureUpgradeStatus.textContent=`SURFACE READY · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
-      console.info(`[Astral] Surface texture active at ${selected.resolution}px: ${selected.body.id}`);
+      textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()}`;
+      console.info(`[Astral] Surface texture active at ${activeResolution}px: ${selected.body.id}`);
     }else{
       upgradedSurfaceIds.add(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE UNCHANGED · ${selected.body.id.toUpperCase()}`;
