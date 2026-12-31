@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectPlanetLodLevel, selectPlanetLodLevelForScreenError, selectTileDepth, selectTileDepthForScreenError } from "./index";
+import { sanitizeLodNormals, selectPlanetLodLevel, selectPlanetLodLevelForScreenError, selectTileDepth, selectTileDepthForScreenError } from "./index";
 
 describe("planetary LOD selection", () => {
   it.each([
@@ -68,5 +68,21 @@ describe("screen-space mesh resolution", () => {
 
   it("uses the coarsest level for invalid projection values", () => {
     expect(selectPlanetLodLevelForScreenError(1, Number.NaN, 0)).toBe(0);
+  });
+});
+
+
+describe("streamed LOD normal safety", () => {
+  it("normalizes valid normals and keeps relief direction", () => {
+    const positions = new Float32Array([1, 0, 0, 0, 2, 0]);
+    const normals = sanitizeLodNormals(positions, new Float32Array([0, 3, 0, 0, 0, 4]));
+    expect([...normals]).toEqual([0, 1, 0, 0, 0, 1]);
+  });
+
+  it("repairs zero, non-finite and inward normals using the radial direction", () => {
+    const positions = new Float32Array([2, 0, 0, 0, 3, 0, 0, 0, -4]);
+    const normals = sanitizeLodNormals(positions, new Float32Array([0, 0, 0, Number.NaN, 1, 0, 0, 0, 1]));
+    expect([...normals]).toEqual([1, 0, 0, 0, 1, 0, 0, 0, -1]);
+    for (let i = 0; i < normals.length; i++) expect(Number.isFinite(normals[i])).toBe(true);
   });
 });
