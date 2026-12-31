@@ -41,22 +41,6 @@ function makeTileCanvas(source: HTMLCanvasElement, rect: SurfaceTileRect): HTMLC
 
 let nextWorkerRequestId = 0;
 
-async function encodePairOnMainThread(colorPng: Uint8Array, heightPng: Uint8Array): Promise<{ color: Uint8Array; heightMap: Uint8Array }> {
-  const color = await encodeToKTX2(colorPng, {
-    isUASTC: false,
-    qualityLevel: 128,
-    isKTX2File: true,
-    generateMipmap: true
-  });
-  const heightMap = await encodeToKTX2(heightPng, {
-    isUASTC: true,
-    isKTX2File: true,
-    generateMipmap: true,
-    isNormalMap: false
-  });
-  return { color, heightMap };
-}
-
 /** Reuse one worker for the whole surface so Basis/WASM initialization happens only once. */
 async function encodePairOffThread(
   worker: Worker,
@@ -114,9 +98,10 @@ export async function encodeSurfaceKtx2Tiles(
   }
 
   const encoded: EncodedSurfaceKtx2Tile[] = [];
-  const worker = typeof Worker !== "undefined"
-    ? new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" })
-    : null;
+  if (typeof Worker === "undefined") {
+    throw new Error("KTX2 surface encoding requires Web Worker support; refusing to run Basis encoding on the render thread.");
+  }
+  const worker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
   try {
     for (const rect of rects) {
     const colorTile = makeTileCanvas(colorCanvas, rect);
@@ -124,9 +109,7 @@ export async function encodeSurfaceKtx2Tiles(
     try {
       const colorPng = await canvasToPngBytes(colorTile);
       const heightPng = await canvasToPngBytes(heightTile);
-      const pair = worker
-        ? await encodePairOffThread(worker, colorPng, heightPng)
-        : await encodePairOnMainThread(colorPng, heightPng);
+      const pair = await encodePairOffThread(worker, colorPng, heightPng);
       encoded.push({ ...rect, ...pair });
     } finally {
       colorTile.width = 0;
@@ -136,7 +119,7 @@ export async function encodeSurfaceKtx2Tiles(
     }
   }
   } finally {
-    worker?.terminate();
+    worker.terminate();
   }
   return encoded;
 }
