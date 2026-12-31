@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 
 export function createBodyLabel(name: string, kind = "label-body"): CSS2DObject {
   const element = document.createElement("div");
