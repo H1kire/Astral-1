@@ -1,5 +1,6 @@
 import "../styles.css";
 import * as THREE from "three";
+import { createStarfield } from "./astr/effects/starfield";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
@@ -19,6 +20,8 @@ const menuContent=document.querySelector<HTMLElement>("#nav-content")!;
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color("#070d18");
+const astrStarfield=createStarfield({count:1800,radius:145,brightness:0.8});
+scene.add(astrStarfield);
 const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
 const renderer=new WebGPURenderer({antialias:true,alpha:false});
 const renderPixelRatio=Math.min(window.devicePixelRatio||1,2);
@@ -330,6 +333,7 @@ function update(now:number):void {
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
+  astrStarfield.position.copy(camera.position);
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
