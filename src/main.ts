@@ -304,9 +304,17 @@ function update(now:number):void {
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.copy(sunMesh.position);
-  const shadowFar=Math.max(0.02,sunMesh.position.length()+distance*2.5+0.02);
-  if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001){
+  const focusSunDistanceAU=sunMesh.position.length();
+  // Keep the hemispheric night-side fill proportional to local solar flux.
+  // This prevents a fixed global ambient term from washing out the day/night
+  // contrast on distant planets while retaining a small readable night-side lift.
+  ambient.intensity=0.045/Math.max(1,focusSunDistanceAU*focusSunDistanceAU);
+  const shadowFar=Math.max(0.02,focusSunDistanceAU+distance*2.5+0.02);
+  const shadowNear=Math.max(0.00001,shadowFar*0.00001);
+  if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001
+    ||Math.abs(sunLight.shadow.camera.near-shadowNear)>0.00000001){
     sunLight.shadow.camera.far=shadowFar;
+    sunLight.shadow.camera.near=shadowNear;
     sunLight.shadow.camera.updateProjectionMatrix();
   }
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
