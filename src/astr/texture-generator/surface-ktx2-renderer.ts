@@ -95,8 +95,9 @@ export class Ktx2PlanetSurfaceRenderer {
 
     const ordered = [...tiles].sort((a, b) => a.row - b.row || a.column - b.column);
     const textures: THREE.CompressedTexture[] = [];
+    const materials: THREE.MeshStandardMaterial[] = [];
+    let pendingGeometry: THREE.BufferGeometry | null = null;
     try {
-      const materials: THREE.MeshStandardMaterial[] = [];
       const original = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       if (!(original instanceof THREE.MeshStandardMaterial)) {
         throw new Error("KTX2 planetary surfaces require a MeshStandardMaterial base.");
@@ -133,13 +134,8 @@ export class Ktx2PlanetSurfaceRenderer {
 
       throwIfAborted();
       const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
-      const tiledGeometry = createKtx2TiledGeometry(sourceGeometry);
-      try {
-        throwIfAborted();
-      } catch (error) {
-        tiledGeometry.dispose();
-        throw error;
-      }
+      pendingGeometry = createKtx2TiledGeometry(sourceGeometry);
+      throwIfAborted();
       const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
       const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
       if (previousGeometry) previousGeometry.dispose();
@@ -147,12 +143,14 @@ export class Ktx2PlanetSurfaceRenderer {
 
       mesh.userData.baseSurfaceGeometry ??= sourceGeometry;
       mesh.userData.baseSurfaceMaterial ??= original;
-      mesh.userData.highSurfaceGeometry = tiledGeometry;
+      mesh.userData.highSurfaceGeometry = pendingGeometry;
       mesh.userData.highSurfaceMaterials = materials;
-      mesh.geometry = tiledGeometry;
+      mesh.geometry = pendingGeometry;
       mesh.material = materials;
       mesh.userData.surfaceTextureResolution = Math.max(...ordered.map(tile => tile.width * 2));
     } catch (error) {
+      pendingGeometry?.dispose();
+      for (const material of materials) material.dispose();
       for (const texture of textures) texture.dispose();
       throw error;
     }

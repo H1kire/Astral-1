@@ -732,6 +732,14 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
   }catch(error){
     if(upgradeSignal.aborted||(error instanceof DOMException&&error.name==="AbortError")){
+      // Cancellation can arrive immediately after the renderer commits its GPU
+      // materials. Roll that commit back before reporting the fallback as active.
+      if(downgradePlanetTexture(selected.mesh,selected.body.id,surfaceCache)){
+        console.info(`[Astral] Rolled back a late surface commit after cancellation: ${selected.body.id}.`);
+      }
+      upgradedSurfaceIds.delete(selected.body.id);
+      surfaceGpuBytes.delete(selected.body.id);
+      surfaceGpuLastUsed.delete(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE CANCELED · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface work canceled cleanly: ${selected.body.id}; fallback texture retained.`);
     }else{
