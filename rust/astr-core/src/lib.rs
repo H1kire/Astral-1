@@ -240,6 +240,77 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
     (positions, normals, uvs, indices)
 }
 
+
+fn generate_tile_buffers(face_index: u8, level: u8, tile_x: u8, tile_y: u8, tiles_per_face: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>) {
+    let resolution = [8_u32, 16, 32, 64, 128][level.min(4) as usize];
+    let tiles = (tiles_per_face as u32).clamp(1, 16);
+    let tx = (tile_x as u32).min(tiles - 1);
+    let ty = (tile_y as u32).min(tiles - 1);
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ];
+    let (normal, axis_u, axis_v) = faces[face_index.min(5) as usize];
+    let vertex_count = (resolution + 1) * (resolution + 1);
+    let mut positions = Vec::with_capacity((vertex_count * 3) as usize);
+    let mut normals = Vec::with_capacity((vertex_count * 3) as usize);
+    let mut uvs = Vec::with_capacity((vertex_count * 2) as usize);
+    let mut indices = Vec::with_capacity((resolution * resolution * 6) as usize);
+    for y in 0..=resolution {
+        let v = ((ty as f32 + y as f32 / resolution as f32) / tiles as f32) * 2.0 - 1.0;
+        for x in 0..=resolution {
+            let u = ((tx as f32 + x as f32 / resolution as f32) / tiles as f32) * 2.0 - 1.0;
+            let direction = normalize([
+                normal[0] + axis_u[0] * u + axis_v[0] * v,
+                normal[1] + axis_u[1] * u + axis_v[1] * v,
+                normal[2] + axis_u[2] * u + axis_v[2] * v,
+            ]);
+            let radius = 1.0 + terrain_height(direction, seed, family);
+            positions.extend_from_slice(&[direction[0] * radius, direction[1] * radius, direction[2] * radius]);
+            normals.extend_from_slice(&terrain_normal(direction, seed, family));
+            let longitude = direction[2].atan2(direction[0]) / std::f32::consts::TAU + 0.5;
+            let latitude = direction[1].clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
+            uvs.extend_from_slice(&[longitude, latitude]);
+        }
+    }
+    for y in 0..resolution {
+        for x in 0..resolution {
+            let a = y * (resolution + 1) + x;
+            let b = a + 1;
+            let c = a + resolution + 1;
+            let d = c + 1;
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    // Keep each triangle on one side of the equirectangular longitude seam.
+    for triangle in indices.chunks_exact_mut(3) {
+        let original = [uvs[triangle[0] as usize * 2], uvs[triangle[1] as usize * 2], uvs[triangle[2] as usize * 2]];
+        let mut best = original;
+        let mut best_span = f32::INFINITY;
+        for anchor in 0..3 {
+            let candidate = original.map(|u| u + (original[anchor] - u).round());
+            let min_u = candidate.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_u = candidate.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            if max_u - min_u < best_span { best_span = max_u - min_u; best = candidate; }
+        }
+        for corner in 0..3 {
+            if (best[corner] - original[corner]).abs() > 1e-6 {
+                let source = triangle[corner] as usize;
+                let duplicate = (positions.len() / 3) as u32;
+                positions.extend_from_slice(&positions[source * 3..source * 3 + 3]);
+                normals.extend_from_slice(&normals[source * 3..source * 3 + 3]);
+                uvs.extend_from_slice(&[best[corner], uvs[source * 2 + 1]]);
+                triangle[corner] = duplicate;
+            }
+        }
+    }
+    (positions, normals, uvs, indices)
+}
+
 #[cfg(target_arch = "wasm32")]
 fn set_property(object: &Object, key: &str, value: &JsValue) {
     let _ = Reflect::set(object, &JsValue::from_str(key), value);
@@ -258,6 +329,23 @@ pub fn generate_lod_mesh(level: u8, seed: u32, family: u8) -> JsValue {
     let index_array = Uint32Array::from(indices.as_slice());
     set_property(&object, "positions", position_array.as_ref());
     let uv_array = Float32Array::from(uvs.as_slice());
+    set_property(&object, "normals", normal_array.as_ref());
+    set_property(&object, "uvs", uv_array.as_ref());
+    set_property(&object, "indices", index_array.as_ref());
+    object.into()
+}
+
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn generate_lod_tile(face: u8, level: u8, tile_x: u8, tile_y: u8, tiles_per_face: u8, seed: u32, family: u8) -> JsValue {
+    let (positions, normals, uvs, indices) = generate_tile_buffers(face, level, tile_x, tile_y, tiles_per_face, seed, family.min(4));
+    let object = Object::new();
+    let position_array = Float32Array::from(positions.as_slice());
+    let normal_array = Float32Array::from(normals.as_slice());
+    let uv_array = Float32Array::from(uvs.as_slice());
+    let index_array = Uint32Array::from(indices.as_slice());
+    set_property(&object, "positions", position_array.as_ref());
     set_property(&object, "normals", normal_array.as_ref());
     set_property(&object, "uvs", uv_array.as_ref());
     set_property(&object, "indices", index_array.as_ref());
@@ -314,6 +402,25 @@ mod tests {
             if radial_dot < 0.99999 { has_relief_normal = true; }
         }
         assert!(has_relief_normal, "rocky terrain normals must follow relief gradients");
+    }
+
+
+    #[test]
+    fn lod_tiles_cover_face_and_return_valid_geometry() {
+        let mut total = 0usize;
+        for tile_y in 0..2 {
+            for tile_x in 0..2 {
+                let (positions, normals, uvs, indices) = generate_tile_buffers(0, 1, tile_x, tile_y, 2, 77, 0);
+                assert_eq!(positions.len(), normals.len());
+                assert_eq!(positions.len() / 3 * 2, uvs.len());
+                assert!(indices.iter().all(|index| (*index as usize) < positions.len() / 3));
+                total += positions.len() / 3;
+            }
+        }
+        assert!(total > 0);
+        let (a, _, _, _) = generate_tile_buffers(0, 2, 0, 0, 2, 77, 0);
+        let (b, _, _, _) = generate_tile_buffers(0, 2, 0, 0, 2, 0, 0);
+        assert_ne!(a, b, "tile geometry must depend on its deterministic seed");
     }
 
     #[test]
