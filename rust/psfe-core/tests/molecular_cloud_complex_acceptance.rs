@@ -46,6 +46,8 @@ fn generate_ten_cloud_complex_and_component_population() {
     let mut terrestrial_count=0; let mut terrestrial_with_atmosphere=0; let mut terrestrial_with_secondary=0; let mut earth_mass_range_count=0; let mut earth_mass_range_with_atmosphere=0;
     let mut moon_passports=0; let mut moon_interiors=0; let mut rocky=0; let mut icy=0; let mut moon_atmospheres=0; let mut moon_calibrated_atmospheres=0; let mut planet_atmosphere_calibrations=0; let mut resolved_planet_atmospheres=0; let mut reference_pressure_planets=0; let mut ocean_candidates=0;
     let mut satellite_multiplicity=BTreeMap::<usize,usize>::new();
+    let mut satellite_multiplicity_by_planet_class=BTreeMap::<String,BTreeMap<usize,usize>>::new();
+    let mut satellite_multiplicity_by_planet_mass_earth=BTreeMap::<String,BTreeMap<usize,usize>>::new();
     let mut satellite_radii_m=Vec::<f64>::new();
     let mut satellite_masses_kg=Vec::<f64>::new();
     let mut minimum_pairwise_hill_spacing=f64::INFINITY;
@@ -74,6 +76,14 @@ fn generate_ten_cloud_complex_and_component_population() {
         }
         let class=planet.game_data.get("classification").and_then(|x|x.get("classification")).and_then(Value::as_str).unwrap_or("unclassified").to_owned();
         *classes.entry(class.clone()).or_default()+=1;
+        *satellite_multiplicity_by_planet_class.entry(class.clone()).or_default()
+            .entry(planet.satellite_count).or_default()+=1;
+        let planet_mass_earth=planet.mass_kg/5.9722e24;
+        let mass_bin=if planet_mass_earth<0.1 {"<0.1"}else if planet_mass_earth<1.0 {"0.1-1"}
+            else if planet_mass_earth<10.0 {"1-10"}else if planet_mass_earth<100.0 {"10-100"}
+            else if planet_mass_earth<1_000.0 {"100-1000"}else {">=1000"};
+        *satellite_multiplicity_by_planet_mass_earth.entry(mass_bin.into()).or_default()
+            .entry(planet.satellite_count).or_default()+=1;
         total_planet_mass+=planet.mass_kg;
         let classified_hhe_fraction=planet.game_data.get("classification")
             .and_then(|x|x.get("gasEnvelopeMassFraction")).and_then(Value::as_f64);
@@ -283,6 +293,8 @@ fn generate_ten_cloud_complex_and_component_population() {
     });
     let satellite_system_structure=json!({
         "planetSatelliteMultiplicityCounts":satellite_multiplicity,
+        "satelliteMultiplicityByPlanetClass":satellite_multiplicity_by_planet_class,
+        "satelliteMultiplicityByPlanetMassEarth":satellite_multiplicity_by_planet_mass_earth,
         "maximumSatellitesPerPlanet":maximum_satellites_per_planet,
         "meanSatellitesPerPlanet":result.total_satellite_count as f64/result.total_planet_count.max(1) as f64,
         "minimumPairwiseMutualHillSpacing":if minimum_pairwise_hill_spacing.is_finite(){minimum_pairwise_hill_spacing}else{0.0},
