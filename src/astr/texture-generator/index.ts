@@ -130,12 +130,17 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
       const v = y / (height - 1);
       // Two seamless periodic noise octaves are enough for albedo breakup;
       // expensive 3D fractal noise is reserved for the much smaller vertex set.
-      const broad = noise2D(u * 8, v * 5, seed, 8);
-      const fine = noise2D(u * 32, v * 20, seed + 91, 32);
+      // Giant-planet cloud decks are zonal structures, not pixel-scale noise.
+      // Keep only low-frequency turbulence so the atmosphere shell cannot read as speckling.
+      const broad = gas
+        ? noise2D(u * 3, v * 2, seed, 3)
+        : noise2D(u * 8, v * 5, seed, 8);
+      const fine = gas ? 0 : noise2D(u * 32, v * 20, seed + 91, 32);
       let elevation = broad * 0.76 + fine * 0.24;
       if (gas) {
-        const band = Math.sin(latitude * (family === "gas-giant" ? 31 : 17) + broad * 1.9 + fine * 0.6);
-        elevation = band * 0.62 + broad * 0.28 + fine * 0.1;
+        const bandFrequency = family === "gas-giant" ? 31 : 17;
+        const band = Math.sin(latitude * bandFrequency + broad * 0.38);
+        elevation = band * 0.88 + broad * 0.12;
       }
       const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 0.95), 0, 1);
       const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
@@ -183,8 +188,9 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    side: THREE.FrontSide,
-    uniforms: { atmosphereColor: { value: color }, opacity: { value: family === "gas-giant" ? 0.24 : family === "ice-giant" ? 0.2 : 0.16 } },
+    depthTest: true,
+    side: THREE.BackSide,
+    uniforms: { atmosphereColor: { value: color }, opacity: { value: family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16 } },
     vertexShader: `
       varying vec3 vNormal;
       varying vec3 vViewPosition;
