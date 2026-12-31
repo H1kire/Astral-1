@@ -359,6 +359,7 @@ function update(now:number):void {
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
+  // ASTR uses render time for optical animation; zoom-dependent sizing is evaluated from the live camera/star distance.
   nearestStarGlare.update(
     camera,
     [{position:sunMesh.position,radius:SUN_RADIUS/AU,luminosity:1}],
