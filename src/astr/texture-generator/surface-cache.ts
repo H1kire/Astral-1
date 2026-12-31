@@ -117,8 +117,6 @@ export class CompressedSurfaceCache {
       if (removed) this.bytes -= removed.bytes;
       this.entries.delete(oldestId);
       this.lastUsed.delete(oldestId);
-      // If a decoded copy was retained for a prior restore, it is no longer useful.
-      this.releaseGpu(oldestId);
     }
   }
 }
