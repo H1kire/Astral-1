@@ -501,18 +501,18 @@ async function upgradeHighResolutionTextures():Promise<void> {
   let upgraded=0;
   let processed=0;
   textureUpgradeStatus.textContent=`SURFACE: 0/${candidates.length} · 512PX`;
-  console.info(`[Astral] Surface texture upgrade started: ${candidates.length} bodies eligible for 512px.`);
+  console.info(`[Astral] Surface texture upgrade started: ${candidates.length} bodies eligible for 2048px.`);
   for(const body of candidates){
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
     if(visual&&upgradePlanetTexture(visual.mesh,body)){
       upgraded++;
-      console.info(`[Astral] Surface texture upgraded to 512px: ${body.id}`);
+      console.info(`[Astral] Surface texture upgraded to 2048px: ${body.id}`);
     }
     processed++;
     textureUpgradeStatus.textContent=`SURFACE: ${processed}/${candidates.length} · ${upgraded} UPGRADED`;
     await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }
   textureUpgradeStatus.textContent=`SURFACE READY: ${upgraded}/${candidates.length} · 512PX`;
-  console.info(`[Astral] Surface texture upgrade complete: ${upgraded}/${candidates.length} bodies upgraded to 512px.`);
+  console.info(`[Astral] Surface texture upgrade complete: ${upgraded}/${candidates.length} bodies upgraded to 2048px.`);
 }
 enterGameButton.addEventListener("click",()=>{void start();});

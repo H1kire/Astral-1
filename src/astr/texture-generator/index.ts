@@ -135,7 +135,8 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
       const broad = gas
         ? noise2D(u * 3, v * 2, seed, 3)
         : noise2D(u * 8, v * 5, seed, 8);
-      const fine = gas ? 0 : noise2D(u * 32, v * 20, seed + 91, 32);
+      const detailScale = size / 512;
+      const fine = gas ? 0 : noise2D(u * 32 * detailScale, v * 20 * detailScale, seed + 91, 32 * detailScale);
       let elevation = broad * 0.76 + fine * 0.24;
       if (gas) {
         const bandFrequency = family === "gas-giant" ? 31 : 17;
@@ -204,19 +205,19 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
 
 
 /**
- * Replaces the quick 256px albedo with a 512px texture after the scene is interactive.
+ * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
  * The same seeded procedural recipe is used, so the surface pattern remains stable.
  */
 export function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): boolean {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
-  if (mesh.userData.surfaceTextureResolution >= 512) return false;
-  const highResolution = makeSurfaceTexture(classifySurface(body), hashString(body.id), 512);
+  if (mesh.userData.surfaceTextureResolution >= 2048) return false;
+  const highResolution = makeSurfaceTexture(classifySurface(body), hashString(body.id), 2048);
   const previous = material.map;
   material.map = highResolution;
   if (material instanceof THREE.MeshStandardMaterial) material.emissiveMap = highResolution;
   material.needsUpdate = true;
-  mesh.userData.surfaceTextureResolution = 512;
+  mesh.userData.surfaceTextureResolution = 2048;
   previous?.dispose();
   return true;
 }
