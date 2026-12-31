@@ -75,7 +75,8 @@ sunMesh.frustumCulled=false;
 scene.add(sunMesh);
 const nearestStarGlare=new NearestStarGlare();scene.add(nearestStarGlare.sprite);
 const sunLabel=createBodyLabel("Солнце","label-star");
-sunLabel.position.set(SUN_RADIUS/AU*2.4,SUN_RADIUS/AU*2.2,0);
+// Keep the text outside the compact corona/diffraction footprint.
+sunLabel.position.set(SUN_RADIUS/AU*10,SUN_RADIUS/AU*8,0);
 sunMesh.add(sunLabel);
 let sunLabelWasVisible:boolean|undefined;
 
