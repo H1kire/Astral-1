@@ -12,6 +12,9 @@ import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility,
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
+const textureUpgradeStatus=document.createElement("span");
+textureUpgradeStatus.className="texture-upgrade-status";
+textureUpgradeStatus.textContent="SURFACE: WAITING";
 const startScreen=document.querySelector<HTMLElement>("#start-screen")!;
 const enterGameButton=document.querySelector<HTMLButtonElement>("#enter-game")!;
 const startProgress=document.querySelector<HTMLElement>("#start-progress")!;
@@ -463,6 +466,7 @@ async function start():Promise<void>{
     const backendName=renderer.backend?.constructor?.name??"AUTO";
     const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
     status.innerHTML='<span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE");
+    status.append(textureUpgradeStatus);
     if(lodDebugEnabled)lodDebugOverlay.textContent=[
       "ASTR RENDER DIAGNOSTICS",
       "Backend: "+backendLabel,
@@ -492,12 +496,23 @@ async function start():Promise<void>{
 }
 
 async function upgradeHighResolutionTextures():Promise<void> {
-  // Upgrade one planet per animation frame to avoid a long main-thread texture-build stall.
-  for(const body of allPlanets){
-    if(body.radiusM<1e6)continue;
-    const visual=planetVisuals.get(body.id);
-    if(visual)upgradePlanetTexture(visual.mesh,body);
+  // Upgrade planets and substantial moons one per frame; expose progress in the scene status.
+  const candidates=[...allPlanets,...SATELLITES].filter(body=>body.radiusM>=1e6);
+  let upgraded=0;
+  let processed=0;
+  textureUpgradeStatus.textContent=`SURFACE: 0/${candidates.length} · 512PX`;
+  console.info(`[Astral] Surface texture upgrade started: ${candidates.length} bodies eligible for 512px.`);
+  for(const body of candidates){
+    const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
+    if(visual&&upgradePlanetTexture(visual.mesh,body)){
+      upgraded++;
+      console.info(`[Astral] Surface texture upgraded to 512px: ${body.id}`);
+    }
+    processed++;
+    textureUpgradeStatus.textContent=`SURFACE: ${processed}/${candidates.length} · ${upgraded} UPGRADED`;
     await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }
+  textureUpgradeStatus.textContent=`SURFACE READY: ${upgraded}/${candidates.length} · 512PX`;
+  console.info(`[Astral] Surface texture upgrade complete: ${upgraded}/${candidates.length} bodies upgraded to 512px.`);
 }
 enterGameButton.addEventListener("click",()=>{void start();});

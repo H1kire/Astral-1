@@ -207,15 +207,18 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
  * Replaces the quick 256px albedo with a 512px texture after the scene is interactive.
  * The same seeded procedural recipe is used, so the surface pattern remains stable.
  */
-export function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): void {
+export function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody): boolean {
   const material = mesh.material;
-  if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return;
+  if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
+  if (mesh.userData.surfaceTextureResolution >= 512) return false;
   const highResolution = makeSurfaceTexture(classifySurface(body), hashString(body.id), 512);
   const previous = material.map;
   material.map = highResolution;
   if (material instanceof THREE.MeshStandardMaterial) material.emissiveMap = highResolution;
   material.needsUpdate = true;
+  mesh.userData.surfaceTextureResolution = 512;
   previous?.dispose();
+  return true;
 }
 
 /**
@@ -258,6 +261,7 @@ export function generatePlanetTexture(
     metalness: 0,
   });
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.surfaceTextureResolution = size;
   mesh.scale.setScalar(radius);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
