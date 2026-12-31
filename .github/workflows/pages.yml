@@ -7,6 +7,7 @@ on:
       - "styles.css"
       - "src/main.ts"
       - "src/astr/**"
+      - "rust/astr-core/**"
       - "src/physics.ts"
       - "src/render-visibility.ts"
       - "public/**"
@@ -33,6 +34,7 @@ jobs:
         with:
           version: 'latest'
       - run: cd rust/psfe-core && wasm-pack build --target web --release --out-dir ../../src/formation/wasm/pkg --out-name psfe_core -- --features wasm
+      - run: cd rust/astr-core && wasm-pack build --target web --release --out-dir ../../src/astr/wasm/pkg --out-name astr_core
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm run build
