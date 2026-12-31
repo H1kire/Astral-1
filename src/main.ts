@@ -4,6 +4,7 @@ import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { viewAdjustedStellarIntensity } from "./astr/scene/stellar-lighting";
 import { generatePlanetTexture } from "./astr/texture-generator";
+import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
@@ -82,6 +83,7 @@ const planetVisuals=new Map<string,VisualBody>();
 const satelliteVisuals=new Map<string,VisualSatellite>();
 const allPlanets=[...PLANETS,...DWARF_PLANETS];
 const parentById=new Map<string,OrbitalBody>(allPlanets.map(p=>[p.id,p]));
+const lodBodyEntries:Array<{body:OrbitalBody;mesh:THREE.Mesh;family:ReturnType<typeof generatePlanetTexture>["family"]}>=[];
 const bodyRadius=(b:OrbitalBody)=>b.radiusM/AU;
 function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void {
   // Radii are approximate multiples of each planet's equatorial radius.
@@ -149,7 +151,7 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const mesh=generatePlanetTexture(body).mesh;
+  const generated=generatePlanetTexture(body);const mesh=generated.mesh;lodBodyEntries.push({body,mesh,family:generated.family});
   mesh.scale.setScalar(radius);
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
@@ -161,7 +163,7 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const mesh=generatePlanetTexture(moon,{textureSize:256}).mesh;
+  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh=generated.mesh;lodBodyEntries.push({body:moon,mesh,family:generated.family});
   mesh.scale.setScalar(moonRadius);
   const orbit=makeOrbit(moon);
   const label=createBodyLabel(moon.name,"label-moon");
@@ -185,6 +187,7 @@ const nBodyIndex=new Map(nBodyState.ids!.map((id,index)=>[id,index] as const));
 let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
+let planetLodManager:PlanetLodManager|null=null;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
 let lastSOIPanelId:string|null=null;
 const orbitVisibilityStates=new Map<string,boolean>();
@@ -314,6 +317,21 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
+  // The active high-detail render domain is the nearest star-orbiting planet's
+  // Laplace SOI. All its satellites and ring systems share the same GPU residency.
+  let activePrimarySOI:string|null=null;
+  let activeSOIRadius=Number.POSITIVE_INFINITY;
+  for(const primary of allPlanets){
+    if(primary.parentId!=="sun")continue;
+    const soi=soiById.get(primary.id),visual=planetVisuals.get(primary.id);
+    if(!soi||!visual)continue;
+    const cameraDistanceM=camera.position.distanceTo(visual.mesh.position)*AU;
+    if(cameraDistanceM<=soi.soiRadiusM&&soi.soiRadiusM<activeSOIRadius){
+      activePrimarySOI=primary.id;
+      activeSOIRadius=soi.soiRadiusM;
+    }
+  }
+  planetLodManager?.update(camera.position,activePrimarySOI);
   sunLight.position.copy(sunMesh.position);
   const cameraSunDistanceAU=camera.position.distanceTo(sunMesh.position);
   sunLight.intensity=viewAdjustedStellarIntensity(cameraSunDistanceAU);
@@ -392,7 +410,7 @@ window.addEventListener("resize",()=>{
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{
-  try{await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
+  try{await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
   catch(error){
     status.textContent="ОШИБКА РЕНДЕРЕРА";
     const panel=document.createElement("div");
