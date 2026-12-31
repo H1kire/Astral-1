@@ -35,8 +35,9 @@ export interface Ktx2SurfaceTileData {
 
 /**
  * Compressed CPU-side cache for procedural planetary surfaces.
- * Color and grayscale height maps use high-quality lossy WebP.
- * GPU textures are recreated only while a body is inside its own SOI.
+ * It retains legacy WebP pairs and independent Basis Universal KTX2 tile pairs
+ * under one shared LRU byte budget. GPU textures are recreated only while a
+ * body is inside its own SOI.
  */
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
