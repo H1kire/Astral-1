@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { viewAdjustedStellarIntensity } from "./astr/scene/stellar-lighting";
+import { generatePlanetTexture } from "./astr/texture-generator";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
@@ -148,7 +149,8 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.84,metalness:0}));
+  const mesh=generatePlanetTexture(body).mesh;
+  mesh.scale.setScalar(radius);
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
   const label=createBodyLabel(body.name);
@@ -158,7 +160,9 @@ for(const body of allPlanets){
   scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
 }
 for(const moon of SATELLITES){
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.88,metalness:0}));
+  const moonRadius=bodyRadius(moon);
+  const mesh=generatePlanetTexture(moon,{textureSize:512}).mesh;
+  mesh.scale.setScalar(moonRadius);
   const orbit=makeOrbit(moon);
   const label=createBodyLabel(moon.name,"label-moon");
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);
