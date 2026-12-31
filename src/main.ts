@@ -53,11 +53,14 @@ labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
 // A restrained hemispheric fill keeps unlit terrain readable without flattening the day/night boundary.
-const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.045);scene.add(ambient);
+const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.022);scene.add(ambient);
 // Solar illumination uses inverse-square attenuation in AU scene coordinates.
 // At 1 AU the light keeps the previous reference intensity; closer/farther
 // bodies now receive correspondingly stronger/weaker direct illumination.
-const sunLight=new THREE.PointLight(0xfff2df,1.25,0,2);
+// The scene's distance unit is 1 AU. 127,500 cd gives approximately the
+// solar illuminance at 1 AU; decay=2 then naturally dims the outer planets
+// by the inverse-square law without starving them of direct light.
+const sunLight=new THREE.PointLight(0xfff2df,127500,0,2);
 sunLight.castShadow=true;
 sunLight.shadow.mapSize.set(2048,2048);
 sunLight.shadow.camera.near=0.00001;
@@ -71,7 +74,10 @@ const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new T
 sunMesh.frustumCulled=false;
 scene.add(sunMesh);
 const nearestStarGlare=new NearestStarGlare();scene.add(nearestStarGlare.sprite);
-const sunLabel=createBodyLabel("Солнце","label-star");sunLabel.position.y=SUN_RADIUS/AU*1.8;sunMesh.add(sunLabel);
+const sunLabel=createBodyLabel("Солнце","label-star");
+sunLabel.position.set(SUN_RADIUS/AU*2.4,SUN_RADIUS/AU*2.2,0);
+sunMesh.add(sunLabel);
+let sunLabelWasVisible:boolean|undefined;
 
 interface VisualBody { data:OrbitalBody; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
 interface VisualSatellite { data:Satellite; mesh:THREE.Mesh; orbit:THREE.Line; label:CSS2DObject; rotationAxis:THREE.Quaternion; }
@@ -305,10 +311,9 @@ function update(now:number):void {
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   sunLight.position.copy(sunMesh.position);
   const focusSunDistanceAU=sunMesh.position.length();
-  // Keep the hemispheric night-side fill proportional to local solar flux.
-  // This prevents a fixed global ambient term from washing out the day/night
-  // contrast on distant planets while retaining a small readable night-side lift.
-  ambient.intensity=0.045/Math.max(1,focusSunDistanceAU*focusSunDistanceAU);
+  // A small, distance-independent environment fill models unresolved reflected
+  // light and keeps the night sides legible; direct sunlight itself still follows
+  // inverse-square attenuation through the point light's decay=2.
   const shadowFar=Math.max(0.02,focusSunDistanceAU+distance*2.5+0.02);
   const shadowNear=Math.max(0.00001,shadowFar*0.00001);
   if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001
@@ -317,9 +322,17 @@ function update(now:number):void {
     sunLight.shadow.camera.near=shadowNear;
     sunLight.shadow.camera.updateProjectionMatrix();
   }
-  // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
-  sunLabel.element.style.opacity=labelsVisible?"1":"0";
+  // The Sun name uses the same screen-space visibility and distance fade as
+  // other body labels, rather than being permanently pinned above the flare.
   const viewportHeight=Math.max(1,host.clientHeight);
+  const sunViewDistance=camera.position.distanceTo(sunMesh.position);
+  const sunProjectedRadius=projectedOrbitRadius(SUN_RADIUS/AU,viewportHeight,sunViewDistance);
+  const sunLabelVisibility=projectedOrbitVisibility(sunProjectedRadius,sunLabelWasVisible);
+  sunLabelWasVisible=sunLabelVisibility.visible;
+  const sunLabelOpacity=labelsVisible&&sunLabelVisibility.visible
+    ?sunLabelVisibility.opacity*heliocentricVisibility(sunViewDistance):0;
+  sunLabel.element.style.opacity=String(sunLabelOpacity);
+  // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   const heliocentricFade=focusId==="sun"?1:heliocentricVisibility(distance);
   for(const [id,v] of planetVisuals){
     const sunPosition=bodyWorldPosition("sun",simulatedSeconds).sub(origin);
