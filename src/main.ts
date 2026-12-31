@@ -12,6 +12,9 @@ import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility,
 
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
+const startScreen=document.querySelector<HTMLElement>("#start-screen")!;
+const enterGameButton=document.querySelector<HTMLButtonElement>("#enter-game")!;
+const startProgress=document.querySelector<HTMLElement>("#start-progress")!;
 const clock=document.querySelector<HTMLElement>("#clock")!;
 const speedSelect=document.querySelector<HTMLSelectElement>("#time-scale")!;
 const menuWindow=document.querySelector<HTMLElement>("#menu-window")!;
@@ -442,8 +445,13 @@ window.addEventListener("resize",()=>{
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{
+  enterGameButton.disabled=true;
+  enterGameButton.textContent="ЗАПУСК...";
+  startProgress.textContent="Подготовка графического движка и ресурсов сцены";
+  status.innerHTML='<span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ';
   try{
-    if(lodEnabled){await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
+    if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
+    startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
     await renderer.init();
     const backendName=renderer.backend?.constructor?.name??"AUTO";
     const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
@@ -455,8 +463,12 @@ async function start():Promise<void>{
       "Streamed LOD: "+(lodEnabled?"ON":"OFF (base sphere)")
     ].join("\n");
     requestAnimationFrame(update);
+    startScreen.hidden=true;
   }
   catch(error){
+    enterGameButton.disabled=false;
+    enterGameButton.textContent="ПОВТОРИТЬ ЗАПУСК";
+    startProgress.textContent="Ошибка загрузки: "+(error instanceof Error?error.message:String(error));
     status.textContent="ОШИБКА РЕНДЕРЕРА";
     const panel=document.createElement("div");
     panel.className="renderer-error";
@@ -470,4 +482,4 @@ async function start():Promise<void>{
     console.error("Astral renderer initialization failed",error);
   }
 }
-void start();
+enterGameButton.addEventListener("click",()=>{void start();});
