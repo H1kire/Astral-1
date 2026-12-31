@@ -665,6 +665,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
             restored=true;
           }
         }catch(cacheRestoreError){
+          if(upgradeSignal.aborted)throw cacheRestoreError;
           console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
         }
       }else if(selected.resolution<=2048){

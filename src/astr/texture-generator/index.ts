@@ -216,7 +216,6 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   const image = context.createImageData(canvas.width, canvas.height);
   const height = canvas.height;
   for (let y = 0; y < height; y++) {
-    if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
@@ -291,6 +290,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   const heightRow = heightContext.createImageData(width, 1);
   let sliceStartedAt = performance.now();
   for (let y = 0; y < height; y++) {
+    if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
