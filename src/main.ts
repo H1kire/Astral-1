@@ -147,7 +147,13 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const generated=generatePlanetTexture(body);const mesh=generated.mesh;lodBodyEntries.push({body,mesh,family:generated.family});
+  const generated=generatePlanetTexture(body);const mesh=generated.mesh;
+  if(unlitSurfaceDebug){
+    const source=mesh.material;
+    mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
+    source.dispose();
+  }
+  lodBodyEntries.push({body,mesh,family:generated.family});
   mesh.scale.setScalar(radius);
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
@@ -159,7 +165,13 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh=generated.mesh;lodBodyEntries.push({body:moon,mesh,family:generated.family});
+  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh=generated.mesh;
+  if(unlitSurfaceDebug){
+    const source=mesh.material;
+    mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
+    source.dispose();
+  }
+  lodBodyEntries.push({body:moon,mesh,family:generated.family});
   mesh.scale.setScalar(moonRadius);
   const orbit=makeOrbit(moon);
   const label=createBodyLabel(moon.name,"label-moon");
@@ -184,7 +196,12 @@ let orbitsVisible=true,labelsVisible=true;
 const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
-const lodDebugEnabled=new URLSearchParams(window.location.search).get("lodDebug")==="1";
+const sceneQuery=new URLSearchParams(window.location.search);
+// Keep the proven procedural sphere active by default until streamed LOD has passed visual validation.
+// Opt in to the streamed cube-sphere with ?lod=on; ?lodOff=1 remains a hard override.
+const lodEnabled=sceneQuery.get("lod")==="on"&&sceneQuery.get("lodOff")!=="1";
+const unlitSurfaceDebug=sceneQuery.get("surface")==="unlit";
+const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
 const soiPanel=document.createElement("div");soiPanel.className="soi-panel";soiPanel.setAttribute("aria-live","polite");host.append(soiPanel);
@@ -425,7 +442,20 @@ window.addEventListener("resize",()=>{
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
 async function start():Promise<void>{
-  try{await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);await renderer.init();const backendName=renderer.backend?.constructor?.name??"AUTO";status.innerHTML='<span class="status-dot"></span> THREE.JS · '+(backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND");requestAnimationFrame(update);}
+  try{
+    if(lodEnabled){await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
+    await renderer.init();
+    const backendName=renderer.backend?.constructor?.name??"AUTO";
+    const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
+    status.innerHTML='<span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE");
+    if(lodDebugEnabled)lodDebugOverlay.textContent=[
+      "ASTR RENDER DIAGNOSTICS",
+      "Backend: "+backendLabel,
+      "Surface: "+(unlitSurfaceDebug?"UNLIT / MAP ONLY":"LIT / STANDARD"),
+      "Streamed LOD: "+(lodEnabled?"ON":"OFF (base sphere)")
+    ].join("\n");
+    requestAnimationFrame(update);
+  }
   catch(error){
     status.textContent="ОШИБКА РЕНДЕРЕРА";
     const panel=document.createElement("div");

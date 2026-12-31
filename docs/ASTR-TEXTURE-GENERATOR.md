@@ -8,7 +8,7 @@ The texture generator owns the visible envelope from the rendered surface (or ga
 - Rocky, oceanic and icy bodies use a displaced spherical mesh plus a generated color map. The displacement is visual relief only; it is not a physical crust/mantle model.
 - Gas giants use procedural banded cloud-top coloration on a spherical atmospheric envelope. They do not receive a fictitious solid ground mesh.
 - Ice giants use their own blue/cyan atmospheric palette and band scale.
-- The optional static atmosphere shell uses a view-angle/Fresnel scattering shader. Dynamic clouds, storms, aurorae and weather are explicitly outside this module and belong to the future dynamic-atmosphere module.
+- The optional static atmosphere shell uses a built-in transparent back-face material for a restrained atmospheric limb. It deliberately avoids GLSL `ShaderMaterial`, which is unsupported by `WebGPURenderer` and its WebGL2 fallback. Dynamic clouds, storms, aurorae and weather are explicitly outside this module and belong to the future dynamic-atmosphere module.
 - The module has no imports, fields or callbacks for core, mantle, crust, internal heat or subsurface oceans. Subsurface layers are not rendered or queried.
 
 ## Supported families
@@ -54,7 +54,7 @@ The Rust crate is built separately from PSFE in CI and Pages workflows. This kee
 
 ## Giant-planet atmosphere cleanup
 
-Gas-giant albedo now uses low-frequency zonal band variation rather than the former high-frequency noise octaves. The static atmospheric shell renders only its back-facing limb with depth testing, preventing the transparent shell from washing over or speckling the visible cloud-top disk. Time-varying clouds and storms remain reserved for the future dynamic-atmosphere module.
+Gas-giant albedo now uses low-frequency zonal band variation rather than the former high-frequency noise octaves. The static atmospheric shell uses a built-in back-face material with depth testing, preventing the transparent shell from washing over or speckling the visible cloud-top disk while remaining compatible with WebGPU. Time-varying clouds and storms remain reserved for the future dynamic-atmosphere module.
 
 Relief normals are estimated in Rust from the tangent-space gradient of the procedural height field. This makes mountain-scale relief respond to lighting instead of relying only on silhouette changes. The highest level uses a 128×128 grid per cube face; gas and ice giants keep radial normals and zero solid displacement.
 
