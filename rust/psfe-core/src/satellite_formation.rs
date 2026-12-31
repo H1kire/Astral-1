@@ -616,6 +616,27 @@ mod tests {
     }
 
     #[test]
+    fn low_mass_terrestrial_planet_is_not_forced_to_form_ten_satellites() {
+        let mut input = sample();
+        input.id = "one-hundredth-earth-mass-planet".into();
+        input.parent_mass_kg = 0.01 * 5.9722e24;
+        input.parent_radius_m = 6.371e6 * 0.01_f64.cbrt();
+        input.parent_semi_major_axis_m = 1.495978707e11;
+        input.radial_edges_m = vec![5.0e6, 1.0e7, 2.0e7, 4.0e7, 8.0e7, 1.2e8];
+        input.solid_surface_density_kg_m2 = vec![1.0; 5];
+        input.minimum_satellite_mass_kg = None;
+        input.mutual_hill_spacing_factor = Some(10.0);
+
+        let result = form_satellites_from_circumplanetary_disk(&input).unwrap();
+        assert!(result.satellites.len() < 10,
+            "a 0.01 Earth-mass planet must not receive an artificial ten-moon minimum");
+        assert!(result.candidate_annulus_count <= 5,
+            "candidate formation must be supplied by the actual resolved disk annuli");
+        assert!((result.mass_conservation_error_kg
+            / result.initial_disk_solid_mass_kg.max(1.0)).abs() < 1.0e-12);
+    }
+
+    #[test]
     fn inward_migration_returns_moons_to_ring_reservoir() {
         let mut input = sample();
         input.migration_timescale_seconds = Some(1e4);
