@@ -67,8 +67,8 @@ export class CompressedSurfaceCache {
       height: tile.height,
       column: tile.column,
       row: tile.row,
-      color: new Blob([tile.color], { type: "image/ktx2" }),
-      heightMap: new Blob([tile.heightMap], { type: "image/ktx2" })
+      color: new Blob([tile.color.slice().buffer as ArrayBuffer], { type: "image/ktx2" }),
+      heightMap: new Blob([tile.heightMap.slice().buffer as ArrayBuffer], { type: "image/ktx2" })
     }));
     const bytes = cachedTiles.reduce((sum, tile) => sum + tile.color.size + tile.heightMap.size, 0);
     if (bytes > this.maxBytes) return false;
@@ -202,7 +202,7 @@ export class CompressedSurfaceCache {
   }
 
   private trim(protectedId: string): void {
-    while (this.bytes > this.maxBytes && this.entries.size > 0) {
+    while (this.bytes > this.maxBytes && (this.entries.size + this.ktx2Entries.size) > 0) {
       let oldestId: string | null = null;
       let oldest = Number.POSITIVE_INFINITY;
       for (const id of [...this.entries.keys(), ...this.ktx2Entries.keys()]) {
