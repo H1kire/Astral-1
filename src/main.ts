@@ -439,7 +439,6 @@ function update(now:number):void {
     [...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)],
     now / 1000,
   );
-  void upgradeVisibleSOISurface(now);
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
@@ -476,6 +475,7 @@ async function start():Promise<void>{
     ].join("\n");
     requestAnimationFrame(update);
     startScreen.hidden=true;
+    if(!unlitSurfaceDebug)void upgradeHighResolutionTextures();
   }
   catch(error){
     enterGameButton.disabled=false;
@@ -495,59 +495,24 @@ async function start():Promise<void>{
   }
 }
 
-const upgradedSurfaceIds = new Set<string>();
-let surfaceUpgradeInProgress = false;
-let lastSurfaceUpgradeCheck = 0;
-const cameraForward = new THREE.Vector3();
-const surfaceToBody = new THREE.Vector3();
-
-function getVisibleSOISurface(): { body: OrbitalBody; mesh: THREE.Mesh } | null {
-  camera.getWorldDirection(cameraForward);
-  const viewportHeight = Math.max(1, host.clientHeight);
-  const minProjectedRadiusPx = 24;
-  const candidates: Array<{ body: OrbitalBody; mesh: THREE.Mesh; projectedRadius: number; cameraDistanceM: number }> = [];
-  for (const body of [...allPlanets, ...SATELLITES]) {
-    if (upgradedSurfaceIds.has(body.id)) continue;
-    const soi = soiById.get(body.id);
-    const visual = planetVisuals.get(body.id) ?? satelliteVisuals.get(body.id);
-    if (!soi || !visual) continue;
-    const cameraDistance = camera.position.distanceTo(visual.mesh.position);
-    if (cameraDistance <= 0) continue;
-    const cameraDistanceM = cameraDistance * AU;
-    // A 2K surface is baked only while the camera is physically inside this body's Laplace SOI.
-    if (cameraDistanceM > soi.soiRadiusM) continue;
-    surfaceToBody.copy(visual.mesh.position).sub(camera.position).normalize();
-    // The body must be in front of the camera, not merely somewhere inside its SOI.
-    if (cameraForward.dot(surfaceToBody) < 0.82) continue;
-    const projectedRadius = (body.radiusM / AU) * viewportHeight /
-      (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * cameraDistance);
-    if (projectedRadius < minProjectedRadiusPx) continue;
-    candidates.push({ body, mesh: visual.mesh, projectedRadius, cameraDistanceM });
-  }
-  candidates.sort((a, b) => b.projectedRadius - a.projectedRadius);
-  return candidates.length ? candidates[0] : null;
-}
-
-async function upgradeVisibleSOISurface(now: number): Promise<void> {
-  if (unlitSurfaceDebug || surfaceUpgradeInProgress || now - lastSurfaceUpgradeCheck < 350) return;
-  lastSurfaceUpgradeCheck = now;
-  const candidate = getVisibleSOISurface();
-  if (!candidate) return;
-  surfaceUpgradeInProgress = true;
-  textureUpgradeStatus.textContent = `SURFACE: ${candidate.body.id.toUpperCase()} · 2048PX`;
-  console.info(`[Astral] 2K surface bake started: ${candidate.body.id}; camera inside Laplace SOI, projected radius ${candidate.projectedRadius.toFixed(0)}px.`);
-  try {
-    const upgraded = await upgradePlanetTexture(candidate.mesh, candidate.body);
-    if (upgraded) {
-      upgradedSurfaceIds.add(candidate.body.id);
-      textureUpgradeStatus.textContent = `SURFACE READY: ${upgradedSurfaceIds.size} BODY(IES) · 2048PX`;
-      console.info(`[Astral] 2K surface ready: ${candidate.body.id}.`);
+async function upgradeHighResolutionTextures():Promise<void> {
+  // Upgrade planets and substantial moons one per frame; expose progress in the scene status.
+  const candidates=[...allPlanets,...SATELLITES].filter(body=>body.radiusM>=1e6);
+  let upgraded=0;
+  let processed=0;
+  textureUpgradeStatus.textContent=`SURFACE: 0/${candidates.length} · 512PX`;
+  console.info(`[Astral] Surface texture upgrade started: ${candidates.length} bodies eligible for 2048px.`);
+  for(const body of candidates){
+    const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
+    if(visual&&upgradePlanetTexture(visual.mesh,body)){
+      upgraded++;
+      console.info(`[Astral] Surface texture upgraded to 2048px: ${body.id}`);
     }
-  } catch (error) {
-    textureUpgradeStatus.textContent = `SURFACE ERROR: ${candidate.body.id.toUpperCase()}`;
-    console.error(`[Astral] 2K surface bake failed for ${candidate.body.id}.`, error);
-  } finally {
-    surfaceUpgradeInProgress = false;
+    processed++;
+    textureUpgradeStatus.textContent=`SURFACE: ${processed}/${candidates.length} · ${upgraded} UPGRADED`;
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }
+  textureUpgradeStatus.textContent=`SURFACE READY: ${upgraded}/${candidates.length} · 512PX`;
+  console.info(`[Astral] Surface texture upgrade complete: ${upgraded}/${candidates.length} bodies upgraded to 2048px.`);
 }
 enterGameButton.addEventListener("click",()=>{void start();});

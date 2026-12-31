@@ -229,10 +229,12 @@ async function makeDetailedSurfaceTexture(family: SurfaceFamily, seed: number, s
       for (let x = 0; x < canvas.width; x++) {
         const longitude = (x / canvas.width) * Math.PI * 2;
         const dx = cosLat * Math.cos(longitude), dy = sinLat, dz = cosLat * Math.sin(longitude);
-        const broad = fbm(dx * 3.4, dy * 3.4, dz * 3.4, seed, 5);
-        const medium = fbm(dx * 15, dy * 15, dz * 15, seed + 71, 4);
-        const fine = fbm(dx * 64, dy * 64, dz * 64, seed + 149, 3);
-        const micro = fbm(dx * 190, dy * 190, dz * 190, seed + 307, 2);
+        // Four spherical noise bands give continents, regional terrain, fine relief and micro-detail.
+        // A single 3D lattice sample per band is much cheaper than nested FBM at 2K.
+        const broad = noise3(dx * 3.4, dy * 3.4, dz * 3.4, seed);
+        const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
+        const fine = noise3(dx * 64, dy * 64, dz * 64, seed + 149);
+        const micro = noise3(dx * 190, dy * 190, dz * 190, seed + 307);
         let elevation = broad * 0.48 + medium * 0.27 + fine * 0.17 + micro * 0.08;
         if (gas) {
           const bandFrequency = family === "gas-giant" ? 31 : 17;
@@ -290,7 +292,11 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody):
   const highResolution = await makeDetailedSurfaceTexture(classifySurface(body), hashString(body.id), 2048);
   const previous = material.map;
   material.map = highResolution;
-  if (material instanceof THREE.MeshStandardMaterial) material.emissiveMap = highResolution;
+  if (material instanceof THREE.MeshStandardMaterial) {
+    material.emissiveMap = highResolution;
+    material.bumpMap = highResolution;
+    material.bumpScale = body.massKg > 8e25 ? 0.0008 : 0.004;
+  }
   material.needsUpdate = true;
   mesh.userData.surfaceTextureResolution = 2048;
   previous?.dispose();
