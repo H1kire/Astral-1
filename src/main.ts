@@ -52,8 +52,8 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-const ambient=new THREE.HemisphereLight(0x182333,0x000000,0.008);scene.add(ambient);
-const sunLight=new THREE.PointLight(0xfff2df,127500,0,2);
+const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.035);scene.add(ambient);
+const sunLight=new THREE.PointLight(0xfff2df,0.35,0,2);
 sunLight.castShadow=true;
 sunLight.shadow.mapSize.set(2048,2048);
 sunLight.shadow.camera.near=0.00001;
@@ -298,7 +298,7 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
-  sunLight.position.copy(origin).multiplyScalar(-1);
+  sunLight.position.copy(origin).multiplyScalar(-1);\n  // Exposure compensation follows the camera focus while preserving inverse-square falloff\n  // between the star and every body. This prevents distant focused planets from clipping to white\n  // and keeps their night sides from collapsing to featureless black.\n  const focusSunDistanceAU=Math.max(1,origin.length());\n  sunLight.intensity=0.35*Math.min(2500,focusSunDistanceAU*focusSunDistanceAU);
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   sunLabel.element.style.opacity=labelsVisible?"1":"0";
   const viewportHeight=Math.max(1,host.clientHeight);
