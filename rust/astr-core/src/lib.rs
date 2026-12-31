@@ -301,9 +301,12 @@ fn generate_tile_buffers(face_index: u8, level: u8, tile_x: u8, tile_y: u8, tile
             if (best[corner] - original[corner]).abs() > 1e-6 {
                 let source = triangle[corner] as usize;
                 let duplicate = (positions.len() / 3) as u32;
-                positions.extend_from_slice(&positions[source * 3..source * 3 + 3]);
-                normals.extend_from_slice(&normals[source * 3..source * 3 + 3]);
-                uvs.extend_from_slice(&[best[corner], uvs[source * 2 + 1]]);
+                let p = [positions[source * 3], positions[source * 3 + 1], positions[source * 3 + 2]];
+                let n = [normals[source * 3], normals[source * 3 + 1], normals[source * 3 + 2]];
+                let v = uvs[source * 2 + 1];
+                positions.extend_from_slice(&p);
+                normals.extend_from_slice(&n);
+                uvs.extend_from_slice(&[best[corner], v]);
                 triangle[corner] = duplicate;
             }
         }
