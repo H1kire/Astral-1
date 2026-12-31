@@ -27,6 +27,7 @@ interface LodEntry {
   cache: Map<string, RustLodBuffers>;
   active: boolean;
   requested: Set<string>;
+  desired: Map<string, number>;
 }
 
 interface TileRequest {
@@ -165,6 +166,7 @@ export class PlanetLodManager {
         cache: new Map(),
         active: false,
         requested: new Set(),
+        desired: new Map(),
       });
     }
   }
@@ -197,6 +199,7 @@ export class PlanetLodManager {
             const centerDistance = Math.sqrt(Math.max(0, distanceInRadii * distanceInRadii + 1 - 2 * distanceInRadii * cosine));
             const tileAltitude = Math.max(0, centerDistance - 1);
             const level = selectPlanetLodLevel(tileAltitude);
+            entry.desired.set(key, level);
             const current = entry.tiles.get(key);
             if (current?.level === level) continue;
             const cacheKey = `${key}@${level}`;
@@ -217,7 +220,7 @@ export class PlanetLodManager {
               }).then((buffers) => {
                 entry.requested.delete(cacheKey);
                 this.rememberTile(entry, cacheKey, buffers);
-                if (entry.active) this.installTile(entry, key, level, buffers);
+                if (entry.active && entry.desired.get(key) === level) this.installTile(entry, key, level, buffers);
               }).catch((error: unknown) => {
                 entry.requested.delete(cacheKey);
                 console.error("ASTR tile generation failed:", error);
@@ -280,6 +283,7 @@ export class PlanetLodManager {
   private releaseGpuTiles(entry: LodEntry): void {
     if (!entry.active && entry.tiles.size === 0) return;
     entry.active = false;
+    entry.desired.clear();
     entry.material.visible = true;
     for (const tile of entry.tiles.values()) {
       entry.mesh.remove(tile.mesh);
