@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { OrbitalBody } from "../../physics";
-import type { CompressedSurfaceCache } from "./surface-cache";
+import type { CompressedSurfaceCache, Ktx2SurfaceTileData } from "./surface-cache";
+import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
@@ -325,6 +326,31 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
     color: makeCanvasTexture(colorCanvas, true),
     height: makeCanvasTexture(heightCanvas, false)
   };
+}
+
+/**
+ * Generates and encodes a high-resolution surface as four independent KTX2 tiles.
+ * The temporary full-size canvases are released after encoding; the renderer only
+ * receives compressed tile payloads and never uploads the oversized source canvas.
+ */
+export async function generateKtx2PlanetSurface(
+  body: OrbitalBody,
+  resolution = 8192
+): Promise<Ktx2SurfaceTileData[]> {
+  const safeResolution = Math.min(resolution, 8192);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution);
+  const colorCanvas = detailed.color.image as HTMLCanvasElement;
+  const heightCanvas = detailed.height.image as HTMLCanvasElement;
+  try {
+    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas);
+  } finally {
+    detailed.color.dispose();
+    detailed.height.dispose();
+    colorCanvas.width = 0;
+    colorCanvas.height = 0;
+    heightCanvas.width = 0;
+    heightCanvas.height = 0;
+  }
 }
 
 /**
