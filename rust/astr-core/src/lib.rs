@@ -116,7 +116,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     [v[0] / length, v[1] / length, v[2] / length]
 }
 
-fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Vec<u32>) {
+fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>) {
     // Cube-sphere topology avoids the severe polar stretching of a UV sphere.
     // A single uniform level per body has crack-free edges between its six faces.
     let resolution = [8_u32, 16, 32, 64, 96][level.min(4) as usize];
@@ -167,7 +167,7 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
             }
         }
     }
-    (positions, normals, indices)
+    (positions, normals, uvs, indices)
 }
 
 fn set_property(object: &Object, key: &str, value: &JsValue) {
@@ -179,13 +179,15 @@ pub fn abi_version() -> u32 { ASTR_ABI_VERSION }
 
 #[wasm_bindgen]
 pub fn generate_lod_mesh(level: u8, seed: u32, family: u8) -> JsValue {
-    let (positions, normals, indices) = generate_buffers(level, seed, family.min(4));
+    let (positions, normals, uvs, indices) = generate_buffers(level, seed, family.min(4));
     let object = Object::new();
     let position_array = Float32Array::from(positions.as_slice());
     let normal_array = Float32Array::from(normals.as_slice());
     let index_array = Uint32Array::from(indices.as_slice());
     set_property(&object, "positions", position_array.as_ref());
+    let uv_array = Float32Array::from(uvs.as_slice());
     set_property(&object, "normals", normal_array.as_ref());
+    set_property(&object, "uvs", uv_array.as_ref());
     set_property(&object, "indices", index_array.as_ref());
     object.into()
 }
@@ -204,11 +206,13 @@ mod tests {
 
     #[test]
     fn lod_mesh_is_deterministic_and_has_valid_cube_sphere_topology() {
-        let (positions_a, normals_a, indices_a) = generate_buffers(2, 12345, 1);
-        let (positions_b, normals_b, indices_b) = generate_buffers(2, 12345, 1);
+        let (positions_a, normals_a, uvs_a, indices_a) = generate_buffers(2, 12345, 1);
+        let (positions_b, normals_b, uvs_b, indices_b) = generate_buffers(2, 12345, 1);
         assert_eq!(positions_a, positions_b);
         assert_eq!(normals_a, normals_b);
+        assert_eq!(uvs_a, uvs_b);
         assert_eq!(indices_a, indices_b);
+        assert_eq!(uvs_a.len(), positions_a.len() / 3 * 2);
         assert_eq!(positions_a.len() % 3, 0);
         assert_eq!(normals_a.len(), positions_a.len());
         assert!(indices_a.iter().all(|index| (*index as usize) < positions_a.len() / 3));
@@ -217,7 +221,7 @@ mod tests {
 
     #[test]
     fn gas_giant_cloud_top_mesh_has_no_solid_terrain_displacement() {
-        let (positions, _, _) = generate_buffers(1, 9876, 3);
+        let (positions, _, _, _) = generate_buffers(1, 9876, 3);
         for vertex in positions.chunks_exact(3) {
             let radius = (vertex[0] * vertex[0] + vertex[1] * vertex[1] + vertex[2] * vertex[2]).sqrt();
             assert!((radius - 1.0).abs() < 1e-6);
