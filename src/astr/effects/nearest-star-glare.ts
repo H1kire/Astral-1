@@ -11,6 +11,7 @@ interface FlareLayer {
   material: THREE.SpriteMaterial;
   pixels: number;
   opacity: number;
+  phase: number;
 }
 
 function radialTexture(size: number, stops: readonly [number, string][]): THREE.CanvasTexture {
@@ -107,11 +108,11 @@ export class NearestStarGlare {
 
   constructor() {
     this.sprite.name = "ASTR.NearestStarSunflare";
-    this.addLayer(makeHaloTexture(), 210, 0.9);
-    this.addLayer(makeDiffractionTexture(), 360, 0.62);
-    this.addLayer(makeLensRingTexture(), 270, 0.42);
-    for (const [pixels, opacity] of [[86, 0.34], [58, 0.24], [112, 0.16], [44, 0.2]] as const) {
-      this.addLayer(makeGhostTexture(), pixels, opacity, true);
+    this.addLayer(makeHaloTexture(), 210, 0.9, false, 0.2);
+    this.addLayer(makeDiffractionTexture(), 360, 0.62, false, 0);
+    this.addLayer(makeLensRingTexture(), 270, 0.42, false, -0.12);
+    for (const [pixels, opacity, phase] of [[86, 0.34, 0.4], [58, 0.24, 1.2], [112, 0.16, 2.1], [44, 0.2, 2.8]] as const) {
+      this.addLayer(makeGhostTexture(), pixels, opacity, true, phase);
     }
     this.sprite.visible = false;
   }
@@ -132,6 +133,7 @@ export class NearestStarGlare {
     stars: readonly LuminousBody[],
     viewportHeight: number,
     occluders: readonly THREE.Object3D[] = [],
+    timeSeconds = 0,
   ): void {
     this.sprite.visible = false;
     if (stars.length === 0 || viewportHeight <= 0) return;
@@ -169,9 +171,13 @@ export class NearestStarGlare {
     for (let i = 0; i < this.layers.length; i++) {
       const layer = this.layers[i];
       layer.sprite.position.set(0, 0, 0);
-      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels);
-      layer.material.rotation = i === 1 ? 0.08 : 0;
-      layer.material.opacity = layer.opacity * strength;
+      const pulse = 1 + 0.035 * Math.sin(timeSeconds * 0.73 + layer.phase)
+        + 0.018 * Math.sin(timeSeconds * 1.91 + layer.phase * 2.3);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * pulse);
+      layer.material.rotation = i === 1
+        ? 0.08 + timeSeconds * 0.018
+        : i === 2 ? Math.sin(timeSeconds * 0.11) * 0.035 : 0;
+      layer.material.opacity = layer.opacity * strength * pulse;
     }
     const ghostFactors = [-0.42, 0.28, 0.72, 1.18];
     for (let i = 0; i < this.ghosts.length; i++) {
@@ -180,8 +186,9 @@ export class NearestStarGlare {
         -this.projected.x * factor, -this.projected.y * factor, this.projected.z,
       ).unproject(camera);
       layer.sprite.position.copy(ghostWorld).sub(this.sprite.position);
-      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels);
-      layer.material.opacity = layer.opacity * strength;
+      const shimmer = 0.9 + 0.1 * Math.sin(timeSeconds * 0.48 + layer.phase);
+      layer.sprite.scale.setScalar(worldPerPixel * layer.pixels * shimmer);
+      layer.material.opacity = layer.opacity * strength * shimmer;
     }
     this.sprite.visible = strength > 0.001;
   }
