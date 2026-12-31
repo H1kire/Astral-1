@@ -77,7 +77,8 @@ export class NearestStarGlare {
       return;
     }
 
-    this.sprite.position.copy(nearest.position);
+    const towardCamera = cameraPosition.sub(nearest.position).normalize();
+    this.sprite.position.copy(nearest.position).addScaledVector(towardCamera, nearest.radius * 1.15);
     const worldHeight = 2 * nearestDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const haloWorldSize = worldHeight * (112 / viewportHeight);
     const physicalDiscSize = nearest.radius * 3.2;
