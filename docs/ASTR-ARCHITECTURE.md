@@ -1,0 +1,57 @@
+# ASTR — Astral Scene & Rendering
+
+Status: initial architecture baseline (work in progress).
+
+## Responsibilities
+
+ASTR owns presentation only: scene construction, rendering orchestration, camera presentation, lighting, materials, visual effects, atmospheric appearance, clouds, rings, space background, LOD and GPU resource lifetime.
+
+ASTR does not calculate physical formation or evolution. It does not import PSFE, read PSFE internals, or depend on PSFE crate types. Physical data may later arrive through a versioned, renderer-neutral scene description owned by the application boundary.
+
+## Rendering decision
+
+- Three.js remains the current rendering facade and WebGPU backend.
+- WebGPU is the preferred backend; the existing Three.js backend selection keeps a WebGL2 fallback.
+- WGSL is the target language for custom WebGPU shaders when a custom shader is justified.
+- Rust/WASM owns deterministic effect calculations, validation, effect configuration and renderer-neutral preparation. GPU shaders perform massively parallel rendering work.
+- Do not replace the existing renderer or introduce a second graphics API until an audited requirement demonstrates a measurable benefit.
+
+This avoids a costly renderer migration and lets ASTR be introduced incrementally without breaking the current scene.
+
+## Module layout
+
+- rust/astr-core: Rust/WASM ABI, effect configuration and deterministic graphics-side calculations.
+- src/astr/bridge: future WASM loading and lifecycle boundary.
+- src/astr/scene: scene graph and render-neutral scene contracts.
+- src/astr/renderer: Three.js WebGPU/WebGL2 backend adapter.
+- src/astr/effects: visual effects, beginning with the procedural starfield.
+- src/astr/materials: material contracts and resource handles.
+- src/astr/textures: future texture resource pipeline; no procedural texture generator yet.
+- src/astr/atmosphere, clouds, rings, terrain, space, lod: staged visual subsystems.
+
+## Dependency rules
+
+1. The game application may call ASTR through its public facade.
+2. ASTR may use renderer-neutral scene data supplied by the application.
+3. ASTR must not import PSFE or its Rust crate.
+4. PSFE must not import ASTR.
+5. The application is the only integration point between physical output and visual representation.
+6. No visual effect may mutate physical simulation state.
+
+## Resource and texture groundwork
+
+Texture generation is deferred. The material/texture boundary will use stable resource identifiers, explicit color-space and sampler metadata, asynchronous loading, disposal ownership, and cache keys. This allows a future generator to produce assets without changing consumers.
+
+## Initial effect sequence
+
+1. Procedural starfield and background composition.
+2. Star glow and bloom, with GPU capability-aware quality levels.
+3. Planetary atmospheric rim/scattering.
+4. Volumetric-looking cloud layers and cloud shadows.
+5. Ring shading and shadow interaction.
+6. Nebulae, dust and distant stellar populations.
+7. LOD, batching, GPU memory budgets and quality presets.
+
+## Quality and compatibility
+
+The WebGL2 fallback must remain functional. Effects must declare capability requirements and provide a reduced-cost fallback rather than preventing the scene from starting. Physical coordinates remain untouched; presentation scaling belongs to the renderer boundary.
