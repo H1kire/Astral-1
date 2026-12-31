@@ -346,6 +346,7 @@ function update(now:number):void {
     [{position:sunMesh.position,radius:SUN_RADIUS/AU,luminosity:1}],
     Math.max(1,host.clientHeight),
     [...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)],
+    now / 1000,
   );
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
