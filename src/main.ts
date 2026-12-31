@@ -112,9 +112,10 @@ function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void 
   for(let i=0;i<bands.length;i++){
     const band=bands[i];
     const ring=new THREE.Mesh(
-      new THREE.RingGeometry(radius*band.inner,radius*band.outer,192),
+      new THREE.RingGeometry(radius*band.inner,radius*band.outer,48),
       new THREE.MeshStandardMaterial({color:band.color,roughness:.92,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false})
     );
+    ring.userData.ringLod={innerRadius:radius*band.inner,outerRadius:radius*band.outer,baseGeometry:ring.geometry,highGeometry:null as THREE.BufferGeometry|null};
     // RingGeometry lies in XY; rotate it into the planet's equatorial XZ plane.
     // It is a child of the tilted planet, so the complete ring plane follows the true spin axis.
     ring.rotation.x=-Math.PI/2;
@@ -332,6 +333,22 @@ function update(now:number):void {
     }
   }
   planetLodManager?.update(camera.position,activePrimarySOI);
+  // Ring systems keep a light far-view mesh; detailed annuli are GPU-resident
+  // only while the camera is inside that planet's SOI and return to CPU cache on exit.
+  for(const [planetId,visual] of planetVisuals){
+    const ringDetailActive=planetId===activePrimarySOI;
+    for(const child of visual.mesh.children){
+      const ringData=child.userData.ringLod as {innerRadius:number;outerRadius:number;baseGeometry:THREE.BufferGeometry;highGeometry:THREE.BufferGeometry|null}|undefined;
+      if(!ringData)continue;
+      if(ringDetailActive){
+        if(!ringData.highGeometry)ringData.highGeometry=new THREE.RingGeometry(ringData.innerRadius,ringData.outerRadius,256);
+        if(child instanceof THREE.Mesh&&child.geometry!==ringData.highGeometry)child.geometry=ringData.highGeometry;
+      }else if(child instanceof THREE.Mesh&&child.geometry!==ringData.baseGeometry){
+        child.geometry=ringData.baseGeometry;
+        ringData.highGeometry?.dispose();
+      }
+    }
+  }
   sunLight.position.copy(sunMesh.position);
   const cameraSunDistanceAU=camera.position.distanceTo(sunMesh.position);
   sunLight.intensity=viewAdjustedStellarIntensity(cameraSunDistanceAU);
