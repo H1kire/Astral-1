@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { classifySurface, type SurfaceFamily } from "./index";
+
+const body = (id: string, massKg: number, radiusM: number) => ({ id, massKg, radiusM });
+
+describe("procedural surface family classification", () => {
+  it.each([
+    ["mercury", 3.3011e23, 2_439_700, "rocky"],
+    ["earth", 5.9722e24, 6_371_008, "oceanic"],
+    ["moon", 7.342e22, 1_737_400, "rocky"],
+    ["europa", 4.8e22, 1_560_800, "icy"],
+    ["jupiter", 1.8982e27, 69_911_000, "gas-giant"],
+    ["saturn", 5.6834e26, 58_232_000, "gas-giant"],
+    ["uranus", 8.681e25, 25_362_000, "ice-giant"],
+    ["neptune", 1.02413e26, 24_622_000, "ice-giant"]
+  ] as [string, number, number, SurfaceFamily][])("classifies %s as %s", (id, mass, radius, expected) => {
+    expect(classifySurface(body(id, mass, radius))).toBe(expected);
+  });
+
+  it("uses physical density and mass for unrecognized bodies", () => {
+    expect(classifySurface(body("unknown-rock", 5.9e24, 6.3e6))).toBe("rocky");
+    expect(classifySurface(body("unknown-ice", 1e22, 2e6))).toBe("icy");
+    expect(classifySurface(body("unknown-gas", 1e27, 7e7))).toBe("gas-giant");
+  });
+});
