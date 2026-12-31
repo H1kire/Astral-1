@@ -1,3 +1,4 @@
+#[cfg(target_arch = "wasm32")]
 use js_sys::{Float32Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::prelude::*;
 
@@ -192,6 +193,7 @@ fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Ve
     (positions, normals, uvs, indices)
 }
 
+#[cfg(target_arch = "wasm32")]
 fn set_property(object: &Object, key: &str, value: &JsValue) {
     let _ = Reflect::set(object, &JsValue::from_str(key), value);
 }
@@ -199,6 +201,7 @@ fn set_property(object: &Object, key: &str, value: &JsValue) {
 #[wasm_bindgen]
 pub fn abi_version() -> u32 { ASTR_ABI_VERSION }
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn generate_lod_mesh(level: u8, seed: u32, family: u8) -> JsValue {
     let (positions, normals, uvs, indices) = generate_buffers(level, seed, family.min(4));
