@@ -75,3 +75,8 @@ A requested tile is deduplicated while generation is in flight. If the camera mo
 Adaptive terrain subdivision now combines the existing camera-to-surface distance thresholds with projected patch diameter in pixels. The renderer passes the live viewport height and camera vertical field of view to the LOD manager, which derives focal length in pixels. Patches that occupy more than the 180 px target are subdivided, subject to the existing maximum depth of three; gas and ice giants remain capped at depth two. This makes detail respond to viewport size and camera projection rather than using a distance-only heuristic.
 
 Within each cube face, neighboring quadtree leaves are balanced so their depths differ by no more than one level. Cube-face seams continue to use Rust-generated inward skirts because their adjacency requires cube-face coordinate transforms. The screen-space target is a patch-selection heuristic, not a claim that the renderer guarantees a fixed geometric pixel-error bound.
+
+
+## Solar illumination and planetary shadow stability
+
+The solar-system scene uses AU-scale coordinates. A single point-light shadow map spanning the full system cannot resolve planetary radii, so enabling its global shadow frustum causes severe self-shadowing and nearly black surfaces. The renderer therefore keeps direct inverse-square solar illumination but disables the undersampled global shadow map. A restrained hemispheric fill is retained to keep unlit terrain legible. Planet-scale shadowing requires a separate local shadow solution (for example, a camera/active-SOI fitted shadow frustum) and must not reuse a tens-of-AU point-light map.
