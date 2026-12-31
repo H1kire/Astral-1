@@ -13,14 +13,18 @@ interface CachedSurface {
  */
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
-  private readonly bitmaps = new Map<string, ImageBitmap[]>();
+  private readonly bitmaps = new Map<string, { images: ImageBitmap[]; bytes: number }>();
   private bytes = 0;
+  private decodedBytes = 0;
   private clock = 0;
   private readonly lastUsed = new Map<string, number>();
 
   constructor(readonly maxBytes = 192 * 1024 * 1024) {}
 
+  /** Compressed Blob bytes retained in RAM. */
   get sizeBytes(): number { return this.bytes; }
+  /** Decoded ImageBitmap bytes retained while restored GPU textures are resident. */
+  get decodedSizeBytes(): number { return this.decodedBytes; }
   get count(): number { return this.entries.size; }
   has(id: string): boolean { return this.entries.has(id); }
 
@@ -63,7 +67,9 @@ export class CompressedSurfaceCache {
       const height = this.makeTexture(heightBitmap, false);
       // A repeated restore must not leave an older decoded pair alive.
       this.releaseGpu(id);
-      this.bitmaps.set(id, [colorBitmap, heightBitmap]);
+      const decodedBytes = (colorBitmap.width * colorBitmap.height + heightBitmap.width * heightBitmap.height) * 4;
+      this.bitmaps.set(id, { images: [colorBitmap, heightBitmap], bytes: decodedBytes });
+      this.decodedBytes += decodedBytes;
       return { color, height };
     } catch (error) {
       colorBitmap?.close();
@@ -73,9 +79,10 @@ export class CompressedSurfaceCache {
   }
 
   releaseGpu(id: string): void {
-    const bitmaps = this.bitmaps.get(id);
-    if (bitmaps) {
-      for (const bitmap of bitmaps) bitmap.close();
+    const decoded = this.bitmaps.get(id);
+    if (decoded) {
+      for (const bitmap of decoded.images) bitmap.close();
+      this.decodedBytes = Math.max(0, this.decodedBytes - decoded.bytes);
       this.bitmaps.delete(id);
     }
   }
