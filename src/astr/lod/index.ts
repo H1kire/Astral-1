@@ -178,6 +178,26 @@ export function selectTileDepthForScreenError(
   return MAX_TREE_DEPTH;
 }
 
+/** Selects mesh resolution so projected grid cells stay near the target pixel size. */
+export function selectPlanetLodLevelForScreenError(
+  centerDistanceInRadii: number,
+  focalLengthPixels: number,
+  tileDepth: number,
+  targetCellPixels = 3.5,
+): number {
+  if (!Number.isFinite(centerDistanceInRadii) || !Number.isFinite(focalLengthPixels)
+    || centerDistanceInRadii <= 0 || focalLengthPixels <= 0 || targetCellPixels <= 0) return 0;
+  const patchRadius = 1.35 / (1 << Math.max(0, Math.min(MAX_TREE_DEPTH, tileDepth)));
+  const projectedDiameter = (2 * patchRadius * focalLengthPixels)
+    / Math.max(centerDistanceInRadii, patchRadius);
+  const baseGridCells = 8;
+  return THREE.MathUtils.clamp(
+    Math.ceil(Math.log2(Math.max(1, projectedDiameter / (baseGridCells * targetCellPixels)))),
+    0,
+    4,
+  );
+}
+
 function tilesShareEdge(a: DesiredTile, b: DesiredTile): boolean {
   if (a.face !== b.face) return false;
   const scaleA = 1 << (MAX_TREE_DEPTH - a.depth);
@@ -394,7 +414,9 @@ export class PlanetLodManager {
       this.collectLeaves(entry, face, depth + 1, x * 2 + 1, y * 2 + 1, distance, cameraDirection, family, focalLengthPixels);
       return;
     }
-    const level = selectPlanetLodLevel(altitude + 0.12 / grid);
+    const distanceLevel = selectPlanetLodLevel(altitude + 0.12 / grid);
+    const screenErrorLevel = selectPlanetLodLevelForScreenError(centerDistance, focalLengthPixels, depth);
+    const level = Math.max(distanceLevel, screenErrorLevel);
     const key = tileKey(face, depth, x, y);
     const cacheKey = `${key}@${level}`;
     entry.desired.set(key, { key, cacheKey, face, depth, x, y, level, priority: Math.max(0, centerDistance - 1) });
