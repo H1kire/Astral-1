@@ -109,6 +109,7 @@ fn terrain_base_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
 }
 
 fn terrain_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
+    if family >= 3 { return 0.0; }
     terrain_base_height(direction, seed, family) + crater_field(direction, seed.wrapping_add(0x51ed), family)
 }
 
