@@ -52,15 +52,15 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-const ambient=new THREE.HemisphereLight(0x26303d,0x000000,0.025);scene.add(ambient);
+const ambient=new THREE.HemisphereLight(0x182333,0x000000,0.008);scene.add(ambient);
 const sunLight=new THREE.PointLight(0xfff2df,127500,0,2);
 sunLight.castShadow=true;
-sunLight.shadow.mapSize.set(1024,1024);
-sunLight.shadow.camera.near=0.001;
+sunLight.shadow.mapSize.set(2048,2048);
+sunLight.shadow.camera.near=0.00001;
 sunLight.shadow.camera.far=120;
-sunLight.shadow.bias=-0.00002;
-sunLight.shadow.normalBias=0.0002;
-sunLight.shadow.radius=3;
+sunLight.shadow.bias=-0.000001;
+sunLight.shadow.normalBias=0.0000002;
+sunLight.shadow.radius=1.5;
 scene.add(sunLight);
 const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new THREE.MeshBasicMaterial({color:0xffd18a,toneMapped:false}));
 sunMesh.frustumCulled=false;
@@ -108,7 +108,7 @@ function addPlanetRings(bodyId:string,radius:number,planetMesh:THREE.Mesh):void 
     // RingGeometry lies in XY; rotate it into the planet's equatorial XZ plane.
     // It is a child of the tilted planet, so the complete ring plane follows the true spin axis.
     ring.rotation.x=-Math.PI/2;
-    ring.renderOrder=2+i;
+    ring.castShadow=true;ring.receiveShadow=true;ring.renderOrder=2+i;
     planetMesh.add(ring);
   }
 }
@@ -341,7 +341,12 @@ function update(now:number):void {
     v.orbit.visible=orbitsVisible&&orbitOpacity>0.001;
   }
   const date=new Date(Date.UTC(2000,0,1,12)+simulatedSeconds*1000);clock.textContent=date.toISOString().replace("T"," ").slice(0,19)+" UTC";
-  nearestStarGlare.update(camera,[{position:sunMesh.position,radius:SUN_RADIUS/AU,luminosity:1}],Math.max(1,host.clientHeight));
+  nearestStarGlare.update(
+    camera,
+    [{position:sunMesh.position,radius:SUN_RADIUS/AU,luminosity:1}],
+    Math.max(1,host.clientHeight),
+    [...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)],
+  );
   renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
