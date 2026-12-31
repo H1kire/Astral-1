@@ -1,9 +1,9 @@
-use serde::{Deserialize, Serialize};
+use js_sys::{Float32Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::prelude::*;
 
-pub const ASTR_ABI_VERSION: u32 = 1;
+pub const ASTR_ABI_VERSION: u32 = 2;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectSettings {
     pub starfield_enabled: bool,
     pub starfield_density: f32,
@@ -30,30 +30,204 @@ fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() { value.clamp(min, max) } else { fallback }
 }
 
+fn hash3(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(374_761_393)
+        .wrapping_add((y as u32).wrapping_mul(668_265_263))
+        .wrapping_add((z as u32).wrapping_mul(2_147_483_647))
+        .wrapping_add(seed);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    ((h ^ (h >> 16)) as f64 / u32::MAX as f64) as f32
+}
+
+fn smooth(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+fn noise3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+    let ix = x.floor() as i32;
+    let iy = y.floor() as i32;
+    let iz = z.floor() as i32;
+    let fx = smooth(x - ix as f32);
+    let fy = smooth(y - iy as f32);
+    let fz = smooth(z - iz as f32);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let a = lerp(hash3(ix, iy, iz, seed), hash3(ix + 1, iy, iz, seed), fx);
+    let b = lerp(hash3(ix, iy + 1, iz, seed), hash3(ix + 1, iy + 1, iz, seed), fx);
+    let c = lerp(hash3(ix, iy, iz + 1, seed), hash3(ix + 1, iy, iz + 1, seed), fx);
+    let d = lerp(hash3(ix, iy + 1, iz + 1, seed), hash3(ix + 1, iy + 1, iz + 1, seed), fx);
+    lerp(lerp(a, b, fy), lerp(c, d, fy), fz) * 2.0 - 1.0
+}
+
+fn fbm(x: f32, y: f32, z: f32, seed: u32, octaves: usize) -> f32 {
+    let mut sum = 0.0;
+    let mut amplitude = 0.5;
+    let mut norm = 0.0;
+    let mut frequency = 1.0;
+    for octave in 0..octaves {
+        sum += noise3(x * frequency, y * frequency, z * frequency, seed.wrapping_add(octave as u32 * 1013)) * amplitude;
+        norm += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2.03;
+    }
+    if norm > 0.0 { sum / norm } else { 0.0 }
+}
+
+#[derive(Clone, Copy)]
+struct Crater { x: f32, y: f32, z: f32, radius: f32, depth: f32 }
+
+fn crater_field(direction: [f32; 3], seed: u32, family: u8) -> f32 {
+    let count = if family == 1 { 56 } else if family == 0 { 32 } else { 14 };
+    let mut value = 0.0_f32;
+    for index in 0..count {
+        let s = seed.wrapping_add(index * 0x9e37_79b9);
+        let z = hash3(index as i32, 17, 3, s) * 2.0 - 1.0;
+        let angle = hash3(index as i32, 29, 7, s) * std::f32::consts::TAU;
+        let radial = (1.0 - z * z).max(0.0).sqrt();
+        let center = [radial * angle.cos(), z, radial * angle.sin()];
+        let dot = (direction[0] * center[0] + direction[1] * center[1] + direction[2] * center[2]).clamp(-1.0, 1.0);
+        let angular_distance = (2.0 * (1.0 - dot)).max(0.0).sqrt();
+        let radius = 0.025 + hash3(index as i32, 41, 11, s) * 0.095;
+        let q = angular_distance / radius;
+        if q < 1.25 {
+            let depth = 0.00045 + hash3(index as i32, 53, 13, s) * 0.0011;
+            if q < 1.0 {
+                let bowl = 1.0 - q * q;
+                value -= depth * bowl * bowl;
+            } else {
+                let rim = (-(q - 1.04).powi(2) / 0.006).exp();
+                value += depth * 0.22 * rim;
+            }
+        }
+    }
+    value
+}
+
+fn terrain_height(direction: [f32; 3], seed: u32, family: u8) -> f32 {
+    if family >= 3 { return 0.0; } // Gas and ice giants have cloud tops, not solid terrain.
+    let broad = fbm(direction[0] * 3.0, direction[1] * 3.0, direction[2] * 3.0, seed, 4);
+    let detail = fbm(direction[0] * 17.0, direction[1] * 17.0, direction[2] * 17.0, seed.wrapping_add(71), 3);
+    let ridge_noise = fbm(direction[0] * 8.0, direction[1] * 8.0, direction[2] * 8.0, seed.wrapping_add(149), 3);
+    let ridges = 1.0 - ridge_noise.abs();
+    let crater = crater_field(direction, seed.wrapping_add(0x51ed), family);
+    let amplitude = match family { 1 => 0.0032, 2 => 0.0008, _ => 0.0022 };
+    amplitude * (broad * 0.55 + detail * 0.18 + (ridges - 0.5) * 0.10) + crater
+}
+
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
+    [v[0] / length, v[1] / length, v[2] / length]
+}
+
+fn generate_buffers(level: u8, seed: u32, family: u8) -> (Vec<f32>, Vec<f32>, Vec<u32>) {
+    // Cube-sphere topology avoids the severe polar stretching of a UV sphere.
+    // A single uniform level per body has crack-free edges between its six faces.
+    let resolution = [8_u32, 16, 32, 64, 96][level.min(4) as usize];
+    let vertices_per_face = (resolution + 1) * (resolution + 1);
+    let mut positions = Vec::with_capacity((vertices_per_face * 18) as usize);
+    let mut normals = Vec::with_capacity((vertices_per_face * 18) as usize);
+    let mut uvs = Vec::with_capacity((vertices_per_face * 12) as usize);
+    let mut indices = Vec::with_capacity((resolution * resolution * 36) as usize);
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ];
+    for (face_index, (normal, axis_u, axis_v)) in faces.iter().enumerate() {
+        let base = (face_index as u32) * vertices_per_face;
+        for y in 0..=resolution {
+            let v = y as f32 / resolution as f32 * 2.0 - 1.0;
+            for x in 0..=resolution {
+                let u = x as f32 / resolution as f32 * 2.0 - 1.0;
+                let cube = [
+                    normal[0] + axis_u[0] * u + axis_v[0] * v,
+                    normal[1] + axis_u[1] * u + axis_v[1] * v,
+                    normal[2] + axis_u[2] * u + axis_v[2] * v,
+                ];
+                let direction = normalize(cube);
+                let height = terrain_height(direction, seed, family);
+                let radius = 1.0 + height;
+                let px = direction[0] * radius;
+                let py = direction[1] * radius;
+                let pz = direction[2] * radius;
+                positions.extend_from_slice(&[px, py, pz]);
+                normals.extend_from_slice(&direction);
+                let longitude = pz.atan2(px) / std::f32::consts::TAU + 0.5;
+                let latitude = py.clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
+                uvs.extend_from_slice(&[longitude, latitude]);
+            }
+        }
+        for y in 0..resolution {
+            for x in 0..resolution {
+                let a = base + y * (resolution + 1) + x;
+                let b = a + 1;
+                let c = a + resolution + 1;
+                let d = c + 1;
+                indices.extend_from_slice(&[a, b, c, b, d, c]);
+            }
+        }
+    }
+    (positions, normals, indices)
+}
+
+fn set_property(object: &Object, key: &str, value: &JsValue) {
+    let _ = Reflect::set(object, &JsValue::from_str(key), value);
+}
+
 #[wasm_bindgen]
 pub fn abi_version() -> u32 { ASTR_ABI_VERSION }
 
 #[wasm_bindgen]
-pub fn default_effect_settings() -> JsValue {
-    serde_wasm_bindgen::to_value(&EffectSettings::default()).expect("default settings serialization")
-}
-
-#[wasm_bindgen]
-pub fn normalize_effect_settings(settings: JsValue) -> Result<JsValue, JsValue> {
-    let parsed: EffectSettings = serde_wasm_bindgen::from_value(settings)
-        .map_err(|error| JsValue::from_str(&format!("Invalid ASTR effect settings: {error}")))?;
-    serde_wasm_bindgen::to_value(&parsed.normalized())
-        .map_err(|error| JsValue::from_str(&format!("Could not serialize ASTR effect settings: {error}")))
+pub fn generate_lod_mesh(level: u8, seed: u32, family: u8) -> JsValue {
+    let (positions, normals, indices) = generate_buffers(level, seed, family.min(4));
+    let object = Object::new();
+    let position_array = Float32Array::from(positions.as_slice());
+    let normal_array = Float32Array::from(normals.as_slice());
+    let index_array = Uint32Array::from(indices.as_slice());
+    set_property(&object, "positions", position_array.as_ref());
+    set_property(&object, "normals", normal_array.as_ref());
+    set_property(&object, "indices", index_array.as_ref());
+    object.into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn settings_are_clamped_and_non_finite_values_use_defaults() {
         let settings = EffectSettings { starfield_enabled: true, starfield_density: f32::INFINITY, starfield_brightness: 9.0, exposure: -1.0 }.normalized();
         assert_eq!(settings.starfield_density, 1.0);
         assert_eq!(settings.starfield_brightness, 3.0);
         assert_eq!(settings.exposure, 0.05);
+    }
+
+    #[test]
+    fn lod_mesh_is_deterministic_and_has_valid_cube_sphere_topology() {
+        let (positions_a, normals_a, indices_a) = generate_buffers(2, 12345, 1);
+        let (positions_b, normals_b, indices_b) = generate_buffers(2, 12345, 1);
+        assert_eq!(positions_a, positions_b);
+        assert_eq!(normals_a, normals_b);
+        assert_eq!(indices_a, indices_b);
+        assert_eq!(positions_a.len() % 3, 0);
+        assert_eq!(normals_a.len(), positions_a.len());
+        assert!(indices_a.iter().all(|index| (*index as usize) < positions_a.len() / 3));
+        assert!(positions_a.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn gas_giant_cloud_top_mesh_has_no_solid_terrain_displacement() {
+        let (positions, _, _) = generate_buffers(1, 9876, 3);
+        for vertex in positions.chunks_exact(3) {
+            let radius = (vertex[0] * vertex[0] + vertex[1] * vertex[1] + vertex[2] * vertex[2]).sqrt();
+            assert!((radius - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn terrain_levels_increase_vertex_density() {
+        let low = generate_buffers(0, 42, 0).0.len();
+        let high = generate_buffers(4, 42, 0).0.len();
+        assert!(high > low * 100);
     }
 }
