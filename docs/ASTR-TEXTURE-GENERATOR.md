@@ -31,7 +31,7 @@ The main scene clamps a focused body's camera distance to at least 32.5 km above
 
 1. Add PSFE-authored biome, mineral, ice, ocean and cloud-top composition fields to the texture input.
 2. Add deterministic multi-scale crater, ridge, dune, tectonic and flow-field generators.
-3. Add LOD tiles / cube-sphere patches for close orbital detail without increasing every body's permanent mesh cost.
+3. Add adaptive cube-sphere tiles / patches for close orbital detail without increasing every body's permanent mesh cost.
 4. Keep time-varying clouds, storms, aurorae and atmospheric circulation in a separate dynamic-atmosphere renderer.
 
 
@@ -57,3 +57,13 @@ The Rust crate is built separately from PSFE in CI and Pages workflows. This kee
 Gas-giant albedo now uses low-frequency zonal band variation rather than the former high-frequency noise octaves. The static atmospheric shell renders only its back-facing limb with depth testing, preventing the transparent shell from washing over or speckling the visible cloud-top disk. Time-varying clouds and storms remain reserved for the future dynamic-atmosphere module.
 
 Relief normals are estimated in Rust from the tangent-space gradient of the procedural height field. This makes mountain-scale relief respond to lighting instead of relying only on silhouette changes. The highest level uses a 128×128 grid per cube face; gas and ice giants keep radial normals and zero solid displacement.
+
+## Camera-local tiled LOD and worker pipeline
+
+The Rust geometry API now exposes `generate_lod_tile`: a cube-face patch is generated from its face index, tile coordinates, tile-grid size, LOD level, body seed and surface family. The six cube faces are split into a 2×2 tile grid (24 patches per body). Each patch independently selects one of five mesh resolutions from the camera-to-patch surface distance, so the camera-facing region receives the highest detail while the far side remains coarse.
+
+Tile generation runs in a dedicated module Web Worker. Rust/WASM initialization and geometry synthesis therefore do not block the animation frame on the main thread. The worker transfers typed-array buffers back to the renderer without copying. Three.js creates the GPU geometry on the main thread.
+
+Tile edges include inward skirts to conceal T-junction cracks when adjacent patches use different LOD levels. The coarse sphere remains visible as a fallback until all 24 patches for a body are ready; then the detailed patches become the visible surface. On SOI exit, tile meshes and their GPU resources are disposed while a bounded 48-entry per-body LRU cache retains CPU buffers in RAM. Re-entry can restore cached patches without rerunning Rust.
+
+A requested tile is deduplicated while generation is in flight. If the camera moves and selects another LOD before a previous request finishes, the stale result is cached but is not allowed to replace the currently desired tile level.
