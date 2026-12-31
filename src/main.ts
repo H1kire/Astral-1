@@ -512,8 +512,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number;resolution:number}>=[];
   for(const body of [...allPlanets,...SATELLITES]){
     if(body.radiusM<1e6||upgradedSurfaceIds.has(body.id))continue;
-    const targetResolution=body.id==="earth"||body.id==="mars"?16384:2048;
-    const minimumProjectedRadius=targetResolution===16384?96:24;
+    const targetResolution=body.id==="earth"||body.id==="mars"?8192:2048;
+    const minimumProjectedRadius=body.id==="earth"||body.id==="mars"?96:24;
     const soi=soiById.get(body.id);
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
     if(!soi||!visual)continue;

@@ -267,9 +267,9 @@ interface DetailedSurfaceTextures {
 async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
-  // 16K is the uploaded texture size; generate its coherent landforms at 8K
-  // and upscale smoothly. This avoids a multi-gigabyte CPU-side pixel buffer.
-  const workingSize = size >= 16384 ? 8192 : size;
+  // Respect the conservative WebGPU 2D texture limit used by the renderer.
+  // Clamp here as a second line of defence even if a caller requests more.
+  const workingSize = Math.min(size, 8192);
   const workingCanvas = document.createElement("canvas");
   workingCanvas.width = workingSize;
   workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
@@ -310,10 +310,10 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
   heightContext.putImageData(heightImage, 0, 0);
 
   let colorCanvas = workingCanvas;
-  if (size !== workingSize) {
+  if (workingSize !== width) {
     colorCanvas = document.createElement("canvas");
-    colorCanvas.width = size;
-    colorCanvas.height = Math.max(2, Math.floor(size / 2));
+    colorCanvas.width = workingSize;
+    colorCanvas.height = Math.max(2, Math.floor(workingSize / 2));
     const colorContext = colorCanvas.getContext("2d");
     if (!colorContext) throw new Error("Canvas 2D context is unavailable for 16K texture assembly.");
     colorContext.imageSmoothingEnabled = true;
@@ -333,8 +333,9 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number): Prom
 export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, resolution = 2048): Promise<boolean> {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
-  if (mesh.userData.surfaceTextureResolution >= resolution) return false;
-  const detailed = await makeDetailedSurfaceTexture(body, resolution);
+  const safeResolution = Math.min(resolution, 8192);
+  if (mesh.userData.surfaceTextureResolution >= safeResolution) return false;
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution);
   const previousMap = material.map;
   const previousBump = material instanceof THREE.MeshStandardMaterial ? material.bumpMap : null;
   material.map = detailed.color;
@@ -344,7 +345,7 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, 
     material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
   }
   material.needsUpdate = true;
-  mesh.userData.surfaceTextureResolution = resolution;
+  mesh.userData.surfaceTextureResolution = safeResolution;
   previousMap?.dispose();
   if (previousBump && previousBump !== previousMap) previousBump.dispose();
   return true;
