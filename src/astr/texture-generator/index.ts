@@ -93,6 +93,23 @@ function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: nu
   return amplitude * (broad * 0.72 + detail * 0.18 + (ridges - 0.5) * 0.1);
 }
 
+function hash2(x: number, y: number, seed: number): number {
+  let h = Math.imul(x | 0, 0x1f123bb5) ^ Math.imul(y | 0, 0x5f356495) ^ seed;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967295;
+}
+
+function noise2D(u: number, v: number, seed: number, horizontalPeriod: number): number {
+  const ix = Math.floor(u), iy = Math.floor(v);
+  const fx = smooth(u - ix), fy = smooth(v - iy);
+  const wrap = (x: number) => ((x % horizontalPeriod) + horizontalPeriod) % horizontalPeriod;
+  const x0 = wrap(ix), x1 = wrap(ix + 1);
+  const a = THREE.MathUtils.lerp(hash2(x0, iy, seed), hash2(x1, iy, seed), fx);
+  const b = THREE.MathUtils.lerp(hash2(x0, iy + 1, seed), hash2(x1, iy + 1, seed), fx);
+  return THREE.MathUtils.lerp(a, b, fy) * 2 - 1;
+}
+
 function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -102,33 +119,45 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
   const image = context.createImageData(canvas.width, canvas.height);
   const palette = PALETTES[family];
   const gas = family === "gas-giant" || family === "ice-giant";
-  for (let y = 0; y < canvas.height; y++) {
-    const latitude = Math.PI * (0.5 - y / (canvas.height - 1));
-    const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+  const low = palette.low, mid = palette.mid, high = palette.high;
+  const ocean = palette.ocean;
+  const height = canvas.height;
+  for (let y = 0; y < height; y++) {
+    const latitude = Math.PI * (0.5 - y / (height - 1));
+    const sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
-      const longitude = 2 * Math.PI * x / canvas.width;
-      const direction = new THREE.Vector3(cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude));
-      const broad = fbm(direction.x * 3.5, direction.y * 3.5, direction.z * 3.5, seed, 5);
-      const fine = fbm(direction.x * 17, direction.y * 17, direction.z * 17, seed + 91, 4);
-      let elevation = broad * 0.7 + fine * 0.3;
+      const u = x / canvas.width;
+      const v = y / (height - 1);
+      // Two seamless periodic noise octaves are enough for albedo breakup;
+      // expensive 3D fractal noise is reserved for the much smaller vertex set.
+      const broad = noise2D(u * 8, v * 5, seed, 8);
+      const fine = noise2D(u * 32, v * 20, seed + 91, 32);
+      let elevation = broad * 0.76 + fine * 0.24;
       if (gas) {
         const band = Math.sin(latitude * (family === "gas-giant" ? 31 : 17) + broad * 1.9 + fine * 0.6);
-        elevation = band * 0.56 + broad * 0.3 + fine * 0.14;
+        elevation = band * 0.62 + broad * 0.28 + fine * 0.1;
       }
       const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 0.95), 0, 1);
-      let color = t < 0.5
-        ? palette.low.clone().lerp(palette.mid, t * 2)
-        : palette.mid.clone().lerp(palette.high, (t - 0.5) * 2);
-      if (family === "oceanic") {
+      const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+      let r = t < 0.5 ? low.r + (mid.r - low.r) * blend : mid.r + (high.r - mid.r) * blend;
+      let g = t < 0.5 ? low.g + (mid.g - low.g) * blend : mid.g + (high.g - mid.g) * blend;
+      let b = t < 0.5 ? low.b + (mid.b - low.b) * blend : mid.b + (high.b - mid.b) * blend;
+      if (family === "oceanic" && ocean) {
         const land = smooth(THREE.MathUtils.clamp((elevation + 0.08) * 3.5, 0, 1));
-        color = palette.ocean!.clone().lerp(color, land);
+        r = ocean.r + (r - ocean.r) * land;
+        g = ocean.g + (g - ocean.g) * land;
+        b = ocean.b + (b - ocean.b) * land;
       }
-      const polar = Math.pow(Math.abs(sinLat), 12);
-      if (family === "icy" || family === "ice-giant") color.lerp(palette.high, polar * 0.28);
+      if (family === "icy" || family === "ice-giant") {
+        const polar = Math.pow(Math.abs(sinLat), 12) * 0.28;
+        r += (high.r - r) * polar;
+        g += (high.g - g) * polar;
+        b += (high.b - b) * polar;
+      }
       const index = (y * canvas.width + x) * 4;
-      image.data[index] = Math.round(color.r * 255);
-      image.data[index + 1] = Math.round(color.g * 255);
-      image.data[index + 2] = Math.round(color.b * 255);
+      image.data[index] = Math.round(r * 255);
+      image.data[index + 1] = Math.round(g * 255);
+      image.data[index + 2] = Math.round(b * 255);
       image.data[index + 3] = 255;
     }
   }
