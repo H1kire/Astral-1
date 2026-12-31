@@ -298,7 +298,12 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
-  sunLight.position.copy(origin).multiplyScalar(-1);\n  // Exposure compensation follows the camera focus while preserving inverse-square falloff\n  // between the star and every body. This prevents distant focused planets from clipping to white\n  // and keeps their night sides from collapsing to featureless black.\n  const focusSunDistanceAU=Math.max(1,origin.length());\n  sunLight.intensity=0.35*Math.min(2500,focusSunDistanceAU*focusSunDistanceAU);
+  sunLight.position.copy(sunMesh.position);
+  const shadowFar=Math.max(0.02,sunMesh.position.length()+distance*2.5+0.02);
+  if(Math.abs(sunLight.shadow.camera.far-shadowFar)>0.001){
+    sunLight.shadow.camera.far=shadowFar;
+    sunLight.shadow.camera.updateProjectionMatrix();
+  }
   // Labels use Cosmo-riders' per-body distance curves; planetary orbit lines share one zoom curve.
   sunLabel.element.style.opacity=labelsVisible?"1":"0";
   const viewportHeight=Math.max(1,host.clientHeight);
