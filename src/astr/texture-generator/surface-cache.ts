@@ -30,9 +30,11 @@ export class CompressedSurfaceCache {
     if (!colorCanvas || !heightCanvas || typeof colorCanvas.toBlob !== "function" ||
         typeof heightCanvas.toBlob !== "function") return false;
 
+    // WebP keeps the CPU cache compact. The height map uses maximum quality to
+    // minimize quantization artifacts in the terrain bump channel.
     const [colorBlob, heightBlob] = await Promise.all([
       this.encode(colorCanvas, "image/webp", 0.9),
-      this.encode(heightCanvas, "image/png")
+      this.encode(heightCanvas, "image/webp", 1)
     ]);
     const bytes = colorBlob.size + heightBlob.size;
     if (bytes > this.maxBytes) return false;
@@ -50,14 +52,24 @@ export class CompressedSurfaceCache {
     const entry = this.entries.get(id);
     if (!entry) return null;
     this.touch(id);
-    const [colorBitmap, heightBitmap] = await Promise.all([
-      createImageBitmap(entry.color),
-      createImageBitmap(entry.height)
-    ]);
-    const color = this.makeTexture(colorBitmap, true);
-    const height = this.makeTexture(heightBitmap, false);
-    this.bitmaps.set(id, [colorBitmap, heightBitmap]);
-    return { color, height };
+    let colorBitmap: ImageBitmap | null = null;
+    let heightBitmap: ImageBitmap | null = null;
+    try {
+      [colorBitmap, heightBitmap] = await Promise.all([
+        createImageBitmap(entry.color),
+        createImageBitmap(entry.height)
+      ]);
+      const color = this.makeTexture(colorBitmap, true);
+      const height = this.makeTexture(heightBitmap, false);
+      // A repeated restore must not leave an older decoded pair alive.
+      this.releaseGpu(id);
+      this.bitmaps.set(id, [colorBitmap, heightBitmap]);
+      return { color, height };
+    } catch (error) {
+      colorBitmap?.close();
+      heightBitmap?.close();
+      throw error;
+    }
   }
 
   releaseGpu(id: string): void {
@@ -105,6 +117,8 @@ export class CompressedSurfaceCache {
       if (removed) this.bytes -= removed.bytes;
       this.entries.delete(oldestId);
       this.lastUsed.delete(oldestId);
+      // If a decoded copy was retained for a prior restore, it is no longer useful.
+      this.releaseGpu(oldestId);
     }
   }
 }
