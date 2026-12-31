@@ -83,8 +83,13 @@ export class Ktx2PlanetSurfaceRenderer {
   async apply(
     mesh: THREE.Mesh,
     tiles: readonly Ktx2SurfaceTileData[],
-    bumpScale: number
+    bumpScale: number,
+    signal?: AbortSignal
   ): Promise<void> {
+    const throwIfAborted = () => {
+      if (signal?.aborted) throw new DOMException("Surface application aborted.", "AbortError");
+    };
+    throwIfAborted();
     if (!this.initialized) throw new Error("KTX2 surface renderer must be initialized after the graphics renderer.");
     if (tiles.length !== TILE_MATERIAL_COUNT) throw new RangeError("A streamed 8K surface must contain exactly four KTX2 tiles.");
 
@@ -106,8 +111,10 @@ export class Ktx2PlanetSurfaceRenderer {
       for (const tile of ordered) {
         const color = await parseKtx2(this.loader, tile.color);
         textures.push(color);
+        throwIfAborted();
         const height = await parseKtx2(this.loader, tile.heightMap);
         textures.push(height);
+        throwIfAborted();
         // Source pixels are already linear RGB values (matching the existing CanvasTexture).
         color.colorSpace = THREE.LinearSRGBColorSpace;
         color.wrapS = THREE.ClampToEdgeWrapping;
@@ -124,8 +131,15 @@ export class Ktx2PlanetSurfaceRenderer {
         materials.push(material);
       }
 
+      throwIfAborted();
       const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
       const tiledGeometry = createKtx2TiledGeometry(sourceGeometry);
+      try {
+        throwIfAborted();
+      } catch (error) {
+        tiledGeometry.dispose();
+        throw error;
+      }
       const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
       const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
       if (previousGeometry) previousGeometry.dispose();

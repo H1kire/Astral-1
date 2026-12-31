@@ -660,7 +660,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id);
           if(cachedTiles){
             const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale);
+            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal);
             if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
             restored=true;
           }
@@ -684,7 +684,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale);
+        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
