@@ -52,8 +52,12 @@ const labels=new CSS2DRenderer();
 labels.setSize(initialRenderSize.width,initialRenderSize.height);
 labels.domElement.className="label-layer";
 host.append(labels.domElement);
-const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.055);scene.add(ambient);
-const sunLight=new THREE.PointLight(0xfff2df,1.25,0,0);
+// A restrained hemispheric fill keeps unlit terrain readable without flattening the day/night boundary.
+const ambient=new THREE.HemisphereLight(0x35465b,0x080a0f,0.045);scene.add(ambient);
+// Solar illumination uses inverse-square attenuation in AU scene coordinates.
+// At 1 AU the light keeps the previous reference intensity; closer/farther
+// bodies now receive correspondingly stronger/weaker direct illumination.
+const sunLight=new THREE.PointLight(0xfff2df,1.25,0,2);
 sunLight.castShadow=true;
 sunLight.shadow.mapSize.set(2048,2048);
 sunLight.shadow.camera.near=0.00001;
@@ -61,6 +65,7 @@ sunLight.shadow.camera.far=120;
 sunLight.shadow.bias=-0.000001;
 sunLight.shadow.normalBias=0.0000002;
 sunLight.shadow.radius=2;
+sunLight.shadow.autoUpdate=true;
 scene.add(sunLight);
 const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS/AU,48,32),new THREE.MeshBasicMaterial({color:0xffd18a,toneMapped:false}));
 sunMesh.frustumCulled=false;
@@ -141,7 +146,7 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.92,metalness:0}));
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(radius,32,24),new THREE.MeshStandardMaterial({color:body.color,roughness:.84,metalness:0}));
   const rotationAxis=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),rotation.axialTiltRad);
   const orbit=makeOrbit(body);
   const label=createBodyLabel(body.name);
@@ -151,7 +156,7 @@ for(const body of allPlanets){
   scene.add(orbit,mesh);planetVisuals.set(body.id,{data:body,mesh,orbit,label,rotationAxis});
 }
 for(const moon of SATELLITES){
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.9}));
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(bodyRadius(moon),20,16),new THREE.MeshStandardMaterial({color:moon.color,roughness:.88,metalness:0}));
   const orbit=makeOrbit(moon);
   const label=createBodyLabel(moon.name,"label-moon");
   label.position.set(0,bodyRadius(moon)*2.2,0);mesh.add(label);
