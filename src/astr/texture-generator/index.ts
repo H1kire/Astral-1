@@ -22,6 +22,7 @@ const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus",
 const OCEAN_IDS = new Set(["earth", "europa", "enceladus"]);
 const GAS_IDS = new Set(["jupiter", "saturn"]);
 const ICE_GIANT_IDS = new Set(["uranus", "neptune"]);
+const ATMOSPHERE_IDS = new Set(["earth", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "titan"]);
 
 function hashString(value: string): number {
   let hash = 2166136261;
@@ -142,9 +143,9 @@ function makeSurfaceTexture(family: SurfaceFamily, seed: number, size: number): 
   return texture;
 }
 
-function makeAtmosphere(radius: number, family: SurfaceFamily): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null {
-  const atmospheric = new Set<SurfaceFamily>(["oceanic", "gas-giant", "ice-giant"]);
-  if (!atmospheric.has(family) && family !== "rocky") return null;
+function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null {
+  const gasFamily = family === "gas-giant" || family === "ice-giant";
+  if (!gasFamily && !ATMOSPHERE_IDS.has(bodyId.toLowerCase())) return null;
   const color = family === "gas-giant" ? new THREE.Color("#e8cda7")
     : family === "ice-giant" ? new THREE.Color("#78c6e2")
     : family === "rocky" ? new THREE.Color("#d39a72") : new THREE.Color("#5b9ed6");
@@ -220,7 +221,7 @@ export function generatePlanetTexture(
   mesh.scale.setScalar(radius);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  const atmosphere = options.atmosphere === false ? null : makeAtmosphere(radius, family);
+  const atmosphere = options.atmosphere === false ? null : makeAtmosphere(1, family, body.id);
   if (atmosphere) mesh.add(atmosphere);
   return { mesh, atmosphere, family, renderDomain: "surface-to-atmosphere-top" };
 }
