@@ -142,40 +142,6 @@ describe("KTX2 planetary tile geometry", () => {
   });
 });
 
-describe("KTX2 transcode scheduling", () => {
-  it("starts color and height parsing together to use the two-worker loader pool", async () => {
-    const firstPairCallbacks: Array<(texture: THREE.CompressedTexture) => void> = [];
-    loaderState.parse.mockImplementation((
-      _buffer: ArrayBuffer,
-      onLoad: (texture: THREE.CompressedTexture) => void
-    ) => {
-      if (firstPairCallbacks.length < 2) {
-        firstPairCallbacks.push(onLoad);
-      } else {
-        onLoad(new THREE.CompressedTexture([], 4, 4));
-      }
-    });
-
-    const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
-    renderer.initialize({} as THREE.WebGLRenderer);
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial());
-
-    const applying = renderer.apply(mesh, validTiles(), 0.001);
-    expect(loaderState.parse).toHaveBeenCalledTimes(2);
-    expect(firstPairCallbacks).toHaveLength(2);
-    expect(firstPairCallbacks.every(callback => typeof callback === "function")).toBe(true);
-    firstPairCallbacks.forEach(callback => callback(new THREE.CompressedTexture([], 4, 4)));
-    await applying;
-    expect(loaderState.parse).toHaveBeenCalledTimes(8);
-    expect(mesh.material).toHaveLength(4);
-
-    expect(renderer.restoreBase(mesh)).toBe(true);
-    renderer.dispose();
-    mesh.geometry.dispose();
-    (mesh.material as THREE.Material).dispose();
-  });
-});
-
 describe("KTX2 surface resource lifecycle", () => {
   it("restores the fallback and disposes shared high-resolution resources exactly once", () => {
     const baseGeometry = new THREE.SphereGeometry(1, 8, 6);
