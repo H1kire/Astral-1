@@ -284,7 +284,7 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
@@ -344,7 +344,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     // Yield after a small CPU time slice. This avoids 4K timer wakeups when
     // several rows fit comfortably into one frame budget on faster machines.
     if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      await new Promise<void>(resolve => setTimeout(resolve, yieldDelayMs));
       if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
       sliceStartedAt = performance.now();
     }
@@ -378,20 +378,19 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
 }
 
 /**
- * Generates and encodes a high-resolution surface as four independent KTX2 tiles.
- * The temporary full-size canvases are released after encoding; the renderer only
- * receives compressed tile payloads and never uploads the oversized source canvas.
+ * Procedural rasterization stage. The returned PNG tiles can be persisted and
+ * encoded later without keeping the two full-size source canvases alive.
  */
-/** Procedural rasterization stage. The returned PNG tiles can be persisted and encoded later. */
 export async function rasterizeKtx2PlanetSurface(
   body: OrbitalBody,
   resolution = 8192,
   signal?: AbortSignal,
-  onProgress?: (progress: SurfaceGenerationProgress) => void
+  onProgress?: (progress: SurfaceGenerationProgress) => void,
+  yieldDelayMs = 0
 ): Promise<RasterizedSurfacePngTile[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {

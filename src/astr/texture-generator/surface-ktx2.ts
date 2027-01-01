@@ -168,6 +168,14 @@ export async function encodeSurfaceKtx2Tiles(
   heightCanvas: HTMLCanvasElement,
   options: SurfaceKtx2Options = {}
 ): Promise<EncodedSurfaceKtx2Tile[]> {
+  if (colorCanvas.width !== heightCanvas.width || colorCanvas.height !== heightCanvas.height) {
+    throw new RangeError("Color and height surfaces must have identical dimensions.");
+  }
+  const tileWidth = options.tileWidth ?? Math.min(4096, Math.max(1, Math.floor(colorCanvas.width / 2)));
+  const tileHeight = options.tileHeight ?? Math.min(2048, Math.max(1, Math.floor(colorCanvas.height / 2)));
+  const maxTilePixels = options.maxTilePixels ?? 12 * 1024 * 1024;
+  if (!Number.isSafeInteger(maxTilePixels) || maxTilePixels <= 0) throw new RangeError("KTX2 maxTilePixels must be a positive safe integer.");
+  if (tileWidth * tileHeight > maxTilePixels) throw new RangeError(`KTX2 tile ${tileWidth}×${tileHeight} exceeds the safe ${maxTilePixels.toLocaleString()} pixel limit.`);
   if (typeof Worker === "undefined") {
     throw new Error("KTX2 surface encoding requires Web Worker support; refusing to rasterize a surface that cannot be encoded.");
   }

@@ -836,6 +836,8 @@ function requestBackgroundSurfaceRasterization(now:number):void{
     return camera.position.distanceTo(ap)-camera.position.distanceTo(bp);
   });
   backgroundRasterizationBusy=true;
+  const backgroundController=new AbortController();
+  backgroundRasterizationController=backgroundController;
   backgroundRasterizationTask=(async()=>{
     if(!await surfaceCache.isPersistentStorageAvailable()){
       backgroundRasterizationStorageAvailable=false;
@@ -843,12 +845,13 @@ function requestBackgroundSurfaceRasterization(now:number):void{
       return;
     }
     for(const body of ordered){
+      if(backgroundController.signal.aborted)return;
       if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
+      if(backgroundController.signal.aborted)return;
       if(await surfaceCache.hasPersistentRasterized(body.id))continue;
-      if(surfaceStreamingTask.isBusy)return;
+      if(backgroundController.signal.aborted||surfaceStreamingTask.isBusy)return;
       const resolution=body.id==="earth"||body.id==="mars"?8192:2048;
-      const controller=new AbortController();
-      backgroundRasterizationController=controller;
+      const controller=backgroundController;
       console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
       let lastBucket=-1;
       try{
@@ -858,7 +861,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
           const bucket=Math.floor(percent/10);
           textureUpgradeStatus.textContent=`SYSTEM RASTER · ${body.id.toUpperCase()} · ${percent}%`;
           if(bucket!==lastBucket){lastBucket=bucket;console.info(`[Astral] Background raster ${body.id}: ${percent}% (${progress.completed}/${progress.total} rows).`);}
-        });
+        },12);
         if(controller.signal.aborted)return;
         const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
         const persisted=await surfaceCache.persistRasterized(body.id,resolution,tiles);
@@ -880,6 +883,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
   })().catch(error=>{
     console.error("[Astral] Background raster queue failed before a tile was committed.",error);
   }).finally(()=>{
+    if(backgroundRasterizationController===backgroundController)backgroundRasterizationController=null;
     backgroundRasterizationBusy=false;
     backgroundRasterizationTask=null;
   });
