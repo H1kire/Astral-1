@@ -411,6 +411,9 @@ export async function restorePlanetTexture(
   }
   if (!cached) return false;
   mesh.userData.baseSurfaceMap ??= material.map;
+  if (material instanceof THREE.MeshStandardMaterial) {
+    mesh.userData.baseSurfaceBumpMap ??= material.bumpMap;
+  }
   mesh.userData.highSurfaceColorMap = cached.color;
   mesh.userData.highSurfaceHeightMap = cached.height;
   material.map = cached.color;
@@ -440,7 +443,7 @@ export function downgradePlanetTexture(mesh: THREE.Mesh, bodyId: string, cache: 
   material.map = baseMap;
   if (material instanceof THREE.MeshStandardMaterial) {
     material.emissiveMap = baseMap;
-    material.bumpMap = null;
+    material.bumpMap = (mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined) ?? null;
   }
   material.needsUpdate = true;
   highColor.dispose();

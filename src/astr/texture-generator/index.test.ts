@@ -1,7 +1,46 @@
-import { describe, expect, it } from "vitest";
-import { classifySurface, type SurfaceFamily } from "./index";
+import * as THREE from "three";
+import { describe, expect, it, vi } from "vitest";
+import { classifySurface, downgradePlanetTexture, type SurfaceFamily } from "./index";
+import { CompressedSurfaceCache } from "./surface-cache";
 
 const body = (id: string, massKg: number, radiusM: number) => ({ id, massKg, radiusM });
+
+describe("legacy surface downgrade", () => {
+  it("restores the original fallback albedo and bump maps and disposes only high-resolution maps", () => {
+    const geometry = new THREE.SphereGeometry(1, 8, 6);
+    const baseMap = new THREE.Texture();
+    const baseBumpMap = new THREE.Texture();
+    const highColorMap = new THREE.Texture();
+    const highHeightMap = new THREE.Texture();
+    const highColorDispose = vi.spyOn(highColorMap, "dispose");
+    const highHeightDispose = vi.spyOn(highHeightMap, "dispose");
+    const material = new THREE.MeshStandardMaterial({ map: highColorMap, bumpMap: highHeightMap });
+    material.emissiveMap = highColorMap;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.baseSurfaceMap = baseMap;
+    mesh.userData.baseSurfaceBumpMap = baseBumpMap;
+    mesh.userData.highSurfaceColorMap = highColorMap;
+    mesh.userData.highSurfaceHeightMap = highHeightMap;
+    mesh.userData.surfaceTextureResolution = 8192;
+    const cache = new CompressedSurfaceCache(64);
+
+    expect(downgradePlanetTexture(mesh, "earth", cache)).toBe(true);
+    expect(material.map).toBe(baseMap);
+    expect(material.emissiveMap).toBe(baseMap);
+    expect(material.bumpMap).toBe(baseBumpMap);
+    expect(highColorDispose).toHaveBeenCalledTimes(1);
+    expect(highHeightDispose).toHaveBeenCalledTimes(1);
+    expect(mesh.userData.highSurfaceColorMap).toBeUndefined();
+    expect(mesh.userData.highSurfaceHeightMap).toBeUndefined();
+    expect(mesh.userData.surfaceTextureResolution).toBe(256);
+    expect(downgradePlanetTexture(mesh, "earth", cache)).toBe(false);
+
+    geometry.dispose();
+    material.dispose();
+    baseMap.dispose();
+    baseBumpMap.dispose();
+  });
+});
 
 describe("procedural surface family classification", () => {
   it.each([
