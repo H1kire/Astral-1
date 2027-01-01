@@ -7,6 +7,7 @@ const validState: AstralGameState = {
   savedAt: 1,
   simulatedSeconds: 42,
   timeScale: 1,
+  nBody: { ids: ["sun"], masses: [1.9e30], positions: [[0, 0, 0]], velocities: [[0, 0, 0]] },
   camera: { yaw: 0.7, pitch: 1.1, distance: 38, target: [0, 0, 0], focusId: "earth" },
   orbitsVisible: true,
   labelsVisible: true
