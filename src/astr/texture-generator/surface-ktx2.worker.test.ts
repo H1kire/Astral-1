@@ -8,8 +8,8 @@ import "./surface-ktx2.worker";
 type WorkerScopeForTest = {
   onmessage: ((event: MessageEvent<{
     id: number;
-    colorPng: ArrayBuffer;
-    heightPng: ArrayBuffer;
+    kind: "color" | "height";
+    png: ArrayBuffer;
   }>) => Promise<void>) | null;
 };
 
@@ -20,7 +20,7 @@ describe("Basis KTX2 worker color and orientation contract", () => {
     encoderState.encode.mockReset();
   });
 
-  it("encodes canvas-origin tiles bottom-up with linear transfer metadata", async () => {
+  it("encodes color and height independently with the correct KTX2 metadata", async () => {
     encoderState.encode
       .mockImplementationOnce(async () => new Uint8Array([1, 2, 3]))
       .mockImplementationOnce(async () => new Uint8Array([4, 5, 6]));
@@ -30,11 +30,10 @@ describe("Basis KTX2 worker color and orientation contract", () => {
     const scope = globalThis as unknown as WorkerScopeForTest;
     expect(scope.onmessage).toBeTypeOf("function");
     await scope.onmessage!({
-      data: {
-        id: 42,
-        colorPng: new Uint8Array([7]).buffer,
-        heightPng: new Uint8Array([8]).buffer
-      }
+      data: { id: 42, kind: "color", png: new Uint8Array([7]).buffer }
+    } as MessageEvent);
+    await scope.onmessage!({
+      data: { id: 43, kind: "height", png: new Uint8Array([8]).buffer }
     } as MessageEvent);
 
     expect(encoderState.encode).toHaveBeenNthCalledWith(
@@ -60,11 +59,13 @@ describe("Basis KTX2 worker color and orientation contract", () => {
         generateMipmap: true
       })
     );
-    expect(postMessage).toHaveBeenCalledTimes(1);
-    const payload = postMessage.mock.calls[0][0];
-    expect(payload).toMatchObject({ id: 42 });
-    expect(payload.color).toBeInstanceOf(ArrayBuffer);
-    expect(payload.heightMap).toBeInstanceOf(ArrayBuffer);
-    expect(postMessage.mock.calls[0][1]).toHaveLength(2);
+    expect(postMessage).toHaveBeenCalledTimes(4);
+    const completed = postMessage.mock.calls.filter(([message]) => message.state === "completed");
+    expect(completed[0][0]).toMatchObject({ id: 42, kind: "color", state: "completed" });
+    expect(completed[1][0]).toMatchObject({ id: 43, kind: "height", state: "completed" });
+    expect(completed[0][0].data).toBeInstanceOf(ArrayBuffer);
+    expect(completed[1][0].data).toBeInstanceOf(ArrayBuffer);
+    expect(completed[0][1]).toHaveLength(1);
+    expect(completed[1][1]).toHaveLength(1);
   });
 });

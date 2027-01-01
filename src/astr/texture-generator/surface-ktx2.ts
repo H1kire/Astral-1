@@ -48,7 +48,7 @@ function makeTileCanvas(source: HTMLCanvasElement, rect: SurfaceTileRect): HTMLC
 let nextWorkerRequestId = 0;
 
 type EncodeKind = "color" | "height";
-type EncodeStage = { tile: number; totalTiles: number; kind: EncodeKind; state: "started" | "completed"; durationMs?: number };
+type EncodeStage = { tile: number; totalTiles: number; kind: EncodeKind; state: "started" | "completed"; durationMs?: number; completed?: number; totalOperations?: number };
 
 async function encodeSingleOffThread(
   worker: Worker,
@@ -110,6 +110,11 @@ export async function encodeSurfaceKtx2Tiles(
   }
 
   const encoded: EncodedSurfaceKtx2Tile[] = [];
+  let completedEncodes = 0;
+  const reportEncodeStage = (stage: EncodeStage) => {
+    if (stage.state === "completed") completedEncodes++;
+    options.onEncodeStage?.({ ...stage, completed: completedEncodes, totalOperations: rects.length * 2 });
+  };
   const throwIfAborted = () => { if (options.signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError"); };
   throwIfAborted();
   if (typeof Worker === "undefined") {
@@ -129,7 +134,7 @@ export async function encodeSurfaceKtx2Tiles(
       const heightPng = await canvasToPngBytes(heightTile);
       throwIfAborted();
       const [color, heightMap] = await Promise.all([
-        encodeSingleOffThread(colorWorker, colorPng, "color", options.signal, encoded.length + 1, rects.length, options.onEncodeStage),
+        encodeSingleOffThread(colorWorker, colorPng, "color", options.signal, encoded.length + 1, rects.length, reportEncodeStage),
         encodeSingleOffThread(heightWorker, heightPng, "height", options.signal, encoded.length + 1, rects.length, options.onEncodeStage)
       ]);
       encoded.push({ ...rect, color, heightMap });

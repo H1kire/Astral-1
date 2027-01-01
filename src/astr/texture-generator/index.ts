@@ -397,7 +397,7 @@ export async function generateKtx2PlanetSurface(
     return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas, {
       signal,
       onProgress: (completed, total) => onProgress?.({ phase: "encode", completed: completed * 2, total: total * 2 }),
-      onEncodeStage: stage => onProgress?.({ phase: "encode", completed: (stage.tile - 1) * 2 + (stage.state === "completed" ? (stage.kind === "color" ? 1 : 2) : 0), total: stage.totalTiles * 2, stage: stage.kind, state: stage.state, durationMs: stage.durationMs, tile: stage.tile, tilesTotal: stage.totalTiles })
+      onEncodeStage: stage => onProgress?.({ phase: "encode", completed: stage.completed ?? (stage.tile - 1) * 2, total: stage.totalOperations ?? stage.totalTiles * 2, stage: stage.kind, state: stage.state, durationMs: stage.durationMs, tile: stage.tile, tilesTotal: stage.totalTiles })
     });
   } finally {
     detailed.color.dispose();

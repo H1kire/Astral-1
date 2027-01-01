@@ -14,13 +14,11 @@ function stubEncodingWorker(): { instances: Array<{ messages: unknown[]; termina
     messages: unknown[] = [];
     terminated = false;
     constructor() { instances.push(this); }
-    postMessage(message: { id: number }): void {
+    postMessage(message: { id: number; kind: "color" | "height" }): void {
       this.messages.push(message);
-      const color = new Uint8Array([1, 2]).buffer;
-      const heightMap = new Uint8Array([3, 4]).buffer;
-      queueMicrotask(() => this.onmessage?.({
-        data: { id: message.id, color, heightMap }
-      } as MessageEvent));
+      const data = new Uint8Array(message.kind === "color" ? [1, 2] : [3, 4]).buffer;
+      queueMicrotask(() => this.onmessage?.({ data: { id: message.id, kind: message.kind, state: "started" } } as MessageEvent));
+      queueMicrotask(() => this.onmessage?.({ data: { id: message.id, kind: message.kind, state: "completed", durationMs: 1, data } } as MessageEvent));
     }
     terminate(): void { this.terminated = true; }
   }
@@ -53,9 +51,8 @@ describe("Basis Universal surface tile encoding", () => {
       [4096, 2048, 4096, 2048]
     ]);
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(8192 * 4096);
-    expect(instances).toHaveLength(1);
-    expect(instances[0].messages).toHaveLength(4);
-    expect(instances[0].terminated).toBe(true);
+    expect(instances).toHaveLength(2);
+    expect(instances.every(worker => worker.messages.length === 4 && worker.terminated)).toBe(true);
     expect(progress.mock.calls).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]]);
     expect(drawImage).toHaveBeenCalledTimes(8);
     expect(tiles[0].color).toEqual(new Uint8Array([1, 2]));
@@ -104,8 +101,8 @@ describe("Basis Universal surface tile encoding", () => {
     expect(canvases).toHaveLength(2);
     expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
     expect(canvases[1]).toMatchObject({ width: 0, height: 0 });
-    expect(instances).toHaveLength(1);
-    expect(instances[0].terminated).toBe(true);
+    expect(instances).toHaveLength(2);
+    expect(instances.every(worker => worker.terminated)).toBe(true);
   });
 
   it("terminates the encoder worker when generation is canceled during Basis encoding", async () => {
