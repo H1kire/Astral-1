@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { OrbitalBody } from "../../physics";
+import type { OrbitalBody, SurfacePassport } from "../../physics";
 import type { CompressedSurfaceCache, Ktx2SurfaceTileData, RasterizedSurfaceCheckpoint } from "./surface-cache";
 import { encodeRasterizedSurfacePngTiles, rasterizeSurfacePngTiles, type RasterizedSurfacePngTile } from "./surface-ktx2";
 import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
@@ -157,7 +157,7 @@ const SOL_REFERENCE_ARCHETYPES: Record<string, Partial<SurfaceArchetype>> = {
   neptune: { macroContrast: 1.08, detailContrast: 1.18, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.32, volatileActivity: 0.74 }
 };
 
-function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: number): SurfaceArchetype {
+function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: number, passport?: SurfacePassport | null): SurfaceArchetype {
   const defaults: Record<SurfaceFamily, SurfaceArchetype> = {
     rocky: { macroContrast: 1, detailContrast: 1, impactScale: 1, impactVisibility: 0.9, tectonicActivity: 0.45, volatileActivity: 0.08 },
     icy: { macroContrast: 0.92, detailContrast: 1.08, impactScale: 0.88, impactVisibility: 0.72, tectonicActivity: 0.62, volatileActivity: 0.82 },
@@ -168,7 +168,7 @@ function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: nu
   const profile = { ...defaults[family], ...SOL_REFERENCE_ARCHETYPES[bodyId] };
   const variation = (noise3(seed * 0.000013, seed * 0.000021, seed * 0.000031, seed ^ 0x5f3759df) + 1) * 0.5;
   const signed = variation * 2 - 1;
-  return {
+  const result: SurfaceArchetype = {
     macroContrast: profile.macroContrast * (1 + signed * 0.12),
     detailContrast: profile.detailContrast * (1 - signed * 0.16),
     impactScale: profile.impactScale * (1 + signed * 0.18),
@@ -176,6 +176,36 @@ function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: nu
     tectonicActivity: profile.tectonicActivity * (1 + signed * 0.22),
     volatileActivity: profile.volatileActivity * (1 - signed * 0.18)
   };
+  // PSFE composition is a physical modifier layered over the visual archetype.
+  // Missing passport fields leave the reference archetype unchanged.
+  const crust = passport?.structure?.crust?.regions?.flatMap(region => region.layers ?? []) ?? [];
+  const minerals = passport?.structure?.materialComposition?.layers?.flatMap(layer => layer.mineralInventory ?? []) ?? [];
+  const elements = [
+    ...crust.flatMap(layer => layer.elementalMassFractions ?? []),
+    ...(passport?.structure?.materialComposition?.layers?.flatMap(layer => layer.elementalInventory ?? []) ?? [])
+  ];
+  const fraction = (names: string[]) => {
+    const mineralMass = minerals.filter(item => names.includes(item.mineral.toLowerCase())).reduce((sum, item) => sum + item.massFractionOfSolid, 0);
+    const elementMass = elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum, item) => sum + item.massFraction).reduce((sum, value) => sum + value, 0);
+    return THREE.MathUtils.clamp(Math.max(mineralMass, elementMass), 0, 1);
+  };
+  const iron = fraction(["iron", "ironoxide", "hematite", "magnetite", "fayalite"]);
+  const silicate = fraction(["silicon", "silicate", "forsterite", "enstatite", "olivine", "pyroxene"]);
+  const carbon = fraction(["carbon", "graphite", "organicmatter", "organic"]);
+  const waterIce = fraction(["waterice", "ice", "h2o"]);
+  const sulfur = fraction(["sulfur", "sulphur", "sulfide", "troilite"]);
+  const methane = (passport?.atmosphereProfile?.layers ?? []).flatMap(layer => layer.composition ?? [])
+    .filter(item => item.constituent.toLowerCase() === "methane").reduce((sum, item) => sum + item.massFraction, 0);
+  const co2 = (passport?.atmosphereProfile?.layers ?? []).flatMap(layer => layer.composition ?? [])
+    .filter(item => item.constituent.toLowerCase() === "carbondioxide").reduce((sum, item) => sum + item.massFraction, 0);
+  const pressure = passport?.atmosphereProfile?.surfacePressurePa ?? 0;
+  result.macroContrast *= 1 + iron * 0.16 + silicate * 0.08 + waterIce * 0.06;
+  result.detailContrast *= 1 + carbon * 0.18 + sulfur * 0.12;
+  result.tectonicActivity *= 1 + (silicate + iron) * 0.08;
+  result.volatileActivity *= 1 + waterIce * 0.22 + methane * 0.3;
+  result.impactVisibility *= 1 - THREE.MathUtils.clamp(Math.log10(1 + pressure) / 12, 0, 0.65);
+  result.impactScale *= 1 - THREE.MathUtils.clamp(pressure / 1.0e8, 0, 0.45);
+  return result;
 }
 
 export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiusM">): SurfaceFamily {
@@ -313,7 +343,7 @@ function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
 
 export interface SurfaceSample { color: [number, number, number]; height: number; }
 
-export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false, latitudeHint?: number, longitudeHint?: number): SurfaceSample {
+export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false, latitudeHint?: number, longitudeHint?: number, passport?: SurfacePassport | null): SurfaceSample {
   const warp = noise3(dx * 1.7, dy * 1.7, dz * 1.7, seed + 17);
   const wx = dx + warp * 0.12, wy = dy + warp * 0.12, wz = dz + warp * 0.12;
   const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
@@ -331,7 +361,7 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   // Reuse the shared warped 3D octave fields so satellite-specific geology adds
   // only one crater field per pixel; the 4K/8K raster path stays computationally bounded.
   const gx = wx, gy = wy, gz = wz;
-  const archetype = resolveSurfaceArchetype(family, id, seed);
+  const archetype = resolveSurfaceArchetype(family, id, seed, passport);
   const archetypeVariation = noise3(dx * 4.1, dy * 4.1, dz * 4.1, seed + 1877);
   const geologyBroad = broad * archetype.macroContrast + archetypeVariation * archetype.tectonicActivity * 0.12;
   const geologyMedium = medium * archetype.detailContrast;
@@ -932,7 +962,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     const sampleLatitude = Math.asin(THREE.MathUtils.clamp(sinLat, -1, 1));
     for (let x = 0; x < width; x++) {
       const longitude = longitudeValues[x];
-      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, sampleLatitude, longitude);
+      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, sampleLatitude, longitude, body.surfacePassport);
       const rawAlbedo=compressSurfaceAlbedo(sample.color);
       const albedo=workingSize>=1024?applyAtmosphericAlbedo(rawAlbedo,normalizedBodyId):rawAlbedo;
       const index = x * 4;
