@@ -664,7 +664,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
     const latitude = Math.PI * (0.5 - (y + 0.5) / height);
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
-      const longitude = (x / canvas.width) * Math.PI * 2;
+      const longitude = ((x + 0.5) / canvas.width) * Math.PI * 2;
       const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
       const albedo=compressSurfaceAlbedo(sample.color);
       const index = (y * canvas.width + x) * 4;
@@ -825,7 +825,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let sliceStartedAt = performance.now();
   if (!workerCompleted) for (let y = startRow; y < height; y++) {
     if (signal?.aborted) { await saveCheckpoint(y); throw new DOMException("Surface generation paused.", "AbortError"); }
-    const latitude = Math.PI * (0.5 - y / (height - 1));
+    const latitude = Math.PI * (0.5 - (y + 0.5) / height);
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     const sampleLatitude = Math.asin(THREE.MathUtils.clamp(sinLat, -1, 1));
     for (let x = 0; x < width; x++) {
