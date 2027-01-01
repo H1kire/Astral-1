@@ -273,13 +273,21 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   const gx = wx, gy = wy, gz = wz;
   const geologyBroad = broad, geologyMedium = medium, geologyFine = fine;
   const hasSatelliteGeology = SATELLITE_GEOLOGY_IDS.has(id);
-  const craterField = hasSatelliteGeology ? noise3(gx * 21, gy * 21, gz * 21, seed + 1649) : 0;
-  const craterRim = hasSatelliteGeology
-    ? smooth(THREE.MathUtils.clamp((craterField - 0.28) * 5.2, 0, 1)) *
-      (1 - smooth(THREE.MathUtils.clamp((craterField - 0.62) * 5.5, 0, 1)))
-    : 0;
-  const craterBasin = hasSatelliteGeology
-    ? smooth(THREE.MathUtils.clamp((craterField - 0.38) * 3.2, 0, 1))
+  // Impact populations follow a broad size distribution instead of one
+  // repeated cellular frequency. Two independently seeded scales provide
+  // occasional large basins plus smaller, less prominent impacts.
+  const largeImpact = hasSatelliteGeology ? cellularCrater3(gx * 5.2, gy * 5.2, gz * 5.2, seed + 1649) : null;
+  const smallImpact = hasSatelliteGeology ? cellularCrater3(gx * 13.8, gy * 13.8, gz * 13.8, seed + 1663) : null;
+  const largeImpactRadius = largeImpact ? 0.19 + largeImpact.variation * 0.25 : 0;
+  const smallImpactRadius = smallImpact ? 0.16 + smallImpact.variation * 0.22 : 0;
+  const largeImpactRim = largeImpact ? Math.exp(-Math.pow((largeImpact.distance - largeImpactRadius) / (largeImpactRadius * 0.14), 2)) * 0.9 : 0;
+  const smallImpactRim = smallImpact ? Math.exp(-Math.pow((smallImpact.distance - smallImpactRadius) / (smallImpactRadius * 0.13), 2)) * 0.42 : 0;
+  const craterRim = Math.max(largeImpactRim, smallImpactRim);
+  const craterBasin = largeImpact && smallImpact
+    ? Math.max(
+        smooth(THREE.MathUtils.clamp((largeImpactRadius * 0.72 - largeImpact.distance) * 5.5, 0, 1)),
+        smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.72 - smallImpact.distance) * 6.2, 0, 1)) * 0.42
+      )
     : 0;
 
   if (id === "earth") {
@@ -455,16 +463,19 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const macro=fbm(dx*3.4,dy*3.4,dz*3.4,seed+1901,5);
     const highlands=fbm(dx*9.2,dy*9.2,dz*9.2,seed+1907,4);
     const mineral=fbm(dx*27,dy*27,dz*27,seed+1913,3);
-    const largeCrater=cellularCrater3(dx*7.2,dy*7.2,dz*7.2,seed+1921);
-    const smallCrater=cellularCrater3(dx*15.5,dy*15.5,dz*15.5,seed+1931);
-    const largeRadius=0.25+largeCrater.variation*0.13;
-    const smallRadius=0.22+smallCrater.variation*0.1;
-    const largeRim=Math.exp(-Math.pow((largeCrater.distance-largeRadius)/0.055,2))*0.82;
-    const smallRim=Math.exp(-Math.pow((smallCrater.distance-smallRadius)/0.042,2))*0.46;
-    const largeBasin=smooth(THREE.MathUtils.clamp((largeRadius*0.72-largeCrater.distance)*5.2,0,1));
-    const smallBasin=smooth(THREE.MathUtils.clamp((smallRadius*0.72-smallCrater.distance)*6.2,0,1))*0.55;
-    const ejecta=Math.exp(-Math.pow((largeCrater.distance-largeRadius*1.45)/0.12,2))*0.24+
-      Math.exp(-Math.pow((smallCrater.distance-smallRadius*1.5)/0.09,2))*0.16;
+    const largeCrater=cellularCrater3(dx*4.6,dy*4.6,dz*4.6,seed+1921);
+    const smallCrater=cellularCrater3(dx*12.8,dy*12.8,dz*12.8,seed+1931);
+    // Wider, seed-varied radii break the old field of near-identical rings.
+    // The low-frequency population creates rare large basins; the high-
+    // frequency population adds smaller impacts without dominating the map.
+    const largeRadius=0.17+largeCrater.variation*0.27;
+    const smallRadius=0.14+smallCrater.variation*0.23;
+    const largeRim=Math.exp(-Math.pow((largeCrater.distance-largeRadius)/(largeRadius*0.13),2))*0.86;
+    const smallRim=Math.exp(-Math.pow((smallCrater.distance-smallRadius)/(smallRadius*0.12),2))*0.34;
+    const largeBasin=smooth(THREE.MathUtils.clamp((largeRadius*0.7-largeCrater.distance)*5.0,0,1));
+    const smallBasin=smooth(THREE.MathUtils.clamp((smallRadius*0.7-smallCrater.distance)*5.8,0,1))*0.38;
+    const ejecta=Math.exp(-Math.pow((largeCrater.distance-largeRadius*1.42)/(largeRadius*0.58),2))*0.22+
+      Math.exp(-Math.pow((smallCrater.distance-smallRadius*1.48)/(smallRadius*0.52),2))*0.11;
     const maria=Math.max(
       sphericalPatch(dx,dy,dz,-0.38,0.22,0.9,0.79,7.5),
       sphericalPatch(dx,dy,dz,-0.68,-0.08,0.72,0.84,8.5),
