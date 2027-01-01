@@ -4,7 +4,7 @@ import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { createPlanetAtmosphere, hasAtmosphere, updatePlanetAtmosphere } from "./astr/scene/planetary-atmosphere";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale, upgradePlanetTexture } from "./astr/texture-generator";
+import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
@@ -883,13 +883,13 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);
       }
     }
-    let activeResolution=selected.resolution;
+    // Never rasterize a compatibility CanvasTexture in the live 3D scene.
+    // If Basis fails, keep the 256px fallback and retry encoding from the durable
+    // pre-game PNG cache on the next visit to this body.
+    const activeResolution=upgraded?selected.resolution:256;
     if(!upgraded){
-      // Legacy CanvasTexture is a compatibility fallback, not the 8K production path.
-      // Keep it at 2K so a failed worker cannot reintroduce a huge main-thread/GPU upload.
-      activeResolution=Math.min(selected.resolution,2048);
-      upgraded=await upgradePlanetTexture(selected.mesh,selected.body,activeResolution,upgradeSignal);
-      if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+      textureUpgradeStatus.textContent="SURFACE ENCODING FAILED · "+selected.body.id.toUpperCase()+" · LOCAL RASTER RETAINED";
+      console.warn("[Astral] High-resolution surface remains on its 256px fallback; pre-rasterized PNG cache is preserved for retry: "+selected.body.id+".");
     }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
