@@ -955,7 +955,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
       if(backgroundController.signal.aborted)return;
       if(await surfaceCache.hasPersistentRasterized(body.id)){await surfaceCache.clearRasterCheckpoint(body.id);continue;}
       if(backgroundController.signal.aborted||surfaceStreamingTask.isBusy)return;
-      const resolution=body.id==="earth"||body.id==="mars"?8192:2048;
+      const resolution=body.id==="earth"||body.id==="mars"?8192:4096;
       const controller=backgroundController;
       console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
       let lastBucket=-1;
