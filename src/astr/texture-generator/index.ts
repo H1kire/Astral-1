@@ -500,13 +500,13 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
   const material = new THREE.MeshBasicMaterial({
     color,
     transparent: true,
-    opacity: bodyId.toLowerCase() === "titan" ? 0.24 : family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
+    opacity: bodyId.toLowerCase() === "earth" ? 0.035 : bodyId.toLowerCase() === "titan" ? 0.24 : family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
     depthWrite: false,
     depthTest: true,
     side: THREE.BackSide,
     toneMapped: false,
   });
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.018, 64, 48), material);
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(radius * (bodyId.toLowerCase() === "earth" ? 1.006 : 1.018), 64, 48), material);
   shell.renderOrder = 3;
   shell.frustumCulled = false;
   return shell;
