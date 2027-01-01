@@ -688,6 +688,64 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
+interface SurfaceRasterWorkerChunk { type: "chunk"; id: number; startRow: number; rows: number; color: ArrayBuffer; height: ArrayBuffer; }
+interface SurfaceRasterWorkerDone { type: "done"; id: number; }
+interface SurfaceRasterWorkerFailure { type: "error"; id: number; error: string; }
+class SurfaceRasterWorkerError extends Error {
+  constructor(message: string, readonly completedRows: number) { super(message); this.name = "SurfaceRasterWorkerError"; }
+}
+let nextSurfaceRasterWorkerId = 0;
+
+async function rasterizeSurfaceRowsInWorker(
+  body: OrbitalBody, resolution: number, seedNamespace: string, startRow: number,
+  context: CanvasRenderingContext2D, heightContext: CanvasRenderingContext2D,
+  width: number, height: number, signal: AbortSignal | undefined,
+  onProgress: ((progress: SurfaceGenerationProgress) => void) | undefined,
+  saveCheckpoint: (completedRows: number) => Promise<void>, onPause: boolean
+): Promise<number> {
+  const id = ++nextSurfaceRasterWorkerId;
+  const worker = new Worker(new URL("./surface-raster.worker.ts", import.meta.url), { type: "module" });
+  return new Promise<number>((resolve, reject) => {
+    let completedRows = startRow;
+    let settled = false;
+    let aborting = false;
+    const cleanup = () => { signal?.removeEventListener("abort", abort); worker.terminate(); };
+    const finish = (callback: () => void) => { if (settled) return; settled = true; cleanup(); callback(); };
+    const abort = () => {
+      if (settled || aborting) return;
+      aborting = true;
+      worker.terminate();
+      void saveCheckpoint(completedRows).then(
+        () => finish(() => reject(new DOMException("Surface generation paused.", "AbortError"))),
+        error => finish(() => reject(error))
+      );
+    };
+    if (signal?.aborted) { abort(); return; }
+    signal?.addEventListener("abort", abort, { once: true });
+    worker.onerror = event => finish(() => reject(new SurfaceRasterWorkerError(event.message || "Surface raster worker crashed.", completedRows)));
+    worker.onmessage = async (event: MessageEvent<SurfaceRasterWorkerChunk | SurfaceRasterWorkerDone | SurfaceRasterWorkerFailure>) => {
+      if (settled || aborting || event.data.id !== id) return;
+      const message = event.data;
+      if (message.type === "error") { finish(() => reject(new SurfaceRasterWorkerError(message.error, completedRows))); return; }
+      if (message.type === "done") { finish(() => resolve(completedRows)); return; }
+      try {
+        const colorImage = context.createImageData(width, message.rows);
+        colorImage.data.set(new Uint8ClampedArray(message.color));
+        context.putImageData(colorImage, 0, message.startRow);
+        const heightImage = heightContext.createImageData(width, message.rows);
+        heightImage.data.set(new Uint8ClampedArray(message.height));
+        heightContext.putImageData(heightImage, 0, message.startRow);
+        completedRows = message.startRow + message.rows;
+        if (completedRows % 32 === 0 || completedRows === height) onProgress?.({ phase: "rasterize", completed: completedRows, total: height });
+        if (onPause && completedRows % 512 === 0) await saveCheckpoint(completedRows);
+        if (!settled && !aborting) worker.postMessage({ type: "ack", id });
+      } catch (error) {
+        finish(() => reject(new SurfaceRasterWorkerError(error instanceof Error ? error.message : String(error), completedRows)));
+      }
+    };
+    worker.postMessage({ type: "generate", id, body: { id: body.id, massKg: body.massKg, radiusM: body.radiusM }, resolution, seedNamespace, startRow, chunkRows: 16 });
+  });
+}
 async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>, seedNamespace=body.id, sliceBudgetMs=8): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(seedNamespace);
@@ -752,8 +810,20 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let heightTexture: THREE.CanvasTexture | null = null;
   try {
   const rasterStartedAt = performance.now();
-  let sliceStartedAt = rasterStartedAt;
-  for (let y = startRow; y < height; y++) {
+  let workerCompleted = false;
+  if (typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined") {
+    try {
+      startRow = await rasterizeSurfaceRowsInWorker(body, workingSize, seedNamespace, startRow, context, heightContext, width, height, signal, onProgress, saveCheckpoint, !!onPause);
+      workerCompleted = true;
+      console.info("[Astral] Surface raster worker completed: " + normalizedBodyId + " · " + startRow + "/" + height + " rows.");
+    } catch (error) {
+      if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
+      if (error instanceof SurfaceRasterWorkerError) startRow = error.completedRows;
+      console.warn("[Astral] Surface raster worker unavailable for " + normalizedBodyId + "; continuing on the main thread from row " + startRow + ".", error);
+    }
+  }
+  let sliceStartedAt = performance.now();
+  if (!workerCompleted) for (let y = startRow; y < height; y++) {
     if (signal?.aborted) { await saveCheckpoint(y); throw new DOMException("Surface generation paused.", "AbortError"); }
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
