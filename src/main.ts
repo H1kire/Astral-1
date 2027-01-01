@@ -674,6 +674,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // Reserve GPU residency before any KTX2 parsing or texture upload.
   // If the current scene cannot release enough memory, keep the fallback surface.
   const admission=surfaceGpuBudget.makeRoom(selected.body.id,selectedGpuBytes,(victimId)=>{
+    if(victimId===focusedParentId)return false;
     const victim=planetVisuals.get(victimId)??satelliteVisuals.get(victimId);
     if(!victim)return false;
     const evicted=downgradePlanetTexture(victim.mesh,victimId,surfaceCache);
