@@ -105,7 +105,7 @@ describe("compressed planetary surface cache", () => {
 
     const controller = new AbortController();
     const originalArrayBuffer = Blob.prototype.arrayBuffer;
-    const read = vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(async function () {
+    const read = vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(async function (this: Blob) {
       const buffer = await originalArrayBuffer.call(this);
       controller.abort();
       return buffer;
