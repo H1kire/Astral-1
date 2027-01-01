@@ -32,8 +32,8 @@ export interface GeneratedSurface {
   renderDomain: "surface-to-atmosphere-top";
 }
 
-const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "charon", "io"]);
-const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid", "titan"]);
+const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "io"]);
+const ICE_IDS = new Set(["charon", "pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid", "titan"]);
 const OCEAN_IDS = new Set(["earth"]);
 const GAS_IDS = new Set(["jupiter", "saturn"]);
 const ICE_GIANT_IDS = new Set(["uranus", "neptune"]);
@@ -135,6 +135,35 @@ const PALETTE_RGB: Record<SurfaceFamily, { low: RGB; mid: RGB; high: RGB }> = {
   "ice-giant": { low: toRgb("#285c78"), mid: toRgb("#68b0c1"), high: toRgb("#c4e2e4") }
 };
 
+// Compact satellites have very different surface materials despite sharing a
+// small visual scale. Keep their mineral/ice palettes explicit instead of
+// collapsing them into one generic grey or cyan moon texture.
+const SMALL_MOON_PALETTES: Record<string, { base: string; bright: string; dark: string; accent: string }> = {
+  amalthea: { base: "#87634f", bright: "#b28b6b", dark: "#59483e", accent: "#c49a72" },
+  thebe: { base: "#766052", bright: "#a1846a", dark: "#51443c", accent: "#b18a6b" },
+  adrastea: { base: "#68645e", bright: "#969087", dark: "#4c4a46", accent: "#aaa092" },
+  metis: { base: "#777168", bright: "#a49a8c", dark: "#56534e", accent: "#b7a58e" },
+  himalia: { base: "#817365", bright: "#b19c83", dark: "#5c5148", accent: "#c0a98a" },
+  mimas: { base: "#c5c9c5", bright: "#edf0e9", dark: "#858a87", accent: "#d7d9d1" },
+  hyperion: { base: "#8b6954", bright: "#b18a6d", dark: "#5d4b40", accent: "#c19a77" },
+  phoebe: { base: "#66615b", bright: "#989087", dark: "#484641", accent: "#b1a18c" },
+  janus: { base: "#aaa99f", bright: "#deddd3", dark: "#77766e", accent: "#c8c2b4" },
+  epimetheus: { base: "#9e9b91", bright: "#d6d3c9", dark: "#706e67", accent: "#c1b9aa" },
+  helene: { base: "#c4c9c3", bright: "#eff1e9", dark: "#8d9690", accent: "#d8ded8" },
+  atlas: { base: "#8d7865", bright: "#b49a7d", dark: "#625347", accent: "#c0a181" },
+  prometheus: { base: "#8a7562", bright: "#b49a7e", dark: "#625347", accent: "#c2a17e" },
+  pandora: { base: "#82776b", bright: "#b0a18d", dark: "#5d554d", accent: "#c0ad93" },
+  pan: { base: "#92765e", bright: "#b99a79", dark: "#685342", accent: "#c4a17c" },
+  naiad: { base: "#777a79", bright: "#a7b0ac", dark: "#515856", accent: "#c0c7c0" },
+  thalassa: { base: "#858782", bright: "#b8bdb4", dark: "#5c625f", accent: "#c9cec4" },
+  despina: { base: "#777d7c", bright: "#aeb8b4", dark: "#505957", accent: "#c2cbc5" },
+  galatea: { base: "#88877f", bright: "#b9b8ad", dark: "#5e605c", accent: "#cecabd" },
+  larissa: { base: "#77736b", bright: "#aaa398", dark: "#514e49", accent: "#c0b5a4" },
+  proteus: { base: "#716b63", bright: "#a39a8c", dark: "#4c4944", accent: "#b9aa96" },
+  nereid: { base: "#b8b0a7", bright: "#e5ded4", dark: "#827b74", accent: "#d0b5a2" },
+  charon: { base: "#a99b8e", bright: "#ded4c8", dark: "#75675f", accent: "#b98270" }
+};
+
 function compressSurfaceAlbedo(color:RGB):[number,number,number]{
   // Palette values are already linear-light THREE.Color channels. Pulling dark
   // ocean colors toward a grey pivot destroys saturation and makes Earth look
@@ -151,6 +180,11 @@ export function surfaceBumpScale(body: Pick<OrbitalBody, "id" | "massKg">): numb
   const profile: Record<string, number> = {
     earth: 0.0014, mars: 0.0022, mercury: 0.002, venus: 0.00035,
     moon: 0.0025, phobos: 0.005, deimos: 0.004, io: 0.0028,
+    amalthea: 0.0032, thebe: 0.003, adrastea: 0.0035, metis: 0.0032, himalia: 0.0022,
+    mimas: 0.0014, hyperion: 0.0034, phoebe: 0.0022, janus: 0.0018, epimetheus: 0.0019,
+    helene: 0.0012, atlas: 0.0032, prometheus: 0.003, pandora: 0.0028, pan: 0.0034,
+    naiad: 0.0026, thalassa: 0.0024, despina: 0.0023, galatea: 0.0022, larissa: 0.0025,
+    proteus: 0.002, nereid: 0.0016, charon: 0.0014,
     europa: 0.0008, ganymede: 0.0011, callisto: 0.0015, titan: 0.00065,
     enceladus: 0.001, triton: 0.0012, pluto: 0.0012,
     jupiter: 0.00035, saturn: 0.0003, uranus: 0.00025, neptune: 0.0003,
@@ -464,6 +498,26 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     let color = mixColor(icy, brightIce, fault * 0.34 + brightTerrain * 0.12);
     color = mixColor(color, darkMaterial, darkTerrain * (id === "iapetus" ? 0.34 : id === "umbriel" ? 0.2 : 0.1));
     return { color, height: THREE.MathUtils.clamp(0.55 + geologyBroad * 0.075 + fault * 0.075 + brightTerrain * 0.025 + geologyFine * 0.02, 0, 1) };
+  }
+
+  const compactMoonPalette = SMALL_MOON_PALETTES[id];
+  if (compactMoonPalette) {
+    const base = toRgb(compactMoonPalette.base);
+    const bright = toRgb(compactMoonPalette.bright);
+    const dark = toRgb(compactMoonPalette.dark);
+    const accent = toRgb(compactMoonPalette.accent);
+    const craterEjecta = smooth(THREE.MathUtils.clamp((craterRim * 0.72 + geologyFine * 0.28 - 0.12) * 2.5, 0, 1));
+    const broadMaterial = smooth(THREE.MathUtils.clamp(0.5 + geologyBroad * 0.72 + geologyMedium * 0.18, 0, 1));
+    const darkBasins = smooth(THREE.MathUtils.clamp((geologyBroad * 0.62 - geologyMedium * 0.38 + 0.12) * 1.8, 0, 1));
+    const brightRegolith = smooth(THREE.MathUtils.clamp((geologyFine * 0.62 + geologyMedium * 0.38 - 0.18) * 2.4, 0, 1));
+    let color = mixColor(base, bright, craterEjecta * 0.34 + brightRegolith * 0.12);
+    color = mixColor(color, dark, darkBasins * (id === "mimas" || id === "helene" ? 0.12 : 0.2));
+    color = mixColor(color, accent, broadMaterial * 0.18);
+    // Mimas and Hyperion retain pronounced impact-scarred relief; ring shepherds
+    // receive a subtler, rougher terrain profile rather than regular equatorial lines.
+    const reliefFactor = id === "mimas" || id === "hyperion" || id === "phoebe" ? 0.13 : 0.085;
+    const height = THREE.MathUtils.clamp(0.5 + geologyBroad * 0.075 + craterRim * reliefFactor + craterBasin * 0.035 + geologyFine * 0.025, 0, 1);
+    return { color, height };
   }
 
   const gas = family === "gas-giant" || family === "ice-giant";
