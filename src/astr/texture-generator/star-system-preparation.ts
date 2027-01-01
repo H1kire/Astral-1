@@ -38,7 +38,7 @@ async function waitForBackgroundSurfacePreparation(): Promise<void> {
 export async function prepareStarSystemSurface(
   body: OrbitalBody, systemId: string, cache: CompressedSurfaceCache,
   onProgress: (progress: StarSystemPreparationProgress) => void = () => undefined,
-  bodyIndex = 1, bodyCount = 1
+  bodyIndex = 1, bodyCount = 1, background = false
 ): Promise<boolean> {
   const resolution = body.id === "earth" || body.id === "mars" ? 8192 : 4096;
   const cacheId = systemId + ":" + body.id;
@@ -60,6 +60,7 @@ export async function prepareStarSystemSurface(
       0, checkpoint, async saved => {
         const persisted = await cache.persistRasterCheckpoint(cacheId, saved);
         if (!persisted) console.warn("[Astral] Could not persist raster checkpoint for " + body.id + ".");
+        if (background) await waitForBackgroundSurfacePreparation();
       }, (systemId === "sol" ? body.id : systemId + ":" + body.id), 32
     );
     try {
@@ -97,7 +98,7 @@ export async function prepareStarSystemSurfaces(
       const body = ordered[index];
       const reused = await prepareStarSystemSurface(body, systemId, cache, progress => {
         onProgress({ ...progress, completedBodies, reusedBodies });
-      }, index + 1, ordered.length);
+      }, index + 1, ordered.length, true);
       completedBodies++;
       if (reused) reusedBodies++;
       onProgress({ bodyId: body.id, bodyName: body.name, bodyIndex: index + 1, bodyCount: ordered.length,
