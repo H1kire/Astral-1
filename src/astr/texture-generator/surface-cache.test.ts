@@ -93,6 +93,31 @@ describe("compressed planetary surface cache", () => {
     expect(Array.from(restored![0].heightMap)).toEqual([3, 4]);
   });
 
+  it("cancels KTX2 restore between tile payload reads", async () => {
+    const cache = new CompressedSurfaceCache(64);
+    const tiles = [0, 1, 2, 3].map(index => ({
+      x: (index % 2) * 4, y: Math.floor(index / 2) * 4,
+      width: 4, height: 4, column: index % 2, row: Math.floor(index / 2),
+      color: new Uint8Array([index + 1, index + 2]),
+      heightMap: new Uint8Array([index + 3, index + 4])
+    }));
+    expect(cache.storeKtx2("earth", tiles)).toBe(true);
+
+    const controller = new AbortController();
+    const originalArrayBuffer = Blob.prototype.arrayBuffer;
+    const read = vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementation(async function () {
+      const buffer = await originalArrayBuffer.call(this);
+      controller.abort();
+      return buffer;
+    });
+
+    await expect(cache.restoreKtx2("earth", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(cache.hasKtx2("earth")).toBe(true);
+    expect(cache.sizeBytes).toBe(16);
+    read.mockRestore();
+  });
+
   it("rejects a single surface larger than the complete cache budget", async () => {
     const cache = new CompressedSurfaceCache(7);
     const stored = await cache.store("earth", fakeCanvasTexture(4), fakeCanvasTexture(4));
