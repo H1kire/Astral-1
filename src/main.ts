@@ -11,7 +11,7 @@ import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streamin
 import { rankSurfaceCandidates, SurfaceStreamingTaskController } from "./astr/texture-generator/surface-streaming-scheduler";
 import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
 import { loadAstralGameState, saveAstralGameState } from "./astr/game-state";
-import { prepareStarSystemSurface, prepareStarSystemSurfaces } from "./astr/texture-generator/star-system-preparation";
+import { prepareStarSystemSurface, prepareStarSystemSurfaces, setBackgroundSurfacePreparationPaused } from "./astr/texture-generator/star-system-preparation";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -711,6 +711,15 @@ async function start():Promise<void>{
 // first, and GPU residency is independently reconciled by the normal SOI sweep.
 
 async function upgradeVisibleSOISurface(now:number):Promise<void> {
+  const focusedSatellite=SATELLITES.find(entry=>entry.id===focusId);
+  const focusedParentId=focusedSatellite?.parentId??null;
+  if(focusedSatellite){
+    setBackgroundSurfacePreparationPaused(!upgradedSurfaceIds.has(focusedParentId!)||!upgradedSurfaceIds.has(focusedSatellite.id));
+  }else if(focusId&&focusId!=="sun"&&(allPlanets.some(entry=>entry.id===focusId)||SATELLITES.some(entry=>entry.id===focusId))){
+    setBackgroundSurfacePreparationPaused(!upgradedSurfaceIds.has(focusId));
+  }else{
+    setBackgroundSurfacePreparationPaused(false);
+  }
   if(surfaceStreamingTask.isBusy||now-lastSurfaceUpgradeCheck<350)return;
   lastSurfaceUpgradeCheck=now;
   const viewportWidth=Math.max(1,host.clientWidth);
@@ -721,8 +730,6 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
 
   // A focused moon pins its primary planet in GPU memory: the primary is rendered
   // first and remains resident while the player explores the satellite system.
-  const focusedSatellite=SATELLITES.find(entry=>entry.id===focusId);
-  const focusedParentId=focusedSatellite?.parentId??null;
   for(const id of [...upgradedSurfaceIds]){
     const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
     const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
@@ -777,7 +784,11 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(now<(surfaceRetryAfter.get(body.id)??0))continue;
     const targetResolution=body.id==="earth"||body.id==="mars"?8192:4096;
     const minimumProjectedRadius=body.id==="earth"||body.id==="mars"?96:24;
-    const soi=soiById.get(body.id);
+    const bodyIsFocusedSatellite=body.id===focusId&&!!focusedParentId;
+    // The focused moon is prioritized inside its primary planet's Laplace sphere.
+    // It becomes eligible only after the primary's high-resolution surface is resident.
+    if(bodyIsFocusedSatellite&&!upgradedSurfaceIds.has(focusedParentId!))continue;
+    const soi=bodyIsFocusedSatellite?soiById.get(focusedParentId!):soiById.get(body.id);
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
     if(!soi||!visual)continue;
     const toBody=visual.mesh.position.clone().sub(camera.position);
