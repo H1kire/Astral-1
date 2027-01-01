@@ -60,11 +60,13 @@ interface PersistentKtx2Tile {
   color:ArrayBuffer;heightMap:ArrayBuffer;
 }
 interface PersistentKtx2Record {
-  id:string;version:1;bytes:number;updatedAt:number;tiles:PersistentKtx2Tile[];
+  id:string;version:1;generatorVersion:string;bytes:number;updatedAt:number;tiles:PersistentKtx2Tile[];
 }
 interface PersistentRasterizedTile { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
-interface PersistentRasterizedRecord { id:string;version:1;resolution:number;bytes:number;updatedAt:number;tiles:PersistentRasterizedTile[]; }
-interface PersistentRasterCheckpointRecord { id:string;version:1;resolution:number;completedRows:number;totalRows:number;bytes:number;updatedAt:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
+interface PersistentRasterizedRecord { id:string;version:1;generatorVersion:string;resolution:number;bytes:number;updatedAt:number;tiles:PersistentRasterizedTile[]; }
+interface PersistentRasterCheckpointRecord { id:string;version:1;generatorVersion:string;resolution:number;completedRows:number;totalRows:number;bytes:number;updatedAt:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
+export const SURFACE_GENERATOR_VERSION = "astral-surface-2027.01.01.2";
+
 export interface RasterizedSurfaceCheckpoint { resolution:number;completedRows:number;totalRows:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 export interface RasterizedSurfaceTileData { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 
@@ -154,14 +156,38 @@ export class CompressedSurfaceCache {
     if(typeof indexedDB==="undefined")return Promise.resolve(null);
     if(this.persistentDatabase)return this.persistentDatabase;
     this.persistentDatabase=new Promise(resolve=>{
-      const request=indexedDB.open("astral-planetary-surfaces",3);
+      const request=indexedDB.open("astral-planetary-surfaces",4);
       request.onupgradeneeded=()=>{
         const database=request.result;
         if(!database.objectStoreNames.contains("surfaces"))database.createObjectStore("surfaces",{keyPath:"id"});
         if(!database.objectStoreNames.contains("rasterized"))database.createObjectStore("rasterized",{keyPath:"id"});
         if(!database.objectStoreNames.contains("checkpoints"))database.createObjectStore("checkpoints",{keyPath:"id"});
+        if(!database.objectStoreNames.contains("metadata"))database.createObjectStore("metadata",{keyPath:"key"});
       };
-      request.onsuccess=()=>resolve(request.result);
+      request.onsuccess=()=>{
+        const database=request.result;
+        try{
+          const transaction=database.transaction(["surfaces","rasterized","checkpoints","metadata"],"readwrite");
+          const metadata=transaction.objectStore("metadata");
+          const versionRequest=metadata.get("generator-version");
+          versionRequest.onsuccess=()=>{
+            const stored=versionRequest.result as {key:string;value:string}|undefined;
+            if(stored?.value!==SURFACE_GENERATOR_VERSION){
+              transaction.objectStore("surfaces").clear();
+              transaction.objectStore("rasterized").clear();
+              transaction.objectStore("checkpoints").clear();
+              metadata.put({key:"generator-version",value:SURFACE_GENERATOR_VERSION});
+              console.info(`[Astral] Surface cache generator version changed: ${stored?.value??"legacy/unknown"} → ${SURFACE_GENERATOR_VERSION}; all stale IndexedDB surface data cleared.`);
+            }
+          };
+          transaction.oncomplete=()=>resolve(database);
+          transaction.onerror=()=>{database.close();resolve(null);};
+          transaction.onabort=()=>{database.close();resolve(null);};
+        }catch{
+          database.close();
+          resolve(null);
+        }
+      };
       request.onerror=()=>resolve(null);
       request.onblocked=()=>resolve(null);
     });
@@ -176,7 +202,7 @@ export class CompressedSurfaceCache {
     const database=await this.openPersistentDatabase();
     if(!database)return false;
     const record:PersistentKtx2Record={
-      id,version:1,bytes,updatedAt:Date.now(),
+      id,version:1,generatorVersion:SURFACE_GENERATOR_VERSION,bytes,updatedAt:Date.now(),
       tiles:tiles.map(tile=>({
         x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,
         color:tile.color.slice().buffer as ArrayBuffer,
@@ -252,7 +278,7 @@ export class CompressedSurfaceCache {
     const database=await this.openPersistentDatabase();
     if(!database)return false;
     const record:PersistentRasterizedRecord={
-      id,version:1,resolution,bytes,updatedAt:Date.now(),
+      id,version:1,generatorVersion:SURFACE_GENERATOR_VERSION,resolution,bytes,updatedAt:Date.now(),
       tiles:tiles.map(tile=>({x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,colorPng:tile.colorPng.slice().buffer as ArrayBuffer,heightPng:tile.heightPng.slice().buffer as ArrayBuffer}))
     };
     return new Promise(resolve=>{
@@ -283,7 +309,7 @@ export class CompressedSurfaceCache {
       request.onerror=()=>reject(request.error??new Error("IndexedDB raster cache read failed."));
     });
     if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
-    if(!record||record.version!==1||!Array.isArray(record.tiles)||record.tiles.length!==4)return null;
+    if(!record||record.version!==1||record.generatorVersion!==SURFACE_GENERATOR_VERSION||!Array.isArray(record.tiles)||record.tiles.length!==4)return null;
     const tiles=record.tiles.map(tile=>({x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,colorPng:new Uint8Array(tile.colorPng),heightPng:new Uint8Array(tile.heightPng)}));
     const seen=new Set(tiles.map(tile=>tile.column+":"+tile.row));
     if(seen.size!==4||tiles.some(tile=>tile.colorPng.byteLength===0||tile.heightPng.byteLength===0))return null;
@@ -299,7 +325,7 @@ export class CompressedSurfaceCache {
     const bytes=colorPng.byteLength+heightPng.byteLength;
     if(!Number.isSafeInteger(bytes)||bytes<=0||bytes>this.rasterizedMaxBytes)return false;
     const database=await this.openPersistentDatabase();if(!database)return false;
-    const record:PersistentRasterCheckpointRecord={id,version:1,resolution,completedRows,totalRows,bytes,updatedAt:Date.now(),colorPng:colorPng.slice().buffer as ArrayBuffer,heightPng:heightPng.slice().buffer as ArrayBuffer};
+    const record:PersistentRasterCheckpointRecord={id,version:1,generatorVersion:SURFACE_GENERATOR_VERSION,resolution,completedRows,totalRows,bytes,updatedAt:Date.now(),colorPng:colorPng.slice().buffer as ArrayBuffer,heightPng:heightPng.slice().buffer as ArrayBuffer};
     return new Promise(resolve=>{
       const transaction=database.transaction("checkpoints","readwrite");
       const store=transaction.objectStore("checkpoints");
@@ -325,7 +351,7 @@ export class CompressedSurfaceCache {
       request.onsuccess=()=>resolve((request.result as PersistentRasterCheckpointRecord|undefined)??null);
       request.onerror=()=>reject(request.error??new Error("IndexedDB raster checkpoint read failed."));
     });
-    if(!record||record.version!==1||record.resolution!==resolution||record.completedRows<=0||record.completedRows>=record.totalRows)return null;
+    if(!record||record.version!==1||record.generatorVersion!==SURFACE_GENERATOR_VERSION||record.resolution!==resolution||record.completedRows<=0||record.completedRows>=record.totalRows)return null;
     void this.touchRasterCheckpoint(id);
     return {resolution:record.resolution,completedRows:record.completedRows,totalRows:record.totalRows,colorPng:new Uint8Array(record.colorPng),heightPng:new Uint8Array(record.heightPng)};
   }
@@ -362,7 +388,7 @@ export class CompressedSurfaceCache {
       request.onerror=()=>reject(request.error??new Error("IndexedDB surface read failed."));
     });
     throwIfAborted();
-    if(!record||record.version!==1||!Array.isArray(record.tiles))return null;
+    if(!record||record.version!==1||record.generatorVersion!==SURFACE_GENERATOR_VERSION||!Array.isArray(record.tiles))return null;
     const tiles:Ktx2SurfaceTileData[]=record.tiles.map(tile=>({
       x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,
       color:new Uint8Array(tile.color),heightMap:new Uint8Array(tile.heightMap)
