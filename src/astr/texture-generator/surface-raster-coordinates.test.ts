@@ -11,8 +11,8 @@ describe("equirectangular surface sampling coordinates", () => {
       .toBeCloseTo(Math.PI * 2 - (Math.PI * 2) / width, 10);
     expect(equirectangularLatitudeAt(0, height)).toBeLessThan(Math.PI / 2);
     expect(equirectangularLatitudeAt(height - 1, height)).toBeGreaterThan(-Math.PI / 2);
-    expect(equirectangularLatitudeAt(0, height)).toBeCloseTo(Math.PI / 2 - Math.PI / height, 10);
-    expect(equirectangularLatitudeAt(height - 1, height)).toBeCloseTo(-Math.PI / 2 + Math.PI / height, 10);
+    expect(equirectangularLatitudeAt(0, height)).toBeCloseTo(Math.PI / 2 - Math.PI / (2 * height), 10);
+    expect(equirectangularLatitudeAt(height - 1, height)).toBeCloseTo(-Math.PI / 2 + Math.PI / (2 * height), 10);
   });
 
   it("uses the same angular sampling rule for every supported raster size", () => {
