@@ -250,7 +250,10 @@ export class CompressedSurfaceCache {
       request.onsuccess=()=>resolve((request.result as PersistentKtx2Record|undefined)??null);
       request.onerror=()=>reject(request.error??new Error("IndexedDB KTX2 cache lookup failed."));
     });
-    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0&&record.tiles.every(tile=>tile.color instanceof ArrayBuffer&&tile.color.byteLength>0&&tile.heightMap instanceof ArrayBuffer&&tile.heightMap.byteLength>0);
+    const first=record?.tiles?.[0];
+    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0&&!!first&&first.width>0&&first.height>0&&
+      record.tiles.every(tile=>(tile.column===0||tile.column===1)&&(tile.row===0||tile.row===1)&&tile.width===first.width&&tile.height===first.height&&tile.x===tile.column*first.width&&tile.y===tile.row*first.height&&tile.color instanceof ArrayBuffer&&tile.color.byteLength>0&&tile.heightMap instanceof ArrayBuffer&&tile.heightMap.byteLength>0)&&
+      new Set(record.tiles.map(tile=>tile.column+":"+tile.row)).size===4;
     if(record&&!valid)void this.deletePersistentRecord("surfaces",id);
     return valid;
   }
@@ -264,7 +267,10 @@ export class CompressedSurfaceCache {
       request.onsuccess=()=>resolve((request.result as PersistentRasterizedRecord|undefined)??null);
       request.onerror=()=>reject(request.error??new Error("IndexedDB raster cache lookup failed."));
     });
-    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Number.isSafeInteger(record.resolution)&&record.resolution>=2&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0&&record.tiles.every(tile=>tile.colorPng instanceof ArrayBuffer&&tile.colorPng.byteLength>0&&tile.heightPng instanceof ArrayBuffer&&tile.heightPng.byteLength>0);
+    const first=record?.tiles?.[0];
+    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Number.isSafeInteger(record.resolution)&&record.resolution>=2&&record.resolution%2===0&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0&&!!first&&first.width>0&&first.height>0&&first.width*2===record.resolution&&first.height*2===record.resolution/2&&
+      record.tiles.every(tile=>(tile.column===0||tile.column===1)&&(tile.row===0||tile.row===1)&&tile.width===first.width&&tile.height===first.height&&tile.x===tile.column*first.width&&tile.y===tile.row*first.height&&tile.colorPng instanceof ArrayBuffer&&tile.colorPng.byteLength>0&&tile.heightPng instanceof ArrayBuffer&&tile.heightPng.byteLength>0)&&
+      new Set(record.tiles.map(tile=>tile.column+":"+tile.row)).size===4;
     if(record&&!valid)void this.deletePersistentRecord("rasterized",id);
     return valid;
   }
