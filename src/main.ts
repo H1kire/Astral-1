@@ -2,6 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
+import { createPlanetAtmosphere, updatePlanetAtmosphere } from "./astr/scene/planetary-atmosphere";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
 import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale, upgradePlanetTexture } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
@@ -860,6 +861,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
       if(!firstRenderedSurfaceIds.has(selected.body.id))monitorSurfaceFirstRender(selected.mesh,selected.body.id,activeResolution);
+      if(activeResolution>=selected.resolution&&!selected.mesh.userData.atmosphereShell){
+        const atmosphere=createPlanetAtmosphere(selected.body);
+        if(atmosphere){selected.mesh.add(atmosphere);selected.mesh.userData.atmosphereShell=atmosphere;updatePlanetAtmosphere(selected.mesh,sunMesh.position);console.info(`[Astral] Planetary atmosphere activated after ${activeResolution}px surface commit: ${selected.body.id}.`);}
+      }
       textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()} · 100%`;
       console.info(`[Astral] Surface texture active at ${activeResolution}px: ${selected.body.id}`);
     }else{
