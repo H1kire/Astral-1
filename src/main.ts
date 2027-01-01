@@ -671,7 +671,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
         }
       }else if(selected.resolution<=2048){
-        restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution);
+        restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution,upgradeSignal);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
       }else{
         // Older WebP entries may contain full 8K decoded maps. Do not upload them

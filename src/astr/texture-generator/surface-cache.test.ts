@@ -50,6 +50,23 @@ describe("compressed planetary surface cache", () => {
     expect(close).toHaveBeenCalledTimes(2);
   });
 
+  it("cancels legacy WebP restore between bitmap decodes and closes partial resources", async () => {
+    const controller = new AbortController();
+    const firstBitmap = { width: 2, height: 2, close: vi.fn() } as unknown as ImageBitmap;
+    const decode = vi.fn(async () => {
+      controller.abort();
+      return firstBitmap;
+    });
+    vi.stubGlobal("createImageBitmap", decode);
+    const cache = new CompressedSurfaceCache(64);
+    await cache.store("earth", fakeCanvasTexture(4), fakeCanvasTexture(4));
+
+    await expect(cache.restore("earth", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(firstBitmap.close).toHaveBeenCalledTimes(1);
+    expect(cache.decodedSizeBytes).toBe(0);
+  });
+
   it("stores and restores KTX2 tiles under the shared compressed RAM budget", async () => {
     const cache = new CompressedSurfaceCache(16);
     const tile = (value: number) => ({

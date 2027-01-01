@@ -395,11 +395,19 @@ export async function restorePlanetTexture(
   mesh: THREE.Mesh,
   body: OrbitalBody,
   cache: CompressedSurfaceCache,
-  resolution: number
+  resolution: number,
+  signal?: AbortSignal
 ): Promise<boolean> {
   const material = mesh.material;
   if (!(material instanceof THREE.MeshStandardMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return false;
-  const cached = await cache.restore(body.id);
+  if (signal?.aborted) throw new DOMException("Surface restore aborted.", "AbortError");
+  const cached = await cache.restore(body.id, signal);
+  if (signal?.aborted) {
+    cached?.color.dispose();
+    cached?.height.dispose();
+    cache.releaseGpu(body.id);
+    throw new DOMException("Surface restore aborted.", "AbortError");
+  }
   if (!cached) return false;
   mesh.userData.baseSurfaceMap ??= material.map;
   mesh.userData.highSurfaceColorMap = cached.color;

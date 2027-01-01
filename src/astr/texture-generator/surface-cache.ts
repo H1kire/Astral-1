@@ -152,25 +152,36 @@ export class CompressedSurfaceCache {
     return this.entries.has(id);
   }
 
-  async restore(id: string): Promise<{ color: THREE.CanvasTexture; height: THREE.CanvasTexture } | null> {
+  async restore(id: string, signal?: AbortSignal): Promise<{ color: THREE.CanvasTexture; height: THREE.CanvasTexture } | null> {
     const entry = this.entries.get(id);
     if (!entry) return null;
+    const throwIfAborted = () => {
+      if (signal?.aborted) throw new DOMException("Surface cache restore aborted.", "AbortError");
+    };
     this.touch(id);
     let colorBitmap: ImageBitmap | null = null;
     let heightBitmap: ImageBitmap | null = null;
+    let colorTexture: THREE.CanvasTexture | null = null;
+    let heightTexture: THREE.CanvasTexture | null = null;
     try {
-      [colorBitmap, heightBitmap] = await Promise.all([
-        createImageBitmap(entry.color),
-        createImageBitmap(entry.height)
-      ]);
-      const color = this.makeTexture(colorBitmap, true);
-      const height = this.makeTexture(heightBitmap, false);
+      throwIfAborted();
+      // Decode sequentially: if navigation cancels the first decode, do not
+      // start allocating the second full-resolution bitmap.
+      colorBitmap = await createImageBitmap(entry.color);
+      throwIfAborted();
+      heightBitmap = await createImageBitmap(entry.height);
+      throwIfAborted();
+      colorTexture = this.makeTexture(colorBitmap, true);
+      heightTexture = this.makeTexture(heightBitmap, false);
+      throwIfAborted();
       // A repeated restore must not leave an older decoded pair alive.
       this.releaseGpu(id);
       this.bitmaps.set(id, [colorBitmap, heightBitmap]);
       this.trackDecodedSource(id, (colorBitmap.width * colorBitmap.height + heightBitmap.width * heightBitmap.height) * 4);
-      return { color, height };
+      return { color: colorTexture, height: heightTexture };
     } catch (error) {
+      colorTexture?.dispose();
+      heightTexture?.dispose();
       colorBitmap?.close();
       heightBitmap?.close();
       throw error;
