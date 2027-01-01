@@ -163,9 +163,10 @@ button, select { font: inherit; }
 }
 .engine-status-line { display: inline-flex; align-items: center; gap: 8px; }
 .status-dot { width: 6px; height: 6px; flex: 0 0 auto; }
-.texture-upgrade-status, .focus-asset-status { color: #a9c8e8; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+.texture-upgrade-status, .focus-asset-status, .local-save-status { color: #a9c8e8; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
 .texture-upgrade-status::before, .focus-asset-status::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #70c7a0; box-shadow: 0 0 7px rgba(112,199,160,.65); vertical-align: middle; }
 .focus-asset-status { color: #8eabc9; }
+.local-save-status { color: #78bfa2; }
 .renderer-error {
   position: absolute;
   z-index: 3;
