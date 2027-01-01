@@ -1,4 +1,5 @@
-import { sampleSurface, classifySurface } from "./index";
+import { sampleSurface, classifySurface, applySurfacePassportColor } from "./index";
+import type { SurfacePassport } from "../../physics";
 import { applyAtmosphericAlbedo } from "../scene/planetary-atmosphere";
 import { equirectangularLatitudeAt, equirectangularLongitudeAt } from "./surface-raster-coordinates";
 
@@ -43,7 +44,7 @@ async function generate(request: RasterRequest): Promise<void> {
       const sinLat = Math.sin(latitude);
       const sampleLatitude = latitude;
       for (let x = 0; x < width; x++) {
-        const sample = applySurfacePassportColor(sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x], message.body.surfacePassport), message.body.surfacePassport);
+        const sample = applySurfacePassportColor(sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x], body.surfacePassport), body.surfacePassport);
         const clamped: [number, number, number] = [clamp01(sample.color[0]), clamp01(sample.color[1]), clamp01(sample.color[2])];
         const raw = applyAtmosphericAlbedo(clamped, normalizedBodyId);
         const index = (localY * width + x) * 4;
