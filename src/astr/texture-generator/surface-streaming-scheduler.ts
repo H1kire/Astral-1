@@ -1,5 +1,6 @@
 export interface SurfaceCandidatePriority {
-  id: string;
+  id?: string;
+  body?: { id: string };
   alignment: number;
   projectedRadius: number;
 }
@@ -9,7 +10,7 @@ export function rankSurfaceCandidates<T extends SurfaceCandidatePriority>(candid
   return [...candidates].sort((a, b) =>
     b.alignment - a.alignment ||
     b.projectedRadius - a.projectedRadius ||
-    a.id.localeCompare(b.id)
+    (a.id ?? a.body?.id ?? "").localeCompare(b.id ?? b.body?.id ?? "")
   );
 }
 
