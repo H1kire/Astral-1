@@ -114,6 +114,62 @@ describe("KTX2 surface resource lifecycle", () => {
   });
 });
 
+describe("KTX2 replacement lifecycle", () => {
+  it("replaces an active surface atomically and restores the canonical fallback", async () => {
+    const parsed: THREE.CompressedTexture[] = [];
+    loaderState.parse.mockImplementation((_buffer: ArrayBuffer, onLoad: (texture: THREE.CompressedTexture) => void) => {
+      const texture = new THREE.CompressedTexture([], 4, 4);
+      vi.spyOn(texture, "dispose");
+      parsed.push(texture);
+      onLoad(texture);
+    });
+
+    const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
+    renderer.initialize({} as THREE.WebGLRenderer);
+    const baseGeometry = new THREE.SphereGeometry(1, 8, 6);
+    const baseMaterial = new THREE.MeshStandardMaterial();
+    const baseMap = new THREE.Texture();
+    baseMaterial.map = baseMap;
+    const mesh = new THREE.Mesh(baseGeometry, baseMaterial);
+
+    await renderer.apply(mesh, validTiles(), 0.001);
+    const firstGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry;
+    const firstMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[];
+    const firstGeometryDispose = vi.spyOn(firstGeometry, "dispose");
+    const firstMaterialDisposes = firstMaterials.map(material => vi.spyOn(material, "dispose"));
+    const firstTextures = parsed.slice(0, 8);
+    const firstTextureDisposes = firstTextures.map(texture => texture.dispose as ReturnType<typeof vi.spyOn>);
+
+    await renderer.apply(mesh, validTiles(), 0.002);
+    const secondGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry;
+    const secondMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[];
+    const secondTextures = parsed.slice(8, 16);
+
+    expect(mesh.geometry).toBe(secondGeometry);
+    expect(mesh.material).toBe(secondMaterials);
+    expect(firstGeometryDispose).toHaveBeenCalledTimes(1);
+    for (const dispose of firstMaterialDisposes) expect(dispose).toHaveBeenCalledTimes(1);
+    for (const dispose of firstTextureDisposes) expect(dispose).toHaveBeenCalledTimes(1);
+    expect(secondGeometry).not.toBe(firstGeometry);
+
+    const secondGeometryDispose = vi.spyOn(secondGeometry, "dispose");
+    const secondMaterialDisposes = secondMaterials.map(material => vi.spyOn(material, "dispose"));
+    const secondTextureDisposes = secondTextures.map(texture => texture.dispose as ReturnType<typeof vi.spyOn>);
+    expect(renderer.restoreBase(mesh)).toBe(true);
+    expect(mesh.geometry).toBe(baseGeometry);
+    expect(mesh.material).toBe(baseMaterial);
+    expect(secondGeometryDispose).toHaveBeenCalledTimes(1);
+    for (const dispose of secondMaterialDisposes) expect(dispose).toHaveBeenCalledTimes(1);
+    for (const dispose of secondTextureDisposes) expect(dispose).toHaveBeenCalledTimes(1);
+    expect(renderer.restoreBase(mesh)).toBe(false);
+
+    renderer.dispose();
+    baseGeometry.dispose();
+    baseMaterial.dispose();
+    baseMap.dispose();
+  });
+});
+
 describe("KTX2 apply failure cleanup", () => {
   it("disposes textures parsed before a later tile parse fails", async () => {
     const parsed: THREE.CompressedTexture[] = [];
