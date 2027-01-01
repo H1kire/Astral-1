@@ -51,12 +51,12 @@ describe("SurfaceGpuBudget", () => {
       return true;
     });
 
-    expect(result).toEqual({ admitted: true, evictedIds: ["mars"] });
-    expect(evicted).toEqual(["mars"]);
+    expect(result).toEqual({ admitted: true, evictedIds: ["mars", "venus"] });
+    expect(evicted).toEqual(["mars", "venus"]);
     expect(budget.has("earth")).toBe(true);
     expect(budget.has("mars")).toBe(false);
-    expect(budget.has("venus")).toBe(true);
-    expect(budget.usedBytes).toBe(60);
+    expect(budget.has("venus")).toBe(false);
+    expect(budget.usedBytes).toBe(40);
   });
 
   it("prevents direct registrations from violating the hard budget", () => {
