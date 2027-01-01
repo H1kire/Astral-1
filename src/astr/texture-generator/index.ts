@@ -186,7 +186,7 @@ function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: nu
   ];
   const fraction = (names: string[]) => {
     const mineralMass = minerals.filter(item => names.includes(item.mineral.toLowerCase())).reduce((sum, item) => sum + item.massFractionOfSolid, 0);
-    const elementMass = elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum, item) => sum + item.massFraction, 0);
+    const elementMass = elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum, item) => sum + ("massFraction" in item ? item.massFraction : item.massFractionOfSolid), 0);
     return THREE.MathUtils.clamp(Math.max(mineralMass, elementMass), 0, 1);
   };
   const iron = fraction(["iron", "ironoxide", "hematite", "magnetite", "fayalite"]);
@@ -312,7 +312,7 @@ export function applySurfacePassportColor(sample: SurfaceSample, passport?: Surf
   ];
   const abundance = (names: string[]) => THREE.MathUtils.clamp(Math.max(
     minerals.filter(item => names.includes(item.mineral.toLowerCase())).reduce((sum,item)=>sum+item.massFractionOfSolid,0),
-    elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum,item)=>sum+item.massFraction,0)
+    elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum,item)=>sum+("massFraction" in item?item.massFraction:item.massFractionOfSolid),0)
   ),0,1);
   const iron=abundance(["iron","hematite","magnetite","fayalite"]);
   const carbon=abundance(["carbon","graphite","organic"]);
