@@ -101,9 +101,14 @@ function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: nu
 
 
 type RGB = readonly [number, number, number];
+const rgbPaletteCache = new Map<string, RGB>();
 const toRgb = (hex: string): RGB => {
+  const cached = rgbPaletteCache.get(hex);
+  if (cached) return cached;
   const color = new THREE.Color(hex);
-  return [color.r, color.g, color.b];
+  const value: RGB = [color.r, color.g, color.b];
+  rgbPaletteCache.set(hex, value);
+  return value;
 };
 const EARTH_TERRAIN = {
   deepOcean: toRgb("#061b3b"),
