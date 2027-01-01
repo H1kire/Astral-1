@@ -27,6 +27,20 @@ The body classifier uses known Solar-System classes first and falls back to bulk
 
 The main scene clamps a focused body's camera distance to at least 32.5 km above its mean radius. The geometry and texture budgets are chosen for the Tracking Station-style view: a close orbital inspection, not a walkable terrain scene. There is no surface collider, landing system or first-person terrain camera in this module.
 
+## Streamed surface resolution
+
+- The quick startup map remains 256 px so the complete system becomes interactive without waiting for high-resolution rasterization.
+- The foreground SOI/visibility stream targets **4096×2048** for every planet and satellite except Earth and Mars.
+- Earth and Mars retain **8192×4096** surfaces. No surface target exceeds the conservative 8192 px WebGPU 2D texture limit.
+- Small satellites are not excluded by a fixed physical-radius cutoff; they can receive the same 4K surface when they are inside their own Laplace SOI and large enough on screen to justify the work.
+- Rasterization, PNG persistence, Basis KTX2 encoding and GPU upload remain tiled. Only the selected foreground body receives high-resolution GPU residency; the existing parent-planet-first rule remains in place.
+- The GPU surface residency budget is 1024 MiB so an 8K primary planet can remain resident alongside one 4K focused satellite. Other surfaces continue to use LRU eviction.
+- The generator version is part of the IndexedDB cache contract. Changing the version clears old KTX2, PNG raster and checkpoint records so an old 2K or previous-generator texture cannot be restored as current data.
+
+## Satellite geology
+
+Satellite albedo and height use deterministic, body-specific material palettes and warped 3D terrain fields. Europa's salts/fractures, Ganymede's ancient terrain and grooved ice, Callisto's impact terrain, Titan's dune/highland regions, Enceladus' south-polar fractures and Triton's volatile deposits use distinct spatial fields rather than a shared latitude/longitude line pattern. Compact moons also have separate regolith/ice palettes, crater ejecta and relief amplitudes. These remain procedural visual approximations, not measured global geological maps.
+
 ## Future extension points
 
 1. Add PSFE-authored biome, mineral, ice, ocean and cloud-top composition fields to the texture input.
