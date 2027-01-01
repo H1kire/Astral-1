@@ -144,11 +144,16 @@ describe("KTX2 planetary tile geometry", () => {
 
 describe("KTX2 transcode scheduling", () => {
   it("starts color and height parsing together to use the two-worker loader pool", async () => {
+    const firstPairCallbacks: Array<(texture: THREE.CompressedTexture) => void> = [];
     loaderState.parse.mockImplementation((
       _buffer: ArrayBuffer,
       onLoad: (texture: THREE.CompressedTexture) => void
     ) => {
-      onLoad(new THREE.CompressedTexture([], 4, 4));
+      if (firstPairCallbacks.length < 2) {
+        firstPairCallbacks.push(onLoad);
+      } else {
+        onLoad(new THREE.CompressedTexture([], 4, 4));
+      }
     });
 
     const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
@@ -157,6 +162,9 @@ describe("KTX2 transcode scheduling", () => {
 
     const applying = renderer.apply(mesh, validTiles(), 0.001);
     expect(loaderState.parse).toHaveBeenCalledTimes(2);
+    expect(firstPairCallbacks).toHaveLength(2);
+    expect(firstPairCallbacks.every(callback => typeof callback === "function")).toBe(true);
+    firstPairCallbacks.forEach(callback => callback(new THREE.CompressedTexture([], 4, 4)));
     await applying;
     expect(loaderState.parse).toHaveBeenCalledTimes(8);
     expect(mesh.material).toHaveLength(4);
