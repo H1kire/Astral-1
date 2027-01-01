@@ -32,6 +32,8 @@ const focusAssetStatus=document.createElement("span");
 focusAssetStatus.className="focus-asset-status";
 focusAssetStatus.textContent="FOCUS: NONE · NO BODY SELECTED";
 const firstRenderedSurfaceIds=new Set<string>();
+const confirmedSurfaceResolutions=new Map<string,number>();
+const surfaceRetryAfter=new Map<string,number>();
 let lastFocusAssetStatusUpdate=0;
 const startScreen=document.querySelector<HTMLElement>("#start-screen")!;
 const enterGameButton=document.querySelector<HTMLButtonElement>("#enter-game")!;
@@ -529,7 +531,42 @@ function update(now:number):void {
     [...Array.from(planetVisuals.values(),v=>v.mesh),...Array.from(satelliteVisuals.values(),v=>v.mesh)],
     now / 1000,
   );
-  renderer.render(scene,camera);labels.render(scene,camera);requestAnimationFrame(update);
+  try{
+    renderer.render(scene,camera);
+    labels.render(scene,camera);
+  }catch(error){
+    let rolledBack=false;
+    for(const [id,visual] of [...planetVisuals.entries(),...satelliteVisuals.entries()]){
+      const installed=Number(visual.mesh.userData.surfaceTextureResolution??256);
+      const confirmed=confirmedSurfaceResolutions.get(id)??256;
+      if(installed>confirmed&&downgradePlanetTexture(visual.mesh,id,surfaceCache)){
+        upgradedSurfaceIds.delete(id);
+        surfaceGpuBudget.remove(id);
+        surfaceRetryAfter.set(id,now+30000);
+        rolledBack=true;
+        console.warn("[Astral] Reverted an unconfirmed high-resolution surface after renderer failure: "+id+".");
+      }
+    }
+    console.error("[Astral] Scene render failed.",error);
+    if(rolledBack){
+      textureUpgradeStatus.textContent="GPU SURFACE ERROR · UNCONFIRMED TEXTURES REVERTED";
+    }else{
+      status.textContent="THREE.JS · RENDER ERROR";
+      if(!host.querySelector(".renderer-error")){
+        const panel=document.createElement("div");
+        panel.className="renderer-error";
+        panel.setAttribute("role","alert");
+        const heading=document.createElement("strong");
+        heading.textContent="Ошибка отрисовки сцены";
+        const detail=document.createElement("span");
+        detail.textContent=error instanceof Error?error.message:String(error);
+        panel.append(heading,detail);
+        host.append(panel);
+      }
+      return;
+    }
+  }
+  requestAnimationFrame(update);
 }
 const observer=new ResizeObserver(()=>{
   const {width:w,height:h}=getSafeRenderSize();
@@ -554,6 +591,8 @@ function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:numb
     if(confirmed)return;
     confirmed=true;
     firstRenderedSurfaceIds.add(bodyId);
+    confirmedSurfaceResolutions.set(bodyId,resolution);
+    surfaceRetryAfter.delete(bodyId);
     console.info(`[Astral] Surface ${bodyId} first rendered successfully at ${resolution}px.`);
     onFirstRender?.();
     if(mesh.onAfterRender===observer)mesh.onAfterRender=previous;
@@ -732,6 +771,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number;resolution:number}>=[];
   for(const body of [...allPlanets,...SATELLITES]){
     if(upgradedSurfaceIds.has(body.id))continue;
+    if(now<(surfaceRetryAfter.get(body.id)??0))continue;
     const targetResolution=body.id==="earth"||body.id==="mars"?8192:4096;
     const minimumProjectedRadius=body.id==="earth"||body.id==="mars"?96:24;
     const soi=soiById.get(body.id);
@@ -885,7 +925,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         upgraded=true;
       }catch(ktx2Error){
         if(upgradeSignal.aborted)throw ktx2Error;
-        console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);
+        surfaceRetryAfter.set(selected.body.id,now+15000);
+        console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; retaining the base map and retrying after cooldown.`,ktx2Error);
       }
     }
     // Never rasterize a compatibility CanvasTexture in the live 3D scene.
@@ -947,6 +988,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       }
       upgradedSurfaceIds.delete(selected.body.id);
       surfaceGpuBudget.remove(selected.body.id);
+      surfaceRetryAfter.set(selected.body.id,now+15000);
       textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
       console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
     }
