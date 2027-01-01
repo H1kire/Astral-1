@@ -1,5 +1,6 @@
 import { sampleSurface, classifySurface } from "./index";
 import { applyAtmosphericAlbedo } from "../scene/planetary-atmosphere";
+import { equirectangularLatitudeAt, equirectangularLongitudeAt } from "./surface-raster-coordinates";
 
 type RasterRequest = { type: "generate"; id: number; body: { id: string; massKg: number; radiusM: number }; resolution: number; seedNamespace: string; startRow: number; chunkRows: number };
 type RasterAck = { type: "ack"; id: number };
@@ -26,7 +27,7 @@ async function generate(request: RasterRequest): Promise<void> {
   const longitudeSin = new Float64Array(width);
   const longitudeValues = new Float64Array(width);
   for (let x = 0; x < width; x++) {
-    const longitude = ((x + 0.5) / width) * Math.PI * 2;
+    const longitude = equirectangularLongitudeAt(x, width);
     longitudeCos[x] = Math.cos(longitude);
     longitudeSin[x] = Math.sin(longitude);
     longitudeValues[x] = Math.atan2(Math.sin(longitude), Math.cos(longitude));
@@ -37,7 +38,7 @@ async function generate(request: RasterRequest): Promise<void> {
     const heightMap = new Uint8ClampedArray(width * rows * 4);
     for (let localY = 0; localY < rows; localY++) {
       const y = row + localY;
-      const latitude = Math.PI * (0.5 - (y + 0.5) / height);
+      const latitude = equirectangularLatitudeAt(y, height);
       const cosLat = Math.cos(latitude);
       const sinLat = Math.sin(latitude);
       const sampleLatitude = latitude;

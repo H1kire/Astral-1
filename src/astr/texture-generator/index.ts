@@ -4,6 +4,7 @@ import type { CompressedSurfaceCache, Ktx2SurfaceTileData, RasterizedSurfaceChec
 import { encodeRasterizedSurfacePngTiles, rasterizeSurfacePngTiles, type RasterizedSurfacePngTile } from "./surface-ktx2";
 import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 import { applyAtmosphericAlbedo } from "../scene/planetary-atmosphere";
+import { equirectangularLatitudeAt, equirectangularLongitudeAt } from "./surface-raster-coordinates";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
@@ -661,10 +662,10 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   const height = canvas.height;
   const normalizedBodyId = bodyId.toLowerCase();
   for (let y = 0; y < height; y++) {
-    const latitude = Math.PI * (0.5 - (y + 0.5) / height);
+    const latitude = equirectangularLatitudeAt(y, height);
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
-      const longitude = ((x + 0.5) / canvas.width) * Math.PI * 2;
+      const longitude = equirectangularLongitudeAt(x, canvas.width);
       const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
       const albedo=compressSurfaceAlbedo(sample.color);
       const index = (y * canvas.width + x) * 4;
@@ -783,7 +784,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   const longitudeSin = new Float64Array(width);
   const longitudeValues = new Float64Array(width);
   for (let x = 0; x < width; x++) {
-    const longitude = ((x + 0.5) / width) * Math.PI * 2;
+    const longitude = equirectangularLongitudeAt(x, width);
     longitudeValues[x] = Math.atan2(Math.sin(longitude), Math.cos(longitude));
     longitudeCos[x] = Math.cos(longitude);
     longitudeSin[x] = Math.sin(longitude);
@@ -825,7 +826,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let sliceStartedAt = performance.now();
   if (!workerCompleted) for (let y = startRow; y < height; y++) {
     if (signal?.aborted) { await saveCheckpoint(y); throw new DOMException("Surface generation paused.", "AbortError"); }
-    const latitude = Math.PI * (0.5 - (y + 0.5) / height);
+    const latitude = equirectangularLatitudeAt(y, height);
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     const sampleLatitude = Math.asin(THREE.MathUtils.clamp(sinLat, -1, 1));
     for (let x = 0; x < width; x++) {
