@@ -34,7 +34,11 @@ function makeTileCanvas(source: HTMLCanvasElement, rect: SurfaceTileRect): HTMLC
   tile.width = rect.width;
   tile.height = rect.height;
   const context = tile.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Canvas 2D context is unavailable while preparing KTX2 tile.");
+  if (!context) {
+    tile.width = 0;
+    tile.height = 0;
+    throw new Error("Canvas 2D context is unavailable while preparing KTX2 tile.");
+  }
   context.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
   return tile;
 }
@@ -115,8 +119,9 @@ export async function encodeSurfaceKtx2Tiles(
     for (const rect of rects) {
     throwIfAborted();
     const colorTile = makeTileCanvas(colorCanvas, rect);
-    const heightTile = makeTileCanvas(heightCanvas, rect);
+    let heightTile: HTMLCanvasElement | null = null;
     try {
+      heightTile = makeTileCanvas(heightCanvas, rect);
       const colorPng = await canvasToPngBytes(colorTile);
       throwIfAborted();
       const heightPng = await canvasToPngBytes(heightTile);
@@ -126,8 +131,10 @@ export async function encodeSurfaceKtx2Tiles(
     } finally {
       colorTile.width = 0;
       colorTile.height = 0;
-      heightTile.width = 0;
-      heightTile.height = 0;
+      if (heightTile) {
+        heightTile.width = 0;
+        heightTile.height = 0;
+      }
     }
   }
   } finally {

@@ -79,6 +79,33 @@ describe("Basis Universal surface tile encoding", () => {
     expect(tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0)).toBe(2048 * 1024);
   });
 
+  it("clears the first tile canvas when creating its paired height canvas fails", async () => {
+    const { instances } = stubEncodingWorker();
+    const canvases: Array<{ width: number; height: number }> = [];
+    let created = 0;
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const index = created++;
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => index === 1 ? null : { drawImage: vi.fn() },
+          toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1])]))
+        };
+        canvases.push(canvas);
+        return canvas;
+      }
+    });
+
+    await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
+      .rejects.toThrow(/2D context is unavailable/);
+    expect(canvases).toHaveLength(2);
+    expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
+    expect(canvases[1]).toMatchObject({ width: 0, height: 0 });
+    expect(instances).toHaveLength(1);
+    expect(instances[0].terminated).toBe(true);
+  });
+
   it("refuses to encode on the render thread when workers are unavailable", async () => {
     vi.stubGlobal("Worker", undefined);
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
