@@ -182,8 +182,8 @@ export async function encodeRasterizedSurfacePngTiles(
     for (const tile of rasterized) {
       throwIfAborted();
       const [color, heightMap] = await Promise.all([
-        encodeSingleOffThread(colorWorker, tile.colorPng, "color", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage),
-        encodeSingleOffThread(heightWorker, tile.heightPng, "height", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage)
+        encodeSingleOffThread(colorWorker!, tile.colorPng, "color", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage),
+        encodeSingleOffThread(heightWorker!, tile.heightPng, "height", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage)
       ]);
       encoded.push({ x: tile.x, y: tile.y, width: tile.width, height: tile.height, column: tile.column, row: tile.row, color, heightMap });
       options.onProgress?.(encoded.length, rasterized.length);
@@ -218,6 +218,6 @@ export async function encodeSurfaceKtx2Tiles(
     signal: options.signal
   });
   return encodeRasterizedSurfacePngTiles(rasterized, {
-    signal: options.signal, onProgress: options.onProgress, onEncodeStage: options.onEncodeStage
+    signal: options.signal, onProgress: options.onProgress, onEncodeStage: options.onEncodeStage, workerTimeoutMs: options.workerTimeoutMs
   });
 }
