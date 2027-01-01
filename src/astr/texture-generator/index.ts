@@ -3,6 +3,7 @@ import type { OrbitalBody } from "../../physics";
 import type { CompressedSurfaceCache, Ktx2SurfaceTileData, RasterizedSurfaceCheckpoint } from "./surface-cache";
 import { encodeRasterizedSurfacePngTiles, rasterizeSurfacePngTiles, type RasterizedSurfacePngTile } from "./surface-ktx2";
 import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
+import { applyAtmosphericAlbedo } from "../scene/planetary-atmosphere";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
@@ -25,7 +26,7 @@ export interface TextureGeneratorOptions {
 
 export interface GeneratedSurface {
   mesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
-  atmosphere: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null;
+  atmosphere: THREE.Mesh | null;
   family: SurfaceFamily;
   /** The generated shell is a visual envelope only; it contains no crust or mantle data. */
   renderDomain: "surface-to-atmosphere-top";
@@ -499,37 +500,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   return makeCanvasTexture(canvas, true);
 }
 
-function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null {
-  const gasFamily = family === "gas-giant" || family === "ice-giant";
-  if (!gasFamily && !ATMOSPHERE_IDS.has(bodyId.toLowerCase())) return null;
-  const color = bodyId.toLowerCase() === "titan" ? new THREE.Color("#d18a48")
-    : family === "gas-giant" ? new THREE.Color("#e8cda7")
-    : family === "ice-giant" ? new THREE.Color("#78c6e2")
-    : family === "rocky" ? new THREE.Color("#d39a72") : new THREE.Color("#5b9ed6");
-  // WebGPURenderer does not support GLSL ShaderMaterial, including on its WebGL2 fallback.
-  // A built-in material keeps the atmospheric limb compatible with both renderer backends.
-  const material = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: bodyId.toLowerCase() === "earth" ? 0.035 : bodyId.toLowerCase() === "titan" ? 0.24 : family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
-    depthWrite: false,
-    depthTest: true,
-    side: THREE.BackSide,
-    toneMapped: false,
-  });
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(radius * (bodyId.toLowerCase() === "earth" ? 1.006 : 1.018), 64, 48), material);
-  shell.renderOrder = 3;
-  shell.frustumCulled = false;
-  return shell;
-}
-
-
-/**
- * Builds a high-detail spherical albedo map. Sampling 3D noise on the unit sphere
- * avoids the stretched, rectangular and visibly tiled look of latitude/longitude noise.
- * Rows are yielded to the browser so high-resolution bakes do not monopolize one frame.
- */
-interface DetailedSurfaceTextures {
+/**\n * Builds a high-detail spherical albedo map.\n * Sampling 3D noise on the unit sphere avoids stretched and tiled terrain.\n */\ninterface DetailedSurfaceTextures {
   color: THREE.CanvasTexture;
   height: THREE.CanvasTexture;
 }
@@ -595,7 +566,8 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     for (let x = 0; x < width; x++) {
       const longitude = (x / width) * Math.PI * 2;
       const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
-      const albedo=compressSurfaceAlbedo(sample.color);
+      const rawAlbedo=compressSurfaceAlbedo(sample.color);
+      const albedo=workingSize>=1024?applyAtmosphericAlbedo(rawAlbedo,normalizedBodyId):rawAlbedo;
       const index = x * 4;
       colorRow.data[index] = Math.round(albedo[0] * 255);
       colorRow.data[index + 1] = Math.round(albedo[1] * 255);
@@ -841,7 +813,7 @@ export function generatePlanetTexture(
   mesh.scale.setScalar(radius);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  const atmosphere = options.atmosphere === false ? null : makeAtmosphere(1, family, body.id);
-  if (atmosphere) mesh.add(atmosphere);
+  // Atmosphere is attached only after the maximum-resolution surface is GPU-resident.
+  const atmosphere = null;
   return { mesh, atmosphere, family, renderDomain: "surface-to-atmosphere-top" };
 }
