@@ -174,6 +174,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   const ultraFine = highResolutionDetail ? noise3(dx * 420, dy * 420, dz * 420, seed + 317) : 0;
   const sinLat = dy;
   const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
+  const longitude = Math.atan2(dz, dx);
   const id = bodyId.toLowerCase();
 
   if (id === "earth") {
