@@ -388,9 +388,14 @@ function update(now:number):void {
   // Keep the near plane in front of the camera but safely inside the surface gap
   // at maximum zoom, so close-up terrain is not clipped.
   camera.near=Math.max(1e-9,Math.min(1e-5,distance*.005,depthSurfaceGapAU*.25));
+  // Keep the Sun inside the camera frustum even when focusing a planet or moon.
+  // The local focused-system far plane previously clipped the star disk and its
+  // sunflare, while the independent point light continued illuminating surfaces.
+  const starVisualDistanceAU=camera.position.distanceTo(sunMesh.position);
+  const starVisualFar=starVisualDistanceAU+SUN_RADIUS/AU*4;
   camera.far=depthPrimary&&depthPrimaryVisual
-    ?Math.max(camera.near*10000,distance*8,depthPrimaryDistanceAU+depthSystemRadiusAU*1.6+(depthPrimary.radiusM/AU)*4)
-    :Math.max(100,distance*5+50);
+    ?Math.max(camera.near*10000,distance*8,depthPrimaryDistanceAU+depthSystemRadiusAU*1.6+(depthPrimary.radiusM/AU)*4,starVisualFar)
+    :Math.max(100,distance*5+50,starVisualFar);
   camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   if(!unlitSurfaceDebug){void upgradeVisibleSOISurface(now);}
   // The active high-detail render domain is the nearest star-orbiting planet's
