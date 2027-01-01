@@ -260,8 +260,8 @@ export class CompressedSurfaceCache {
     }catch{/* storage estimates and persistence grants are best-effort */}
     const availableBytes=quotaBytes>0?Math.max(0,quotaBytes-usageBytes-128*1024*1024):256*1024*1024;
     const budgetBytes=Math.min(2*1024*1024*1024,Math.floor(availableBytes*0.8));
-    this.persistentMaxBytes=Math.max(0,budgetBytes);
-    this.rasterizedMaxBytes=Math.max(0,budgetBytes);
+    this.persistentMaxBytes=Math.floor(budgetBytes*0.45);
+    this.rasterizedMaxBytes=Math.floor(budgetBytes*0.45);
     return {available:true,persisted,quotaBytes,usageBytes,budgetBytes};
   }
 
