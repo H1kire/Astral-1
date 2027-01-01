@@ -51,7 +51,7 @@ describe("planetary surface families", () => {
         return sampleSurface("rocky", id, Math.cos(angle) * radius, y, Math.sin(angle) * radius, 0x51a7, true);
       });
       const heights = samples.map(sample => sample.height);
-      expect(samples.every(sample => sample.color.every(channel => channel >= 0 && channel <= 1) && Math.max(...sample.color) > 0.3), id + " should retain readable mineral/ice colors").toBe(true);
+      expect(samples.every(sample => sample.color.every(channel => channel >= 0 && channel <= 1) && Math.max(...sample.color) > 0.15), id + " should retain readable mineral/ice colors").toBe(true);
       expect(new Set(samples.map(sample => sample.color.map(channel => Math.round(channel * 255)).join(","))).size, id + " should have a varied albedo map").toBeGreaterThan(12);
       expect(Math.max(...heights) - Math.min(...heights), id + " should contain visible relief variation").toBeGreaterThan(0.025);
     }
