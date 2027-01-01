@@ -118,6 +118,20 @@ describe("compressed planetary surface cache", () => {
     read.mockRestore();
   });
 
+  it("keeps generation usable when persistent browser storage is unavailable", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const cache = new CompressedSurfaceCache(64);
+    const tiles = [0, 1, 2, 3].map(index => ({
+      x: (index % 2) * 4, y: Math.floor(index / 2) * 4,
+      width: 4, height: 4, column: index % 2, row: Math.floor(index / 2),
+      color: new Uint8Array([index + 1]), heightMap: new Uint8Array([index + 5])
+    }));
+    expect(await cache.persistKtx2("earth", tiles)).toBe(false);
+    expect(cache.storeKtx2("earth", tiles)).toBe(true);
+    expect(await cache.restorePersistentKtx2("earth")).toBeNull();
+    expect(cache.hasKtx2("earth")).toBe(true);
+  });
+
   it("rejects a single surface larger than the complete cache budget", async () => {
     const cache = new CompressedSurfaceCache(7);
     const stored = await cache.store("earth", fakeCanvasTexture(4), fakeCanvasTexture(4));

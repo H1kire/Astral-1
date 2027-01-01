@@ -167,7 +167,7 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const generated=generatePlanetTexture(body);const mesh:THREE.Mesh=generated.mesh;
+  const generated=generatePlanetTexture(body,{textureSize:256});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
     const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
@@ -246,7 +246,6 @@ function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   return new THREE.Vector3();
 }
 function teleportTo(id:string):void {
-  surfaceStreamingTask.cancel();
   const data=allPlanets.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
   // Match Cosmo-riders: focus the selected body immediately, without a camera transition.
@@ -363,7 +362,7 @@ function update(now:number):void {
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
-  if(!unlitSurfaceDebug){cancelSurfaceUpgradeIfOutOfSOI();void upgradeVisibleSOISurface(now);}
+  if(!unlitSurfaceDebug){void upgradeVisibleSOISurface(now);}
   // The active high-detail render domain is the nearest star-orbiting planet's
   // Laplace SOI. All its satellites and ring systems share the same GPU residency.
   let activePrimarySOI:string|null=null;
@@ -533,37 +532,9 @@ async function start():Promise<void>{
   }
 }
 
-function cancelSurfaceUpgradeIfOutOfSOI():void {
-  const activeTask=surfaceStreamingTask.activeTask;
-  const controller=activeTask?.controller??null;
-  const id=activeTask?.bodyId??null;
-  if(!controller||!id||controller.signal.aborted)return;
-  const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
-  const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
-  const soi=soiById.get(id);
-  if(!body||!visual||!soi){controller.abort();return;}
-  camera.updateMatrixWorld(true);
-  const distanceM=camera.position.distanceTo(visual.mesh.position)*AU;
-  const direction=visual.mesh.position.clone().sub(camera.position);
-  const distanceAU=direction.length();
-  const forward=new THREE.Vector3();
-  camera.getWorldDirection(forward);
-  const alignment=distanceAU>0?forward.dot(direction.multiplyScalar(1/distanceAU)):0;
-  const minRadius=id==="earth"||id==="mars"?96:24;
-  const viewportWidth=Math.max(1,host.clientWidth);
-  const viewportHeight=Math.max(1,host.clientHeight);
-  const projectedRadius=distanceAU>0?(body.radiusM/AU)*viewportHeight/
-    (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU):0;
-  const center=visual.mesh.position.clone().project(camera);
-  const radiusNdcY=projectedRadius*2/viewportHeight;
-  const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
-  const onScreen=center.z>=-1&&center.z<=1&&
-    Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
-  if(!isSurfaceViewEligible({distanceM,soiRadiusM:soi.soiRadiusM,alignment,projectedRadius,minimumProjectedRadius:minRadius,onScreen},1.02)){
-    console.info(`[Astral] Canceling surface work for ${id}: camera left its active Laplace-SOI viewing conditions.`);
-    controller.abort();
-  }
-}
+// Surface generation is a durable background job once started. Camera movement and
+// navigation no longer abort rasterization/encoding; completed KTX2 data is cached
+// first, and GPU residency is independently reconciled by the normal SOI sweep.
 
 async function upgradeVisibleSOISurface(now:number):Promise<void> {
   if(surfaceStreamingTask.isBusy||now-lastSurfaceUpgradeCheck<350)return;
@@ -690,29 +661,30 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   };
   try{
     let restored=false;
-    if(hasCachedSurface){
-      if(hasCachedKtx2&&ktx2SurfaceRenderer){
-        try{
-          const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal);
-          if(cachedTiles){
-            const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
-            monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
-            if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
-            restored=true;
-          }
-        }catch(cacheRestoreError){
-          if(upgradeSignal.aborted)throw cacheRestoreError;
-          console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
+    if(ktx2SurfaceRenderer){
+      try{
+        let cachedTiles=hasCachedKtx2
+          ?await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal)
+          :await surfaceCache.restorePersistentKtx2(selected.body.id,upgradeSignal);
+        if(cachedTiles){
+          if(!hasCachedKtx2)surfaceCache.storeKtx2(selected.body.id,cachedTiles);
+          const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
+          await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
+          monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
+          if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+          restored=true;
+          console.info(`[Astral] Persistent KTX2 surface restored: ${selected.body.id} · ${selected.resolution}px.`);
         }
-      }else if(selected.resolution<=2048){
-        restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution,upgradeSignal);
-        if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
-      }else{
-        // Older WebP entries may contain full 8K decoded maps. Do not upload them
-        // through the legacy path; regenerate with tiled KTX2 instead.
-        console.info(`[Astral] Skipping legacy WebP cache for ${selected.body.id}; using tiled KTX2 path.`);
+      }catch(cacheRestoreError){
+        if(upgradeSignal.aborted)throw cacheRestoreError;
+        console.warn(`[Astral] KTX2 cache restore failed for ${selected.body.id}; regenerating surface.`,cacheRestoreError);
       }
+    }
+    if(!restored&&hasCachedSurface&&!hasCachedKtx2&&selected.resolution<=2048){
+      restored=await restorePlanetTexture(selected.mesh,selected.body,surfaceCache,selected.resolution,upgradeSignal);
+      if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+    }else if(!restored&&hasCachedSurface&&selected.resolution>2048){
+      console.info(`[Astral] Skipping legacy WebP cache for ${selected.body.id}; using tiled KTX2 path.`);
     }
     let upgraded=restored;
     let generatedKtx2=false;
@@ -720,18 +692,23 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       try{
         const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+        // Commit the completed compressed payload to RAM and IndexedDB BEFORE
+        // GPU transcode/upload. A navigation or renderer failure can no longer
+        // destroy hours of procedural work; the next visit restores these bytes.
+        const cachedInRam=surfaceCache.storeKtx2(selected.body.id,tiles);
+        let cachedPersistently=false;
+        try{
+          cachedPersistently=await surfaceCache.persistKtx2(selected.body.id,tiles);
+        }catch(cacheError){
+          console.warn(`[Astral] Persistent KTX2 write failed for ${selected.body.id}; RAM cache retained.`,cacheError);
+        }
+        console.info(`[Astral] KTX2 cache committed before GPU upload: ${selected.body.id} · RAM ${cachedInRam?"stored":"skipped"} · IndexedDB ${cachedPersistently?"stored":"unavailable"} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
         const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
         await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
         monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
-        try{
-          const cached=surfaceCache.storeKtx2(selected.body.id,tiles);
-          console.info(`[Astral] KTX2 surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
-        }catch(cacheError){
-          console.warn(`[Astral] Could not cache KTX2 surface for ${selected.body.id}; GPU surface remains active.`,cacheError);
-        }
       }catch(ktx2Error){
         if(upgradeSignal.aborted)throw ktx2Error;
         console.warn(`[Astral] KTX2 surface path failed for ${selected.body.id}; using legacy texture path.`,ktx2Error);

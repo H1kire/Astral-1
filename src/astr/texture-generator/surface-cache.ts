@@ -55,6 +55,14 @@ export function validateKtx2SurfaceTiles(tiles: readonly Ktx2SurfaceTileData[]):
  * under one shared LRU byte budget. GPU textures are recreated only while a
  * body is inside its own SOI.
  */
+interface PersistentKtx2Tile {
+  x:number;y:number;width:number;height:number;column:number;row:number;
+  color:ArrayBuffer;heightMap:ArrayBuffer;
+}
+interface PersistentKtx2Record {
+  id:string;version:1;bytes:number;updatedAt:number;tiles:PersistentKtx2Tile[];
+}
+
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
   private readonly ktx2Entries = new Map<string, CachedKtx2Surface>();
@@ -64,6 +72,8 @@ export class CompressedSurfaceCache {
   private decodedBytes = 0;
   private clock = 0;
   private readonly lastUsed = new Map<string, number>();
+  private persistentDatabase:Promise<IDBDatabase|null>|null=null;
+  private readonly persistentMaxBytes=512*1024*1024;
 
   constructor(readonly maxBytes = 192 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
@@ -132,6 +142,86 @@ export class CompressedSurfaceCache {
     }
     throwIfAborted();
     return restored;
+  }
+
+  private openPersistentDatabase():Promise<IDBDatabase|null>{
+    if(typeof indexedDB==="undefined")return Promise.resolve(null);
+    if(this.persistentDatabase)return this.persistentDatabase;
+    this.persistentDatabase=new Promise(resolve=>{
+      const request=indexedDB.open("astral-planetary-surfaces",1);
+      request.onupgradeneeded=()=>{
+        const database=request.result;
+        if(!database.objectStoreNames.contains("surfaces"))database.createObjectStore("surfaces",{keyPath:"id"});
+      };
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>resolve(null);
+      request.onblocked=()=>resolve(null);
+    });
+    return this.persistentDatabase;
+  }
+
+  /** Persist completed KTX2 bytes across reloads; GPU textures are never persisted. */
+  async persistKtx2(id:string,tiles:readonly Ktx2SurfaceTileData[]):Promise<boolean>{
+    validateKtx2SurfaceTiles(tiles);
+    const bytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
+    if(!Number.isSafeInteger(bytes)||bytes<=0||bytes>this.persistentMaxBytes)return false;
+    const database=await this.openPersistentDatabase();
+    if(!database)return false;
+    const record:PersistentKtx2Record={
+      id,version:1,bytes,updatedAt:Date.now(),
+      tiles:tiles.map(tile=>({
+        x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,
+        color:tile.color.slice().buffer as ArrayBuffer,
+        heightMap:tile.heightMap.slice().buffer as ArrayBuffer
+      }))
+    };
+    return new Promise((resolve,reject)=>{
+      const transaction=database.transaction("surfaces","readwrite");
+      const store=transaction.objectStore("surfaces");
+      const all=store.getAll();
+      all.onsuccess=()=>{
+        const records=all.result as PersistentKtx2Record[];
+        let total=records.reduce((sum,item)=>sum+(item.id===id?0:item.bytes||0),0)+bytes;
+        if(total>this.persistentMaxBytes){
+          const victims=records.filter(item=>item.id!==id).sort((a,b)=>(a.updatedAt||0)-(b.updatedAt||0));
+          for(const victim of victims){
+            if(total<=this.persistentMaxBytes)break;
+            store.delete(victim.id);
+            total-=victim.bytes||0;
+          }
+        }
+        if(total<=this.persistentMaxBytes)store.put(record);
+        else transaction.abort();
+      };
+      transaction.oncomplete=()=>resolve(true);
+      transaction.onerror=()=>reject(transaction.error??new Error("IndexedDB surface transaction failed."));
+      transaction.onabort=()=>resolve(false);
+    });
+  }
+
+  /** Restore compressed KTX2 bytes from disk-backed browser storage. */
+  async restorePersistentKtx2(id:string,signal?:AbortSignal):Promise<Ktx2SurfaceTileData[]|null>{
+    const throwIfAborted=()=>{if(signal?.aborted)throw new DOMException("Persistent surface restore aborted.","AbortError");};
+    throwIfAborted();
+    const database=await this.openPersistentDatabase();
+    if(!database)return null;
+    const record=await new Promise<PersistentKtx2Record|null>((resolve,reject)=>{
+      const transaction=database.transaction("surfaces","readonly");
+      const request=transaction.objectStore("surfaces").get(id);
+      request.onsuccess=()=>resolve((request.result as PersistentKtx2Record|undefined)??null);
+      request.onerror=()=>reject(request.error??new Error("IndexedDB surface read failed."));
+    });
+    throwIfAborted();
+    if(!record||record.version!==1||!Array.isArray(record.tiles))return null;
+    const tiles:Ktx2SurfaceTileData[]=record.tiles.map(tile=>({
+      x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,
+      color:new Uint8Array(tile.color),heightMap:new Uint8Array(tile.heightMap)
+    }));
+    validateKtx2SurfaceTiles(tiles);
+    throwIfAborted();
+    // Refresh the persistent LRU timestamp without blocking the restore.
+    void this.persistKtx2(id,tiles).catch(()=>undefined);
+    return tiles;
   }
 
   private removeCompressedEntry(id: string): void {
