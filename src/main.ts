@@ -824,7 +824,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   });
   if(!admission.admitted){
     textureUpgradeStatus.textContent=`SURFACE WAITING FOR GPU MEMORY · ${selected.body.id.toUpperCase()}`;
-    console.warn(`[Astral] Surface upgrade deferred: ${selected.body.id} needs ${(selectedGpuBytes/1048576).toFixed(1)} MiB; residency remains ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
+    console.warn(`[Astral] Surface upgrade deferred: ${selected.body.id} needs ${(selectedGpuBytes/1048576).toFixed(1)} MiB; residency remains ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / ${(SURFACE_GPU_BUDGET_BYTES/1048576).toFixed(0)} MiB.`);
     return;
   }
   const cacheId=surfaceCacheKey(selected.body.id);
