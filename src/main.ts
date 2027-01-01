@@ -653,6 +653,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const percent=Math.max(0,Math.min(100,Math.round(completed/Math.max(1,total)*100)));
     const bucket=Math.floor(percent/5);
     const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"KTX2 TRANSCODE";
+    if(phase==="encode"&&details?.stage&&details.state){
+      const duration=details.durationMs===undefined?"":` · ${(details.durationMs/1000).toFixed(2)} s`;
+      textureUpgradeStatus.textContent=`SURFACE ENCODING ${details.stage.toUpperCase()} · TILE ${details.tile}/${details.tilesTotal} · ${percent}%`;
+      console.info(`[Astral] Surface ${selected.body.id} Basis ${details.stage} ${details.state}: tile ${details.tile}/${details.tilesTotal} · ${percent}%${duration}.`);
+      return;
+    }
     textureUpgradeStatus.textContent=`SURFACE ${label} · ${selected.body.id.toUpperCase()} · ${percent}% (${completed}/${total})`;
     if(phase!==lastProgressPhase||bucket!==lastProgressBucket){
       console.info(`[Astral] Surface ${selected.body.id} ${label.toLowerCase()}: ${percent}% (${completed}/${total}).`);

@@ -10,6 +10,11 @@ export interface SurfaceGenerationProgress {
   phase: "rasterize" | "encode" | "transcode";
   completed: number;
   total: number;
+  stage?: "color" | "height";
+  state?: "started" | "completed";
+  durationMs?: number;
+  tile?: number;
+  tilesTotal?: number;
 }
 
 export interface TextureGeneratorOptions {

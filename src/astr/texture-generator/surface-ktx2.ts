@@ -114,7 +114,8 @@ export async function encodeSurfaceKtx2Tiles(
   if (typeof Worker === "undefined") {
     throw new Error("KTX2 surface encoding requires Web Worker support; refusing to run Basis encoding on the render thread.");
   }
-  const worker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const colorWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const heightWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
   try {
     for (const rect of rects) {
     throwIfAborted();
@@ -126,8 +127,11 @@ export async function encodeSurfaceKtx2Tiles(
       throwIfAborted();
       const heightPng = await canvasToPngBytes(heightTile);
       throwIfAborted();
-      const pair = await encodePairOffThread(worker, colorPng, heightPng, options.signal);
-      encoded.push({ ...rect, ...pair });
+      const [color, heightMap] = await Promise.all([
+        encodeSingleOffThread(colorWorker, colorPng, "color", options.signal, encoded.length + 1, rects.length, options.onEncodeStage),
+        encodeSingleOffThread(heightWorker, heightPng, "height", options.signal, encoded.length + 1, rects.length, options.onEncodeStage)
+      ]);
+      encoded.push({ ...rect, color, heightMap });
       options.onProgress?.(encoded.length, rects.length);
     } finally {
       colorTile.width = 0;
