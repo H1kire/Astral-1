@@ -15,6 +15,26 @@ export interface StarSystemPreparationProgress {
 
 const inFlightPreparations = new Map<string, Promise<boolean>>();
 
+let backgroundPreparationPaused = true;
+let backgroundPreparationWaiters: Array<() => void> = [];
+
+/** Background prewarming yields to the active Laplace-SOI planet/moon pair. */
+export function setBackgroundSurfacePreparationPaused(paused: boolean): void {
+  if (backgroundPreparationPaused === paused) return;
+  backgroundPreparationPaused = paused;
+  if (!paused) {
+    const waiters = backgroundPreparationWaiters;
+    backgroundPreparationWaiters = [];
+    for (const resume of waiters) resume();
+  }
+}
+
+async function waitForBackgroundSurfacePreparation(): Promise<void> {
+  while (backgroundPreparationPaused) {
+    await new Promise<void>(resolve => backgroundPreparationWaiters.push(resolve));
+  }
+}
+
 export async function prepareStarSystemSurface(
   body: OrbitalBody, systemId: string, cache: CompressedSurfaceCache,
   onProgress: (progress: StarSystemPreparationProgress) => void = () => undefined,
@@ -71,6 +91,7 @@ export async function prepareStarSystemSurfaces(
   const workerCount = Math.min(2, ordered.length);
   const worker = async (): Promise<void> => {
     while (true) {
+      await waitForBackgroundSurfacePreparation();
       const index = nextIndex++;
       if (index >= ordered.length) return;
       const body = ordered[index];
