@@ -117,9 +117,10 @@ describe("KTX2 surface resource lifecycle", () => {
 describe("KTX2 replacement lifecycle", () => {
   it("replaces an active surface atomically and restores the canonical fallback", async () => {
     const parsed: THREE.CompressedTexture[] = [];
-    loaderState.parse.mockImplementation((_buffer: ArrayBuffer, ...callbacks: unknown[]) => {
-      const onLoad = callbacks.find((callback): callback is (texture: THREE.CompressedTexture) => void => typeof callback === "function");
-      if (!onLoad) throw new Error("KTX2 parse mock did not receive an onLoad callback.");
+    loaderState.parse.mockImplementation((
+      _buffer: ArrayBuffer,
+      onLoad: (texture: THREE.CompressedTexture) => void
+    ) => {
       const texture = new THREE.CompressedTexture([], 4, 4);
       vi.spyOn(texture, "dispose");
       parsed.push(texture);
