@@ -690,7 +690,7 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>, seedNamespace=body.id): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>, seedNamespace=body.id, sliceBudgetMs=8): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(seedNamespace);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
@@ -772,7 +772,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     if (onPause && (y + 1) % 512 === 0) await saveCheckpoint(y + 1);
     // Yield after a small CPU time slice. This avoids 4K timer wakeups when
     // several rows fit comfortably into one frame budget on faster machines.
-    if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
+    if (y + 1 < height && performance.now() - sliceStartedAt >= sliceBudgetMs) {
       await new Promise<void>(resolve => setTimeout(resolve, yieldDelayMs));
       if (signal?.aborted) { await saveCheckpoint(y+1); throw new DOMException("Surface generation paused.", "AbortError"); }
       sliceStartedAt = performance.now();
@@ -818,11 +818,12 @@ export async function rasterizeKtx2PlanetSurface(
   yieldDelayMs = 0,
   checkpoint?:RasterizedSurfaceCheckpoint|null,
   onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>,
-  seedNamespace=body.id
+  seedNamespace=body.id,
+  sliceBudgetMs=8
 ): Promise<RasterizedSurfacePngTile[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs, checkpoint, onPause, seedNamespace);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs, checkpoint, onPause, seedNamespace, sliceBudgetMs);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
