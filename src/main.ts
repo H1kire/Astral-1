@@ -528,7 +528,7 @@ window.addEventListener("resize",()=>{
   camera.aspect=w/h;camera.updateProjectionMatrix();
   renderer.setSize(w,h,false);labels.setSize(w,h);
 });observer.observe(host);
-status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
+status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK</span>';
 function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:number):void{
   const materials=Array.isArray(mesh.material)?mesh.material:[];
   const geometry=mesh.userData.highSurfaceGeometry as THREE.BufferGeometry|undefined;
@@ -550,7 +550,7 @@ async function start():Promise<void>{
   enterGameButton.disabled=true;
   enterGameButton.textContent="ЗАПУСК...";
   startProgress.textContent="Подготовка графического движка и ресурсов сцены";
-  status.innerHTML='<span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ';
+  status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ</span>';
   try{
     startProgress.textContent="Подготовка поверхностей планет (быстрая загрузка текстур)";
     await initializeSceneAssets();
@@ -561,7 +561,7 @@ async function start():Promise<void>{
     ktx2SurfaceRenderer.initialize(renderer);
     const backendName=renderer.backend?.constructor?.name??"AUTO";
     const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
-    status.innerHTML='<span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE");
+    status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE")+'</span>';
     status.append(textureUpgradeStatus);
     status.append(focusAssetStatus);
     for(const [id,visual] of [...planetVisuals.entries(),...satelliteVisuals.entries()])monitorSurfaceFirstRender(visual.mesh,id,256);
