@@ -7,6 +7,7 @@ import { downgradePlanetTexture, generateKtx2PlanetSurface, generatePlanetTextur
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
+import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -227,17 +228,9 @@ const upgradedSurfaceIds=new Set<string>();
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
-const surfaceGpuBytes=new Map<string,number>();
-const surfaceGpuLastUsed=new Map<string,number>();
-let surfaceGpuClock=0;
-function estimateSurfaceGpuBytes(resolution:number):number {
-  // Two RGBA maps (albedo + height) plus a complete mip chain (~4/3).
-  return Math.ceil(resolution*(resolution/2)*4*2*(4/3));
-}
+const surfaceGpuBudget=new SurfaceGpuBudget(SURFACE_GPU_BUDGET_BYTES);
 function currentSurfaceGpuBytes():number {
-  let total=0;
-  for(const bytes of surfaceGpuBytes.values())total+=bytes;
-  return total;
+  return surfaceGpuBudget.usedBytes;
 }
 const lodDebugOverlay=document.createElement("div");lodDebugOverlay.className="lod-debug-overlay";lodDebugOverlay.hidden=true;if(lodDebugEnabled){lodDebugOverlay.hidden=false;host.append(lodDebugOverlay);}
 let lastLodStatsUpdate=0;
@@ -594,13 +587,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(noLongerNeeded){
       if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
         upgradedSurfaceIds.delete(id);
-        surfaceGpuBytes.delete(id);
-        surfaceGpuLastUsed.delete(id);
+        surfaceGpuBudget.remove(id);
         console.info(`[Astral] High-resolution GPU surface evicted: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
       }
     }else{
       surfaceCache.touch(id);
-      surfaceGpuLastUsed.set(id,++surfaceGpuClock);
+      surfaceGpuBudget.touch(id);
     }
   }
 
@@ -636,25 +628,22 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   candidates.sort((a,b)=>b.alignment-a.alignment||b.projectedRadius-a.projectedRadius);
   const selected=candidates[0];
   const selectedGpuBytes=estimateSurfaceGpuBytes(selected.resolution);
-  // Enforce a conservative GPU budget before allocating another high-detail pair.
-  while(currentSurfaceGpuBytes()+selectedGpuBytes>SURFACE_GPU_BUDGET_BYTES){
-    let victimId:string|null=null;
-    let oldest=Number.POSITIVE_INFINITY;
-    for(const [id,lastUsed] of surfaceGpuLastUsed){
-      if(id!==selected.body.id&&lastUsed<oldest){oldest=lastUsed;victimId=id;}
-    }
-    if(!victimId)break;
+  // Reserve GPU residency before any KTX2 parsing or texture upload.
+  // If the current scene cannot release enough memory, keep the fallback surface.
+  const admission=surfaceGpuBudget.makeRoom(selected.body.id,selectedGpuBytes,(victimId)=>{
     const victim=planetVisuals.get(victimId)??satelliteVisuals.get(victimId);
-    if(!victim||!downgradePlanetTexture(victim.mesh,victimId,surfaceCache)){
-      surfaceGpuLastUsed.delete(victimId);
-      surfaceGpuBytes.delete(victimId);
+    if(!victim)return false;
+    const evicted=downgradePlanetTexture(victim.mesh,victimId,surfaceCache);
+    if(evicted){
       upgradedSurfaceIds.delete(victimId);
-      continue;
+      console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
     }
-    upgradedSurfaceIds.delete(victimId);
-    surfaceGpuBytes.delete(victimId);
-    surfaceGpuLastUsed.delete(victimId);
-    console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
+    return evicted;
+  });
+  if(!admission.admitted){
+    textureUpgradeStatus.textContent=`SURFACE WAITING FOR GPU MEMORY · ${selected.body.id.toUpperCase()}`;
+    console.warn(`[Astral] Surface upgrade deferred: ${selected.body.id} needs ${(selectedGpuBytes/1048576).toFixed(1)} MiB; residency remains ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
+    return;
   }
   const hasCachedSurface=surfaceCache.has(selected.body.id);
   const hasCachedKtx2=surfaceCache.hasKtx2(selected.body.id);
@@ -670,7 +659,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(hasCachedSurface){
       if(hasCachedKtx2&&ktx2SurfaceRenderer){
         try{
-          const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id);
+          const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal);
           if(cachedTiles){
             const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
             await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal);
@@ -722,8 +711,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
-      surfaceGpuBytes.set(selected.body.id,selectedGpuBytes);
-      surfaceGpuLastUsed.set(selected.body.id,++surfaceGpuClock);
+      surfaceGpuBudget.register(selected.body.id,selectedGpuBytes);
       if(!restored&&!generatedKtx2&&!Array.isArray(selected.mesh.material)){
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
         if(material.map&&material.bumpMap){
@@ -752,8 +740,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.info(`[Astral] Rolled back a late surface commit after cancellation: ${selected.body.id}.`);
       }
       upgradedSurfaceIds.delete(selected.body.id);
-      surfaceGpuBytes.delete(selected.body.id);
-      surfaceGpuLastUsed.delete(selected.body.id);
+      surfaceGpuBudget.remove(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE CANCELED · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface work canceled cleanly: ${selected.body.id}; fallback texture retained.`);
     }else{

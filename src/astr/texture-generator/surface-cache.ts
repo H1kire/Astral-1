@@ -62,6 +62,9 @@ export class CompressedSurfaceCache {
   /** Store independently encoded KTX2 tiles under the same compressed RAM budget. */
   storeKtx2(id: string, tiles: readonly Ktx2SurfaceTileData[]): boolean {
     if (tiles.length === 0) return false;
+    // Check the complete payload before copying any tile bytes into Blob storage.
+    const bytes = tiles.reduce((sum, tile) => sum + tile.color.byteLength + tile.heightMap.byteLength, 0);
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > this.maxBytes) return false;
     const cachedTiles: CachedKtx2Tile[] = tiles.map(tile => ({
       x: tile.x,
       y: tile.y,
@@ -72,8 +75,6 @@ export class CompressedSurfaceCache {
       color: new Blob([tile.color.slice().buffer as ArrayBuffer], { type: "image/ktx2" }),
       heightMap: new Blob([tile.heightMap.slice().buffer as ArrayBuffer], { type: "image/ktx2" })
     }));
-    const bytes = cachedTiles.reduce((sum, tile) => sum + tile.color.size + tile.heightMap.size, 0);
-    if (bytes > this.maxBytes) return false;
 
     this.removeCompressedEntry(id);
     this.ktx2Entries.set(id, { tiles: cachedTiles, bytes });
@@ -84,20 +85,33 @@ export class CompressedSurfaceCache {
   }
 
   /** Return KTX2 tile payloads without decoding them into CPU bitmaps. */
-  async restoreKtx2(id: string): Promise<Ktx2SurfaceTileData[] | null> {
+  async restoreKtx2(id: string, signal?: AbortSignal): Promise<Ktx2SurfaceTileData[] | null> {
     const entry = this.ktx2Entries.get(id);
     if (!entry) return null;
+    const throwIfAborted = () => {
+      if (signal?.aborted) throw new DOMException("Surface cache restore aborted.", "AbortError");
+    };
     this.touch(id);
-    return Promise.all(entry.tiles.map(async tile => ({
-      x: tile.x,
-      y: tile.y,
-      width: tile.width,
-      height: tile.height,
-      column: tile.column,
-      row: tile.row,
-      color: new Uint8Array(await tile.color.arrayBuffer()),
-      heightMap: new Uint8Array(await tile.heightMap.arrayBuffer())
-    })));
+    const restored: Ktx2SurfaceTileData[] = [];
+    for (const tile of entry.tiles) {
+      throwIfAborted();
+      const colorBuffer = await tile.color.arrayBuffer();
+      throwIfAborted();
+      const heightBuffer = await tile.heightMap.arrayBuffer();
+      throwIfAborted();
+      restored.push({
+        x: tile.x,
+        y: tile.y,
+        width: tile.width,
+        height: tile.height,
+        column: tile.column,
+        row: tile.row,
+        color: new Uint8Array(colorBuffer),
+        heightMap: new Uint8Array(heightBuffer)
+      });
+    }
+    throwIfAborted();
+    return restored;
   }
 
   private removeCompressedEntry(id: string): void {
