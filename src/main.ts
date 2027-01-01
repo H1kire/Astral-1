@@ -222,6 +222,7 @@ const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
 let lastSurfaceUpgradeCheck=0;
 const surfaceStreamingTask=new SurfaceStreamingTaskController();
+let foregroundRasterizationOwnerId:string|null=null;
 const upgradedSurfaceIds=new Set<string>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
@@ -661,6 +662,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     return;
   }
   const upgradeSignal=upgradeTask.signal;
+  foregroundRasterizationOwnerId=selected.body.parentId==="sun"?selected.body.id:selected.body.parentId;
   textureUpgradeStatus.textContent=`SURFACE: CHECKING CACHE · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] Surface streaming task started: ${selected.body.id} · target ${selected.resolution}×${Math.floor(selected.resolution/2)} · visible radius ${selected.projectedRadius.toFixed(0)}px.`);
   let lastProgressPhase="";
@@ -821,6 +823,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
   }finally{
     surfaceStreamingTask.finish(upgradeTask);
+    foregroundRasterizationOwnerId=null;
   }
 }
 /** Rasterize one not-yet-prepared heliocentric planet at a time. No Basis workers or GPU uploads run here. */
@@ -831,6 +834,11 @@ function requestBackgroundSurfaceRasterization(now:number):void{
     .filter(entry=>!!entry.soi&&!!entry.visual)
     .filter(entry=>camera.position.distanceTo(entry.visual!.mesh.position)*AU<=entry.soi!.soiRadiusM)
     .sort((a,b)=>a.soi!.soiRadiusM-b.soi!.soiRadiusM)[0]?.body.id??null;
+  const activeForegroundTask=surfaceStreamingTask.activeTask;
+  if(activeForegroundTask&&foregroundRasterizationOwnerId&&activePrimary!==foregroundRasterizationOwnerId){
+    console.info(`[Astral] Freezing foreground surface ${activeForegroundTask.bodyId}: left owning primary SOI ${foregroundRasterizationOwnerId}.`);
+    surfaceStreamingTask.cancel();
+  }
   // A background job belongs to the primary planet whose Laplace sphere contained
   // the camera when it started. Leaving that sphere freezes the scanline checkpoint.
   if(backgroundRasterizationBusy&&backgroundRasterizationOwnerId&&activePrimary!==backgroundRasterizationOwnerId){

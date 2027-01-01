@@ -334,8 +334,8 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let startRow=0;
   if(checkpoint&&checkpoint.resolution===workingSize&&checkpoint.totalRows===height&&checkpoint.completedRows>0&&checkpoint.completedRows<height){
     const [colorBitmap,heightBitmap]=await Promise.all([
-      createImageBitmap(new Blob([checkpoint.colorPng],{type:"image/png"})),
-      createImageBitmap(new Blob([checkpoint.heightPng],{type:"image/png"}))
+      createImageBitmap(new Blob([checkpoint.colorPng.slice().buffer as ArrayBuffer],{type:"image/png"})),
+      createImageBitmap(new Blob([checkpoint.heightPng.slice().buffer as ArrayBuffer],{type:"image/png"}))
     ]);
     try{context.drawImage(colorBitmap,0,0);heightContext.drawImage(heightBitmap,0,0);startRow=checkpoint.completedRows;}
     finally{colorBitmap.close();heightBitmap.close();}
@@ -588,7 +588,7 @@ export function generatePlanetTexture(
   const material = new THREE.MeshStandardMaterial({
     map: texture,
     // Keep albedo slightly restrained; surface color must not self-illuminate.
-    color: new THREE.Color().setRGB(0.72, 0.72, 0.72),
+    color: new THREE.Color().setRGB(0.58, 0.58, 0.58),
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
   });
