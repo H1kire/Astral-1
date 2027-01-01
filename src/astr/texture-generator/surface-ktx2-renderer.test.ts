@@ -119,7 +119,7 @@ describe("KTX2 apply failure cleanup", () => {
     const parsed: THREE.CompressedTexture[] = [];
     loaderState.parse
       .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (texture: THREE.CompressedTexture) => void) => {
-        const texture = new THREE.CompressedTexture();
+        const texture = new THREE.CompressedTexture([], 1, 1);
         vi.spyOn(texture, "dispose");
         parsed.push(texture);
         onLoad(texture);
@@ -144,7 +144,7 @@ describe("KTX2 apply failure cleanup", () => {
 
   it("disposes a parsed texture when cancellation arrives before geometry creation", async () => {
     const controller = new AbortController();
-    const texture = new THREE.CompressedTexture();
+    const texture = new THREE.CompressedTexture([], 1, 1);
     const dispose = vi.spyOn(texture, "dispose");
     loaderState.parse.mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => {
       onLoad(texture);
