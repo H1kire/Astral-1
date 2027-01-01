@@ -5,10 +5,26 @@ const rad = (d: number) => d * Math.PI / 180;
 export const SUN_MASS = 1.98847e30;
 export const SUN_RADIUS = 695_700_000;
 
+export interface SurfacePassport {
+  bodyId?: string;
+  bodyMassKg?: number;
+  bodyRadiusM?: number;
+  atmosphereProfile?: {
+    atmosphereRegime?: string;
+    surfacePressurePa?: number;
+    atmosphericMassKg?: number;
+    layers?: Array<{ composition?: Array<{ constituent: string; massFraction: number }>; cloudCondensateMassFraction?: number }>;
+  } | null;
+  structure?: { crust?: { regions?: Array<{ surfaceCoverageFraction?: number; layers?: Array<{ rock?: string; elementalMassFractions?: Array<{ element: string; massFraction: number }> }> }> }; materialComposition?: { layers?: Array<{ layer: string; mineralInventory?: Array<{ mineral: string; massFractionOfSolid: number }>; elementalInventory?: Array<{ element: string; massFractionOfSolid: number }> }> } } | null;
+  giantStructure?: unknown;
+  caveats?: string[];
+}
 export interface OrbitalBody {
   id: string; name: string; parentId: string; massKg: number; radiusM: number;
   color: string; aM: number; e: number; inclinationRad: number; nodeRad: number;
   argumentRad: number; meanAnomalyRad: number; periodSeconds?: number;
+  /** Static PSFE generation passport; visual-only consumer, never evolves physics. */
+  surfacePassport?: SurfacePassport | null;
 }
 export interface Vector3 { x: number; y: number; z: number; }
 
