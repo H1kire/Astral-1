@@ -112,7 +112,10 @@ function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:numbe
     const distance=ox*ox+oy*oy+oz*oz;
     if(distance<nearest){nearest=distance;variation=h;}
   }
-  return {distance:Math.sqrt(nearest),variation};
+  // Radius variation must itself be continuous: using the winning cell's
+  // hash directly makes crater size jump when the nearest cell changes.
+  const radiusVariation=(noise3(x*0.72,y*0.72,z*0.72,seed+97)+1)*0.5;
+  return {distance:Math.sqrt(nearest),variation:radiusVariation};
 }
 
 function sphericalPatch(dx:number,dy:number,dz:number,cx:number,cy:number,cz:number,threshold:number,softness:number):number{
