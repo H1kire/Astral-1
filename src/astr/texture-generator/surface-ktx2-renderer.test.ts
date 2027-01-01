@@ -142,6 +142,32 @@ describe("KTX2 planetary tile geometry", () => {
   });
 });
 
+describe("KTX2 transcode scheduling", () => {
+  it("starts color and height parsing together to use the two-worker loader pool", async () => {
+    loaderState.parse.mockImplementation((
+      _buffer: ArrayBuffer,
+      onLoad: (texture: THREE.CompressedTexture) => void
+    ) => {
+      onLoad(new THREE.CompressedTexture([], 4, 4));
+    });
+
+    const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
+    renderer.initialize({} as THREE.WebGLRenderer);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial());
+
+    const applying = renderer.apply(mesh, validTiles(), 0.001);
+    expect(loaderState.parse).toHaveBeenCalledTimes(2);
+    await applying;
+    expect(loaderState.parse).toHaveBeenCalledTimes(8);
+    expect(mesh.material).toHaveLength(4);
+
+    expect(renderer.restoreBase(mesh)).toBe(true);
+    renderer.dispose();
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+  });
+});
+
 describe("KTX2 surface resource lifecycle", () => {
   it("restores the fallback and disposes shared high-resolution resources exactly once", () => {
     const baseGeometry = new THREE.SphereGeometry(1, 8, 6);
@@ -298,16 +324,26 @@ describe("KTX2 replacement cancellation", () => {
     const activeMaterialDisposes = activeMaterials.map(material => vi.spyOn(material, "dispose"));
 
     const controller = new AbortController();
-    loaderState.parse.mockImplementationOnce((
-      _buffer: ArrayBuffer,
-      onLoad: (texture: THREE.CompressedTexture) => void
-    ) => {
-      const texture = new THREE.CompressedTexture([], 4, 4);
-      vi.spyOn(texture, "dispose");
-      parsed.push(texture);
-      onLoad(texture);
-      controller.abort();
-    });
+    loaderState.parse
+      .mockImplementationOnce((
+        _buffer: ArrayBuffer,
+        onLoad: (texture: THREE.CompressedTexture) => void
+      ) => {
+        const texture = new THREE.CompressedTexture([], 4, 4);
+        vi.spyOn(texture, "dispose");
+        parsed.push(texture);
+        onLoad(texture);
+        controller.abort();
+      })
+      .mockImplementationOnce((
+        _buffer: ArrayBuffer,
+        onLoad: (texture: THREE.CompressedTexture) => void
+      ) => {
+        const texture = new THREE.CompressedTexture([], 4, 4);
+        vi.spyOn(texture, "dispose");
+        parsed.push(texture);
+        onLoad(texture);
+      });
 
     await expect(renderer.apply(mesh, validTiles(), 0.002, controller.signal))
       .rejects.toMatchObject({ name: "AbortError" });
@@ -315,8 +351,9 @@ describe("KTX2 replacement cancellation", () => {
     expect(mesh.material).toBe(activeMaterials);
     expect(activeGeometryDispose).not.toHaveBeenCalled();
     for (const dispose of activeMaterialDisposes) expect(dispose).not.toHaveBeenCalled();
-    expect(parsed).toHaveLength(9);
+    expect(parsed).toHaveLength(10);
     expect(parsed[8].dispose).toHaveBeenCalledTimes(1);
+    expect(parsed[9].dispose).toHaveBeenCalledTimes(1);
 
     expect(renderer.restoreBase(mesh)).toBe(true);
     renderer.dispose();
@@ -356,8 +393,12 @@ describe("KTX2 apply failure cleanup", () => {
 
   it("rejects decoded tile dimensions that do not match metadata and disposes the texture", async () => {
     const texture = new THREE.CompressedTexture([], 2, 2);
+    const heightTexture = new THREE.CompressedTexture([], 4, 4);
     const dispose = vi.spyOn(texture, "dispose");
-    loaderState.parse.mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => onLoad(texture));
+    const heightDispose = vi.spyOn(heightTexture, "dispose");
+    loaderState.parse
+      .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => onLoad(texture))
+      .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => onLoad(heightTexture));
 
     const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
     renderer.initialize({} as THREE.WebGLRenderer);
@@ -365,6 +406,7 @@ describe("KTX2 apply failure cleanup", () => {
 
     await expect(renderer.apply(mesh, validTiles(), 0.001)).rejects.toThrow(/decoded to 2×2; expected 4×4/);
     expect(dispose).toHaveBeenCalledTimes(1);
+    expect(heightDispose).toHaveBeenCalledTimes(1);
     expect(mesh.userData.highSurfaceGeometry).toBeUndefined();
 
     renderer.dispose();
@@ -375,11 +417,15 @@ describe("KTX2 apply failure cleanup", () => {
   it("disposes a parsed texture when cancellation arrives before geometry creation", async () => {
     const controller = new AbortController();
     const texture = new THREE.CompressedTexture([], 4, 4);
+    const heightTexture = new THREE.CompressedTexture([], 4, 4);
     const dispose = vi.spyOn(texture, "dispose");
-    loaderState.parse.mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => {
-      onLoad(texture);
-      controller.abort();
-    });
+    const heightDispose = vi.spyOn(heightTexture, "dispose");
+    loaderState.parse
+      .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => {
+        onLoad(texture);
+        controller.abort();
+      })
+      .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => onLoad(heightTexture));
 
     const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
     renderer.initialize({} as THREE.WebGLRenderer);
@@ -388,6 +434,7 @@ describe("KTX2 apply failure cleanup", () => {
     await expect(renderer.apply(mesh, validTiles(), 0.001, controller.signal))
       .rejects.toMatchObject({ name: "AbortError" });
     expect(dispose).toHaveBeenCalledTimes(1);
+    expect(heightDispose).toHaveBeenCalledTimes(1);
     expect(mesh.userData.highSurfaceGeometry).toBeUndefined();
 
     renderer.dispose();

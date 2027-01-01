@@ -252,13 +252,21 @@ export class Ktx2PlanetSurfaceRenderer {
       }
       let uploadedTiles = 0;
       for (const tile of ordered) {
-        const color = await parseKtx2(this.loader, tile.color);
-        textures.push(color);
+        // KTX2Loader owns a two-worker transcoder pool. Parse the color and
+        // height maps together so both workers can stay busy, but wait for
+        // both outcomes before cleanup to avoid leaking a late texture.
+        const [colorResult, heightResult] = await Promise.allSettled([
+          parseKtx2(this.loader, tile.color),
+          parseKtx2(this.loader, tile.heightMap)
+        ]);
+        if (colorResult.status === "fulfilled") textures.push(colorResult.value);
+        if (heightResult.status === "fulfilled") textures.push(heightResult.value);
+        if (colorResult.status === "rejected") throw colorResult.reason;
+        if (heightResult.status === "rejected") throw heightResult.reason;
+        const color = colorResult.value;
+        const height = heightResult.value;
         throwIfAborted();
         validateParsedTileTexture(color, tile, "color");
-        const height = await parseKtx2(this.loader, tile.heightMap);
-        textures.push(height);
-        throwIfAborted();
         validateParsedTileTexture(height, tile, "height");
         // Source pixels are already linear RGB values (matching the existing CanvasTexture).
         color.colorSpace = THREE.LinearSRGBColorSpace;
