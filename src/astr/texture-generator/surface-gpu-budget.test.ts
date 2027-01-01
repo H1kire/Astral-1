@@ -21,7 +21,7 @@ describe("SurfaceGpuBudget", () => {
     budget.register("mars", 30);
     budget.register("venus", 20);
     budget.touch("earth");
-    const evict = vi.fn(() => true);
+    const evict = vi.fn((_id: string) => true);
     const result = budget.makeRoom("jupiter", 50, evict);
     expect(result).toEqual({ admitted: true, evictedIds: ["mars", "venus"] });
     expect(evict.mock.calls.map(([id]) => id)).toEqual(["mars", "venus"]);
@@ -37,6 +37,13 @@ describe("SurfaceGpuBudget", () => {
     expect(budget.usedBytes).toBe(90);
     expect(budget.has("earth")).toBe(true);
     expect(budget.has("mars")).toBe(true);
+  });
+
+  it("prevents direct registrations from violating the hard budget", () => {
+    const budget = new SurfaceGpuBudget(100);
+    budget.register("earth", 80);
+    expect(() => budget.register("mars", 21)).toThrow(RangeError);
+    expect(budget.usedBytes).toBe(80);
   });
 
   it("rejects a single allocation larger than the whole budget", () => {

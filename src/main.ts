@@ -744,8 +744,14 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       textureUpgradeStatus.textContent=`SURFACE CANCELED · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface work canceled cleanly: ${selected.body.id}; fallback texture retained.`);
     }else{
-    textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
-    console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
+      // A failure after renderer commit must not leave an untracked GPU surface.
+      if(downgradePlanetTexture(selected.mesh,selected.body.id,surfaceCache)){
+        console.warn(`[Astral] Rolled back a failed surface commit: ${selected.body.id}.`);
+      }
+      upgradedSurfaceIds.delete(selected.body.id);
+      surfaceGpuBudget.remove(selected.body.id);
+      textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
+      console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
     }
   }finally{
     if(activeSurfaceUpgradeController===upgradeController){activeSurfaceUpgradeController=null;activeSurfaceUpgradeBodyId=null;}

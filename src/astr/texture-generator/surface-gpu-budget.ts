@@ -32,9 +32,12 @@ export class SurfaceGpuBudget {
   register(id: string, bytes: number): void {
     this.validateBytes(bytes);
     const previous = this.entries.get(id);
-    if (previous) this.used -= previous.bytes;
+    const nextUsed = this.used - (previous?.bytes ?? 0) + bytes;
+    if (nextUsed > this.maxBytes) {
+      throw new RangeError("GPU surface registration would exceed the configured budget.");
+    }
     this.entries.set(id, { id, bytes, lastUsed: ++this.clock });
-    this.used += bytes;
+    this.used = nextUsed;
   }
 
   touch(id: string): void {
