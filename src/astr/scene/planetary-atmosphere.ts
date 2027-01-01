@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { MeshBasicNodeMaterial } from "three/webgpu";
-import { abs, cameraPosition, color, dot, float, max, normalWorld, normalize, pow, uniform } from "three/tsl";
+import { abs, cameraPosition, color, dot, float, max, normalWorld, normalize, positionWorld, pow, uniform } from "three/tsl";
 import type { OrbitalBody } from "../../physics";
 
 interface AtmosphereProfile {
@@ -24,7 +24,7 @@ const PROFILES: Readonly<Record<string, AtmosphereProfile>> = Object.freeze({
 });
 
 interface AtmosphereUniforms {
-  sunDirection: ReturnType<typeof uniform<THREE.Vector3>>;
+  sunDirection: { value: THREE.Vector3 };
 }
 
 /** Atmosphere is a separate view-dependent scattering shell, never part of the surface texture. */
@@ -33,11 +33,10 @@ export function createPlanetAtmosphere(body: OrbitalBody, radiusScale = 1): THRE
   if (!profile) return null;
 
   const sunDirection = uniform(new THREE.Vector3(1, 0, 0));
-  const viewDirection = normalize(cameraPosition.sub(THREE.NodeMaterials ? new THREE.Vector3() : new THREE.Vector3()));
   // World-space Fresnel makes the shell strongest at the planetary limb.
-  const viewVector = normalize(cameraPosition.sub(THREE.positionWorld));
-  const fresnel = pow(float(1).sub(abs(dot(THREE.normalWorld, viewVector))), 2.6);
-  const daylight = max(dot(THREE.normalWorld, sunDirection), 0);
+  const viewVector = normalize(cameraPosition.sub(positionWorld));
+  const fresnel = pow(float(1).sub(abs(dot(normalWorld, viewVector))), 2.6);
+  const daylight = max(dot(normalWorld, sunDirection), 0);
   const scattering = fresnel.mul(profile.limb).add(pow(daylight, 0.72).mul(profile.day));
   const material = new MeshBasicNodeMaterial();
   material.colorNode = color(profile.color);
