@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifySurface } from "./index";
+import { classifySurface, surfaceBumpScale } from "./index";
 
 const body = (id: string, massKg = 1e22, radiusM = 1e6) => ({ id, massKg, radiusM });
 
