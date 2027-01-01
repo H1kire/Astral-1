@@ -11,7 +11,7 @@ export interface SurfaceKtx2Options {
   /** Keep a safety margin below Basis Universal's per-image WASM limit. */
   maxTilePixels?: number;
   signal?: AbortSignal;
-  onProgress?: (completed: number, total: number) => void;
+  onProgress?: (completed: number, total: number) => void;\n  onEncodeStage?: (stage: EncodeStage) => void;
 }
 
 function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
@@ -46,38 +46,37 @@ function makeTileCanvas(source: HTMLCanvasElement, rect: SurfaceTileRect): HTMLC
 
 let nextWorkerRequestId = 0;
 
-/** Reuse one worker for the whole surface so Basis/WASM initialization happens only once. */
-async function encodePairOffThread(
+type EncodeKind = "color" | "height";
+type EncodeStage = { tile: number; totalTiles: number; kind: EncodeKind; state: "started" | "completed"; durationMs?: number };
+
+async function encodeSingleOffThread(
   worker: Worker,
-  colorPng: Uint8Array,
-  heightPng: Uint8Array,
-  signal?: AbortSignal
-): Promise<{ color: Uint8Array; heightMap: Uint8Array }> {
+  png: Uint8Array,
+  kind: EncodeKind,
+  signal: AbortSignal | undefined,
+  tile: number,
+  totalTiles: number,
+  onStage?: (stage: EncodeStage) => void
+): Promise<Uint8Array> {
   const id = ++nextWorkerRequestId;
-  const colorBuffer = colorPng.buffer.slice(colorPng.byteOffset, colorPng.byteOffset + colorPng.byteLength) as ArrayBuffer;
-  const heightBuffer = heightPng.buffer.slice(heightPng.byteOffset, heightPng.byteOffset + heightPng.byteLength) as ArrayBuffer;
+  const buffer = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer;
   return new Promise((resolve, reject) => {
     const abort = () => reject(new DOMException("Surface generation aborted.", "AbortError"));
     if (signal?.aborted) { abort(); return; }
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (callback: () => void) => { signal?.removeEventListener("abort", abort); callback(); };
-    worker.onmessage = (event: MessageEvent<{ id: number; color?: ArrayBuffer; heightMap?: ArrayBuffer; error?: string }>) => {
+    worker.onmessage = (event: MessageEvent<{ id: number; kind: EncodeKind; data?: ArrayBuffer; error?: string; state?: "started" | "completed"; durationMs?: number }>) => {
       const result = event.data;
-      if (result.id !== id) return;
-      if (result.error) {
-        finish(() => reject(new Error(`Basis KTX2 worker failed: ${result.error}`)));
+      if (result.id !== id || result.kind !== kind) return;
+      if (result.state) {
+        onStage?.({ tile, totalTiles, kind, state: result.state, durationMs: result.durationMs });
+        if (result.state === "completed" && result.data) finish(() => resolve(new Uint8Array(result.data!)));
         return;
       }
-      if (!result.color || !result.heightMap) {
-        finish(() => reject(new Error("Basis KTX2 worker returned an incomplete texture pair.")));
-        return;
-      }
-      const color = result.color;
-      const heightMap = result.heightMap;
-      finish(() => resolve({ color: new Uint8Array(color), heightMap: new Uint8Array(heightMap) }));
+      if (result.error) finish(() => reject(new Error(`Basis KTX2 ${kind} worker failed: ${result.error}`)));
     };
     worker.onerror = event => finish(() => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`)));
-    worker.postMessage({ id, colorPng: colorBuffer, heightPng: heightBuffer }, [colorBuffer, heightBuffer]);
+    worker.postMessage({ id, kind, png: buffer }, [buffer]);
   });
 }
 
@@ -140,7 +139,7 @@ export async function encodeSurfaceKtx2Tiles(
     }
   }
   } finally {
-    worker.terminate();
+    colorWorker.terminate();\n    heightWorker.terminate();
   }
   throwIfAborted();
   return encoded;

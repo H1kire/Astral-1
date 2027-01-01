@@ -649,7 +649,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   console.info(`[Astral] Surface streaming task started: ${selected.body.id} · target ${selected.resolution}×${Math.floor(selected.resolution/2)} · visible radius ${selected.projectedRadius.toFixed(0)}px.`);
   let lastProgressPhase="";
   let lastProgressBucket=-1;
-  const reportSurfaceProgress=(phase:string,completed:number,total:number)=>{
+  const reportSurfaceProgress=(phase:string,completed:number,total:number,details?:{stage?:string;state?:string;durationMs?:number;tile?:number;tilesTotal?:number})=>{
     const percent=Math.max(0,Math.min(100,Math.round(completed/Math.max(1,total)*100)));
     const bucket=Math.floor(percent/5);
     const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"KTX2 TRANSCODE";
@@ -691,7 +691,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
         console.info(`[Astral] No completed KTX2 cache for ${selected.body.id}; starting procedural rasterization at ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
-        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total));
+        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const encodedBytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
         console.info(`[Astral] Surface ${selected.body.id} rasterized and encoded: atlas ${selected.resolution}×${Math.floor(selected.resolution/2)}, ${tiles.length} KTX2 tiles of ${tiles[0]?.width}×${tiles[0]?.height}, ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
