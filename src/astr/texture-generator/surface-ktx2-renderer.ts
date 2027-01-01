@@ -245,9 +245,9 @@ export class Ktx2PlanetSurfaceRenderer {
       }
       const baseMap = mesh.userData.baseSurfaceMap as THREE.Texture | undefined;
       const baseBumpMap = mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined;
-      // Apply a modest albedo gain consistently to fallback and streamed KTX2
-      // materials. This tones down surface contrast without changing scene lights.
-      original.color.setRGB(0.58, 0.58, 0.58);
+      // Albedo textures already contain calibrated linear surface colors.
+      // A neutral multiplier avoids a sepia/gray cast on fallback and KTX2 maps.
+      original.color.setRGB(1, 1, 1);
       original.emissiveMap = null;
       if (baseMap) {
         original.map = baseMap;
