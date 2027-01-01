@@ -670,6 +670,9 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     context.putImageData(colorRow, 0, y);
     heightContext.putImageData(heightRow, 0, y);
     if ((y + 1) % 32 === 0 || y + 1 === height) onProgress?.({ phase: "rasterize", completed: y + 1, total: height });
+    // Persist a resumable checkpoint during long pre-game generation runs. The
+    // final completed atlas is stored separately as four PNG tiles.
+    if (onPause && (y + 1) % 512 === 0) await saveCheckpoint(y + 1);
     // Yield after a small CPU time slice. This avoids 4K timer wakeups when
     // several rows fit comfortably into one frame budget on faster machines.
     if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
