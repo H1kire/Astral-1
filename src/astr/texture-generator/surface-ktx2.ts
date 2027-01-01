@@ -19,6 +19,8 @@ export interface SurfaceKtx2Options {
   signal?: AbortSignal;
   onProgress?: (completed: number, total: number) => void;
   onEncodeStage?: (stage: EncodeStage) => void;
+  /** Maximum time allowed for one Basis worker operation before it is failed. */
+  workerTimeoutMs?: number;
 }
 
 function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
@@ -63,27 +65,55 @@ async function encodeSingleOffThread(
   signal: AbortSignal | undefined,
   tile: number,
   totalTiles: number,
+  timeoutMs: number,
   onStage?: (stage: EncodeStage) => void
 ): Promise<Uint8Array> {
   const id = ++nextWorkerRequestId;
   const buffer = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer;
   return new Promise((resolve, reject) => {
-    const abort = () => reject(new DOMException("Surface generation aborted.", "AbortError"));
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      worker.onmessage = null;
+      worker.onerror = null;
+    };
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      callback();
+    };
+    const abort = () => finish(() => reject(new DOMException("Surface generation aborted.", "AbortError")));
+    const timeout = setTimeout(() => finish(() => reject(new Error(
+      `Basis KTX2 ${kind} encoding timed out after ${Math.round(timeoutMs / 1000)} seconds (tile ${tile}/${totalTiles}).`
+    ))), timeoutMs);
     if (signal?.aborted) { abort(); return; }
     signal?.addEventListener("abort", abort, { once: true });
-    const finish = (callback: () => void) => { signal?.removeEventListener("abort", abort); callback(); };
     worker.onmessage = (event: MessageEvent<{ id: number; kind: EncodeKind; data?: ArrayBuffer; error?: string; state?: "started" | "completed"; durationMs?: number }>) => {
       const result = event.data;
       if (result.id !== id || result.kind !== kind) return;
-      if (result.state) {
-        onStage?.({ tile, totalTiles, kind, state: result.state, durationMs: result.durationMs });
-        if (result.state === "completed" && result.data) finish(() => resolve(new Uint8Array(result.data!)));
+      if (result.state === "started") {
+        onStage?.({ tile, totalTiles, kind, state: "started" });
+        return;
+      }
+      if (result.state === "completed") {
+        if (!(result.data instanceof ArrayBuffer) || result.data.byteLength === 0) {
+          finish(() => reject(new Error(`Basis KTX2 ${kind} worker returned an empty payload for tile ${tile}/${totalTiles}.`)));
+          return;
+        }
+        onStage?.({ tile, totalTiles, kind, state: "completed", durationMs: result.durationMs });
+        finish(() => resolve(new Uint8Array(result.data!)));
         return;
       }
       if (result.error) finish(() => reject(new Error(`Basis KTX2 ${kind} worker failed: ${result.error}`)));
     };
     worker.onerror = event => finish(() => reject(new Error(`Basis KTX2 worker crashed: ${event.message || "unknown worker error"}`)));
-    worker.postMessage({ id, kind, png: buffer }, [buffer]);
+    try {
+      worker.postMessage({ id, kind, png: buffer }, [buffer]);
+    } catch (error) {
+      finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+    }
   });
 }
 
@@ -130,14 +160,16 @@ export async function rasterizeSurfacePngTiles(
 /** Basis Universal encoding is deliberately separate from procedural rasterization. */
 export async function encodeRasterizedSurfacePngTiles(
   rasterized: readonly RasterizedSurfacePngTile[],
-  options: Pick<SurfaceKtx2Options, "signal" | "onProgress" | "onEncodeStage"> = {}
+  options: Pick<SurfaceKtx2Options, "signal" | "onProgress" | "onEncodeStage" | "workerTimeoutMs"> = {}
 ): Promise<EncodedSurfaceKtx2Tile[]> {
   if (rasterized.length !== 4) throw new RangeError("A rasterized KTX2 surface must contain exactly four tiles.");
   const throwIfAborted = () => { if (options.signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError"); };
   throwIfAborted();
   if (typeof Worker === "undefined") throw new Error("KTX2 surface encoding requires Web Worker support; refusing to run Basis encoding on the render thread.");
-  const colorWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
-  const heightWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const workerTimeoutMs = options.workerTimeoutMs ?? 180_000;
+  if (!Number.isSafeInteger(workerTimeoutMs) || workerTimeoutMs <= 0) throw new RangeError("KTX2 worker timeout must be a positive safe integer.");
+  let colorWorker: Worker | null = null;
+  let heightWorker: Worker | null = null;
   const encoded: EncodedSurfaceKtx2Tile[] = [];
   let completedEncodes = 0;
   const reportEncodeStage = (stage: EncodeStage) => {
@@ -145,18 +177,20 @@ export async function encodeRasterizedSurfacePngTiles(
     options.onEncodeStage?.({ ...stage, completed: completedEncodes, totalOperations: rasterized.length * 2 });
   };
   try {
+    colorWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+    heightWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
     for (const tile of rasterized) {
       throwIfAborted();
       const [color, heightMap] = await Promise.all([
-        encodeSingleOffThread(colorWorker, tile.colorPng, "color", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, reportEncodeStage),
-        encodeSingleOffThread(heightWorker, tile.heightPng, "height", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, reportEncodeStage)
+        encodeSingleOffThread(colorWorker, tile.colorPng, "color", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage),
+        encodeSingleOffThread(heightWorker, tile.heightPng, "height", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, workerTimeoutMs, reportEncodeStage)
       ]);
       encoded.push({ x: tile.x, y: tile.y, width: tile.width, height: tile.height, column: tile.column, row: tile.row, color, heightMap });
       options.onProgress?.(encoded.length, rasterized.length);
     }
   } finally {
-    colorWorker.terminate();
-    heightWorker.terminate();
+    colorWorker?.terminate();
+    heightWorker?.terminate();
   }
   throwIfAborted();
   return encoded;
