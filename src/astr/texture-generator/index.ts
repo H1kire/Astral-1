@@ -136,22 +136,27 @@ function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
 
 interface SurfaceSample { color: [number, number, number]; height: number; }
 
-function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number): SurfaceSample {
+function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false): SurfaceSample {
   const warp = noise3(dx * 1.7, dy * 1.7, dz * 1.7, seed + 17);
   const wx = dx + warp * 0.12, wy = dy + warp * 0.12, wz = dz + warp * 0.12;
   const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
   const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
   const fine = noise3(dx * 62, dy * 62, dz * 62, seed + 149);
+  // 256px fallback intentionally omits these bands. The streamed 2K/8K map
+  // adds real micro-terrain instead of merely storing the same broad pattern
+  // in a larger image.
+  const micro = highResolutionDetail ? noise3(dx * 180, dy * 180, dz * 180, seed + 233) : 0;
+  const ultraFine = highResolutionDetail ? noise3(dx * 420, dy * 420, dz * 420, seed + 317) : 0;
   const sinLat = dy;
   const latitude = family === "gas-giant" || family === "ice-giant" ? Math.asin(THREE.MathUtils.clamp(dy, -1, 1)) : 0;
   const id = bodyId.toLowerCase();
 
   if (id === "earth") {
-    const continent = broad * 0.78 + medium * 0.22;
-    const landMask = smooth(THREE.MathUtils.clamp((continent - 0.035) * 7.2 + 0.5, 0, 1));
+    const continent = broad * 0.78 + medium * 0.22 + micro * 0.025 + ultraFine * 0.01;
+    const landMask = smooth(THREE.MathUtils.clamp((continent - 0.035) * 7.2 + 0.5 + micro * 0.07 + ultraFine * 0.025, 0, 1));
     const shelf = smooth(THREE.MathUtils.clamp((continent + 0.48) * 1.7, 0, 1));
     const ocean = mixColor(EARTH_TERRAIN.deepOcean, EARTH_TERRAIN.shelfOcean, shelf);
-    const terrain = THREE.MathUtils.clamp(0.5 + broad * 0.72 + medium * 0.22 + fine * 0.12, 0, 1);
+    const terrain = THREE.MathUtils.clamp(0.5 + broad * 0.72 + medium * 0.22 + fine * 0.12 + micro * 0.045 + ultraFine * 0.018, 0, 1);
     const vegetation = mixColor(EARTH_TERRAIN.lowland, EARTH_TERRAIN.temperate, smooth(terrain * 1.35));
     const highland = mixColor(EARTH_TERRAIN.highland, EARTH_TERRAIN.mountain, smooth((terrain - 0.55) * 2.1));
     const land = terrain < 0.55 ? vegetation : highland;
@@ -163,13 +168,13 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.82) * 8, 0, 1));
     const finalColor = mixColor(color, EARTH_TERRAIN.ice, polarIce);
     const mountainRelief = smooth(THREE.MathUtils.clamp((fine * 0.55 + medium * 0.45 - 0.38) * 4, 0, 1));
-    const height = THREE.MathUtils.clamp(0.34 + landMask * (0.32 + terrain * 0.2 + mountainRelief * 0.14), 0, 1);
+    const height = THREE.MathUtils.clamp(0.34 + landMask * (0.32 + terrain * 0.2 + mountainRelief * 0.14) + micro * 0.018 + ultraFine * 0.008, 0, 1);
     return { color: finalColor, height };
   }
 
   if (id === "mars") {
-    const regionalHeight = broad * 0.68 + medium * 0.32;
-    const terrain = THREE.MathUtils.clamp(0.5 + regionalHeight * 0.72 + fine * 0.12, 0, 1);
+    const regionalHeight = broad * 0.68 + medium * 0.32 + micro * 0.045 + ultraFine * 0.02;
+    const terrain = THREE.MathUtils.clamp(0.5 + regionalHeight * 0.72 + fine * 0.12 + micro * 0.035 + ultraFine * 0.012, 0, 1);
     const lowToMid = mixColor(MARS_TERRAIN.lowland, MARS_TERRAIN.midland, smooth(terrain * 1.5));
     const midToHigh = mixColor(MARS_TERRAIN.midland, MARS_TERRAIN.highland, smooth((terrain - 0.45) * 1.8));
     const base = terrain < 0.45 ? lowToMid : midToHigh;
@@ -180,7 +185,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const polarIce = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.91) * 18, 0, 1));
     const finalColor = mixColor(dusty, MARS_TERRAIN.ice, polarIce);
     const crateredRelief = 1 - Math.abs(fine);
-    const height = THREE.MathUtils.clamp(0.42 + regionalHeight * 0.3 + crateredRelief * 0.12, 0, 1);
+    const height = THREE.MathUtils.clamp(0.42 + regionalHeight * 0.3 + crateredRelief * 0.12 + micro * 0.018 + ultraFine * 0.008, 0, 1);
     return { color: finalColor, height };
   }
 
@@ -191,6 +196,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const band = Math.sin(latitude * bandFrequency + broad * 0.42 + medium * 0.12);
     elevation = band * 0.86 + broad * 0.1 + medium * 0.04;
   }
+  elevation += micro * 0.075 + ultraFine * 0.03;
   const palette = PALETTE_RGB[family];
   const t = THREE.MathUtils.clamp(0.5 + elevation * (gas ? 0.48 : 1.08), 0, 1);
   const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
@@ -315,7 +321,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
       const longitude = (x / width) * Math.PI * 2;
-      const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
       const index = x * 4;
       colorRow.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
       colorRow.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
@@ -399,7 +405,8 @@ export async function generateKtx2PlanetSurface(
 
 /**
  * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
- * The same seeded procedural recipe is used, so the surface pattern remains stable.
+ * The same seeded macro terrain is retained, with additional deterministic micro-detail
+ * enabled above the 256px fallback so high-resolution upgrades add real surface detail.
  */
 export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, resolution = 2048, signal?: AbortSignal): Promise<boolean> {
   const material = mesh.material;

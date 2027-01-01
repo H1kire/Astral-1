@@ -645,8 +645,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     return;
   }
   const upgradeSignal=upgradeTask.signal;
-  textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()} · STARTING`;
-  console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
+  textureUpgradeStatus.textContent=`SURFACE: CHECKING CACHE · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
+  console.info(`[Astral] Surface streaming task started: ${selected.body.id} · target ${selected.resolution}×${Math.floor(selected.resolution/2)} · visible radius ${selected.projectedRadius.toFixed(0)}px.`);
   let lastProgressPhase="";
   let lastProgressBucket=-1;
   const reportSurfaceProgress=(phase:string,completed:number,total:number)=>{
@@ -690,8 +690,11 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
+        console.info(`[Astral] No completed KTX2 cache for ${selected.body.id}; starting procedural rasterization at ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
         const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+        const encodedBytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
+        console.info(`[Astral] Surface ${selected.body.id} rasterized and encoded: atlas ${selected.resolution}×${Math.floor(selected.resolution/2)}, ${tiles.length} KTX2 tiles of ${tiles[0]?.width}×${tiles[0]?.height}, ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
         // Commit the completed compressed payload to RAM and IndexedDB BEFORE
         // GPU transcode/upload. A navigation or renderer failure can no longer
         // destroy hours of procedural work; the next visit restores these bytes.
