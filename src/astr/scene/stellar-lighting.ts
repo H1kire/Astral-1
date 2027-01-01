@@ -7,6 +7,6 @@
  * physically calibrated pipeline exists, use constant star illumination and
  * environment fill to keep every planet readable throughout the system.
  */
-export const STELLAR_DIRECT_INTENSITY = 10;
-export const STELLAR_HEMISPHERE_INTENSITY = 0.035;
-export const STELLAR_AMBIENT_INTENSITY = 0.025;
+export const STELLAR_DIRECT_INTENSITY = 3.2;
+export const STELLAR_HEMISPHERE_INTENSITY = 0.022;
+export const STELLAR_AMBIENT_INTENSITY = 0.012;
