@@ -231,6 +231,7 @@ let lastBackgroundRasterizationCheck=0;
 let backgroundRasterizationBusy=false;
 let backgroundRasterizationStorageAvailable=true;
 let backgroundRasterizationController:AbortController|null=null;
+let backgroundRasterizationBodyId:string|null=null;
 let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
@@ -716,12 +717,16 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           rasterized=null;
         }
         if(rasterized){
+          await surfaceCache.clearRasterCheckpoint(selected.body.id);
           console.info(`[Astral] Reusing persistent rasterized PNG tiles for ${selected.body.id} · ${rasterized.resolution}px; Basis encoding only.`);
         }else{
           console.info(`[Astral] No reusable raster cache for ${selected.body.id}; rasterizing ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
-          const rasterTiles=await rasterizeKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
+          const checkpoint=await surfaceCache.restoreRasterCheckpoint(selected.body.id,selected.resolution);
+          if(checkpoint)console.info(`[Astral] Foreground resumes frozen raster checkpoint: ${selected.body.id} · row ${checkpoint.completedRows}/${checkpoint.totalRows}.`);
+          const rasterTiles=await rasterizeKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress),0,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(selected.body.id,saved);console.info(`[Astral] Foreground raster checkpoint ${persisted?"saved":"not saved"}: ${selected.body.id} · ${saved.completedRows}/${saved.totalRows} rows.`);});
           if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
           rasterized={resolution:selected.resolution,tiles:rasterTiles};
+          await surfaceCache.clearRasterCheckpoint(selected.body.id);
           const rasterBytes=rasterTiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
           let rasterPersisted=false;
           try{rasterPersisted=await surfaceCache.persistRasterized(selected.body.id,selected.resolution,rasterTiles);}
@@ -819,16 +824,23 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
 }
 /** Rasterize one not-yet-prepared heliocentric planet at a time. No Basis workers or GPU uploads run here. */
 function requestBackgroundSurfaceRasterization(now:number):void{
-  if(!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
-  lastBackgroundRasterizationCheck=now;
-  const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
-  if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
   const primaryBodies=allPlanets.filter(body=>body.parentId==="sun");
   const activePrimary=primaryBodies
     .map(body=>({body,soi:soiById.get(body.id),visual:planetVisuals.get(body.id)}))
     .filter(entry=>!!entry.soi&&!!entry.visual)
     .filter(entry=>camera.position.distanceTo(entry.visual!.mesh.position)*AU<=entry.soi!.soiRadiusM)
     .sort((a,b)=>a.soi!.soiRadiusM-b.soi!.soiRadiusM)[0]?.body.id??null;
+  // A background job belongs to the primary planet whose Laplace sphere contained
+  // the camera when it started. Leaving that sphere freezes the scanline checkpoint.
+  if(backgroundRasterizationBusy&&backgroundRasterizationBodyId&&activePrimary!==backgroundRasterizationBodyId){
+    console.info(`[Astral] Freezing background raster ${backgroundRasterizationBodyId}: camera left its owning primary Laplace sphere (now ${activePrimary??"outside all primary SOIs"}).`);
+    backgroundRasterizationController?.abort();
+    return;
+  }
+  if(!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
+  lastBackgroundRasterizationCheck=now;
+  const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
+  if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
   const ordered=[...primaryBodies].sort((a,b)=>{
     if(a.id===activePrimary)return -1;if(b.id===activePrimary)return 1;
     const ap=planetVisuals.get(a.id)?.mesh.position??new THREE.Vector3();
@@ -838,6 +850,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
   backgroundRasterizationBusy=true;
   const backgroundController=new AbortController();
   backgroundRasterizationController=backgroundController;
+  backgroundRasterizationBodyId=ordered[0]?.id??activePrimary;
   backgroundRasterizationTask=(async()=>{
     if(!await surfaceCache.isPersistentStorageAvailable()){
       backgroundRasterizationStorageAvailable=false;
@@ -846,15 +859,18 @@ function requestBackgroundSurfaceRasterization(now:number):void{
     }
     for(const body of ordered){
       if(backgroundController.signal.aborted)return;
+      backgroundRasterizationBodyId=body.id;
       if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
       if(backgroundController.signal.aborted)return;
-      if(await surfaceCache.hasPersistentRasterized(body.id))continue;
+      if(await surfaceCache.hasPersistentRasterized(body.id)){await surfaceCache.clearRasterCheckpoint(body.id);continue;}
       if(backgroundController.signal.aborted||surfaceStreamingTask.isBusy)return;
       const resolution=body.id==="earth"||body.id==="mars"?8192:2048;
       const controller=backgroundController;
       console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
       let lastBucket=-1;
       try{
+        const checkpoint=await surfaceCache.restoreRasterCheckpoint(body.id,resolution);
+        if(checkpoint)console.info(`[Astral] Resuming frozen raster checkpoint: ${body.id} · row ${checkpoint.completedRows}/${checkpoint.totalRows}.`);
         const tiles=await rasterizeKtx2PlanetSurface(body,resolution,controller.signal,progress=>{
           if(progress.phase==="rasterize"){
             const percent=Math.round(progress.completed/Math.max(1,progress.total)*100);
@@ -865,10 +881,11 @@ function requestBackgroundSurfaceRasterization(now:number):void{
             textureUpgradeStatus.textContent=`SYSTEM PNG TILES · ${body.id.toUpperCase()} · ${progress.completed}/${progress.total}`;
             console.info(`[Astral] Background PNG tile preparation ${body.id}: ${progress.completed}/${progress.total}.`);
           }
-        },12);
+        },12,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(body.id,saved);console.info(`[Astral] Raster checkpoint ${persisted?"saved":"not saved"}: ${body.id} · ${saved.completedRows}/${saved.totalRows} rows in IndexedDB.`);});
         if(controller.signal.aborted)return;
         const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
         const persisted=await surfaceCache.persistRasterized(body.id,resolution,tiles);
+        await surfaceCache.clearRasterCheckpoint(body.id);
         if(!persisted){
           backgroundRasterizationStorageAvailable=false;
           console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable or over quota; background prefetch disabled for this session and no Basis encoding was started.`);
@@ -888,6 +905,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
     console.error("[Astral] Background raster queue failed before a tile was committed.",error);
   }).finally(()=>{
     if(backgroundRasterizationController===backgroundController)backgroundRasterizationController=null;
+    backgroundRasterizationBodyId=null;
     backgroundRasterizationBusy=false;
     backgroundRasterizationTask=null;
   });

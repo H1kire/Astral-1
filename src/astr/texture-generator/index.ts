@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { OrbitalBody } from "../../physics";
-import type { CompressedSurfaceCache, Ktx2SurfaceTileData } from "./surface-cache";
+import type { CompressedSurfaceCache, Ktx2SurfaceTileData, RasterizedSurfaceCheckpoint } from "./surface-cache";
 import { encodeRasterizedSurfacePngTiles, rasterizeSurfacePngTiles, type RasterizedSurfacePngTile } from "./surface-ktx2";
 import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 
@@ -130,6 +130,12 @@ const PALETTE_RGB: Record<SurfaceFamily, { low: RGB; mid: RGB; high: RGB }> = {
   "ice-giant": { low: toRgb("#285c78"), mid: toRgb("#68b0c1"), high: toRgb("#c4e2e4") }
 };
 
+function compressSurfaceAlbedo(color:RGB):[number,number,number]{
+  // Reduce local albedo contrast while preserving mid-tones; scene lights remain untouched.
+  const pivot=0.42,contrast=0.62;
+  return [0,1,2].map(channel=>THREE.MathUtils.clamp(pivot+(color[channel]-pivot)*contrast,0,1)) as [number,number,number];
+}
+
 function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
   const t = THREE.MathUtils.clamp(amount, 0, 1);
   return [
@@ -239,10 +245,11 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
     for (let x = 0; x < canvas.width; x++) {
       const longitude = (x / canvas.width) * Math.PI * 2;
       const sample = sampleSurface(family, bodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const albedo=compressSurfaceAlbedo(sample.color);
       const index = (y * canvas.width + x) * 4;
-      image.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
-      image.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
-      image.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
+      image.data[index] = Math.round(albedo[0] * 255);
+      image.data[index + 1] = Math.round(albedo[1] * 255);
+      image.data[index + 2] = Math.round(albedo[2] * 255);
       image.data[index + 3] = 255;
     }
   }
@@ -284,7 +291,7 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
@@ -316,21 +323,39 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   // ImageData objects or two full-resolution buffers (~256 MiB combined).
   const colorRow = context.createImageData(width, 1);
   const heightRow = heightContext.createImageData(width, 1);
+  const saveCheckpoint=async(completedRows:number):Promise<void>=>{
+    if(!onPause||completedRows<=0||completedRows>=height)return;
+    const [colorBlob,heightBlob]=await Promise.all([
+      new Promise<Blob>((resolve,reject)=>workingCanvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Could not encode color raster checkpoint.")),"image/png")),
+      new Promise<Blob>((resolve,reject)=>heightCanvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Could not encode height raster checkpoint.")),"image/png"))
+    ]);
+    await onPause({resolution:workingSize,completedRows,totalRows:height,colorPng:new Uint8Array(await colorBlob.arrayBuffer()),heightPng:new Uint8Array(await heightBlob.arrayBuffer())});
+  };
+  let startRow=0;
+  if(checkpoint&&checkpoint.resolution===workingSize&&checkpoint.totalRows===height&&checkpoint.completedRows>0&&checkpoint.completedRows<height){
+    const [colorBitmap,heightBitmap]=await Promise.all([
+      createImageBitmap(new Blob([checkpoint.colorPng],{type:"image/png"})),
+      createImageBitmap(new Blob([checkpoint.heightPng],{type:"image/png"}))
+    ]);
+    try{context.drawImage(colorBitmap,0,0);heightContext.drawImage(heightBitmap,0,0);startRow=checkpoint.completedRows;}
+    finally{colorBitmap.close();heightBitmap.close();}
+  }
   let colorTexture: THREE.CanvasTexture | null = null;
   let heightTexture: THREE.CanvasTexture | null = null;
   try {
   let sliceStartedAt = performance.now();
-  for (let y = 0; y < height; y++) {
-    if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
+  for (let y = startRow; y < height; y++) {
+    if (signal?.aborted) { await saveCheckpoint(y); throw new DOMException("Surface generation paused.", "AbortError"); }
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
       const longitude = (x / width) * Math.PI * 2;
       const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
+      const albedo=compressSurfaceAlbedo(sample.color);
       const index = x * 4;
-      colorRow.data[index] = Math.round(THREE.MathUtils.clamp(sample.color[0], 0, 1) * 255);
-      colorRow.data[index + 1] = Math.round(THREE.MathUtils.clamp(sample.color[1], 0, 1) * 255);
-      colorRow.data[index + 2] = Math.round(THREE.MathUtils.clamp(sample.color[2], 0, 1) * 255);
+      colorRow.data[index] = Math.round(albedo[0] * 255);
+      colorRow.data[index + 1] = Math.round(albedo[1] * 255);
+      colorRow.data[index + 2] = Math.round(albedo[2] * 255);
       colorRow.data[index + 3] = 255;
       const h = Math.round(THREE.MathUtils.clamp(sample.height, 0, 1) * 255);
       heightRow.data[index] = h;
@@ -345,7 +370,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     // several rows fit comfortably into one frame budget on faster machines.
     if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
       await new Promise<void>(resolve => setTimeout(resolve, yieldDelayMs));
-      if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
+      if (signal?.aborted) { await saveCheckpoint(y+1); throw new DOMException("Surface generation paused.", "AbortError"); }
       sliceStartedAt = performance.now();
     }
   }
@@ -386,11 +411,13 @@ export async function rasterizeKtx2PlanetSurface(
   resolution = 8192,
   signal?: AbortSignal,
   onProgress?: (progress: SurfaceGenerationProgress) => void,
-  yieldDelayMs = 0
+  yieldDelayMs = 0,
+  checkpoint?:RasterizedSurfaceCheckpoint|null,
+  onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>
 ): Promise<RasterizedSurfacePngTile[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs, checkpoint, onPause);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {

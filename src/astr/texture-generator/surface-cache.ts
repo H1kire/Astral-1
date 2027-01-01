@@ -64,6 +64,8 @@ interface PersistentKtx2Record {
 }
 interface PersistentRasterizedTile { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
 interface PersistentRasterizedRecord { id:string;version:1;resolution:number;bytes:number;updatedAt:number;tiles:PersistentRasterizedTile[]; }
+interface PersistentRasterCheckpointRecord { id:string;version:1;resolution:number;completedRows:number;totalRows:number;bytes:number;updatedAt:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
+export interface RasterizedSurfaceCheckpoint { resolution:number;completedRows:number;totalRows:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 export interface RasterizedSurfaceTileData { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 
 export class CompressedSurfaceCache {
@@ -152,11 +154,12 @@ export class CompressedSurfaceCache {
     if(typeof indexedDB==="undefined")return Promise.resolve(null);
     if(this.persistentDatabase)return this.persistentDatabase;
     this.persistentDatabase=new Promise(resolve=>{
-      const request=indexedDB.open("astral-planetary-surfaces",2);
+      const request=indexedDB.open("astral-planetary-surfaces",3);
       request.onupgradeneeded=()=>{
         const database=request.result;
         if(!database.objectStoreNames.contains("surfaces"))database.createObjectStore("surfaces",{keyPath:"id"});
         if(!database.objectStoreNames.contains("rasterized"))database.createObjectStore("rasterized",{keyPath:"id"});
+        if(!database.objectStoreNames.contains("checkpoints"))database.createObjectStore("checkpoints",{keyPath:"id"});
       };
       request.onsuccess=()=>resolve(request.result);
       request.onerror=()=>resolve(null);
@@ -287,6 +290,58 @@ export class CompressedSurfaceCache {
     if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
     void this.touchPersistentRasterized(id);
     return {resolution:record.resolution,tiles};
+  }
+
+  /** Save a resumable row checkpoint when a planet leaves its owning primary body's Laplace sphere. */
+  async persistRasterCheckpoint(id:string,checkpoint:RasterizedSurfaceCheckpoint):Promise<boolean>{
+    const {resolution,completedRows,totalRows,colorPng,heightPng}=checkpoint;
+    if(!Number.isSafeInteger(resolution)||resolution<2||!Number.isSafeInteger(completedRows)||completedRows<1||!Number.isSafeInteger(totalRows)||completedRows>=totalRows||!(colorPng instanceof Uint8Array)||!(heightPng instanceof Uint8Array)||!colorPng.byteLength||!heightPng.byteLength)throw new RangeError("Raster checkpoint is invalid.");
+    const bytes=colorPng.byteLength+heightPng.byteLength;
+    if(!Number.isSafeInteger(bytes)||bytes<=0||bytes>this.rasterizedMaxBytes)return false;
+    const database=await this.openPersistentDatabase();if(!database)return false;
+    const record:PersistentRasterCheckpointRecord={id,version:1,resolution,completedRows,totalRows,bytes,updatedAt:Date.now(),colorPng:colorPng.slice().buffer as ArrayBuffer,heightPng:heightPng.slice().buffer as ArrayBuffer};
+    return new Promise(resolve=>{
+      const transaction=database.transaction("checkpoints","readwrite");
+      const store=transaction.objectStore("checkpoints");
+      const all=store.getAll();
+      all.onsuccess=()=>{
+        const records=all.result as PersistentRasterCheckpointRecord[];
+        let total=records.reduce((sum,item)=>sum+(item.id===id?0:item.bytes||0),0)+bytes;
+        const victims=records.filter(item=>item.id!==id).sort((a,b)=>(a.updatedAt||0)-(b.updatedAt||0));
+        for(const victim of victims){if(total<=this.rasterizedMaxBytes)break;store.delete(victim.id);total-=victim.bytes||0;}
+        if(total<=this.rasterizedMaxBytes)store.put(record);else transaction.abort();
+      };
+      transaction.oncomplete=()=>resolve(true);
+      transaction.onerror=()=>resolve(false);
+      transaction.onabort=()=>resolve(false);
+    });
+  }
+
+  /** Restore the exact completed scanline boundary; remaining rows are deterministic. */
+  async restoreRasterCheckpoint(id:string,resolution:number):Promise<RasterizedSurfaceCheckpoint|null>{
+    const database=await this.openPersistentDatabase();if(!database)return null;
+    const record=await new Promise<PersistentRasterCheckpointRecord|null>((resolve,reject)=>{
+      const request=database.transaction("checkpoints","readonly").objectStore("checkpoints").get(id);
+      request.onsuccess=()=>resolve((request.result as PersistentRasterCheckpointRecord|undefined)??null);
+      request.onerror=()=>reject(request.error??new Error("IndexedDB raster checkpoint read failed."));
+    });
+    if(!record||record.version!==1||record.resolution!==resolution||record.completedRows<=0||record.completedRows>=record.totalRows)return null;
+    void this.touchRasterCheckpoint(id);
+    return {resolution:record.resolution,completedRows:record.completedRows,totalRows:record.totalRows,colorPng:new Uint8Array(record.colorPng),heightPng:new Uint8Array(record.heightPng)};
+  }
+
+  async clearRasterCheckpoint(id:string):Promise<void>{
+    const database=await this.openPersistentDatabase();if(!database)return;
+    await new Promise<void>(resolve=>{
+      const transaction=database.transaction("checkpoints","readwrite");
+      transaction.objectStore("checkpoints").delete(id);
+      transaction.oncomplete=()=>resolve();transaction.onerror=()=>resolve();transaction.onabort=()=>resolve();
+    });
+  }
+
+  private async touchRasterCheckpoint(id:string):Promise<void>{
+    const database=await this.openPersistentDatabase();if(!database)return;
+    try{const transaction=database.transaction("checkpoints","readwrite");const store=transaction.objectStore("checkpoints");const request=store.get(id);request.onsuccess=()=>{if(request.result){request.result.updatedAt=Date.now();store.put(request.result);}};}catch{/* checkpoint recency is best-effort */}
   }
 
   private async touchPersistentRasterized(id:string):Promise<void>{
