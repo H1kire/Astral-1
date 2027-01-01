@@ -280,12 +280,21 @@ export class Ktx2PlanetSurfaceRenderer {
         height.wrapS = THREE.ClampToEdgeWrapping;
         height.wrapT = THREE.ClampToEdgeWrapping;
         height.anisotropy = 8;
-        const material = original.clone();
-        material.map = color;
-        // Surface albedo is lit only by the scene; never feed it back as emission.
-        material.emissiveMap = null;
-        material.bumpMap = height;
-        material.bumpScale = bumpScale;
+        if (!color.isTexture || !height.isTexture) {
+          throw new Error("KTX2 tile parser returned a non-Texture resource.");
+        }
+        // Construct a clean material instead of cloning the fallback. This
+        // prevents stale optional texture bindings from a previous LOD/material
+        // array from leaking into WebGPU's texture binding table.
+        const material = new THREE.MeshStandardMaterial({
+          color: original.color.clone(),
+          roughness: original.roughness,
+          metalness: original.metalness,
+          map: color,
+          bumpMap: height,
+          bumpScale
+        });
+        material.name = "Astral KTX2 surface tile";
         material.needsUpdate = true;
         materials.push(material);
         onProgress?.(++uploadedTiles, ordered.length);
