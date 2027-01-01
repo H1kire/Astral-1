@@ -28,7 +28,7 @@ describe("planetary surface families", () => {
       [0.577, 0.577, 0.577], [-0.577, 0.577, 0.577], [0.577, -0.577, 0.577],
       [0.577, 0.577, -0.577]
     ] as const;
-    const bodies = ["europa", "ganymede", "callisto", "titan", "miranda", "tethys", "phobos", "deimos", "amalthea", "mimas", "hyperion", "charon"];
+    const bodies = ["io", "europa", "ganymede", "callisto", "titan", "miranda", "tethys", "phobos", "deimos", "amalthea", "mimas", "hyperion", "charon"];
     for (const id of bodies) {
       const samples = directions.map(([x, y, z]) => sampleSurface("icy", id, x, y, z, 0x123456, true));
       const colors = new Set(samples.map(sample => sample.color.map(channel => Math.round(channel * 1000)).join(":")));
