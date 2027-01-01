@@ -248,7 +248,6 @@ export class CompressedSurfaceCache {
   async preparePersistentStorage():Promise<{available:boolean;persisted:boolean;quotaBytes:number;usageBytes:number;budgetBytes:number}>{
     const database=await this.openPersistentDatabase();
     if(!database)return {available:false,persisted:false,quotaBytes:0,usageBytes:0,budgetBytes:0};
-    database.close();
     let persisted=false,quotaBytes=0,usageBytes=0;
     try{
       const storage=navigator.storage;
