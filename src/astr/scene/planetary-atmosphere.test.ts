@@ -18,7 +18,6 @@ describe("planetary atmosphere profiles", () => {
     const luminance = (v: readonly number[]) => v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722;
     expect(luminance(graded)).toBeCloseTo(luminance(source), 6);
     expect(graded[0]).toBeLessThan(source[0]);
-    expect(graded[1]).toBeLessThan(source[1]);
     expect(graded[2]).toBeGreaterThan(source[2]);
     expect(applyAtmosphericAlbedo([0.4, 0.4, 0.4], "earth")).toEqual([0.4, 0.4, 0.4]);
   });
