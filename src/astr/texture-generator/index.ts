@@ -31,7 +31,7 @@ export interface GeneratedSurface {
   renderDomain: "surface-to-atmosphere-top";
 }
 
-const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "charon"]);
+const ROCKY_IDS = new Set(["mercury", "venus", "earth", "mars", "moon", "phobos", "deimos", "charon", "io"]);
 const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus", "tethys", "dione", "rhea", "iapetus", "miranda", "ariel", "umbriel", "titania", "oberon", "triton", "nereid", "titan"]);
 const OCEAN_IDS = new Set(["earth"]);
 const GAS_IDS = new Set(["jupiter", "saturn"]);
@@ -200,6 +200,141 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     return { color: finalColor, height };
   }
 
+
+  // Body-specific geology: shared family classification is only a fallback.
+  // These deterministic material fields keep moons visually distinct even at 256 px.
+  if (id === "io") {
+    const sulfur = toRgb("#d9c52c");
+    const paleSulfur = toRgb("#e9df9a");
+    const sulfurDioxide = toRgb("#e6e5df");
+    const redSulfur = toRgb("#a83e32");
+    const silicate = toRgb("#292624");
+    const yellowField = smooth(THREE.MathUtils.clamp(0.55 + broad * 0.72 + medium * 0.24, 0, 1));
+    const lavaField = smooth(THREE.MathUtils.clamp((-broad * 0.62 - medium * 0.48 - 0.18) * 2.2, 0, 1)) * 0.82;
+    const frostField = smooth(THREE.MathUtils.clamp((fine * 0.72 + medium * 0.3 - 0.34) * 2.6, 0, 1)) * 0.72;
+    const plumeNoise = noise3(dx * 5.1 + 2.7, dy * 5.1, dz * 5.1 - 1.4, seed + 887);
+    const redDeposits = smooth(THREE.MathUtils.clamp((plumeNoise + broad * 0.24 - 0.53) * 3.4, 0, 1)) * 0.92;
+    let color = mixColor(paleSulfur, sulfur, yellowField);
+    color = mixColor(color, silicate, lavaField);
+    color = mixColor(color, sulfurDioxide, frostField);
+    color = mixColor(color, redSulfur, redDeposits);
+    const relief = 1 - Math.abs(noise3(dx * 27, dy * 27, dz * 27, seed + 991));
+    return { color, height: THREE.MathUtils.clamp(0.48 + broad * 0.13 + relief * 0.12 + lavaField * 0.12, 0, 1) };
+  }
+
+  if (id === "europa") {
+    const ice = toRgb("#dce8e9");
+    const blueIce = toRgb("#a9c6cc");
+    const reddish = toRgb("#986b58");
+    const darkFracture = toRgb("#594b48");
+    const lineField = 1 - Math.abs(noise3(dx * 8.5 + dy * 2.1, dy * 8.5, dz * 8.5, seed + 421));
+    const fractures = smooth(THREE.MathUtils.clamp((lineField - 0.79) * 8.5 + medium * 0.18, 0, 1));
+    const chaos = smooth(THREE.MathUtils.clamp((broad + medium * 0.42 - 0.18) * 1.6, 0, 1)) * 0.32;
+    let color = mixColor(ice, blueIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.45, 0, 1)) * 0.42);
+    color = mixColor(color, reddish, fractures * 0.8);
+    color = mixColor(color, darkFracture, chaos * fractures);
+    return { color, height: THREE.MathUtils.clamp(0.64 + broad * 0.08 + fractures * 0.13 + fine * 0.035, 0, 1) };
+  }
+
+  if (id === "ganymede") {
+    const ancient = toRgb("#55504b");
+    const oldIce = toRgb("#777b79");
+    const freshIce = toRgb("#d9e0dc");
+    const darkMask = smooth(THREE.MathUtils.clamp((broad * 0.78 + medium * 0.22 + 0.08) * 2.1, 0, 1));
+    const grooveSignal = Math.abs(Math.sin(dx * 28 + dz * 19 + broad * 3.2 + noise3(dx * 4, dy * 4, dz * 4, seed + 503)));
+    const grooves = smooth(THREE.MathUtils.clamp((0.28 - grooveSignal) * 5.2, 0, 1));
+    let color = mixColor(freshIce, oldIce, darkMask * 0.82);
+    color = mixColor(color, ancient, darkMask * 0.42);
+    color = mixColor(color, freshIce, grooves * 0.72);
+    return { color, height: THREE.MathUtils.clamp(0.53 + broad * 0.12 + grooves * 0.12 + fine * 0.04, 0, 1) };
+  }
+
+  if (id === "callisto") {
+    const darkIce = toRgb("#494541");
+    const dustyIce = toRgb("#77736b");
+    const brightIce = toRgb("#d1d0c8");
+    const craterRims = smooth(THREE.MathUtils.clamp((1 - Math.abs(noise3(dx * 24, dy * 24, dz * 24, seed + 613)) - 0.56) * 3.8, 0, 1));
+    const brightEjecta = smooth(THREE.MathUtils.clamp((medium * 0.5 + fine * 0.5 - 0.36) * 3.2, 0, 1)) * 0.36;
+    let color = mixColor(darkIce, dustyIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.45, 0, 1)) * 0.8);
+    color = mixColor(color, brightIce, craterRims * 0.52 + brightEjecta);
+    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + craterRims * 0.15 + fine * 0.025, 0, 1) };
+  }
+
+  if (id === "titan") {
+    const tholin = toRgb("#b56b36");
+    const brightTerrain = toRgb("#d39a5b");
+    const darkDunes = toRgb("#563a2a");
+    const icyHighlands = toRgb("#e0bd85");
+    const methaneLake = toRgb("#292d2c");
+    const duneBands = Math.sin(dx * 37 + dz * 14 + broad * 2.4);
+    const dunes = smooth(THREE.MathUtils.clamp((0.18 - duneBands) * 1.9, 0, 1)) * 0.62;
+    const highland = smooth(THREE.MathUtils.clamp((broad + medium * 0.32 - 0.2) * 2.1, 0, 1)) * 0.42;
+    const polar = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.72) * 5.2, 0, 1));
+    const lakeMask = smooth(THREE.MathUtils.clamp((broad * 0.65 + medium * 0.35 - 0.42) * 4, 0, 1)) * polar;
+    let color = mixColor(tholin, brightTerrain, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.5, 0, 1)) * 0.5);
+    color = mixColor(color, darkDunes, dunes);
+    color = mixColor(color, icyHighlands, highland);
+    color = mixColor(color, methaneLake, lakeMask * 0.8);
+    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.14 + dunes * 0.06 + highland * 0.08, 0, 1) };
+  }
+
+  if (id === "enceladus") {
+    const cleanIce = toRgb("#eef3f2");
+    const blueIce = toRgb("#a8d0dc");
+    const fracturedIce = toRgb("#5d9eae");
+    const south = smooth(THREE.MathUtils.clamp((-sinLat - 0.55) * 3.5, 0, 1));
+    const tiger = 1 - Math.abs(noise3(dx * 18, dy * 42, dz * 18, seed + 733));
+    const stripes = smooth(THREE.MathUtils.clamp((tiger - 0.76) * 8, 0, 1)) * south;
+    let color = mixColor(cleanIce, blueIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.5, 0, 1)) * 0.24);
+    color = mixColor(color, fracturedIce, stripes * 0.9);
+    return { color, height: THREE.MathUtils.clamp(0.68 + broad * 0.06 + stripes * 0.14 + fine * 0.02, 0, 1) };
+  }
+
+  if (id === "triton") {
+    const nitrogen = toRgb("#d9c8c1");
+    const pinkFrost = toRgb("#c58e83");
+    const darkDeposits = toRgb("#4b3936");
+    const volatileFrost = smooth(THREE.MathUtils.clamp((broad + medium * 0.3 + 0.12) * 1.8, 0, 1));
+    const plumeStreaks = smooth(THREE.MathUtils.clamp((noise3(dx * 12, dy * 4, dz * 12, seed + 811) - 0.52) * 5, 0, 1));
+    let color = mixColor(nitrogen, pinkFrost, volatileFrost * 0.46);
+    color = mixColor(color, darkDeposits, plumeStreaks * 0.58);
+    return { color, height: THREE.MathUtils.clamp(0.58 + broad * 0.1 + plumeStreaks * 0.06, 0, 1) };
+  }
+
+  if (id === "moon" || id === "phobos" || id === "deimos" || id === "mercury") {
+    const base = id === "moon" ? toRgb("#77736d") : id === "phobos" ? toRgb("#55483e") : id === "deimos" ? toRgb("#75675a") : toRgb("#77716a");
+    const bright = id === "moon" ? toRgb("#c4c0b7") : toRgb("#a69a88");
+    const basalt = id === "moon" ? toRgb("#393b3b") : toRgb("#39332f");
+    const crater = 1 - Math.abs(noise3(dx * (id === "phobos" ? 17 : 25), dy * 25, dz * 25, seed + 919));
+    const ejecta = smooth(THREE.MathUtils.clamp((crater - 0.66) * 4.8, 0, 1));
+    const mare = smooth(THREE.MathUtils.clamp((-broad - 0.2) * 2.8, 0, 1)) * (id === "moon" ? 0.68 : 0.18);
+    let color = mixColor(base, bright, ejecta * 0.65);
+    color = mixColor(color, basalt, mare);
+    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + ejecta * 0.13 + fine * 0.025, 0, 1) };
+  }
+
+  if (id === "venus") {
+    const cloud = toRgb("#d7b77d");
+    const ochre = toRgb("#a87843");
+    const bright = toRgb("#ead7a8");
+    const cloudBands = Math.sin(latitude * 22 + broad * 0.8 + medium * 0.2);
+    let color = mixColor(ochre, cloud, smooth(THREE.MathUtils.clamp(0.5 + cloudBands * 0.38 + broad * 0.12, 0, 1)));
+    color = mixColor(color, bright, smooth(THREE.MathUtils.clamp((fine + 0.35) * 1.5, 0, 1)) * 0.18);
+    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + medium * 0.04, 0, 1) };
+  }
+
+  if (id === "miranda" || id === "ariel" || id === "umbriel" || id === "titania" || id === "oberon" || id === "rhea" || id === "dione" || id === "tethys" || id === "iapetus") {
+    const icy = toRgb(id === "umbriel" || id === "iapetus" ? "#55504c" : id === "miranda" ? "#b9c6c5" : "#cbd6d4");
+    const brightIce = toRgb(id === "iapetus" ? "#e1ded3" : "#edf0eb");
+    const darkMaterial = toRgb(id === "iapetus" ? "#292522" : "#77736d");
+    const tectonic = 1 - Math.abs(noise3(dx * (id === "miranda" ? 15 : 9), dy * 13, dz * 9, seed + 977));
+    const fault = smooth(THREE.MathUtils.clamp((tectonic - 0.82) * 7, 0, 1));
+    const darkTerrain = smooth(THREE.MathUtils.clamp((broad + medium * 0.2 - 0.2) * 2, 0, 1));
+    let color = mixColor(icy, brightIce, fault * 0.62);
+    color = mixColor(color, darkMaterial, darkTerrain * (id === "iapetus" || id === "umbriel" ? 0.58 : 0.18));
+    return { color, height: THREE.MathUtils.clamp(0.55 + broad * 0.08 + fault * 0.1 + fine * 0.025, 0, 1) };
+  }
+
   const gas = family === "gas-giant" || family === "ice-giant";
   let elevation = broad * 0.58 + medium * 0.27 + fine * 0.15;
   if (gas) {
@@ -260,7 +395,8 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
 function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null {
   const gasFamily = family === "gas-giant" || family === "ice-giant";
   if (!gasFamily && !ATMOSPHERE_IDS.has(bodyId.toLowerCase())) return null;
-  const color = family === "gas-giant" ? new THREE.Color("#e8cda7")
+  const color = bodyId.toLowerCase() === "titan" ? new THREE.Color("#d18a48")
+    : family === "gas-giant" ? new THREE.Color("#e8cda7")
     : family === "ice-giant" ? new THREE.Color("#78c6e2")
     : family === "rocky" ? new THREE.Color("#d39a72") : new THREE.Color("#5b9ed6");
   // WebGPURenderer does not support GLSL ShaderMaterial, including on its WebGL2 fallback.
@@ -268,7 +404,7 @@ function makeAtmosphere(radius: number, family: SurfaceFamily, bodyId: string): 
   const material = new THREE.MeshBasicMaterial({
     color,
     transparent: true,
-    opacity: family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
+    opacity: bodyId.toLowerCase() === "titan" ? 0.24 : family === "gas-giant" ? 0.12 : family === "ice-giant" ? 0.16 : 0.16,
     depthWrite: false,
     depthTest: true,
     side: THREE.BackSide,
