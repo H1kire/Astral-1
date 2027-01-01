@@ -302,6 +302,38 @@ const SATELLITE_GEOLOGY_IDS = new Set([
   "rhea", "dione", "tethys", "iapetus", "mercury", ...Object.keys(SMALL_MOON_PALETTES)
 ]);
 
+export function applySurfacePassportColor(sample: SurfaceSample, passport?: SurfacePassport | null): SurfaceSample {
+  if (!passport) return sample;
+  const crust = passport.structure?.crust?.regions?.flatMap(region => region.layers ?? []) ?? [];
+  const minerals = passport.structure?.materialComposition?.layers?.flatMap(layer => layer.mineralInventory ?? []) ?? [];
+  const elements = [
+    ...crust.flatMap(layer => layer.elementalMassFractions ?? []),
+    ...(passport.structure?.materialComposition?.layers?.flatMap(layer => layer.elementalInventory ?? []) ?? [])
+  ];
+  const abundance = (names: string[]) => THREE.MathUtils.clamp(Math.max(
+    minerals.filter(item => names.includes(item.mineral.toLowerCase())).reduce((sum,item)=>sum+item.massFractionOfSolid,0),
+    elements.filter(item => names.includes(item.element.toLowerCase())).reduce((sum,item)=>sum+item.massFraction,0)
+  ),0,1);
+  const iron=abundance(["iron","hematite","magnetite","fayalite"]);
+  const carbon=abundance(["carbon","graphite","organic"]);
+  const sulfur=abundance(["sulfur","sulphur","troilite","sulfide"]);
+  const ice=abundance(["waterice","ice","h2o"]);
+  const atmosphere=(passport.atmosphereProfile?.layers??[]).flatMap(layer=>layer.composition??[]);
+  const methane=atmosphere.filter(item=>item.constituent.toLowerCase()==="methane").reduce((sum,item)=>sum+item.massFraction,0);
+  const haze=atmosphere.filter(item=>item.constituent.toLowerCase()==="organichazes").reduce((sum,item)=>sum+item.massFraction,0);
+  const tint:[number,number,number]=[
+    0.94+iron*0.16+carbon*0.04,
+    0.96+ice*0.12+sulfur*0.04,
+    0.96+ice*0.16+methane*0.05
+  ];
+  const neutral=THREE.MathUtils.clamp((iron+carbon+sulfur+ice+methane+haze)*0.22,0,0.35);
+  return { ...sample, color: [
+    THREE.MathUtils.clamp(sample.color[0]*tint[0]*(1-neutral)+neutral*0.45,0,1),
+    THREE.MathUtils.clamp(sample.color[1]*tint[1]*(1-neutral)+neutral*0.43,0,1),
+    THREE.MathUtils.clamp(sample.color[2]*tint[2]*(1-neutral)+neutral*0.4,0,1)
+  ] };
+}
+
 function compressSurfaceAlbedo(color:RGB):[number,number,number]{
   // Palette values are already linear-light THREE.Color channels. Pulling dark
   // ocean colors toward a grey pivot destroys saturation and makes Earth look
@@ -874,7 +906,7 @@ async function rasterizeSurfaceRowsInWorker(
         finish(() => reject(new SurfaceRasterWorkerError(error instanceof Error ? error.message : String(error), completedRows)));
       }
     };
-    worker.postMessage({ type: "generate", id, body: { id: body.id, massKg: body.massKg, radiusM: body.radiusM }, resolution, seedNamespace, startRow, chunkRows: 16 });
+    worker.postMessage({ type: "generate", id, body: { id: body.id, massKg: body.massKg, radiusM: body.radiusM, surfacePassport: body.surfacePassport }, resolution, seedNamespace, startRow, chunkRows: 16 });
   });
 }
 async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>, seedNamespace=body.id, sliceBudgetMs=8): Promise<DetailedSurfaceTextures> {
@@ -962,7 +994,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     const sampleLatitude = Math.asin(THREE.MathUtils.clamp(sinLat, -1, 1));
     for (let x = 0; x < width; x++) {
       const longitude = longitudeValues[x];
-      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, sampleLatitude, longitude, body.surfacePassport);
+      const sample = applySurfacePassportColor(sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, sampleLatitude, longitude, body.surfacePassport), body.surfacePassport);
       const rawAlbedo=compressSurfaceAlbedo(sample.color);
       const albedo=workingSize>=1024?applyAtmosphericAlbedo(rawAlbedo,normalizedBodyId):rawAlbedo;
       const index = x * 4;
