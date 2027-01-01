@@ -180,7 +180,7 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const generated=generatePlanetTexture(body,{textureSize:256,seed:STAR_SYSTEM_ID+":"+body.id});const mesh:THREE.Mesh=generated.mesh;
+  const generated=generatePlanetTexture(body,{textureSize:256,seed:STAR_SYSTEM_ID==="sol"?body.id:STAR_SYSTEM_ID+":"+body.id});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
     const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
@@ -199,7 +199,7 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const generated=generatePlanetTexture(moon,{textureSize:256,seed:STAR_SYSTEM_ID+":"+moon.id});const mesh:THREE.Mesh=generated.mesh;
+  const generated=generatePlanetTexture(moon,{textureSize:256,seed:STAR_SYSTEM_ID==="sol"?moon.id:STAR_SYSTEM_ID+":"+moon.id});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
     const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
