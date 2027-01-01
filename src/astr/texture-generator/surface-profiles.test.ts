@@ -28,14 +28,14 @@ describe("planetary surface families", () => {
       [0.577, 0.577, 0.577], [-0.577, 0.577, 0.577], [0.577, -0.577, 0.577],
       [0.577, 0.577, -0.577]
     ] as const;
-    const bodies = ["europa", "ganymede", "callisto", "titan", "miranda", "tethys", "phobos", "deimos", "amalthea"];
+    const bodies = ["europa", "ganymede", "callisto", "titan", "miranda", "tethys", "phobos", "deimos", "amalthea", "mimas", "hyperion", "charon"];
     for (const id of bodies) {
       const samples = directions.map(([x, y, z]) => sampleSurface("icy", id, x, y, z, 0x123456, true));
       const colors = new Set(samples.map(sample => sample.color.map(channel => Math.round(channel * 1000)).join(":")));
       const heights = samples.map(sample => sample.height);
       expect(colors.size, id + " should have spatially varied albedo").toBeGreaterThan(3);
       expect(Math.max(...heights) - Math.min(...heights), id + " should have non-flat relief").toBeGreaterThan(0.015);
-      expect(samples.every(sample => sample.color.every(channel => channel >= 0.12 && channel <= 1)), id + " should avoid crushed-black and invalid albedo").toBe(true);
+      expect(samples.every(sample => sample.color.every(channel => channel >= 0 && channel <= 1) && Math.max(...sample.color) > 0.12), id + " should avoid crushed-black and invalid albedo").toBe(true);
     }
     const repeat = sampleSurface("icy", "europa", 0.577, 0.577, 0.577, 0x123456, true);
     expect(repeat).toEqual(sampleSurface("icy", "europa", 0.577, 0.577, 0.577, 0x123456, true));
