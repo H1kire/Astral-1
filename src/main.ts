@@ -818,7 +818,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(evicted){
       upgradedSurfaceIds.delete(victimId);
       confirmedSurfaceResolutions.set(victimId,256);
-      console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
+      console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / ${(SURFACE_GPU_BUDGET_BYTES/1048576).toFixed(0)} MiB.`);
     }
     return evicted;
   });
@@ -836,6 +836,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     return;
   }
   const upgradeSignal=upgradeTask.signal;
+  const surfaceTaskStartedAt=performance.now();
   foregroundRasterizationOwnerId=selected.body.parentId==="sun"?selected.body.id:selected.body.parentId;
   textureUpgradeStatus.textContent=`SURFACE: CHECKING CACHE · ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] Surface streaming task started: ${selected.body.id} · target ${selected.resolution}×${Math.floor(selected.resolution/2)} · visible radius ${selected.projectedRadius.toFixed(0)}px.`);
@@ -867,7 +868,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         if(cachedTiles){
           if(!hasCachedKtx2)surfaceCache.storeKtx2(surfaceCacheKey(selected.body.id),cachedTiles);
           const bumpScale=surfaceBumpScale(selected.body);
+          const transcodeStartedAt=performance.now();
           await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
+          console.info("[Astral] Surface KTX2 transcode: "+selected.body.id+" · "+((performance.now()-transcodeStartedAt)/1000).toFixed(2)+" s.");
           monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
           if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
           restored=true;
@@ -888,7 +891,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
+        const rasterCacheStartedAt=performance.now();
         let rasterized=await surfaceCache.restorePersistentRasterized(surfaceCacheKey(selected.body.id),upgradeSignal);
+        console.info("[Astral] Surface IndexedDB raster restore: "+selected.body.id+" · "+((performance.now()-rasterCacheStartedAt)/1000).toFixed(2)+" s · "+(rasterized?"hit":"miss")+".");
         if(rasterized&&rasterized.resolution!==selected.resolution){
           console.info(`[Astral] Discarding stale raster cache for ${selected.body.id}: ${rasterized.resolution}px != ${selected.resolution}px.`);
           rasterized=null;
@@ -909,7 +914,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         // an actual scene render. WebGPU binding failures must not poison the
         // persistent cache or remove the only recoverable raster source.
         const bumpScale=surfaceBumpScale(selected.body);
+        const transcodeStartedAt=performance.now();
         await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
+        console.info("[Astral] Surface KTX2 transcode: "+selected.body.id+" · "+((performance.now()-transcodeStartedAt)/1000).toFixed(2)+" s.");
         monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution,()=>{
           if(selected.mesh.userData.surfaceTextureResolution<selected.resolution||!Array.isArray(selected.mesh.material))return;
           const cacheId=surfaceCacheKey(selected.body.id);
@@ -997,6 +1004,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
     }
   }finally{
+    console.info("[Astral] Surface task total: "+selected.body.id+" · "+((performance.now()-surfaceTaskStartedAt)/1000).toFixed(2)+" s · GPU "+(currentSurfaceGpuBytes()/1048576).toFixed(1)+" MiB · compressed RAM "+(surfaceCache.sizeBytes/1048576).toFixed(1)+" MiB.");
     surfaceStreamingTask.finish(upgradeTask);
     foregroundRasterizationOwnerId=null;
   }

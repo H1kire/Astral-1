@@ -232,6 +232,7 @@ export class Ktx2PlanetSurfaceRenderer {
     if (!Number.isFinite(bumpScale) || bumpScale < 0) throw new RangeError("KTX2 bump scale must be finite and non-negative.");
 
     const ordered = [...tiles].sort((a, b) => a.row - b.row || a.column - b.column);
+    const parseStartedAt=performance.now();
     const textures: THREE.CompressedTexture[] = [];
     const materials: THREE.MeshStandardMaterial[] = [];
     let pendingGeometry: THREE.BufferGeometry | null = null;
@@ -300,9 +301,12 @@ export class Ktx2PlanetSurfaceRenderer {
         onProgress?.(++uploadedTiles, ordered.length);
       }
 
+      console.info("[Astral] KTX2 tile transcode complete: "+(ordered.length*2)+" maps · "+((performance.now()-parseStartedAt)/1000).toFixed(2)+" s.");
       throwIfAborted();
+      const geometryStartedAt=performance.now();
       const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
       pendingGeometry = createKtx2TiledGeometry(sourceGeometry);
+      console.info("[Astral] KTX2 tiled geometry build: "+((performance.now()-geometryStartedAt)/1000).toFixed(2)+" s.");
       throwIfAborted();
       const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
       const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;

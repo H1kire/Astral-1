@@ -663,6 +663,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   for (let y = 0; y < height; y++) {
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
+    const sampleLatitude = Math.asin(THREE.MathUtils.clamp(sinLat, -1, 1));
     for (let x = 0; x < canvas.width; x++) {
       const longitude = (x / canvas.width) * Math.PI * 2;
       const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
@@ -726,7 +727,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   const longitudeValues = new Float64Array(width);
   for (let x = 0; x < width; x++) {
     const longitude = (x / width) * Math.PI * 2;
-    longitudeValues[x] = longitude;
+    longitudeValues[x] = Math.atan2(Math.sin(longitude), Math.cos(longitude));
     longitudeCos[x] = Math.cos(longitude);
     longitudeSin[x] = Math.sin(longitude);
   }
@@ -758,7 +759,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
       const longitude = longitudeValues[x];
-      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, latitude, longitude);
+      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, sampleLatitude, longitude);
       const rawAlbedo=compressSurfaceAlbedo(sample.color);
       const albedo=workingSize>=1024?applyAtmosphericAlbedo(rawAlbedo,normalizedBodyId):rawAlbedo;
       const index = x * 4;

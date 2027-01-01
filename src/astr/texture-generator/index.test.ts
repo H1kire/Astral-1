@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { classifySurface, downgradePlanetTexture, type SurfaceFamily } from "./index";
+import { classifySurface, downgradePlanetTexture, sampleSurface, type SurfaceFamily } from "./index";
 import { CompressedSurfaceCache } from "./surface-cache";
 
 const body = (id: string, massKg: number, radiusM: number) => ({ id, massKg, radiusM });
@@ -62,5 +62,16 @@ describe("procedural surface family classification", () => {
     expect(classifySurface(body("unknown-rock", 5.9e24, 6.3e6))).toBe("rocky");
     expect(classifySurface(body("unknown-ice", 1e22, 2e6))).toBe("icy");
     expect(classifySurface(body("unknown-gas", 1e27, 7e7))).toBe("gas-giant");
+  });
+});
+
+describe("surface sampling lookup equivalence", () => {
+  it("preserves canonical samples when latitude and longitude are precomputed", () => {
+    const dx = 0.23, dy = 0.4, dz = 0.87;
+    const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
+    const longitude = Math.atan2(dz, dx);
+    const canonical = sampleSurface("gas-giant", "jupiter", dx, dy, dz, 123456, true);
+    const optimized = sampleSurface("gas-giant", "jupiter", dx, dy, dz, 123456, true, latitude, longitude);
+    expect(optimized).toEqual(canonical);
   });
 });
