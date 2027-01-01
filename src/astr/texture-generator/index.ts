@@ -173,7 +173,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   const micro = highResolutionDetail ? noise3(dx * 180, dy * 180, dz * 180, seed + 233) : 0;
   const ultraFine = highResolutionDetail ? noise3(dx * 420, dy * 420, dz * 420, seed + 317) : 0;
   const sinLat = dy;
-  const latitude = family === "gas-giant" || family === "ice-giant" ? Math.asin(THREE.MathUtils.clamp(dy, -1, 1)) : 0;
+  const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
   const id = bodyId.toLowerCase();
 
   if (id === "earth") {
@@ -325,6 +325,87 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     let color = mixColor(base, bright, ejecta * 0.65);
     color = mixColor(color, basalt, mare);
     return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + ejecta * 0.13 + fine * 0.025, 0, 1) };
+  }
+
+  if (id === "jupiter") {
+    const latitudeBand = Math.sin(latitude * 43 + broad * 0.72 + medium * 0.18);
+    const lightBands = toRgb("#e7d3b2");
+    const ochreBands = toRgb("#b7835d");
+    const darkBands = toRgb("#76513f");
+    const rust = toRgb("#a94f38");
+    const cream = toRgb("#f0e4cd");
+    const bandMix = smooth(THREE.MathUtils.clamp(0.5 + latitudeBand * 0.48, 0, 1));
+    let color = mixColor(darkBands, ochreBands, bandMix);
+    color = mixColor(color, lightBands, smooth(THREE.MathUtils.clamp(0.46 + latitudeBand * 0.42, 0, 1)) * 0.82);
+    const longitude = Math.atan2(dz, dx);
+    const deltaLongitude = Math.atan2(Math.sin(longitude - 1.35), Math.cos(longitude - 1.35));
+    const spotDistance = Math.sqrt((deltaLongitude * 0.9) ** 2 + ((latitude + 0.13) * 1.35) ** 2);
+    const greatRedSpot = 1 - smooth(THREE.MathUtils.clamp((spotDistance - 0.075) * 9, 0, 1));
+    const stormTexture = noise3(dx * 24, dy * 24, dz * 24, seed + 1201) * 0.16;
+    color = mixColor(color, rust, greatRedSpot * (0.72 + stormTexture));
+    color = mixColor(color, cream, smooth(THREE.MathUtils.clamp((fine + 0.42) * 1.8, 0, 1)) * 0.16);
+    return { color, height: THREE.MathUtils.clamp(0.5 + latitudeBand * 0.06 + broad * 0.05 + greatRedSpot * 0.02, 0, 1) };
+  }
+
+  if (id === "saturn") {
+    const bands = Math.sin(latitude * 28 + broad * 0.46 + medium * 0.14);
+    const paleGold = toRgb("#d8c39b");
+    const cream = toRgb("#eee0bf");
+    const mutedGold = toRgb("#ad9875");
+    const brown = toRgb("#89745c");
+    const bandBlend = smooth(THREE.MathUtils.clamp(0.5 + bands * 0.42, 0, 1));
+    let color = mixColor(mutedGold, paleGold, bandBlend);
+    color = mixColor(color, cream, smooth(THREE.MathUtils.clamp(0.48 + bands * 0.44, 0, 1)) * 0.72);
+    color = mixColor(color, brown, smooth(THREE.MathUtils.clamp((-bands - 0.55) * 1.5, 0, 1)) * 0.35);
+    const polarHexagon = smooth(THREE.MathUtils.clamp((Math.abs(latitude) - 1.12) * 9, 0, 1)) *
+      smooth(THREE.MathUtils.clamp((Math.cos(longitude * 6 + 0.25) - 0.15) * 2.2, 0, 1));
+    color = mixColor(color, toRgb("#a68e6c"), polarHexagon * 0.32);
+    return { color, height: THREE.MathUtils.clamp(0.5 + bands * 0.035 + broad * 0.025, 0, 1) };
+  }
+
+  if (id === "uranus") {
+    const bands = Math.sin(latitude * 16 + broad * 0.28 + medium * 0.1);
+    const cyan = toRgb("#83c4ca");
+    const pale = toRgb("#c1e0df");
+    const blue = toRgb("#579aa8");
+    let color = mixColor(blue, cyan, smooth(THREE.MathUtils.clamp(0.52 + bands * 0.28, 0, 1)));
+    color = mixColor(color, pale, smooth(THREE.MathUtils.clamp((Math.abs(latitude) - 0.82) * 2.6, 0, 1)) * 0.42);
+    return { color, height: THREE.MathUtils.clamp(0.5 + bands * 0.018 + broad * 0.018, 0, 1) };
+  }
+
+  if (id === "neptune") {
+    const bands = Math.sin(latitude * 24 + broad * 0.62 + medium * 0.16);
+    const deepBlue = toRgb("#174c91");
+    const blue = toRgb("#286fb5");
+    const cyan = toRgb("#6db8d2");
+    const white = toRgb("#d8e8e8");
+    const darkVortex = toRgb("#102d59");
+    let color = mixColor(deepBlue, blue, smooth(THREE.MathUtils.clamp(0.5 + bands * 0.5, 0, 1)));
+    color = mixColor(color, cyan, smooth(THREE.MathUtils.clamp((bands - 0.34) * 2.2, 0, 1)) * 0.42);
+    const longitude = Math.atan2(dz, dx);
+    const vortexDistance = Math.sqrt((Math.atan2(Math.sin(longitude - 2.1), Math.cos(longitude - 2.1)) * 0.9) ** 2 + ((latitude + 0.18) * 1.2) ** 2);
+    const vortex = 1 - smooth(THREE.MathUtils.clamp((vortexDistance - 0.09) * 8, 0, 1));
+    const clouds = smooth(THREE.MathUtils.clamp((fine + 0.45) * 2.2, 0, 1)) * 0.24;
+    color = mixColor(color, darkVortex, vortex * 0.86);
+    color = mixColor(color, white, clouds);
+    return { color, height: THREE.MathUtils.clamp(0.5 + bands * 0.035 + vortex * 0.025 + clouds * 0.03, 0, 1) };
+  }
+
+  if (id === "pluto") {
+    const nitrogenIce = toRgb("#c9b7a5");
+    const methaneIce = toRgb("#e2d2bf");
+    const tholin = toRgb("#805b4d");
+    const darkRegion = toRgb("#493a34");
+    const brightHeart = toRgb("#e7d8c5");
+    const terrain = smooth(THREE.MathUtils.clamp(0.5 + broad * 0.52 + medium * 0.22, 0, 1));
+    let color = mixColor(nitrogenIce, methaneIce, terrain * 0.62);
+    color = mixColor(color, tholin, smooth(THREE.MathUtils.clamp((broad + 0.05) * 1.7, 0, 1)) * 0.58);
+    const longitude = Math.atan2(dz, dx);
+    const heart = Math.exp(-((Math.atan2(Math.sin(longitude - 0.45), Math.cos(longitude - 0.45)) / 0.55) ** 2 + ((latitude + 0.08) / 0.34) ** 2));
+    color = mixColor(color, brightHeart, heart * 0.82);
+    const darkCthulhu = smooth(THREE.MathUtils.clamp((noise3(dx * 3.2, dy * 3.2, dz * 3.2, seed + 1301) - 0.22) * 2.8, 0, 1));
+    color = mixColor(color, darkRegion, darkCthulhu * 0.48);
+    return { color, height: THREE.MathUtils.clamp(0.52 + broad * 0.1 + heart * 0.05 + fine * 0.02, 0, 1) };
   }
 
   if (id === "venus") {
