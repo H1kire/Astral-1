@@ -64,9 +64,37 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
   return tiled;
 }
 
+
+/** Restore the canonical fallback surface and dispose only resources owned by the KTX2 layer. */
+export function restoreKtx2SurfaceBase(mesh: THREE.Mesh, forgetBase = false): boolean {
+  const baseGeometry = mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined;
+  const baseMaterial = mesh.userData.baseSurfaceMaterial as THREE.Material | undefined;
+  const highGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
+  const highMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
+  if (!baseGeometry || !baseMaterial || !highGeometry || !highMaterials) return false;
+  mesh.geometry = baseGeometry;
+  mesh.material = baseMaterial;
+  highGeometry.dispose();
+  const ownedTextures = new Set<THREE.Texture>();
+  const ownedMaterials = new Set<THREE.Material>(highMaterials);
+  for (const material of highMaterials) {
+    const standard = material as THREE.MeshStandardMaterial;
+    if (standard.map) ownedTextures.add(standard.map);
+    if (standard.bumpMap) ownedTextures.add(standard.bumpMap);
+  }
+  for (const texture of ownedTextures) texture.dispose();
+  for (const material of ownedMaterials) material.dispose();
+  delete mesh.userData.highSurfaceGeometry;
+  delete mesh.userData.highSurfaceMaterials;
+  mesh.userData.surfaceTextureResolution = 256;
+  if (forgetBase) { delete mesh.userData.baseSurfaceGeometry; delete mesh.userData.baseSurfaceMaterial; }
+  return true;
+}
+
 export class Ktx2PlanetSurfaceRenderer {
   private readonly loader: KTX2Loader;
   private initialized = false;
+  private disposed = false;
 
   constructor(transcoderPath: string) {
     this.loader = new KTX2Loader();
@@ -75,6 +103,7 @@ export class Ktx2PlanetSurfaceRenderer {
   }
 
   initialize(renderer: Parameters<KTX2Loader["detectSupport"]>[0]): void {
+    if (this.disposed) throw new Error("KTX2 surface renderer has been disposed.");
     if (this.initialized) return;
     this.loader.detectSupport(renderer);
     this.initialized = true;
@@ -98,7 +127,9 @@ export class Ktx2PlanetSurfaceRenderer {
     const materials: THREE.MeshStandardMaterial[] = [];
     let pendingGeometry: THREE.BufferGeometry | null = null;
     try {
-      const original = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      // Always clone the canonical fallback material, never a previous high-res tile.
+      const currentMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const original = (mesh.userData.baseSurfaceMaterial as THREE.Material | undefined) ?? currentMaterial;
       if (!(original instanceof THREE.MeshStandardMaterial)) {
         throw new Error("KTX2 planetary surfaces require a MeshStandardMaterial base.");
       }
@@ -136,11 +167,8 @@ export class Ktx2PlanetSurfaceRenderer {
       const sourceGeometry = (mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined) ?? mesh.geometry;
       pendingGeometry = createKtx2TiledGeometry(sourceGeometry);
       throwIfAborted();
-      const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
       const previousGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
-      if (previousGeometry) previousGeometry.dispose();
-      if (previousMaterials) for (const material of previousMaterials) material.dispose();
-
+      const previousMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
       mesh.userData.baseSurfaceGeometry ??= sourceGeometry;
       mesh.userData.baseSurfaceMaterial ??= original;
       mesh.userData.highSurfaceGeometry = pendingGeometry;
@@ -148,37 +176,33 @@ export class Ktx2PlanetSurfaceRenderer {
       mesh.geometry = pendingGeometry;
       mesh.material = materials;
       mesh.userData.surfaceTextureResolution = Math.max(...ordered.map(tile => tile.width * 2));
+      pendingGeometry = null;
+      if (previousGeometry) previousGeometry.dispose();
+      if (previousMaterials) {
+        const oldTextures = new Set<THREE.Texture>();
+        for (const previous of previousMaterials) {
+          const standard = previous as THREE.MeshStandardMaterial;
+          if (standard.map) oldTextures.add(standard.map);
+          if (standard.bumpMap) oldTextures.add(standard.bumpMap);
+        }
+        for (const texture of oldTextures) texture.dispose();
+        for (const previous of new Set(previousMaterials)) previous.dispose();
+      }
     } catch (error) {
-      pendingGeometry?.dispose();
-      for (const material of materials) material.dispose();
-      for (const texture of textures) texture.dispose();
+      if (pendingGeometry) {
+        pendingGeometry.dispose();
+        for (const material of materials) material.dispose();
+        for (const texture of textures) texture.dispose();
+      }
       throw error;
     }
   }
 
-  restoreBase(mesh: THREE.Mesh): boolean {
-    const baseGeometry = mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined;
-    const baseMaterial = mesh.userData.baseSurfaceMaterial as THREE.Material | undefined;
-    const highGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
-    const highMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
-    if (!baseGeometry || !baseMaterial || !highGeometry || !highMaterials) return false;
-    mesh.geometry = baseGeometry;
-    mesh.material = baseMaterial;
-    highGeometry.dispose();
-    for (const material of highMaterials) {
-      const standard = material as THREE.MeshStandardMaterial;
-      standard.map?.dispose();
-      standard.bumpMap?.dispose();
-      material.dispose();
-    }
-    delete mesh.userData.highSurfaceGeometry;
-    delete mesh.userData.highSurfaceMaterials;
-    mesh.userData.surfaceTextureResolution = 256;
-    return true;
-  }
+  restoreBase(mesh: THREE.Mesh): boolean { return restoreKtx2SurfaceBase(mesh); }
 
   dispose(): void {
+    if (this.disposed) return;
     this.loader.dispose();
     this.initialized = false;
-  }
-}
+    this.disposed = true;
+  }}

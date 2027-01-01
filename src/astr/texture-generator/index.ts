@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { OrbitalBody } from "../../physics";
 import type { CompressedSurfaceCache, Ktx2SurfaceTileData } from "./surface-cache";
 import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
+import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
@@ -426,25 +427,7 @@ export async function restorePlanetTexture(
 /** Returns a body to its quick fallback map and releases its GPU-side high-resolution maps. */
 export function downgradePlanetTexture(mesh: THREE.Mesh, bodyId: string, cache: CompressedSurfaceCache): boolean {
   if (Array.isArray(mesh.material)) {
-    const baseGeometry = mesh.userData.baseSurfaceGeometry as THREE.BufferGeometry | undefined;
-    const baseMaterial = mesh.userData.baseSurfaceMaterial as THREE.Material | undefined;
-    const highGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry | undefined;
-    const highMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[] | undefined;
-    if (!baseGeometry || !baseMaterial || !highGeometry || !highMaterials) return false;
-    mesh.geometry = baseGeometry;
-    mesh.material = baseMaterial;
-    highGeometry.dispose();
-    for (const highMaterial of highMaterials) {
-      const standard = highMaterial as THREE.MeshStandardMaterial;
-      standard.map?.dispose();
-      standard.bumpMap?.dispose();
-      highMaterial.dispose();
-    }
-    delete mesh.userData.highSurfaceGeometry;
-    delete mesh.userData.highSurfaceMaterials;
-    delete mesh.userData.baseSurfaceGeometry;
-    delete mesh.userData.baseSurfaceMaterial;
-    mesh.userData.surfaceTextureResolution = 256;
+    if (!restoreKtx2SurfaceBase(mesh, true)) return false;
     cache.releaseGpu(bodyId);
     return true;
   }

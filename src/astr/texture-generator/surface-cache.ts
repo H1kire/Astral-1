@@ -49,7 +49,11 @@ export class CompressedSurfaceCache {
   private clock = 0;
   private readonly lastUsed = new Map<string, number>();
 
-  constructor(readonly maxBytes = 192 * 1024 * 1024) {}
+  constructor(readonly maxBytes = 192 * 1024 * 1024) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+      throw new RangeError("Surface cache budget must be a positive safe integer.");
+    }
+  }
 
   /** Compressed Blob bytes retained in RAM. */
   get sizeBytes(): number { return this.bytes; }
@@ -125,6 +129,7 @@ export class CompressedSurfaceCache {
       this.bytes -= ktx2.bytes;
       this.ktx2Entries.delete(id);
     }
+    if (!this.entries.has(id) && !this.ktx2Entries.has(id)) this.lastUsed.delete(id);
   }
 
   async store(id: string, color: THREE.Texture, height: THREE.Texture): Promise<boolean> {
@@ -200,9 +205,16 @@ export class CompressedSurfaceCache {
   }
 
   private trackDecodedSource(id: string, bytes: number): void {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) {
+      throw new RangeError("Decoded surface memory estimate must be a non-negative safe integer.");
+    }
     const previous = this.decodedSizes.get(id) ?? 0;
+    const nextTotal = this.decodedBytes + bytes - previous;
+    if (!Number.isSafeInteger(nextTotal) || nextTotal < 0) {
+      throw new RangeError("Decoded surface memory accounting exceeded the safe integer range.");
+    }
     this.decodedSizes.set(id, bytes);
-    this.decodedBytes += bytes - previous;
+    this.decodedBytes = nextTotal;
   }
 
   private makeTexture(bitmap: ImageBitmap, colorData: boolean): THREE.CanvasTexture {

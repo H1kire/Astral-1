@@ -102,3 +102,41 @@ describe("compressed planetary surface cache", () => {
     expect(cache.sizeBytes).toBe(0);
   });
 });
+
+describe("surface cache lifecycle guards", () => {
+  it("rejects invalid memory budgets", () => {
+    expect(() => new CompressedSurfaceCache(0)).toThrow(RangeError);
+    expect(() => new CompressedSurfaceCache(Number.MAX_SAFE_INTEGER + 1)).toThrow(RangeError);
+  });
+
+  it("makes decoded-resource release idempotent", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({
+      width: 2, height: 2, close
+    } as unknown as ImageBitmap)));
+    const cache = new CompressedSurfaceCache(64);
+    await cache.store("earth", fakeCanvasTexture(4), fakeCanvasTexture(4));
+    const restored = await cache.restore("earth");
+    restored?.color.dispose();
+    restored?.height.dispose();
+
+    cache.releaseGpu("earth");
+    cache.releaseGpu("earth");
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(cache.decodedSizeBytes).toBe(0);
+  });
+
+  it("replaces a KTX2 entry without inflating the shared byte counter", () => {
+    const cache = new CompressedSurfaceCache(32);
+    const tile = (value: number) => ({
+      x: 0, y: 0, width: 4, height: 4, column: 0, row: 0,
+      color: new Uint8Array([value, value + 1]),
+      heightMap: new Uint8Array([value + 2, value + 3])
+    });
+    expect(cache.storeKtx2("earth", [tile(1)])).toBe(true);
+    expect(cache.sizeBytes).toBe(4);
+    expect(cache.storeKtx2("earth", [tile(9)])).toBe(true);
+    expect(cache.sizeBytes).toBe(4);
+    expect(cache.count).toBe(1);
+  });
+});
