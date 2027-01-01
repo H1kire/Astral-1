@@ -7,6 +7,7 @@ import { downgradePlanetTexture, generateKtx2PlanetSurface, generatePlanetTextur
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
+import { rankSurfaceCandidates, SurfaceStreamingTaskController } from "./astr/texture-generator/surface-streaming-scheduler";
 import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
@@ -220,9 +221,7 @@ const soiCatalog=createSphereOfInfluenceCatalog();
 const soiById=new Map(soiCatalog.map(entry=>[entry.bodyId,entry] as const));
 let planetLodManager:PlanetLodManager|null=null;
 let lastSurfaceUpgradeCheck=0;
-let surfaceUpgradeInProgress=false;
-let activeSurfaceUpgradeController:AbortController|null=null;
-let activeSurfaceUpgradeBodyId:string|null=null;
+const surfaceStreamingTask=new SurfaceStreamingTaskController();
 const upgradedSurfaceIds=new Set<string>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
@@ -247,7 +246,7 @@ function bodyWorldPosition(id:string,time:number):THREE.Vector3 {
   return new THREE.Vector3();
 }
 function teleportTo(id:string):void {
-  activeSurfaceUpgradeController?.abort();
+  surfaceStreamingTask.cancel();
   const data=allPlanets.find(x=>x.id===id)??SATELLITES.find(x=>x.id===id);
   const radius=data?bodyRadius(data):SUN_RADIUS/AU;
   // Match Cosmo-riders: focus the selected body immediately, without a camera transition.
@@ -519,8 +518,9 @@ async function start():Promise<void>{
 }
 
 function cancelSurfaceUpgradeIfOutOfSOI():void {
-  const controller=activeSurfaceUpgradeController;
-  const id=activeSurfaceUpgradeBodyId;
+  const activeTask=surfaceStreamingTask.activeTask;
+  const controller=activeTask?.controller??null;
+  const id=activeTask?.bodyId??null;
   if(!controller||!id||controller.signal.aborted)return;
   const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
   const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
@@ -550,7 +550,7 @@ function cancelSurfaceUpgradeIfOutOfSOI():void {
 }
 
 async function upgradeVisibleSOISurface(now:number):Promise<void> {
-  if(surfaceUpgradeInProgress||now-lastSurfaceUpgradeCheck<350)return;
+  if(surfaceStreamingTask.isBusy||now-lastSurfaceUpgradeCheck<350)return;
   lastSurfaceUpgradeCheck=now;
   const viewportWidth=Math.max(1,host.clientWidth);
   const viewportHeight=Math.max(1,host.clientHeight);
@@ -625,8 +625,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   if(!candidates.length)return;
   // Prefer the body closest to the camera's viewing axis; use apparent size as
   // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
-  candidates.sort((a,b)=>b.alignment-a.alignment||b.projectedRadius-a.projectedRadius);
-  const selected=candidates[0];
+  const selected=rankSurfaceCandidates(candidates)[0];
   const selectedGpuBytes=estimateSurfaceGpuBytes(selected.resolution);
   // Reserve GPU residency before any KTX2 parsing or texture upload.
   // If the current scene cannot release enough memory, keep the fallback surface.
@@ -647,11 +646,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   }
   const hasCachedSurface=surfaceCache.has(selected.body.id);
   const hasCachedKtx2=surfaceCache.hasKtx2(selected.body.id);
-  surfaceUpgradeInProgress=true;
-  const upgradeController=new AbortController();
-  activeSurfaceUpgradeController=upgradeController;
-  activeSurfaceUpgradeBodyId=selected.body.id;
-  const upgradeSignal=upgradeController.signal;
+  const upgradeTask=surfaceStreamingTask.start(selected.body.id);
+  if(!upgradeTask){
+    textureUpgradeStatus.textContent=`SURFACE QUEUE BUSY · ${selected.body.id.toUpperCase()}`;
+    return;
+  }
+  const upgradeSignal=upgradeTask.signal;
   textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
   console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
   try{
@@ -754,8 +754,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       console.error(`[Astral] ${selected.resolution}px surface generation failed for ${selected.body.id}`,error);
     }
   }finally{
-    if(activeSurfaceUpgradeController===upgradeController){activeSurfaceUpgradeController=null;activeSurfaceUpgradeBodyId=null;}
-    surfaceUpgradeInProgress=false;
+    surfaceStreamingTask.finish(upgradeTask);
   }
 }
 enterGameButton.addEventListener("click",()=>{void start();});
