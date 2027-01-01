@@ -136,9 +136,14 @@ const PALETTE_RGB: Record<SurfaceFamily, { low: RGB; mid: RGB; high: RGB }> = {
 };
 
 function compressSurfaceAlbedo(color:RGB):[number,number,number]{
-  // Reduce local albedo contrast while preserving mid-tones; scene lights remain untouched.
-  const pivot=0.42,contrast=0.82;
-  return [0,1,2].map(channel=>THREE.MathUtils.clamp(pivot+(color[channel]-pivot)*contrast,0,1)) as [number,number,number];
+  // Palette values are already linear-light THREE.Color channels. Pulling dark
+  // ocean colors toward a grey pivot destroys saturation and makes Earth look
+  // chalky under scene lighting, so preserve the authored albedo unchanged.
+  return [
+    THREE.MathUtils.clamp(color[0],0,1),
+    THREE.MathUtils.clamp(color[1],0,1),
+    THREE.MathUtils.clamp(color[2],0,1)
+  ];
 }
 
 export function surfaceBumpScale(body: Pick<OrbitalBody, "id" | "massKg">): number {
