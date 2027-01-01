@@ -196,6 +196,35 @@ describe("Basis Universal surface tile encoding", () => {
     expect(instances.every(worker => worker.terminated)).toBe(true);
   });
 
+  it("fails a stalled Basis worker and terminates both workers", async () => {
+    const instances: Array<{ terminated: boolean }> = [];
+    class StalledWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+      terminated = false;
+      constructor() { instances.push(this); }
+      postMessage(): void { /* Simulate a worker that never responds. */ }
+      terminate(): void { this.terminated = true; }
+    }
+    vi.stubGlobal("Worker", StalledWorker);
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: vi.fn() }),
+        toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1])]))
+      })
+    });
+
+    await expect(encodeSurfaceKtx2Tiles(
+      fakeCanvas(2048, 1024),
+      fakeCanvas(2048, 1024),
+      { workerTimeoutMs: 5 }
+    )).rejects.toThrow(/timed out after 0 seconds/);
+    expect(instances).toHaveLength(2);
+    expect(instances.every(worker => worker.terminated)).toBe(true);
+  });
+
   it("refuses to encode on the render thread when workers are unavailable", async () => {
     vi.stubGlobal("Worker", undefined);
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
