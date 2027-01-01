@@ -106,6 +106,64 @@ describe("Basis Universal surface tile encoding", () => {
     expect(instances[0].terminated).toBe(true);
   });
 
+  it("terminates the encoder worker when generation is canceled during Basis encoding", async () => {
+    const controller = new AbortController();
+    const instances: Array<{ terminated: boolean }> = [];
+    class AbortingWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+      terminated = false;
+      constructor() { instances.push(this); }
+      postMessage(): void { controller.abort(); }
+      terminate(): void { this.terminated = true; }
+    }
+    vi.stubGlobal("Worker", AbortingWorker);
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: vi.fn() }),
+        toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1])]))
+      })
+    });
+
+    await expect(encodeSurfaceKtx2Tiles(
+      fakeCanvas(2048, 1024),
+      fakeCanvas(2048, 1024),
+      { signal: controller.signal }
+    )).rejects.toMatchObject({ name: "AbortError" });
+    expect(instances).toHaveLength(1);
+    expect(instances[0].terminated).toBe(true);
+  });
+
+  it("rejects and terminates when the Basis worker crashes", async () => {
+    const instances: Array<{ terminated: boolean }> = [];
+    class FailingWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: ErrorEvent) => void) | null = null;
+      terminated = false;
+      constructor() { instances.push(this); }
+      postMessage(): void {
+        queueMicrotask(() => this.onerror?.({ message: "simulated worker crash" } as ErrorEvent));
+      }
+      terminate(): void { this.terminated = true; }
+    }
+    vi.stubGlobal("Worker", FailingWorker);
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: vi.fn() }),
+        toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1])]))
+      })
+    });
+
+    await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
+      .rejects.toThrow(/worker crashed: simulated worker crash/);
+    expect(instances).toHaveLength(1);
+    expect(instances[0].terminated).toBe(true);
+  });
+
   it("refuses to encode on the render thread when workers are unavailable", async () => {
     vi.stubGlobal("Worker", undefined);
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
