@@ -286,14 +286,14 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const paleSulfur = toRgb("#e9df9a");
     const sulfurDioxide = toRgb("#e6e5df");
     const redSulfur = toRgb("#a83e32");
-    const silicate = toRgb("#292624");
+    const silicate = toRgb("#51443b");
     const yellowField = smooth(THREE.MathUtils.clamp(0.55 + broad * 0.72 + medium * 0.24, 0, 1));
-    const lavaField = smooth(THREE.MathUtils.clamp((-broad * 0.62 - medium * 0.48 - 0.18) * 2.2, 0, 1)) * 0.82;
+    const lavaField = smooth(THREE.MathUtils.clamp((-broad * 0.62 - medium * 0.48 - 0.18) * 2.2, 0, 1)) * 0.62;
     const frostField = smooth(THREE.MathUtils.clamp((fine * 0.72 + medium * 0.3 - 0.34) * 2.6, 0, 1)) * 0.72;
     const plumeNoise = noise3(dx * 5.1 + 2.7, dy * 5.1, dz * 5.1 - 1.4, seed + 887);
     const redDeposits = smooth(THREE.MathUtils.clamp((plumeNoise + broad * 0.24 - 0.53) * 3.4, 0, 1)) * 0.92;
     let color = mixColor(paleSulfur, sulfur, yellowField);
-    color = mixColor(color, silicate, lavaField);
+    color = mixColor(color, silicate, lavaField * 0.82);
     color = mixColor(color, sulfurDioxide, frostField);
     color = mixColor(color, redSulfur, redDeposits);
     const relief = 1 - Math.abs(noise3(dx * 27, dy * 27, dz * 27, seed + 991));
