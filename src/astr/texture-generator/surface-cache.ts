@@ -331,9 +331,22 @@ export class CompressedSurfaceCache {
     });
     if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
     if(!record||record.version!==1||record.generatorVersion!==SURFACE_GENERATOR_VERSION||!Array.isArray(record.tiles)||record.tiles.length!==4)return null;
-    const tiles=record.tiles.map(tile=>({x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,colorPng:new Uint8Array(tile.colorPng),heightPng:new Uint8Array(tile.heightPng)}));
+    if(!Number.isSafeInteger(record.resolution)||record.resolution<2||record.resolution%2!==0)return null;
+    const tiles=record.tiles.map(tile=>({
+      x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,
+      colorPng:new Uint8Array(tile.colorPng),heightPng:new Uint8Array(tile.heightPng)
+    }));
     const seen=new Set(tiles.map(tile=>tile.column+":"+tile.row));
-    if(seen.size!==4||tiles.some(tile=>tile.colorPng.byteLength===0||tile.heightPng.byteLength===0))return null;
+    const first=tiles[0];
+    const validLayout=!!first&&first.width>0&&first.height>0&&first.width*2===record.resolution&&first.height*2===record.resolution/2&&
+      tiles.every(tile=>Number.isSafeInteger(tile.column)&&Number.isSafeInteger(tile.row)&&
+        (tile.column===0||tile.column===1)&&(tile.row===0||tile.row===1)&&
+        tile.width===first.width&&tile.height===first.height&&tile.x===tile.column*first.width&&tile.y===tile.row*first.height&&
+        tile.colorPng.byteLength>0&&tile.heightPng.byteLength>0);
+    if(seen.size!==4||!validLayout){
+      void this.deletePersistentRecord("rasterized",id);
+      return null;
+    }
     if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
     void this.touchPersistentRasterized(id);
     return {resolution:record.resolution,tiles};
