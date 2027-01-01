@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./index", async importOriginal => {
-  const actual = await importOriginal<typeof import("./index")>();
-  return actual;
-});
 import "./surface-raster.worker";
 
 type RasterWorkerScopeForTest = {
