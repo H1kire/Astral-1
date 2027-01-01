@@ -658,8 +658,20 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     return;
   }
   const upgradeSignal=upgradeTask.signal;
-  textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()}`;
+  textureUpgradeStatus.textContent=`SURFACE: ${hasCachedSurface?"RESTORING":"GENERATING"} ${selected.resolution}PX · ${selected.body.id.toUpperCase()} · STARTING`;
   console.info(`[Astral] ${selected.resolution}px surface ${hasCachedSurface?"restore":"generation"} started: ${selected.body.id} (camera inside its Laplace SOI; visible radius ${selected.projectedRadius.toFixed(0)}px).`);
+  let lastProgressPhase="";
+  let lastProgressBucket=-1;
+  const reportSurfaceProgress=(phase:string,completed:number,total:number)=>{
+    const percent=Math.max(0,Math.min(100,Math.round(completed/Math.max(1,total)*100)));
+    const bucket=Math.floor(percent/5);
+    const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"GPU UPLOAD";
+    textureUpgradeStatus.textContent=`SURFACE ${label} · ${selected.body.id.toUpperCase()} · ${percent}% (${completed}/${total})`;
+    if(phase!==lastProgressPhase||bucket!==lastProgressBucket){
+      console.info(`[Astral] Surface ${selected.body.id} ${label.toLowerCase()}: ${percent}% (${completed}/${total}).`);
+      lastProgressPhase=phase;lastProgressBucket=bucket;
+    }
+  };
   try{
     let restored=false;
     if(hasCachedSurface){
@@ -668,7 +680,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal);
           if(cachedTiles){
             const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal);
+            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("upload",completed,total));
             if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
             restored=true;
           }
@@ -689,10 +701,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
-        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal);
+        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal);
+        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("upload",completed,total));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
@@ -736,7 +748,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       }else if(restored){
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
-      textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()}`;
+      textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()} · 100%`;
       console.info(`[Astral] Surface texture active at ${activeResolution}px: ${selected.body.id}`);
     }else{
       // Do not mark an unchanged fallback as upgraded: it must remain eligible

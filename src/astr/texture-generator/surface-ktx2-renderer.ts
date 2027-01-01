@@ -120,7 +120,8 @@ export class Ktx2PlanetSurfaceRenderer {
     mesh: THREE.Mesh,
     tiles: readonly Ktx2SurfaceTileData[],
     bumpScale: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onProgress?: (completed: number, total: number) => void
   ): Promise<void> {
     const throwIfAborted = () => {
       if (signal?.aborted) throw new DOMException("Surface application aborted.", "AbortError");
@@ -149,6 +150,7 @@ export class Ktx2PlanetSurfaceRenderer {
         original.emissiveMap = baseMap;
         original.bumpMap = baseBumpMap ?? null;
       }
+      let uploadedTiles = 0;
       for (const tile of ordered) {
         const color = await parseKtx2(this.loader, tile.color);
         textures.push(color);
@@ -172,6 +174,7 @@ export class Ktx2PlanetSurfaceRenderer {
         material.bumpScale = bumpScale;
         material.needsUpdate = true;
         materials.push(material);
+        onProgress?.(++uploadedTiles, ordered.length);
       }
 
       throwIfAborted();

@@ -6,6 +6,12 @@ import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
+export interface SurfaceGenerationProgress {
+  phase: "rasterize" | "encode" | "upload";
+  completed: number;
+  total: number;
+}
+
 export interface TextureGeneratorOptions {
   seed?: string;
   textureSize?: number;
@@ -267,7 +273,7 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
   const seed = hashString(body.id);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
@@ -310,6 +316,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     }
     context.putImageData(colorRow, 0, y);
     heightContext.putImageData(heightRow, 0, y);
+    if ((y + 1) % 32 === 0 || y + 1 === height) onProgress?.({ phase: "rasterize", completed: y + 1, total: height });
     // Yield after a small CPU time slice. This avoids 4K timer wakeups when
     // several rows fit comfortably into one frame budget on faster machines.
     if (y + 1 < height && performance.now() - sliceStartedAt >= 8) {
@@ -344,15 +351,19 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
 export async function generateKtx2PlanetSurface(
   body: OrbitalBody,
   resolution = 8192,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (progress: SurfaceGenerationProgress) => void
 ): Promise<Ktx2SurfaceTileData[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
-    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas, { signal });
+    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas, {
+      signal,
+      onProgress: (completed, total) => onProgress?.({ phase: "encode", completed, total })
+    });
   } finally {
     detailed.color.dispose();
     detailed.height.dispose();

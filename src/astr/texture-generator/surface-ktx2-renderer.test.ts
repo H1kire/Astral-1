@@ -137,7 +137,9 @@ describe("KTX2 replacement lifecycle", () => {
     baseMaterial.map = baseMap;
     const mesh = new THREE.Mesh(baseGeometry, baseMaterial);
 
-    await renderer.apply(mesh, validTiles(), 0.001);
+    const progress = vi.fn();
+    await renderer.apply(mesh, validTiles(), 0.001, undefined, progress);
+    expect(progress.mock.calls).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]]);
     const firstGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry;
     const firstMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[];
     const firstGeometryDispose = vi.spyOn(firstGeometry, "dispose");

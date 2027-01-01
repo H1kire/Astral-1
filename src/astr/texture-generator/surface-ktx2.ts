@@ -11,6 +11,7 @@ export interface SurfaceKtx2Options {
   /** Keep a safety margin below Basis Universal's per-image WASM limit. */
   maxTilePixels?: number;
   signal?: AbortSignal;
+  onProgress?: (completed: number, total: number) => void;
 }
 
 function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
@@ -128,6 +129,7 @@ export async function encodeSurfaceKtx2Tiles(
       throwIfAborted();
       const pair = await encodePairOffThread(worker, colorPng, heightPng, options.signal);
       encoded.push({ ...rect, ...pair });
+      options.onProgress?.(encoded.length, rects.length);
     } finally {
       colorTile.width = 0;
       colorTile.height = 0;

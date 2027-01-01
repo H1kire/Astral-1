@@ -160,6 +160,8 @@ button, select { font: inherit; }
   color: #8193aa; font-size: 9px; letter-spacing: .1em; pointer-events: none;
 }
 .status-dot { width: 6px; height: 6px; }
+.texture-upgrade-status { color: #a9c8e8; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+.texture-upgrade-status::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #70c7a0; box-shadow: 0 0 7px rgba(112,199,160,.65); vertical-align: middle; }
 .renderer-error {
   position: absolute;
   z-index: 3;

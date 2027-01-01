@@ -42,7 +42,8 @@ describe("Basis Universal surface tile encoding", () => {
     const { instances } = stubEncodingWorker();
     vi.stubGlobal("document", { createElement });
 
-    const tiles = await encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(8192, 4096));
+    const progress = vi.fn();
+    const tiles = await encodeSurfaceKtx2Tiles(fakeCanvas(8192, 4096), fakeCanvas(8192, 4096), { onProgress: progress });
 
     expect(tiles).toHaveLength(4);
     expect(tiles.map(tile => [tile.x, tile.y, tile.width, tile.height])).toEqual([
@@ -55,6 +56,7 @@ describe("Basis Universal surface tile encoding", () => {
     expect(instances).toHaveLength(1);
     expect(instances[0].messages).toHaveLength(4);
     expect(instances[0].terminated).toBe(true);
+    expect(progress.mock.calls).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]]);
     expect(drawImage).toHaveBeenCalledTimes(8);
     expect(tiles[0].color).toEqual(new Uint8Array([1, 2]));
     expect(tiles[0].heightMap).toEqual(new Uint8Array([3, 4]));
