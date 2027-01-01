@@ -626,6 +626,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // Prefer the body closest to the camera's viewing axis; use apparent size as
   // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
   const selected=rankSurfaceCandidates(candidates)[0];
+  // Never evict resident surfaces while another body's streaming task owns the
+  // single upload slot. Otherwise a busy frame could downgrade planets needlessly.
+  if(surfaceStreamingTask.isBusy){
+    textureUpgradeStatus.textContent=`SURFACE QUEUE BUSY · ${selected.body.id.toUpperCase()}`;
+    return;
+  }
   const selectedGpuBytes=estimateSurfaceGpuBytes(selected.resolution);
   // Reserve GPU residency before any KTX2 parsing or texture upload.
   // If the current scene cannot release enough memory, keep the fallback surface.
