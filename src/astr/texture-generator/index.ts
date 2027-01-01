@@ -114,7 +114,7 @@ function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:numbe
   }
   // Radius variation must itself be continuous: using the winning cell's
   // hash directly makes crater size jump when the nearest cell changes.
-  const radiusVariation=(noise3(x*0.72,y*0.72,z*0.72,seed+97)+1)*0.5;
+  const radiusVariation=(noise3(x*2.35,y*2.35,z*2.35,seed+97)+1)*0.5;
   return {distance:Math.sqrt(nearest),variation:radiusVariation};
 }
 
@@ -282,24 +282,27 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   // Impact populations follow a broad size distribution instead of one
   // repeated cellular frequency. Two independently seeded scales provide
   // occasional large basins plus smaller, less prominent impacts.
+  // Three independent impact populations approximate a steep size distribution:
+  // rare basin-forming events, regional craters and abundant small impacts.
+  const basinImpact = hasSatelliteGeology ? cellularCrater3(gx * 1.9, gy * 1.9, gz * 1.9, seed + 1637) : null;
   const largeImpact = hasSatelliteGeology ? cellularCrater3(gx * 5.2, gy * 5.2, gz * 5.2, seed + 1649) : null;
   const smallImpact = hasSatelliteGeology ? cellularCrater3(gx * 13.8, gy * 13.8, gz * 13.8, seed + 1663) : null;
-  const largeImpactRadius = largeImpact ? 0.19 + largeImpact.variation * 0.25 : 0;
-  const smallImpactRadius = smallImpact ? 0.16 + smallImpact.variation * 0.22 : 0;
-  const largeImpactRim = largeImpact ? Math.exp(-Math.pow((largeImpact.distance - largeImpactRadius) / (largeImpactRadius * 0.14), 2)) * 0.9 : 0;
-  const smallImpactRim = smallImpact ? Math.exp(-Math.pow((smallImpact.distance - smallImpactRadius) / (smallImpactRadius * 0.13), 2)) * 0.42 : 0;
-  const craterRim = Math.max(largeImpactRim, smallImpactRim);
-  const craterBasin = largeImpact && smallImpact
-    ? Math.max(
-        smooth(THREE.MathUtils.clamp((largeImpactRadius * 0.72 - largeImpact.distance) * 5.5, 0, 1)),
-        smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.72 - smallImpact.distance) * 6.2, 0, 1)) * 0.42
-      )
-    : 0;
-  // Continuous normalized impact coverage used by heavily cratered icy bodies.
-  // Keep this derived from the same seeded fields so color and relief stay aligned.
+  const basinRadius = basinImpact ? 0.24 + basinImpact.variation * 0.42 : 0;
+  const largeImpactRadius = largeImpact ? 0.13 + largeImpact.variation * 0.30 : 0;
+  const smallImpactRadius = smallImpact ? 0.075 + smallImpact.variation * 0.20 : 0;
+  const basinRim = basinImpact ? Math.exp(-Math.pow((basinImpact.distance - basinRadius) / (basinRadius * 0.18), 2)) * 0.72 : 0;
+  const largeImpactRim = largeImpact ? Math.exp(-Math.pow((largeImpact.distance - largeImpactRadius) / (largeImpactRadius * 0.16), 2)) * 0.78 : 0;
+  const smallImpactRim = smallImpact ? Math.exp(-Math.pow((smallImpact.distance - smallImpactRadius) / (smallImpactRadius * 0.15), 2)) * 0.28 : 0;
+  const craterRim = Math.max(basinRim, largeImpactRim, smallImpactRim);
+  const craterBasin = Math.max(
+    basinImpact ? smooth(THREE.MathUtils.clamp((basinRadius * 0.72 - basinImpact.distance) * 4.4, 0, 1)) : 0,
+    largeImpact ? smooth(THREE.MathUtils.clamp((largeImpactRadius * 0.70 - largeImpact.distance) * 5.2, 0, 1)) * 0.62 : 0,
+    smallImpact ? smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.68 - smallImpact.distance) * 6.0, 0, 1)) * 0.22 : 0
+  );
   const craterField = Math.max(
-    largeImpact ? 1 - THREE.MathUtils.clamp(largeImpact.distance / Math.max(1e-6, largeImpactRadius), 0, 1) : 0,
-    smallImpact ? (1 - THREE.MathUtils.clamp(smallImpact.distance / Math.max(1e-6, smallImpactRadius), 0, 1)) * 0.42 : 0
+    basinImpact ? (1 - THREE.MathUtils.clamp(basinImpact.distance / Math.max(1e-6, basinRadius), 0, 1)) * 0.78 : 0,
+    largeImpact ? (1 - THREE.MathUtils.clamp(largeImpact.distance / Math.max(1e-6, largeImpactRadius), 0, 1)) * 0.62 : 0,
+    smallImpact ? (1 - THREE.MathUtils.clamp(smallImpact.distance / Math.max(1e-6, smallImpactRadius), 0, 1)) * 0.24 : 0
   );
 
   if (id === "earth") {
@@ -475,19 +478,26 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const macro=fbm(dx*3.4,dy*3.4,dz*3.4,seed+1901,5);
     const highlands=fbm(dx*9.2,dy*9.2,dz*9.2,seed+1907,4);
     const mineral=fbm(dx*27,dy*27,dz*27,seed+1913,3);
+    const basinCrater=cellularCrater3(dx*1.75,dy*1.75,dz*1.75,seed+1917);
     const largeCrater=cellularCrater3(dx*4.6,dy*4.6,dz*4.6,seed+1921);
     const smallCrater=cellularCrater3(dx*12.8,dy*12.8,dz*12.8,seed+1931);
-    // Wider, seed-varied radii break the old field of near-identical rings.
-    // The low-frequency population creates rare large basins; the high-
-    // frequency population adds smaller impacts without dominating the map.
-    const largeRadius=0.17+largeCrater.variation*0.27;
-    const smallRadius=0.14+smallCrater.variation*0.23;
-    const largeRim=Math.exp(-Math.pow((largeCrater.distance-largeRadius)/(largeRadius*0.13),2))*0.86;
-    const smallRim=Math.exp(-Math.pow((smallCrater.distance-smallRadius)/(smallRadius*0.12),2))*0.34;
+    // A steep impact-size distribution: very rare giant basins, varied regional
+    // craters and smaller degraded impacts. Radius variation is sampled at the
+    // crater-cell scale, not as an almost constant planetary-wide value.
+    const basinRadius=0.24+basinCrater.variation*0.46;
+    const largeRadius=0.12+largeCrater.variation*0.31;
+    const smallRadius=0.065+smallCrater.variation*0.22;
+    const basinRim=Math.exp(-Math.pow((basinCrater.distance-basinRadius)/(basinRadius*0.19),2))*0.72;
+    const largeRim=Math.exp(-Math.pow((largeCrater.distance-largeRadius)/(largeRadius*0.16),2))*0.76;
+    const smallRim=Math.exp(-Math.pow((smallCrater.distance-smallRadius)/(smallRadius*0.15),2))*0.27;
+    const basinBowl=smooth(THREE.MathUtils.clamp((basinRadius*0.72-basinCrater.distance)*4.2,0,1));
     const largeBasin=smooth(THREE.MathUtils.clamp((largeRadius*0.7-largeCrater.distance)*5.0,0,1));
-    const smallBasin=smooth(THREE.MathUtils.clamp((smallRadius*0.7-smallCrater.distance)*5.8,0,1))*0.38;
-    const ejecta=Math.exp(-Math.pow((largeCrater.distance-largeRadius*1.42)/(largeRadius*0.58),2))*0.22+
-      Math.exp(-Math.pow((smallCrater.distance-smallRadius*1.48)/(smallRadius*0.52),2))*0.11;
+    const smallBasin=smooth(THREE.MathUtils.clamp((smallRadius*0.68-smallCrater.distance)*5.8,0,1))*0.24;
+    const ejecta=Math.exp(-Math.pow((basinCrater.distance-basinRadius*1.38)/(basinRadius*0.62),2))*0.19+
+      Math.exp(-Math.pow((largeCrater.distance-largeRadius*1.44)/(largeRadius*0.60),2))*0.16+
+      Math.exp(-Math.pow((smallCrater.distance-smallRadius*1.48)/(smallRadius*0.56),2))*0.07;
+    const impactWear=smooth(THREE.MathUtils.clamp(0.48+macro*0.42+highlands*0.18,0,1));
+    const craterRim=Math.max(basinRim,largeRim,smallRim)*impactWear;
     const maria=Math.max(
       sphericalPatch(dx,dy,dz,-0.38,0.22,0.9,0.79,7.5),
       sphericalPatch(dx,dy,dz,-0.68,-0.08,0.72,0.84,8.5),
@@ -506,7 +516,7 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     color=mixColor(color,mineralTone,smooth(THREE.MathUtils.clamp((mineral+0.2)*1.8,0,1))*0.18);
     color=mixColor(color,mareBasalt,maria*0.78);
     color=mixColor(color,ejectaColor,THREE.MathUtils.clamp(largeRim*0.44+smallRim*0.28+ejecta,0,0.72));
-    const height=THREE.MathUtils.clamp(0.51+macro*0.035+highlands*0.025+largeRim*0.11+smallRim*0.045-largeBasin*0.065-smallBasin*0.025+ejecta*0.04,0,1);
+    const height=THREE.MathUtils.clamp(0.51+macro*0.045+highlands*0.035+basinRim*0.105*impactWear+largeRim*0.085*impactWear+smallRim*0.035*impactWear-basinBowl*0.105-largeBasin*0.055-smallBasin*0.018+ejecta*0.045,0,1);
     return {color,height};
   }
 
