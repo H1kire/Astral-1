@@ -717,7 +717,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
-      surfaceGpuBudget.register(selected.body.id,selectedGpuBytes);
+      // Account for the texture resolution actually installed. The 8K admission
+      // estimate is intentionally conservative, but a legacy fallback is only 2K.
+      surfaceGpuBudget.register(selected.body.id,estimateSurfaceGpuBytes(activeResolution));
       if(!restored&&!generatedKtx2&&!Array.isArray(selected.mesh.material)){
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
         if(material.map&&material.bumpMap){
@@ -727,6 +729,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           }catch(cacheError){
             console.warn(`[Astral] Could not compress surface cache for ${selected.body.id}; GPU surface remains active.`,cacheError);
           }
+          // A camera/SOI cancellation can arrive while canvas.toBlob is pending.
+          // Roll back in this task instead of waiting for the next frame's sweep.
+          if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         }
       }else if(restored){
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
