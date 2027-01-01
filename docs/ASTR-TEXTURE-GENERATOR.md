@@ -30,7 +30,7 @@ The main scene clamps a focused body's camera distance to at least 32.5 km above
 ## Streamed surface resolution
 
 - The quick startup map remains 256 px so the complete system becomes interactive without waiting for high-resolution rasterization.
-- The foreground SOI/visibility stream and background raster prefetch target **4096×2048** for every planet and satellite except Earth and Mars.
+- The foreground SOI/visibility stream targets **4096×2048** for every planet and satellite except Earth and Mars. Background raster prefetch uses the same 4K target for primary planets.
 - Earth and Mars retain **8192×4096** surfaces. No surface target exceeds the conservative 8192 px WebGPU 2D texture limit.
 - Small satellites are not excluded by a fixed physical-radius cutoff; they can receive the same 4K surface when they are inside their own Laplace SOI and large enough on screen to justify the work.
 - Rasterization, PNG persistence, Basis KTX2 encoding and GPU upload remain tiled. Only the selected foreground body receives high-resolution GPU residency; the existing parent-planet-first rule remains in place.
