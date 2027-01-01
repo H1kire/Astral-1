@@ -99,7 +99,10 @@ function ridgedFbm(x:number,y:number,z:number,seed:number,octaves=4):number{
 function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:number;variation:number}{
   const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
   let nearest=Number.POSITIVE_INFINITY,variation=0;
-  for(let dz=0;dz<=1;dz++)for(let dy=0;dy<=1;dy++)for(let dx=0;dx<=1;dx++){
+  // Search a full 3×3×3 neighborhood. Omitting negative-side cells
+  // creates discontinuities at integer lattice boundaries that show up as
+  // square patches in the equirectangular texture.
+  for(let dz=-1;dz<=1;dz++)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
     const cx=ix+dx,cy=iy+dy,cz=iz+dz;
     const h=hash3(cx,cy,cz,seed);
     const px=cx+0.18+fract(h*17.13+0.31)*0.64;
