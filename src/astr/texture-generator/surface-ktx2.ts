@@ -86,7 +86,7 @@ async function encodeSingleOffThread(
     };
     const abort = () => finish(() => reject(new DOMException("Surface generation aborted.", "AbortError")));
     const timeout = setTimeout(() => finish(() => reject(new Error(
-      `Basis KTX2 ${kind} encoding timed out after ${Math.round(timeoutMs / 1000)} seconds (tile ${tile}/${totalTiles}).`
+      `Basis KTX2 ${kind} encoding timed out after ${Math.max(1, Math.ceil(timeoutMs / 1000))} seconds (tile ${tile}/${totalTiles}).`
     ))), timeoutMs);
     if (signal?.aborted) { abort(); return; }
     signal?.addEventListener("abort", abort, { once: true });
