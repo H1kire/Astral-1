@@ -378,9 +378,14 @@ function update(now:number):void {
   const depthPrimaryId=depthFocusedSatellite?.parentId??(focusId&&parentById.has(focusId)?focusId:null);
   const depthPrimary=depthPrimaryId?parentById.get(depthPrimaryId):undefined;
   const depthPrimaryVisual=depthPrimaryId?planetVisuals.get(depthPrimaryId):undefined;
+  const depthFocusBody=focusId?allPlanets.find(body=>body.id===focusId)??depthFocusedSatellite:undefined;
+  const depthFocusRadiusAU=depthFocusBody?depthFocusBody.radiusM/AU:0;
+  const depthSurfaceGapAU=depthFocusBody?Math.max(1e-9,distance-depthFocusRadiusAU):distance;
   const depthSystemRadiusAU=depthPrimaryId?SATELLITES.filter(body=>body.parentId===depthPrimaryId).reduce((maximum,body)=>Math.max(maximum,body.aM*(1+body.e)/AU),0):0;
   const depthPrimaryDistanceAU=depthPrimaryVisual?camera.position.distanceTo(depthPrimaryVisual.mesh.position):0;
-  camera.near=Math.max(1e-9,Math.min(1e-5,distance*.02));
+  // Keep the near plane in front of the camera but safely inside the surface gap
+  // at maximum zoom, so close-up terrain is not clipped.
+  camera.near=Math.max(1e-9,Math.min(1e-5,distance*.005,depthSurfaceGapAU*.25));
   camera.far=depthPrimary&&depthPrimaryVisual
     ?Math.max(camera.near*10000,distance*8,depthPrimaryDistanceAU+depthSystemRadiusAU*1.6+(depthPrimary.radiusM/AU)*4)
     :Math.max(100,distance*5+50);
