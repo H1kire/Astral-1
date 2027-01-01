@@ -354,7 +354,8 @@ function pickPlanet(e:PointerEvent):void {
 }
 const raycaster=new THREE.Raycaster();
 function update(now:number):void {
-  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed,N_BODY_MAX_STEP_SECONDS);
+  const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;
+  if(now-lastGameStateSave>=2000){lastGameStateSave=now;void persistCurrentGameState();}const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed,N_BODY_MAX_STEP_SECONDS);
   if(focusId)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
   if(now-lastFocusAssetStatusUpdate>=300){
     lastFocusAssetStatusUpdate=now;
@@ -565,6 +566,43 @@ function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:numb
   };
   mesh.onAfterRender=observer;
 }
+let lastGameStateSave=0;
+let gameStateSaveBusy=false;
+async function persistCurrentGameState():Promise<void>{
+  if(gameStateSaveBusy)return;
+  gameStateSaveBusy=true;
+  try{
+    const saved=await saveAstralGameState({
+      version:1,systemId:STAR_SYSTEM_ID,savedAt:Date.now(),simulatedSeconds,timeScale,
+      camera:{yaw,pitch,distance,target:[target.x,target.y,target.z],focusId},
+      orbitsVisible,labelsVisible
+    });
+    localSaveStatus.textContent=saved?"LOCAL SAVE · "+STAR_SYSTEM_ID.toUpperCase()+" · SAVED":"LOCAL SAVE · UNAVAILABLE";
+  }finally{gameStateSaveBusy=false;}
+}
+async function restoreSavedGameState():Promise<void>{
+  const saved=await loadAstralGameState(STAR_SYSTEM_ID);
+  if(!saved)return;
+  simulatedSeconds=saved.simulatedSeconds;
+  timeScale=saved.timeScale;
+  speedSelect.value=String(timeScale);
+  yaw=saved.camera.yaw;
+  pitch=saved.camera.pitch;
+  distance=saved.camera.distance;
+  target.set(saved.camera.target[0],saved.camera.target[1],saved.camera.target[2]);
+  const savedFocus=saved.camera.focusId;
+  focusId=savedFocus==="sun"||allPlanets.some(body=>body.id===savedFocus)||SATELLITES.some(body=>body.id===savedFocus)?savedFocus:null;
+  orbitsVisible=saved.orbitsVisible;
+  labelsVisible=saved.labelsVisible;
+  const orbitToggle=document.querySelector<HTMLInputElement>("#show-orbits");
+  const labelToggle=document.querySelector<HTMLInputElement>("#show-labels");
+  if(orbitToggle)orbitToggle.checked=orbitsVisible;
+  if(labelToggle)labelToggle.checked=labelsVisible;
+  console.info("[Astral] Local game state restored: "+STAR_SYSTEM_ID+" · "+new Date(saved.savedAt).toISOString()+".");
+}
+window.addEventListener("pagehide",()=>{void persistCurrentGameState();});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")void persistCurrentGameState();});
+
 async function start():Promise<void>{
   enterGameButton.disabled=true;
   enterGameButton.textContent="ЗАПУСК...";
