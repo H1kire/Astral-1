@@ -119,7 +119,7 @@ describe("KTX2 apply failure cleanup", () => {
     const parsed: THREE.CompressedTexture[] = [];
     loaderState.parse
       .mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (texture: THREE.CompressedTexture) => void) => {
-        const texture = new THREE.CompressedTexture([], 1, 1);
+        const texture = new THREE.CompressedTexture([], 4, 4);
         vi.spyOn(texture, "dispose");
         parsed.push(texture);
         onLoad(texture);
@@ -135,6 +135,24 @@ describe("KTX2 apply failure cleanup", () => {
     await expect(renderer.apply(mesh, validTiles(), 0.001)).rejects.toThrow(/simulated KTX2 parse failure/);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].dispose).toHaveBeenCalledTimes(1);
+    expect(mesh.userData.highSurfaceGeometry).toBeUndefined();
+
+    renderer.dispose();
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+  });
+
+  it("rejects decoded tile dimensions that do not match metadata and disposes the texture", async () => {
+    const texture = new THREE.CompressedTexture([], 2, 2);
+    const dispose = vi.spyOn(texture, "dispose");
+    loaderState.parse.mockImplementationOnce((_buffer: ArrayBuffer, onLoad: (value: THREE.CompressedTexture) => void) => onLoad(texture));
+
+    const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
+    renderer.initialize({} as THREE.WebGLRenderer);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial());
+
+    await expect(renderer.apply(mesh, validTiles(), 0.001)).rejects.toThrow(/decoded to 2×2; expected 4×4/);
+    expect(dispose).toHaveBeenCalledTimes(1);
     expect(mesh.userData.highSurfaceGeometry).toBeUndefined();
 
     renderer.dispose();
