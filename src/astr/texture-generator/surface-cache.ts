@@ -245,21 +245,40 @@ export class CompressedSurfaceCache {
   async hasPersistentKtx2(id:string):Promise<boolean>{
     const database=await this.openPersistentDatabase();
     if(!database)return false;
-    return new Promise((resolve,reject)=>{
-      const request=database.transaction("surfaces","readonly").objectStore("surfaces").getKey(id);
-      request.onsuccess=()=>resolve(request.result!==undefined);
+    const record=await new Promise<PersistentKtx2Record|null>((resolve,reject)=>{
+      const request=database.transaction("surfaces","readonly").objectStore("surfaces").get(id);
+      request.onsuccess=()=>resolve((request.result as PersistentKtx2Record|undefined)??null);
       request.onerror=()=>reject(request.error??new Error("IndexedDB KTX2 cache lookup failed."));
     });
+    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0;
+    if(record&&!valid)void this.deletePersistentRecord("surfaces",id);
+    return valid;
   }
 
   /** Check whether reusable PNG raster tiles already exist on disk. */
   async hasPersistentRasterized(id:string):Promise<boolean>{
     const database=await this.openPersistentDatabase();
     if(!database)return false;
-    return new Promise((resolve,reject)=>{
-      const request=database.transaction("rasterized","readonly").objectStore("rasterized").getKey(id);
-      request.onsuccess=()=>resolve(request.result!==undefined);
+    const record=await new Promise<PersistentRasterizedRecord|null>((resolve,reject)=>{
+      const request=database.transaction("rasterized","readonly").objectStore("rasterized").get(id);
+      request.onsuccess=()=>resolve((request.result as PersistentRasterizedRecord|undefined)??null);
       request.onerror=()=>reject(request.error??new Error("IndexedDB raster cache lookup failed."));
+    });
+    const valid=!!record&&record.version===1&&record.generatorVersion===SURFACE_GENERATOR_VERSION&&Number.isSafeInteger(record.resolution)&&record.resolution>=2&&Array.isArray(record.tiles)&&record.tiles.length===4&&Number.isSafeInteger(record.bytes)&&record.bytes>0;
+    if(record&&!valid)void this.deletePersistentRecord("rasterized",id);
+    return valid;
+  }
+
+  private async deletePersistentRecord(storeName:"surfaces"|"rasterized"|"checkpoints",id:string):Promise<void>{
+    const database=await this.openPersistentDatabase();if(!database)return;
+    await new Promise<void>(resolve=>{
+      try{
+        const transaction=database.transaction(storeName,"readwrite");
+        transaction.objectStore(storeName).delete(id);
+        transaction.oncomplete=()=>resolve();
+        transaction.onerror=()=>resolve();
+        transaction.onabort=()=>resolve();
+      }catch{resolve();}
     });
   }
 
