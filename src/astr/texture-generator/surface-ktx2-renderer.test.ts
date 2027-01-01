@@ -175,6 +175,64 @@ describe("KTX2 replacement lifecycle", () => {
   });
 });
 
+describe("KTX2 replacement cancellation", () => {
+  it("keeps the active high-resolution surface intact when its replacement is canceled", async () => {
+    const parsed: THREE.CompressedTexture[] = [];
+    for (let index = 0; index < 8; index++) {
+      loaderState.parse.mockImplementationOnce((
+        _buffer: ArrayBuffer,
+        onLoad: (texture: THREE.CompressedTexture) => void
+      ) => {
+        const texture = new THREE.CompressedTexture([], 4, 4);
+        vi.spyOn(texture, "dispose");
+        parsed.push(texture);
+        onLoad(texture);
+      });
+    }
+
+    const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
+    renderer.initialize({} as THREE.WebGLRenderer);
+    const baseGeometry = new THREE.SphereGeometry(1, 8, 6);
+    const baseMaterial = new THREE.MeshStandardMaterial();
+    const baseMap = new THREE.Texture();
+    baseMaterial.map = baseMap;
+    const mesh = new THREE.Mesh(baseGeometry, baseMaterial);
+
+    await renderer.apply(mesh, validTiles(), 0.001);
+    const activeGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry;
+    const activeMaterials = mesh.userData.highSurfaceMaterials as THREE.Material[];
+    const activeGeometryDispose = vi.spyOn(activeGeometry, "dispose");
+    const activeMaterialDisposes = activeMaterials.map(material => vi.spyOn(material, "dispose"));
+
+    const controller = new AbortController();
+    loaderState.parse.mockImplementationOnce((
+      _buffer: ArrayBuffer,
+      onLoad: (texture: THREE.CompressedTexture) => void
+    ) => {
+      const texture = new THREE.CompressedTexture([], 4, 4);
+      vi.spyOn(texture, "dispose");
+      parsed.push(texture);
+      onLoad(texture);
+      controller.abort();
+    });
+
+    await expect(renderer.apply(mesh, validTiles(), 0.002, controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(mesh.geometry).toBe(activeGeometry);
+    expect(mesh.material).toBe(activeMaterials);
+    expect(activeGeometryDispose).not.toHaveBeenCalled();
+    for (const dispose of activeMaterialDisposes) expect(dispose).not.toHaveBeenCalled();
+    expect(parsed).toHaveLength(9);
+    expect(parsed[8].dispose).toHaveBeenCalledTimes(1);
+
+    expect(renderer.restoreBase(mesh)).toBe(true);
+    renderer.dispose();
+    baseGeometry.dispose();
+    baseMaterial.dispose();
+    baseMap.dispose();
+  });
+});
+
 describe("KTX2 apply failure cleanup", () => {
   it("disposes textures parsed before a later tile parse fails", async () => {
     const parsed: THREE.CompressedTexture[] = [];

@@ -1,4 +1,3 @@
-import { encodeToKTX2 } from "ktx2-encoder";
 import { getSurfaceTileRects, type SurfaceTileRect } from "./surface-tiles";
 
 export interface EncodedSurfaceKtx2Tile extends SurfaceTileRect {
