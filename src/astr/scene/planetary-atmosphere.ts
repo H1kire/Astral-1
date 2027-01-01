@@ -81,7 +81,7 @@ export function createPlanetAtmosphere(body: OrbitalBody, radiusScale = 1): THRE
     material.name = `AstralAtmosphere:${body.id}:layer-${i}`;
 
     const layer = new THREE.Mesh(geometry, material);
-    layer.scale.setScalar(radius);
+    layer.scale.setScalar(innerShell ? radius / (radiusScale * (1 + (profile.shell - 1) * LAYER_RADII[0])) : radius);
     layer.name = `AtmosphereLayer:${body.id}:${i}`;
     layer.renderOrder = 4 + i;
     layer.frustumCulled = false;
