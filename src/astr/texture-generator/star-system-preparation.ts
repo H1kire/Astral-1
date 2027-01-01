@@ -53,7 +53,8 @@ export async function prepareStarSystemSurfaces(
         const persisted = await cache.persistRasterCheckpoint(cacheId, saved);
         if (!persisted) console.warn("[Astral] Could not persist raster checkpoint for " + body.id + ".");
       },
-      systemId + ":" + body.id
+      systemId + ":" + body.id,
+      32
     );
     const persisted = await cache.persistRasterized(cacheId, resolution, tiles);
     if (!persisted) {
