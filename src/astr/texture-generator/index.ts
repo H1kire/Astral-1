@@ -561,7 +561,7 @@ export function generatePlanetTexture(
   const material = new THREE.MeshStandardMaterial({
     map: texture,
     // Keep albedo slightly restrained; surface color must not self-illuminate.
-    color: 0xeeeeee,
+    color: new THREE.Color().setRGB(0.72, 0.72, 0.72),
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
   });

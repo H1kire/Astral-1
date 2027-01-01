@@ -247,7 +247,7 @@ export class Ktx2PlanetSurfaceRenderer {
       const baseBumpMap = mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined;
       // Apply a modest albedo gain consistently to fallback and streamed KTX2
       // materials. This tones down surface contrast without changing scene lights.
-      original.color.setRGB(0.88, 0.88, 0.88);
+      original.color.setRGB(0.72, 0.72, 0.72);
       original.emissiveMap = null;
       if (baseMap) {
         original.map = baseMap;
@@ -282,7 +282,8 @@ export class Ktx2PlanetSurfaceRenderer {
         height.anisotropy = 8;
         const material = original.clone();
         material.map = color;
-        material.emissiveMap = color;
+        // Surface albedo is lit only by the scene; never feed it back as emission.
+        material.emissiveMap = null;
         material.bumpMap = height;
         material.bumpScale = bumpScale;
         material.needsUpdate = true;

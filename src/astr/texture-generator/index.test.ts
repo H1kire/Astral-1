@@ -26,7 +26,7 @@ describe("legacy surface downgrade", () => {
 
     expect(downgradePlanetTexture(mesh, "earth", cache)).toBe(true);
     expect(material.map).toBe(baseMap);
-    expect(material.emissiveMap).toBe(baseMap);
+    expect(material.emissiveMap).toBeNull();
     expect(material.bumpMap).toBe(baseBumpMap);
     expect(highColorDispose).toHaveBeenCalledTimes(1);
     expect(highHeightDispose).toHaveBeenCalledTimes(1);
