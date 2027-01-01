@@ -127,6 +127,7 @@ export class Ktx2PlanetSurfaceRenderer {
     const textures: THREE.CompressedTexture[] = [];
     const materials: THREE.MeshStandardMaterial[] = [];
     let pendingGeometry: THREE.BufferGeometry | null = null;
+    let committed = false;
     try {
       // Always clone the canonical fallback material, never a previous high-res tile.
       const currentMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
@@ -178,6 +179,7 @@ export class Ktx2PlanetSurfaceRenderer {
       mesh.material = materials;
       mesh.userData.surfaceTextureResolution = Math.max(...ordered.map(tile => tile.width * 2));
       pendingGeometry = null;
+      committed = true;
       if (previousGeometry) previousGeometry.dispose();
       if (previousMaterials) {
         const oldTextures = new Set<THREE.Texture>();
@@ -190,8 +192,8 @@ export class Ktx2PlanetSurfaceRenderer {
         for (const previous of new Set(previousMaterials)) previous.dispose();
       }
     } catch (error) {
-      if (pendingGeometry) {
-        pendingGeometry.dispose();
+      if (!committed) {
+        pendingGeometry?.dispose();
         for (const material of materials) material.dispose();
         for (const texture of textures) texture.dispose();
       }
