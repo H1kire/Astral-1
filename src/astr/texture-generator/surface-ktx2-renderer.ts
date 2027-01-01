@@ -126,7 +126,11 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
       const shifted = triangle.map(vertex => ({ ...vertex, u: vertex.u + shift }));
       for (let row = 0; row < 2; row++) {
         for (let column = 0; column < 2; column++) {
-          const polygon = clipSurfaceTriangle(shifted, column * 0.5, row * 0.5);
+          // KTX2 compressed uploads cannot use flipY. The encoder flips each
+          // PNG tile before compression, so source north (high V) belongs to
+          // image row 0 and south (low V) belongs to image row 1.
+          const sourceV0 = row === 0 ? 0.5 : 0;
+          const polygon = clipSurfaceTriangle(shifted, column * 0.5, sourceV0);
           if (polygon.length < 3) continue;
           let twiceArea = 0;
           for (let i = 0; i < polygon.length; i++) {
@@ -154,7 +158,7 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
       normals.push(...normalizeSurfaceNormal(vertex.normal));
       uvs.push(
         THREE.MathUtils.clamp((vertex.u - (tile % 2) * 0.5) * 2, 0, 1),
-        THREE.MathUtils.clamp((vertex.v - (tile < 2 ? 0 : 0.5)) * 2, 0, 1)
+        THREE.MathUtils.clamp(tile < 2 ? (vertex.v - 0.5) * 2 : vertex.v * 2, 0, 1)
       );
     }
     const count = positions.length / 3 - start;
@@ -260,9 +264,11 @@ export class Ktx2PlanetSurfaceRenderer {
         color.colorSpace = THREE.LinearSRGBColorSpace;
         color.wrapS = THREE.ClampToEdgeWrapping;
         color.wrapT = THREE.ClampToEdgeWrapping;
+        color.anisotropy = 8;
         height.colorSpace = THREE.NoColorSpace;
         height.wrapS = THREE.ClampToEdgeWrapping;
         height.wrapT = THREE.ClampToEdgeWrapping;
+        height.anisotropy = 8;
         const material = original.clone();
         material.map = color;
         material.emissiveMap = color;

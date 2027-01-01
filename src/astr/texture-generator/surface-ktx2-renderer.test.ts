@@ -28,6 +28,43 @@ const validTiles = () => [0, 1, 2, 3].map(index => ({
 beforeEach(() => loaderState.parse.mockReset());
 
 describe("KTX2 planetary tile geometry", () => {
+  it("maps the northern and southern hemispheres to the correct image rows", () => {
+    const makeHemisphereTriangle = (v0: number, v1: number, v2: number) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+        0, 0, 0, 1, 0, 0, 0, 1, 0
+      ], 3));
+      geometry.setAttribute("normal", new THREE.Float32BufferAttribute([
+        0, 0, 1, 0, 0, 1, 0, 0, 1
+      ], 3));
+      geometry.setAttribute("uv", new THREE.Float32BufferAttribute([
+        0.1, v0, 0.4, v1, 0.25, v2
+      ], 2));
+      return geometry;
+    };
+
+    const northSource = makeHemisphereTriangle(0.6, 0.6, 0.9);
+    const north = createKtx2TiledGeometry(northSource);
+    expect(north.groups.map(group => group.materialIndex)).toEqual([0]);
+    const northUv = north.getAttribute("uv");
+    expect([northUv.getY(0), northUv.getY(1), northUv.getY(2)]).toEqual([
+      expect.closeTo(0.2, 5), expect.closeTo(0.2, 5), expect.closeTo(0.8, 5)
+    ]);
+
+    const southSource = makeHemisphereTriangle(0.1, 0.1, 0.4);
+    const south = createKtx2TiledGeometry(southSource);
+    expect(south.groups.map(group => group.materialIndex)).toEqual([2]);
+    const southUv = south.getAttribute("uv");
+    expect([southUv.getY(0), southUv.getY(1), southUv.getY(2)]).toEqual([
+      expect.closeTo(0.2, 5), expect.closeTo(0.2, 5), expect.closeTo(0.8, 5)
+    ]);
+
+    north.dispose();
+    south.dispose();
+    northSource.dispose();
+    southSource.dispose();
+  });
+
   it("clips triangles crossing both tile boundaries and preserves UV area and unit normals", () => {
     const source = new THREE.BufferGeometry();
     source.setAttribute("position", new THREE.Float32BufferAttribute([

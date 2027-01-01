@@ -33,12 +33,18 @@ workerScope.onmessage = async (event: MessageEvent<EncodeRequest>) => {
       isUASTC: false,
       qualityLevel: 128,
       isKTX2File: true,
-      generateMipmap: true
+      generateMipmap: true,
+      isYFlip: true,
+      isPerceptual: false,
+      isSetKTX2SRGBTransferFunc: false
     });
     const heightMap = await encodeToKTX2(new Uint8Array(heightPng), {
       isUASTC: true,
       isKTX2File: true,
       generateMipmap: true,
+      isYFlip: true,
+      isPerceptual: false,
+      isSetKTX2SRGBTransferFunc: false,
       isNormalMap: false
     });
     const response: EncodeSuccess = {
