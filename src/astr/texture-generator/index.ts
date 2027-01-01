@@ -593,9 +593,9 @@ interface DetailedSurfaceTextures {
   height: THREE.CanvasTexture;
 }
 
-async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>): Promise<DetailedSurfaceTextures> {
+async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signal?: AbortSignal, onProgress?: (progress: SurfaceGenerationProgress) => void, yieldDelayMs = 0, checkpoint?:RasterizedSurfaceCheckpoint|null, onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>, seedNamespace=body.id): Promise<DetailedSurfaceTextures> {
   const family = classifySurface(body);
-  const seed = hashString(body.id);
+  const seed = hashString(seedNamespace);
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
   // Clamp here as a second line of defence even if a caller requests more.
   const workingSize = Math.min(size, 8192);
@@ -720,11 +720,12 @@ export async function rasterizeKtx2PlanetSurface(
   onProgress?: (progress: SurfaceGenerationProgress) => void,
   yieldDelayMs = 0,
   checkpoint?:RasterizedSurfaceCheckpoint|null,
-  onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>
+  onPause?:(checkpoint:RasterizedSurfaceCheckpoint)=>Promise<void>,
+  seedNamespace=body.id
 ): Promise<RasterizedSurfacePngTile[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
-  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs, checkpoint, onPause);
+  const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress, yieldDelayMs, checkpoint, onPause, seedNamespace);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
