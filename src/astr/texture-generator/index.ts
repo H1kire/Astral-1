@@ -132,11 +132,11 @@ const PALETTE_RGB: Record<SurfaceFamily, { low: RGB; mid: RGB; high: RGB }> = {
 
 function compressSurfaceAlbedo(color:RGB):[number,number,number]{
   // Reduce local albedo contrast while preserving mid-tones; scene lights remain untouched.
-  const pivot=0.42,contrast=0.62;
+  const pivot=0.42,contrast=0.82;
   return [0,1,2].map(channel=>THREE.MathUtils.clamp(pivot+(color[channel]-pivot)*contrast,0,1)) as [number,number,number];
 }
 
-function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
+export function surfaceBumpScale(body: Pick<OrbitalBody, "id" | "massKg">): number {\n  const id = body.id.toLowerCase();\n  const profile: Record<string, number> = {\n    earth: 0.0014, mars: 0.0022, mercury: 0.002, venus: 0.00035,\n    moon: 0.0025, phobos: 0.005, deimos: 0.004, io: 0.0028,\n    europa: 0.0008, ganymede: 0.0011, callisto: 0.0015, titan: 0.00065,\n    enceladus: 0.001, triton: 0.0012, pluto: 0.0012,\n    jupiter: 0.00035, saturn: 0.0003, uranus: 0.00025, neptune: 0.0003,\n    miranda: 0.0018, ariel: 0.0012, umbriel: 0.0013, titania: 0.001,\n    oberon: 0.0011, rhea: 0.0012, dione: 0.0011, tethys: 0.0013, iapetus: 0.0015\n  };\n  return profile[id] ?? (body.massKg > 8e25 ? 0.0005 : 0.0014);\n}\n\nfunction mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
   const t = THREE.MathUtils.clamp(amount, 0, 1);
   return [
     THREE.MathUtils.lerp(a[0], b[0], t),
@@ -622,7 +622,7 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, 
   if (material instanceof THREE.MeshStandardMaterial) {
     material.emissiveMap = null;
     material.bumpMap = detailed.height;
-    material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
+    material.bumpScale = surfaceBumpScale(body);
   }
   material.needsUpdate = true;
   mesh.userData.surfaceTextureResolution = safeResolution;
@@ -724,7 +724,7 @@ export function generatePlanetTexture(
   const material = new THREE.MeshStandardMaterial({
     map: texture,
     // Keep albedo slightly restrained; surface color must not self-illuminate.
-    color: new THREE.Color().setRGB(0.58, 0.58, 0.58),
+    color: new THREE.Color(0xffffff),
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
   });
