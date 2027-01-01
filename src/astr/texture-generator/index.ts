@@ -76,6 +76,47 @@ function fbm(x: number, y: number, z: number, seed: number, octaves = 5): number
   return sum / norm;
 }
 
+function fract(value:number):number{return value-Math.floor(value);}
+
+function domainWarp3D(x:number,y:number,z:number,seed:number,strength:number,frequency:number):[number,number,number]{
+  const ox=noise3(x*frequency+17.1,y*frequency-3.7,z*frequency+8.2,seed+11);
+  const oy=noise3(x*frequency-9.4,y*frequency+21.3,z*frequency-4.8,seed+23);
+  const oz=noise3(x*frequency+5.6,y*frequency+12.8,z*frequency+19.7,seed+37);
+  return [x+ox*strength,y+oy*strength,z+oz*strength];
+}
+
+function ridgedFbm(x:number,y:number,z:number,seed:number,octaves=4):number{
+  let sum=0,amplitude=0.5,norm=0,frequency=1;
+  for(let i=0;i<octaves;i++){
+    const ridge=1-Math.abs(noise3(x*frequency,y*frequency,z*frequency,seed+i*809));
+    sum+=ridge*amplitude;norm+=amplitude;amplitude*=0.48;frequency*=2.07;
+  }
+  return sum/Math.max(1e-6,norm);
+}
+
+/** A low-cost 3D cellular feature field used to shape irregular impact basins. */
+function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:number;variation:number}{
+  const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
+  let nearest=Number.POSITIVE_INFINITY,variation=0;
+  for(let dz=0;dz<=1;dz++)for(let dy=0;dy<=1;dy++)for(let dx=0;dx<=1;dx++){
+    const cx=ix+dx,cy=iy+dy,cz=iz+dz;
+    const h=hash3(cx,cy,cz,seed);
+    const px=cx+0.18+fract(h*17.13+0.31)*0.64;
+    const py=cy+0.18+fract(h*31.71+0.73)*0.64;
+    const pz=cz+0.18+fract(h*47.93+0.17)*0.64;
+    const ox=x-px,oy=y-py,oz=z-pz;
+    const distance=ox*ox+oy*oy+oz*oz;
+    if(distance<nearest){nearest=distance;variation=h;}
+  }
+  return {distance:Math.sqrt(nearest),variation};
+}
+
+function sphericalPatch(dx:number,dy:number,dz:number,cx:number,cy:number,cz:number,threshold:number,softness:number):number{
+  const inverse=1/Math.max(1e-9,Math.hypot(cx,cy,cz));
+  const dot=dx*cx*inverse+dy*cy*inverse+dz*cz*inverse;
+  return smooth(THREE.MathUtils.clamp((dot-threshold)*softness,0,1));
+}
+
 export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiusM">): SurfaceFamily {
   const id = body.id.toLowerCase();
   if (GAS_IDS.has(id)) return "gas-giant";
@@ -282,36 +323,56 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   // Body-specific geology: shared family classification is only a fallback.
   // These deterministic material fields keep moons visually distinct even at 256 px.
   if (id === "io") {
-    const sulfur = toRgb("#d9c52c");
-    const paleSulfur = toRgb("#e9df9a");
-    const sulfurDioxide = toRgb("#e6e5df");
-    const redSulfur = toRgb("#a83e32");
-    const silicate = toRgb("#51443b");
-    const yellowField = smooth(THREE.MathUtils.clamp(0.55 + broad * 0.72 + medium * 0.24, 0, 1));
-    const lavaField = smooth(THREE.MathUtils.clamp((-broad * 0.62 - medium * 0.48 - 0.18) * 2.2, 0, 1)) * 0.62;
-    const frostField = smooth(THREE.MathUtils.clamp((fine * 0.72 + medium * 0.3 - 0.34) * 2.6, 0, 1)) * 0.72;
-    const plumeNoise = noise3(dx * 5.1 + 2.7, dy * 5.1, dz * 5.1 - 1.4, seed + 887);
-    const redDeposits = smooth(THREE.MathUtils.clamp((plumeNoise + broad * 0.24 - 0.53) * 3.4, 0, 1)) * 0.92;
-    let color = mixColor(paleSulfur, sulfur, yellowField);
-    color = mixColor(color, silicate, lavaField * 0.82);
-    color = mixColor(color, sulfurDioxide, frostField);
-    color = mixColor(color, redSulfur, redDeposits);
-    const relief = 1 - Math.abs(noise3(dx * 27, dy * 27, dz * 27, seed + 991));
-    return { color, height: THREE.MathUtils.clamp(0.48 + broad * 0.13 + relief * 0.12 + lavaField * 0.12, 0, 1) };
+    const warped=domainWarp3D(dx,dy,dz,seed+1701,0.105,3.2);
+    const macro=fbm(warped[0]*3.7,warped[1]*3.7,warped[2]*3.7,seed+1703,5);
+    const provinces=fbm(warped[0]*9.5,warped[1]*9.5,warped[2]*9.5,seed+1709,4);
+    const flows=ridgedFbm(warped[0]*14,warped[1]*14,warped[2]*14,seed+1717,4);
+    const mottling=fbm(warped[0]*31,warped[1]*31,warped[2]*31,seed+1721,3);
+    const sulfur=toRgb("#d8bd42");
+    const paleSulfur=toRgb("#eadb91");
+    const orangeSulfur=toRgb("#c88742");
+    const redDeposits=toRgb("#a94f3c");
+    const sulfurDioxide=toRgb("#eee9dc");
+    const silicate=toRgb("#77695a");
+    const brightPlains=smooth(THREE.MathUtils.clamp(0.52+macro*0.78+provinces*0.24,0,1));
+    const volcanicProvince=smooth(THREE.MathUtils.clamp((provinces+macro*0.34-0.12)*2.0,0,1));
+    const lavaChannels=smooth(THREE.MathUtils.clamp((flows-0.61)*3.2,0,1))*0.38;
+    const frost=smooth(THREE.MathUtils.clamp((mottling+macro*0.18-0.48)*2.5,0,1))*0.42;
+    const redSulfurMask=smooth(THREE.MathUtils.clamp((fbm(warped[0]*6.2,warped[1]*6.2,warped[2]*6.2,seed+1729,3)+provinces*0.2-0.28)*2.7,0,1))*0.58;
+    let color=mixColor(sulfur,paleSulfur,brightPlains*0.72);
+    color=mixColor(color,orangeSulfur,volcanicProvince*0.32+lavaChannels*0.35);
+    color=mixColor(color,redDeposits,redSulfurMask);
+    color=mixColor(color,sulfurDioxide,frost);
+    color=mixColor(color,silicate,lavaChannels*0.22);
+    const relief=flows*0.72+Math.abs(mottling)*0.16+volcanicProvince*0.12;
+    return {color,height:THREE.MathUtils.clamp(0.48+macro*0.075+relief*0.095+lavaChannels*0.045,0,1)};
   }
 
   if (id === "europa") {
-    const cleanIce = toRgb("#dce9e8");
-    const blueIce = toRgb("#a9c8d0");
-    const warmSalts = toRgb("#b78b72");
-    const paleSalts = toRgb("#d1b59a");
-    const fractures = smooth(THREE.MathUtils.clamp((Math.abs(noise3(gx * 15, gy * 15, gz * 15, seed + 421)) - 0.52) * 5.5, 0, 1));
-    const secondaryFractures = smooth(THREE.MathUtils.clamp((Math.abs(noise3(gx * 31, gy * 31, gz * 31, seed + 427)) - 0.67) * 7, 0, 1));
-    const chaos = smooth(THREE.MathUtils.clamp((geologyBroad * 0.72 + geologyMedium * 0.28 - 0.08) * 2.2, 0, 1));
-    let color = mixColor(cleanIce, blueIce, smooth(THREE.MathUtils.clamp(0.5 + geologyBroad * 0.55 + geologyFine * 0.12, 0, 1)) * 0.52);
-    color = mixColor(color, warmSalts, fractures * 0.34 + secondaryFractures * 0.12);
-    color = mixColor(color, paleSalts, chaos * 0.18);
-    return { color, height: THREE.MathUtils.clamp(0.65 + geologyBroad * 0.075 + fractures * 0.075 + secondaryFractures * 0.035 + geologyFine * 0.025, 0, 1) };
+    const warped=domainWarp3D(dx,dy,dz,seed+1801,0.095,4.1);
+    const macro=fbm(warped[0]*4.2,warped[1]*4.2,warped[2]*4.2,seed+1807,5);
+    const provinces=fbm(warped[0]*10.5,warped[1]*10.5,warped[2]*10.5,seed+1811,4);
+    const fractured=ridgedFbm(warped[0]*17,warped[1]*17,warped[2]*17,seed+1817,4);
+    const micro=fbm(warped[0]*39,warped[1]*39,warped[2]*39,seed+1823,3);
+    const secondary=ridgedFbm(warped[0]*34,warped[1]*34,warped[2]*34,seed+1829,3);
+    const cleanIce=toRgb("#e4eeeb");
+    const blueIce=toRgb("#a8cbd5");
+    const deepIce=toRgb("#779eaa");
+    const warmSalts=toRgb("#c49a7d");
+    const paleSalts=toRgb("#e2c9ad");
+    const darkFracture=toRgb("#66828a");
+    const mottled=smooth(THREE.MathUtils.clamp(0.5+macro*0.72+provinces*0.2,0,1));
+    const chaos=smooth(THREE.MathUtils.clamp((provinces+macro*0.32-0.08)*1.9,0,1));
+    const primaryCracks=smooth(THREE.MathUtils.clamp((fractured-0.64)*3.1,0,1))*0.62;
+    const secondaryCracks=smooth(THREE.MathUtils.clamp((secondary-0.69)*3.8,0,1))*0.32;
+    const salts=smooth(THREE.MathUtils.clamp((micro+provinces*0.22-0.22)*2.4,0,1))*0.38;
+    let color=mixColor(cleanIce,blueIce,mottled*0.52);
+    color=mixColor(color,deepIce,chaos*0.24);
+    color=mixColor(color,warmSalts,primaryCracks*0.38+secondaryCracks*0.18);
+    color=mixColor(color,paleSalts,salts*0.3);
+    color=mixColor(color,darkFracture,primaryCracks*0.22+secondaryCracks*0.12);
+    const relief=macro*0.45+provinces*0.18+primaryCracks*0.72+secondaryCracks*0.24+micro*0.12;
+    return {color,height:THREE.MathUtils.clamp(0.62+relief*0.075,0,1)};
   }
 
   if (id === "ganymede") {
@@ -389,17 +450,53 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     return { color, height: THREE.MathUtils.clamp(0.58 + geologyBroad * 0.09 + plumeStreaks * 0.035 + geologyFine * 0.02, 0, 1) };
   }
 
-  if (id === "moon" || id === "phobos" || id === "deimos" || id === "mercury") {
-    const base = id === "moon" ? toRgb("#77736d") : id === "phobos" ? toRgb("#685548") : id === "deimos" ? toRgb("#887765") : toRgb("#827b72");
-    const bright = id === "moon" ? toRgb("#c9c5bb") : id === "phobos" ? toRgb("#a98d72") : toRgb("#b2a08a");
-    const basalt = id === "moon" ? toRgb("#555653") : id === "phobos" ? toRgb("#59483d") : toRgb("#62584d");
-    const ejecta = smooth(THREE.MathUtils.clamp((craterRim * 0.8 + geologyFine * 0.2 - 0.18) * 2.4, 0, 1));
-    const mare = smooth(THREE.MathUtils.clamp((-geologyBroad * 0.7 - geologyMedium * 0.3 - 0.16) * 2.4, 0, 1)) * (id === "moon" ? 0.48 : 0.16);
-    const oldTerrain = smooth(THREE.MathUtils.clamp((geologyBroad + geologyMedium * 0.3 - 0.18) * 1.7, 0, 1));
-    let color = mixColor(base, bright, ejecta * 0.42);
-    color = mixColor(color, basalt, mare);
-    color = mixColor(color, id === "moon" ? toRgb("#a39c8e") : toRgb("#967f69"), oldTerrain * 0.22);
-    return { color, height: THREE.MathUtils.clamp(0.5 + geologyBroad * 0.075 + craterRim * 0.085 + craterBasin * 0.025 + geologyFine * 0.025, 0, 1) };
+  if (id === "moon") {
+    const macro=fbm(dx*3.4,dy*3.4,dz*3.4,seed+1901,5);
+    const highlands=fbm(dx*9.2,dy*9.2,dz*9.2,seed+1907,4);
+    const mineral=fbm(dx*27,dy*27,dz*27,seed+1913,3);
+    const largeCrater=cellularCrater3(dx*7.2,dy*7.2,dz*7.2,seed+1921);
+    const smallCrater=cellularCrater3(dx*15.5,dy*15.5,dz*15.5,seed+1931);
+    const largeRadius=0.25+largeCrater.variation*0.13;
+    const smallRadius=0.22+smallCrater.variation*0.1;
+    const largeRim=Math.exp(-Math.pow((largeCrater.distance-largeRadius)/0.055,2))*0.82;
+    const smallRim=Math.exp(-Math.pow((smallCrater.distance-smallRadius)/0.042,2))*0.46;
+    const largeBasin=smooth(THREE.MathUtils.clamp((largeRadius*0.72-largeCrater.distance)*5.2,0,1));
+    const smallBasin=smooth(THREE.MathUtils.clamp((smallRadius*0.72-smallCrater.distance)*6.2,0,1))*0.55;
+    const ejecta=Math.exp(-Math.pow((largeCrater.distance-largeRadius*1.45)/0.12,2))*0.24+
+      Math.exp(-Math.pow((smallCrater.distance-smallRadius*1.5)/0.09,2))*0.16;
+    const maria=Math.max(
+      sphericalPatch(dx,dy,dz,-0.38,0.22,0.9,0.79,7.5),
+      sphericalPatch(dx,dy,dz,-0.68,-0.08,0.72,0.84,8.5),
+      sphericalPatch(dx,dy,dz,0.18,0.43,0.88,0.88,9.0),
+      sphericalPatch(dx,dy,dz,0.66,0.28,0.69,0.91,10.0),
+      sphericalPatch(dx,dy,dz,-0.02,-0.48,0.88,0.92,10.0)
+    );
+    const highlandColor=toRgb("#b7b2a7");
+    const brightAnorthosite=toRgb("#e0dbcf");
+    const oldHighland=toRgb("#928f87");
+    const mareBasalt=toRgb("#656761");
+    const ejectaColor=toRgb("#e9e3d6");
+    const mineralTone=toRgb("#a99c89");
+    let color=mixColor(oldHighland,highlandColor,smooth(0.48+macro*0.7+highlands*0.2));
+    color=mixColor(color,brightAnorthosite,smooth(THREE.MathUtils.clamp((highlands+mineral*0.24-0.16)*2.1,0,1))*0.32);
+    color=mixColor(color,mineralTone,smooth(THREE.MathUtils.clamp((mineral+0.2)*1.8,0,1))*0.18);
+    color=mixColor(color,mareBasalt,maria*0.78);
+    color=mixColor(color,ejectaColor,THREE.MathUtils.clamp(largeRim*0.44+smallRim*0.28+ejecta,0,0.72));
+    const height=THREE.MathUtils.clamp(0.51+macro*0.035+highlands*0.025+largeRim*0.11+smallRim*0.045-largeBasin*0.065-smallBasin*0.025+ejecta*0.04,0,1);
+    return {color,height};
+  }
+
+  if (id === "phobos" || id === "deimos" || id === "mercury") {
+    const base=id==="phobos"?toRgb("#685548"):id==="deimos"?toRgb("#887765"):toRgb("#827b72");
+    const bright=id==="phobos"?toRgb("#a98d72"):toRgb("#b2a08a");
+    const basalt=id==="phobos"?toRgb("#59483d"):toRgb("#62584d");
+    const ejecta=smooth(THREE.MathUtils.clamp((craterRim*0.8+geologyFine*0.2-0.18)*2.4,0,1));
+    const mare=smooth(THREE.MathUtils.clamp((-geologyBroad*0.7-geologyMedium*0.3-0.16)*2.4,0,1))*0.16;
+    const oldTerrain=smooth(THREE.MathUtils.clamp((geologyBroad+geologyMedium*0.3-0.18)*1.7,0,1));
+    let color=mixColor(base,bright,ejecta*0.42);
+    color=mixColor(color,basalt,mare);
+    color=mixColor(color,toRgb("#967f69"),oldTerrain*0.22);
+    return {color,height:THREE.MathUtils.clamp(0.5+geologyBroad*0.075+craterRim*0.085+craterBasin*0.025+geologyFine*0.025,0,1)};
   }
 
   if (id === "jupiter") {
