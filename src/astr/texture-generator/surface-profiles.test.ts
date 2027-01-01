@@ -41,6 +41,22 @@ describe("planetary surface families", () => {
     expect(repeat).toEqual(sampleSurface("icy", "europa", 0.577, 0.577, 0.577, 0x123456, true));
   });
 
+  it("gives Io, Europa and the Moon rich non-black albedo and multiscale relief", () => {
+    const ids = ["io", "europa", "moon"];
+    for (const id of ids) {
+      const samples = Array.from({ length: 32 }, (_, index) => {
+        const y = 1 - 2 * (index + 0.5) / 32;
+        const radius = Math.sqrt(1 - y * y);
+        const angle = index * 2.399963229728653;
+        return sampleSurface("rocky", id, Math.cos(angle) * radius, y, Math.sin(angle) * radius, 0x51a7, true);
+      });
+      const heights = samples.map(sample => sample.height);
+      expect(samples.every(sample => sample.color.every(channel => channel >= 0 && channel <= 1) && Math.max(...sample.color) > 0.3), id + " should retain readable mineral/ice colors").toBe(true);
+      expect(new Set(samples.map(sample => sample.color.map(channel => Math.round(channel * 255)).join(","))).size, id + " should have a varied albedo map").toBeGreaterThan(12);
+      expect(Math.max(...heights) - Math.min(...heights), id + " should contain visible relief variation").toBeGreaterThan(0.025);
+    }
+  });
+
   it("uses distinct terrain relief scales instead of one generic moon value", () => {
     expect(surfaceBumpScale(body("io"))).not.toBe(surfaceBumpScale(body("europa")));
     expect(surfaceBumpScale(body("phobos"))).toBeGreaterThan(surfaceBumpScale(body("ganymede")));
