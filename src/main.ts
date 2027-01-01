@@ -568,8 +568,9 @@ function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:numb
 }
 let lastGameStateSave=0;
 let gameStateSaveBusy=false;
+let gameSessionStarted=false;
 async function persistCurrentGameState():Promise<void>{
-  if(gameStateSaveBusy)return;
+  if(!gameSessionStarted||gameStateSaveBusy)return;
   gameStateSaveBusy=true;
   try{
     const saved=await saveAstralGameState({
@@ -635,6 +636,7 @@ async function start():Promise<void>{
       "Streamed LOD: "+(lodEnabled?"ON":"OFF (base sphere)")
     ].join("\n");
     await restoreSavedGameState();
+    gameSessionStarted=true;
     requestAnimationFrame(update);
     startScreen.hidden=true;
     textureUpgradeStatus.textContent="SURFACE: WAITING FOR BODY IN VIEW + SOI";
