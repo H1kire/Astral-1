@@ -232,6 +232,7 @@ let backgroundRasterizationBusy=false;
 let backgroundRasterizationStorageAvailable=true;
 let backgroundRasterizationController:AbortController|null=null;
 let backgroundRasterizationBodyId:string|null=null;
+let backgroundRasterizationOwnerId:string|null=null;
 let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
@@ -832,12 +833,12 @@ function requestBackgroundSurfaceRasterization(now:number):void{
     .sort((a,b)=>a.soi!.soiRadiusM-b.soi!.soiRadiusM)[0]?.body.id??null;
   // A background job belongs to the primary planet whose Laplace sphere contained
   // the camera when it started. Leaving that sphere freezes the scanline checkpoint.
-  if(backgroundRasterizationBusy&&backgroundRasterizationBodyId&&activePrimary!==backgroundRasterizationBodyId){
-    console.info(`[Astral] Freezing background raster ${backgroundRasterizationBodyId}: camera left its owning primary Laplace sphere (now ${activePrimary??"outside all primary SOIs"}).`);
+  if(backgroundRasterizationBusy&&backgroundRasterizationOwnerId&&activePrimary!==backgroundRasterizationOwnerId){
+    console.info(`[Astral] Freezing background raster ${backgroundRasterizationBodyId??"queued planet"}: camera left owning primary SOI ${backgroundRasterizationOwnerId} (now ${activePrimary??"outside all primary SOIs"}).`);
     backgroundRasterizationController?.abort();
     return;
   }
-  if(!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
+  if(!activePrimary||!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
   lastBackgroundRasterizationCheck=now;
   const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
   if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
@@ -850,7 +851,8 @@ function requestBackgroundSurfaceRasterization(now:number):void{
   backgroundRasterizationBusy=true;
   const backgroundController=new AbortController();
   backgroundRasterizationController=backgroundController;
-  backgroundRasterizationBodyId=ordered[0]?.id??activePrimary;
+  backgroundRasterizationBodyId=ordered[0]?.id??null;
+  backgroundRasterizationOwnerId=activePrimary;
   backgroundRasterizationTask=(async()=>{
     if(!await surfaceCache.isPersistentStorageAvailable()){
       backgroundRasterizationStorageAvailable=false;
@@ -906,6 +908,7 @@ function requestBackgroundSurfaceRasterization(now:number):void{
   }).finally(()=>{
     if(backgroundRasterizationController===backgroundController)backgroundRasterizationController=null;
     backgroundRasterizationBodyId=null;
+    backgroundRasterizationOwnerId=null;
     backgroundRasterizationBusy=false;
     backgroundRasterizationTask=null;
   });
