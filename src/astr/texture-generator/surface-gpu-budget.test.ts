@@ -39,6 +39,26 @@ describe("SurfaceGpuBudget", () => {
     expect(budget.has("mars")).toBe(true);
   });
 
+  it("continues to the next LRU candidate when one resource refuses eviction", () => {
+    const budget = new SurfaceGpuBudget(100);
+    budget.register("earth", 40);
+    budget.register("mars", 30);
+    budget.register("venus", 20);
+    const evicted: string[] = [];
+    const result = budget.makeRoom("jupiter", 50, id => {
+      if (id === "earth") return false;
+      evicted.push(id);
+      return true;
+    });
+
+    expect(result).toEqual({ admitted: true, evictedIds: ["mars"] });
+    expect(evicted).toEqual(["mars"]);
+    expect(budget.has("earth")).toBe(true);
+    expect(budget.has("mars")).toBe(false);
+    expect(budget.has("venus")).toBe(true);
+    expect(budget.usedBytes).toBe(60);
+  });
+
   it("prevents direct registrations from violating the hard budget", () => {
     const budget = new SurfaceGpuBudget(100);
     budget.register("earth", 80);
