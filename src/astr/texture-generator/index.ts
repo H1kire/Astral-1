@@ -164,6 +164,12 @@ const SMALL_MOON_PALETTES: Record<string, { base: string; bright: string; dark: 
   charon: { base: "#a99b8e", bright: "#ded4c8", dark: "#75675f", accent: "#b98270" }
 };
 
+const SATELLITE_GEOLOGY_IDS = new Set([
+  "moon", "phobos", "deimos", "io", "europa", "ganymede", "callisto", "titan",
+  "enceladus", "triton", "miranda", "ariel", "umbriel", "titania", "oberon",
+  "rhea", "dione", "tethys", "iapetus", "mercury", ...Object.keys(SMALL_MOON_PALETTES)
+]);
+
 function compressSurfaceAlbedo(color:RGB):[number,number,number]{
   // Palette values are already linear-light THREE.Color channels. Pulling dark
   // ocean colors toward a grey pivot destroys saturation and makes Earth look
@@ -220,19 +226,19 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
   const longitude = Math.atan2(dz, dx);
   const id = bodyId;
-  // Satellite geology uses warped 3D fields rather than latitude/longitude sine bands.
-  // Sampling in direction space keeps every feature continuous across the poles and seam.
-  const geologyWarp = noise3(dx * 2.7, dy * 2.7, dz * 2.7, seed + 1601) * 0.075;
-  const gx = dx + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1607) * 0.025;
-  const gy = dy + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1613) * 0.025;
-  const gz = dz + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1619) * 0.025;
-  const geologyBroad = fbm(gx * 4.1, gy * 4.1, gz * 4.1, seed + 1621, 5);
-  const geologyMedium = fbm(gx * 13, gy * 13, gz * 13, seed + 1627, 4);
-  const geologyFine = fbm(gx * 39, gy * 39, gz * 39, seed + 1637, 3);
-  const craterField = noise3(gx * 21, gy * 21, gz * 21, seed + 1649);
-  const craterRim = smooth(THREE.MathUtils.clamp((craterField - 0.28) * 5.2, 0, 1)) *
-    (1 - smooth(THREE.MathUtils.clamp((craterField - 0.62) * 5.5, 0, 1)));
-  const craterBasin = smooth(THREE.MathUtils.clamp((craterField - 0.38) * 3.2, 0, 1));
+  // Reuse the shared warped 3D octave fields so satellite-specific geology adds
+  // only one crater field per pixel; the 4K/8K raster path stays computationally bounded.
+  const gx = wx, gy = wy, gz = wz;
+  const geologyBroad = broad, geologyMedium = medium, geologyFine = fine;
+  const hasSatelliteGeology = SATELLITE_GEOLOGY_IDS.has(id);
+  const craterField = hasSatelliteGeology ? noise3(gx * 21, gy * 21, gz * 21, seed + 1649) : 0;
+  const craterRim = hasSatelliteGeology
+    ? smooth(THREE.MathUtils.clamp((craterField - 0.28) * 5.2, 0, 1)) *
+      (1 - smooth(THREE.MathUtils.clamp((craterField - 0.62) * 5.5, 0, 1)))
+    : 0;
+  const craterBasin = hasSatelliteGeology
+    ? smooth(THREE.MathUtils.clamp((craterField - 0.38) * 3.2, 0, 1))
+    : 0;
 
   if (id === "earth") {
     const continent = broad * 0.78 + medium * 0.22 + micro * 0.025 + ultraFine * 0.01;
