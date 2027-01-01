@@ -65,7 +65,7 @@ interface PersistentKtx2Record {
 interface PersistentRasterizedTile { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
 interface PersistentRasterizedRecord { id:string;version:1;generatorVersion:string;resolution:number;bytes:number;updatedAt:number;tiles:PersistentRasterizedTile[]; }
 interface PersistentRasterCheckpointRecord { id:string;version:1;generatorVersion:string;resolution:number;completedRows:number;totalRows:number;bytes:number;updatedAt:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
-export const SURFACE_GENERATOR_VERSION = "astral-surface-2027.01.01.7-pixel-center-equirectangular";
+export const SURFACE_GENERATOR_VERSION = "astral-surface-2027.01.01.8-impact-size-distribution";
 
 export interface RasterizedSurfaceCheckpoint { resolution:number;completedRows:number;totalRows:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 export interface RasterizedSurfaceTileData { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:Uint8Array;heightPng:Uint8Array; }
