@@ -127,6 +127,14 @@ describe("compressed planetary surface cache", () => {
       color: new Uint8Array([index + 1]), heightMap: new Uint8Array([index + 5])
     }));
     expect(await cache.persistKtx2("earth", tiles)).toBe(false);
+    const rasterTiles = [0, 1, 2, 3].map(index => ({
+      x: (index % 2) * 4, y: Math.floor(index / 2) * 4, width: 4, height: 4,
+      column: index % 2, row: Math.floor(index / 2),
+      colorPng: new Uint8Array([index + 1]), heightPng: new Uint8Array([index + 5])
+    }));
+    expect(await cache.persistRasterized("mars", 2048, rasterTiles)).toBe(false);
+    expect(await cache.hasPersistentRasterized("mars")).toBe(false);
+    expect(await cache.hasPersistentKtx2("earth")).toBe(false);
     expect(cache.storeKtx2("earth", tiles)).toBe(true);
     expect(await cache.restorePersistentKtx2("earth")).toBeNull();
     expect(cache.hasKtx2("earth")).toBe(true);

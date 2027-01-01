@@ -62,6 +62,9 @@ interface PersistentKtx2Tile {
 interface PersistentKtx2Record {
   id:string;version:1;bytes:number;updatedAt:number;tiles:PersistentKtx2Tile[];
 }
+interface PersistentRasterizedTile { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:ArrayBuffer;heightPng:ArrayBuffer; }
+interface PersistentRasterizedRecord { id:string;version:1;resolution:number;bytes:number;updatedAt:number;tiles:PersistentRasterizedTile[]; }
+export interface RasterizedSurfaceTileData { x:number;y:number;width:number;height:number;column:number;row:number;colorPng:Uint8Array;heightPng:Uint8Array; }
 
 export class CompressedSurfaceCache {
   private readonly entries = new Map<string, CachedSurface>();
@@ -74,6 +77,7 @@ export class CompressedSurfaceCache {
   private readonly lastUsed = new Map<string, number>();
   private persistentDatabase:Promise<IDBDatabase|null>|null=null;
   private readonly persistentMaxBytes=512*1024*1024;
+  private readonly rasterizedMaxBytes=512*1024*1024;
 
   constructor(readonly maxBytes = 192 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
@@ -148,10 +152,11 @@ export class CompressedSurfaceCache {
     if(typeof indexedDB==="undefined")return Promise.resolve(null);
     if(this.persistentDatabase)return this.persistentDatabase;
     this.persistentDatabase=new Promise(resolve=>{
-      const request=indexedDB.open("astral-planetary-surfaces",1);
+      const request=indexedDB.open("astral-planetary-surfaces",2);
       request.onupgradeneeded=()=>{
         const database=request.result;
         if(!database.objectStoreNames.contains("surfaces"))database.createObjectStore("surfaces",{keyPath:"id"});
+        if(!database.objectStoreNames.contains("rasterized"))database.createObjectStore("rasterized",{keyPath:"id"});
       };
       request.onsuccess=()=>resolve(request.result);
       request.onerror=()=>resolve(null);
@@ -176,8 +181,9 @@ export class CompressedSurfaceCache {
       }))
     };
     return new Promise((resolve,reject)=>{
-      const transaction=database.transaction("surfaces","readwrite");
+      const transaction=database.transaction(["surfaces","rasterized"],"readwrite");
       const store=transaction.objectStore("surfaces");
+      transaction.objectStore("rasterized").delete(id);
       const all=store.getAll();
       all.onsuccess=()=>{
         const records=all.result as PersistentKtx2Record[];
@@ -197,6 +203,90 @@ export class CompressedSurfaceCache {
       transaction.onerror=()=>reject(transaction.error??new Error("IndexedDB surface transaction failed."));
       transaction.onabort=()=>resolve(false);
     });
+  }
+
+  /** Check for a completed durable KTX2 result without loading its tile payloads. */
+  async hasPersistentKtx2(id:string):Promise<boolean>{
+    const database=await this.openPersistentDatabase();
+    if(!database)return false;
+    return new Promise((resolve,reject)=>{
+      const request=database.transaction("surfaces","readonly").objectStore("surfaces").getKey(id);
+      request.onsuccess=()=>resolve(request.result!==undefined);
+      request.onerror=()=>reject(request.error??new Error("IndexedDB KTX2 cache lookup failed."));
+    });
+  }
+
+  /** Check whether reusable PNG raster tiles already exist on disk. */
+  async hasPersistentRasterized(id:string):Promise<boolean>{
+    const database=await this.openPersistentDatabase();
+    if(!database)return false;
+    return new Promise((resolve,reject)=>{
+      const request=database.transaction("rasterized","readonly").objectStore("rasterized").getKey(id);
+      request.onsuccess=()=>resolve(request.result!==undefined);
+      request.onerror=()=>reject(request.error??new Error("IndexedDB raster cache lookup failed."));
+    });
+  }
+
+  /** Persist rasterized PNG tiles without running Basis encoding or allocating GPU resources. */
+  async persistRasterized(id:string,resolution:number,tiles:readonly RasterizedSurfaceTileData[]):Promise<boolean>{
+    if(tiles.length!==4||!Number.isSafeInteger(resolution)||resolution<2)throw new RangeError("Raster cache requires four tiles and a valid resolution.");
+    const first=tiles[0];
+    const seen=new Set<string>();
+    for(const tile of tiles){
+      const key=tile.column+":"+tile.row;
+      if(!Number.isSafeInteger(tile.column)||!Number.isSafeInteger(tile.row)||tile.column<0||tile.column>1||tile.row<0||tile.row>1||seen.has(key))throw new RangeError("Raster cache tiles must use a unique 2×2 layout.");
+      seen.add(key);
+      if(tile.width!==first.width||tile.height!==first.height||tile.x!==tile.column*first.width||tile.y!==tile.row*first.height)throw new RangeError("Raster cache tile coordinates are not contiguous.");
+      if(!(tile.colorPng instanceof Uint8Array)||tile.colorPng.byteLength===0||!(tile.heightPng instanceof Uint8Array)||tile.heightPng.byteLength===0)throw new RangeError("Raster cache PNG payloads must be non-empty.");
+    }
+    const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
+    if(!Number.isSafeInteger(bytes)||bytes<=0||bytes>this.rasterizedMaxBytes)return false;
+    const database=await this.openPersistentDatabase();
+    if(!database)return false;
+    const record:PersistentRasterizedRecord={
+      id,version:1,resolution,bytes,updatedAt:Date.now(),
+      tiles:tiles.map(tile=>({x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,colorPng:tile.colorPng.slice().buffer as ArrayBuffer,heightPng:tile.heightPng.slice().buffer as ArrayBuffer}))
+    };
+    return new Promise(resolve=>{
+      const transaction=database.transaction("rasterized","readwrite");
+      const store=transaction.objectStore("rasterized");
+      const all=store.getAll();
+      all.onsuccess=()=>{
+        const records=all.result as PersistentRasterizedRecord[];
+        let total=records.reduce((sum,item)=>sum+(item.id===id?0:item.bytes||0),0)+bytes;
+        const victims=records.filter(item=>item.id!==id).sort((a,b)=>(a.updatedAt||0)-(b.updatedAt||0));
+        for(const victim of victims){if(total<=this.rasterizedMaxBytes)break;store.delete(victim.id);total-=victim.bytes||0;}
+        if(total<=this.rasterizedMaxBytes)store.put(record);else transaction.abort();
+      };
+      transaction.oncomplete=()=>resolve(true);
+      transaction.onerror=()=>resolve(false);
+      transaction.onabort=()=>resolve(false);
+    });
+  }
+
+  /** Restore rasterized PNG tiles for later high-priority Basis encoding. */
+  async restorePersistentRasterized(id:string,signal?:AbortSignal):Promise<{resolution:number;tiles:RasterizedSurfaceTileData[]}|null>{
+    if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
+    const database=await this.openPersistentDatabase();
+    if(!database)return null;
+    const record=await new Promise<PersistentRasterizedRecord|null>((resolve,reject)=>{
+      const request=database.transaction("rasterized","readonly").objectStore("rasterized").get(id);
+      request.onsuccess=()=>resolve((request.result as PersistentRasterizedRecord|undefined)??null);
+      request.onerror=()=>reject(request.error??new Error("IndexedDB raster cache read failed."));
+    });
+    if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
+    if(!record||record.version!==1||!Array.isArray(record.tiles)||record.tiles.length!==4)return null;
+    const tiles=record.tiles.map(tile=>({x:tile.x,y:tile.y,width:tile.width,height:tile.height,column:tile.column,row:tile.row,colorPng:new Uint8Array(tile.colorPng),heightPng:new Uint8Array(tile.heightPng)}));
+    const seen=new Set(tiles.map(tile=>tile.column+":"+tile.row));
+    if(seen.size!==4||tiles.some(tile=>tile.colorPng.byteLength===0||tile.heightPng.byteLength===0))return null;
+    if(signal?.aborted)throw new DOMException("Raster cache restore aborted.","AbortError");
+    void this.touchPersistentRasterized(id);
+    return {resolution:record.resolution,tiles};
+  }
+
+  private async touchPersistentRasterized(id:string):Promise<void>{
+    const database=await this.openPersistentDatabase();if(!database)return;
+    try{const tx=database.transaction("rasterized","readwrite");const store=tx.objectStore("rasterized");const request=store.get(id);request.onsuccess=()=>{if(request.result){request.result.updatedAt=Date.now();store.put(request.result);}};}catch{/* cache recency is best-effort */}
   }
 
   /** Restore compressed KTX2 bytes from disk-backed browser storage. */

@@ -5,6 +5,12 @@ export interface EncodedSurfaceKtx2Tile extends SurfaceTileRect {
   heightMap: Uint8Array;
 }
 
+/** PNG tile payloads are durable intermediate raster output, not GPU textures. */
+export interface RasterizedSurfacePngTile extends SurfaceTileRect {
+  colorPng: Uint8Array;
+  heightPng: Uint8Array;
+}
+
 export interface SurfaceKtx2Options {
   tileWidth?: number;
   tileHeight?: number;
@@ -86,72 +92,87 @@ async function encodeSingleOffThread(
  * PNG preparation remains asynchronous on the browser; CPU-heavy Basis encoding
  * runs in a dedicated worker so it cannot monopolize the render thread.
  */
-export async function encodeSurfaceKtx2Tiles(
+/** Rasterize the completed atlas into independently storable PNG tiles. */
+export async function rasterizeSurfacePngTiles(
   colorCanvas: HTMLCanvasElement,
   heightCanvas: HTMLCanvasElement,
-  options: SurfaceKtx2Options = {}
-): Promise<EncodedSurfaceKtx2Tile[]> {
+  options: Pick<SurfaceKtx2Options, "tileWidth" | "tileHeight" | "maxTilePixels" | "signal" | "onProgress"> = {}
+): Promise<RasterizedSurfacePngTile[]> {
   if (colorCanvas.width !== heightCanvas.width || colorCanvas.height !== heightCanvas.height) {
     throw new RangeError("Color and height surfaces must have identical dimensions.");
   }
-
   const tileWidth = options.tileWidth ?? Math.min(4096, Math.max(1, Math.floor(colorCanvas.width / 2)));
   const tileHeight = options.tileHeight ?? Math.min(2048, Math.max(1, Math.floor(colorCanvas.height / 2)));
   const maxTilePixels = options.maxTilePixels ?? 12 * 1024 * 1024;
-  if (!Number.isSafeInteger(maxTilePixels) || maxTilePixels <= 0) {
-    throw new RangeError("KTX2 maxTilePixels must be a positive safe integer.");
-  }
-
+  if (!Number.isSafeInteger(maxTilePixels) || maxTilePixels <= 0) throw new RangeError("KTX2 maxTilePixels must be a positive safe integer.");
+  if (tileWidth * tileHeight > maxTilePixels) throw new RangeError(`KTX2 tile ${tileWidth}×${tileHeight} exceeds the safe ${maxTilePixels.toLocaleString()} pixel limit.`);
   const rects = getSurfaceTileRects(colorCanvas.width, colorCanvas.height, tileWidth, tileHeight);
-  if (tileWidth * tileHeight > maxTilePixels) {
-    throw new RangeError(
-      `KTX2 tile ${tileWidth}×${tileHeight} exceeds the safe ${maxTilePixels.toLocaleString()} pixel limit.`
-    );
-  }
-
-  const encoded: EncodedSurfaceKtx2Tile[] = [];
-  let completedEncodes = 0;
-  const reportEncodeStage = (stage: EncodeStage) => {
-    if (stage.state === "completed") completedEncodes++;
-    options.onEncodeStage?.({ ...stage, completed: completedEncodes, totalOperations: rects.length * 2 });
-  };
+  const tiles: RasterizedSurfacePngTile[] = [];
   const throwIfAborted = () => { if (options.signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError"); };
-  throwIfAborted();
-  if (typeof Worker === "undefined") {
-    throw new Error("KTX2 surface encoding requires Web Worker support; refusing to run Basis encoding on the render thread.");
-  }
-  const colorWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
-  const heightWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
-  try {
-    for (const rect of rects) {
+  for (const rect of rects) {
     throwIfAborted();
     const colorTile = makeTileCanvas(colorCanvas, rect);
     let heightTile: HTMLCanvasElement | null = null;
     try {
       heightTile = makeTileCanvas(heightCanvas, rect);
-      const colorPng = await canvasToPngBytes(colorTile);
+      const [colorPng, heightPng] = await Promise.all([canvasToPngBytes(colorTile), canvasToPngBytes(heightTile)]);
       throwIfAborted();
-      const heightPng = await canvasToPngBytes(heightTile);
-      throwIfAborted();
-      const [color, heightMap] = await Promise.all([
-        encodeSingleOffThread(colorWorker, colorPng, "color", options.signal, encoded.length + 1, rects.length, reportEncodeStage),
-        encodeSingleOffThread(heightWorker, heightPng, "height", options.signal, encoded.length + 1, rects.length, options.onEncodeStage)
-      ]);
-      encoded.push({ ...rect, color, heightMap });
-      options.onProgress?.(encoded.length, rects.length);
+      tiles.push({ ...rect, colorPng, heightPng });
+      options.onProgress?.(tiles.length, rects.length);
     } finally {
-      colorTile.width = 0;
-      colorTile.height = 0;
-      if (heightTile) {
-        heightTile.width = 0;
-        heightTile.height = 0;
-      }
+      colorTile.width = 0; colorTile.height = 0;
+      if (heightTile) { heightTile.width = 0; heightTile.height = 0; }
     }
   }
+  return tiles;
+}
+
+/** Basis Universal encoding is deliberately separate from procedural rasterization. */
+export async function encodeRasterizedSurfacePngTiles(
+  rasterized: readonly RasterizedSurfacePngTile[],
+  options: Pick<SurfaceKtx2Options, "signal" | "onProgress" | "onEncodeStage"> = {}
+): Promise<EncodedSurfaceKtx2Tile[]> {
+  if (rasterized.length !== 4) throw new RangeError("A rasterized KTX2 surface must contain exactly four tiles.");
+  const throwIfAborted = () => { if (options.signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError"); };
+  throwIfAborted();
+  if (typeof Worker === "undefined") throw new Error("KTX2 surface encoding requires Web Worker support; refusing to run Basis encoding on the render thread.");
+  const colorWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const heightWorker = new Worker(new URL("./surface-ktx2.worker.ts", import.meta.url), { type: "module" });
+  const encoded: EncodedSurfaceKtx2Tile[] = [];
+  let completedEncodes = 0;
+  const reportEncodeStage = (stage: EncodeStage) => {
+    if (stage.state === "completed") completedEncodes++;
+    options.onEncodeStage?.({ ...stage, completed: completedEncodes, totalOperations: rasterized.length * 2 });
+  };
+  try {
+    for (const tile of rasterized) {
+      throwIfAborted();
+      const [color, heightMap] = await Promise.all([
+        encodeSingleOffThread(colorWorker, tile.colorPng, "color", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, reportEncodeStage),
+        encodeSingleOffThread(heightWorker, tile.heightPng, "height", options.signal, tile.column + tile.row * 2 + 1, rasterized.length, reportEncodeStage)
+      ]);
+      encoded.push({ x: tile.x, y: tile.y, width: tile.width, height: tile.height, column: tile.column, row: tile.row, color, heightMap });
+      options.onProgress?.(encoded.length, rasterized.length);
+    }
   } finally {
     colorWorker.terminate();
     heightWorker.terminate();
   }
   throwIfAborted();
   return encoded;
+}
+
+/** Compatibility wrapper: rasterize first, then encode the resulting PNG tiles. */
+export async function encodeSurfaceKtx2Tiles(
+  colorCanvas: HTMLCanvasElement,
+  heightCanvas: HTMLCanvasElement,
+  options: SurfaceKtx2Options = {}
+): Promise<EncodedSurfaceKtx2Tile[]> {
+  const rasterized = await rasterizeSurfacePngTiles(colorCanvas, heightCanvas, {
+    tileWidth: options.tileWidth, tileHeight: options.tileHeight, maxTilePixels: options.maxTilePixels,
+    signal: options.signal
+  });
+  return encodeRasterizedSurfacePngTiles(rasterized, {
+    signal: options.signal, onProgress: options.onProgress, onEncodeStage: options.onEncodeStage
+  });
 }

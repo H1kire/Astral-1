@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { downgradePlanetTexture, generateKtx2PlanetSurface, generatePlanetTexture, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
@@ -225,6 +225,12 @@ const surfaceStreamingTask=new SurfaceStreamingTaskController();
 const upgradedSurfaceIds=new Set<string>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
+// This is the outer edge of the loaded heliocentric planetary domain, not a fabricated physical stellar SOI.
+const STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M=Math.max(...allPlanets.filter(body=>body.parentId==="sun").map(body=>body.aM*(1+body.e)+(soiById.get(body.id)?.soiRadiusM??0)))*1.05;
+let lastBackgroundRasterizationCheck=0;
+let backgroundRasterizationBusy=false;
+let backgroundRasterizationController:AbortController|null=null;
+let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
 const surfaceGpuBudget=new SurfaceGpuBudget(SURFACE_GPU_BUDGET_BYTES);
@@ -377,6 +383,7 @@ function update(now:number):void {
       activeSOIRadius=soi.soiRadiusM;
     }
   }
+  if(!unlitSurfaceDebug)requestBackgroundSurfaceRasterization(now);
   planetLodManager?.update(camera.position,activePrimarySOI,dt,Math.max(1,host.clientHeight),camera.fov);
   if(lodDebugEnabled&&now-lastLodStatsUpdate>=500){
     lastLodStatsUpdate=now;
@@ -613,6 +620,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // Prefer the body closest to the camera's viewing axis; use apparent size as
   // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
   const selected=rankSurfaceCandidates(candidates)[0];
+  // A visible planet inside its own SOI always preempts low-priority system prefetch.
+  if(backgroundRasterizationController&&!backgroundRasterizationController.signal.aborted){
+    console.info(`[Astral] Pausing background rasterization for priority planet ${selected.body.id}.`);
+    backgroundRasterizationController.abort();
+    await backgroundRasterizationTask?.catch(()=>undefined);
+  }
   // Never evict resident surfaces while another body's streaming task owns the
   // single upload slot. Otherwise a busy frame could downgrade planets needlessly.
   if(surfaceStreamingTask.isBusy){
@@ -696,11 +709,29 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
-        console.info(`[Astral] No completed KTX2 cache for ${selected.body.id}; starting procedural rasterization at ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
-        const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
+        let rasterized=await surfaceCache.restorePersistentRasterized(selected.body.id,upgradeSignal);
+        if(rasterized&&rasterized.resolution!==selected.resolution){
+          console.info(`[Astral] Discarding stale raster cache for ${selected.body.id}: ${rasterized.resolution}px != ${selected.resolution}px.`);
+          rasterized=null;
+        }
+        if(rasterized){
+          console.info(`[Astral] Reusing persistent rasterized PNG tiles for ${selected.body.id} · ${rasterized.resolution}px; Basis encoding only.`);
+        }else{
+          console.info(`[Astral] No reusable raster cache for ${selected.body.id}; rasterizing ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
+          const rasterTiles=await rasterizeKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
+          if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+          rasterized={resolution:selected.resolution,tiles:rasterTiles};
+          const rasterBytes=rasterTiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
+          let rasterPersisted=false;
+          try{rasterPersisted=await surfaceCache.persistRasterized(selected.body.id,selected.resolution,rasterTiles);}
+          catch(cacheError){console.warn(`[Astral] Persistent raster cache write failed for ${selected.body.id}; encoding continues from memory.`,cacheError);}
+          console.info(`[Astral] Rasterization complete: ${selected.body.id} · ${rasterTiles.length} PNG tiles · ${(rasterBytes/1048576).toFixed(1)} MiB · IndexedDB ${rasterPersisted?"stored":"unavailable"}.`);
+        }
+        if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
+        const tiles=await encodeRasterizedKtx2Surface(rasterized.tiles,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const encodedBytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
-        console.info(`[Astral] Surface ${selected.body.id} rasterized and encoded: atlas ${selected.resolution}×${Math.floor(selected.resolution/2)}, ${tiles.length} KTX2 tiles of ${tiles[0]?.width}×${tiles[0]?.height}, ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
+        console.info(`[Astral] Basis encoding complete: ${selected.body.id} · atlas ${selected.resolution}×${Math.floor(selected.resolution/2)} · ${tiles.length} KTX2 tiles · ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
         // Commit the completed compressed payload to RAM and IndexedDB BEFORE
         // GPU transcode/upload. A navigation or renderer failure can no longer
         // destroy hours of procedural work; the next visit restores these bytes.
@@ -783,5 +814,64 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   }finally{
     surfaceStreamingTask.finish(upgradeTask);
   }
+}
+/** Rasterize one not-yet-prepared heliocentric planet at a time. No Basis workers or GPU uploads run here. */
+function requestBackgroundSurfaceRasterization(now:number):void{
+  if(backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
+  lastBackgroundRasterizationCheck=now;
+  const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
+  if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
+  const primaryBodies=allPlanets.filter(body=>body.parentId==="sun");
+  const activePrimary=primaryBodies
+    .map(body=>({body,soi:soiById.get(body.id),visual:planetVisuals.get(body.id)}))
+    .filter(entry=>!!entry.soi&&!!entry.visual)
+    .filter(entry=>camera.position.distanceTo(entry.visual!.mesh.position)*AU<=entry.soi!.soiRadiusM)
+    .sort((a,b)=>a.soi!.soiRadiusM-b.soi!.soiRadiusM)[0]?.body.id??null;
+  const ordered=[...primaryBodies].sort((a,b)=>{
+    if(a.id===activePrimary)return -1;if(b.id===activePrimary)return 1;
+    const ap=planetVisuals.get(a.id)?.mesh.position??new THREE.Vector3();
+    const bp=planetVisuals.get(b.id)?.mesh.position??new THREE.Vector3();
+    return camera.position.distanceTo(ap)-camera.position.distanceTo(bp);
+  });
+  backgroundRasterizationBusy=true;
+  backgroundRasterizationTask=(async()=>{
+    for(const body of ordered){
+      if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
+      if(await surfaceCache.hasPersistentRasterized(body.id))continue;
+      if(surfaceStreamingTask.isBusy)return;
+      const resolution=body.id==="earth"||body.id==="mars"?8192:2048;
+      const controller=new AbortController();
+      backgroundRasterizationController=controller;
+      console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
+      let lastBucket=-1;
+      try{
+        const tiles=await rasterizeKtx2PlanetSurface(body,resolution,controller.signal,progress=>{
+          if(progress.phase!=="rasterize")return;
+          const percent=Math.round(progress.completed/Math.max(1,progress.total)*100);
+          const bucket=Math.floor(percent/10);
+          textureUpgradeStatus.textContent=`SYSTEM RASTER · ${body.id.toUpperCase()} · ${percent}%`;
+          if(bucket!==lastBucket){lastBucket=bucket;console.info(`[Astral] Background raster ${body.id}: ${percent}% (${progress.completed}/${progress.total} rows).`);}
+        });
+        if(controller.signal.aborted)return;
+        const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
+        const persisted=await surfaceCache.persistRasterized(body.id,resolution,tiles);
+        if(!persisted){
+          console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable; no Basis encoding was started.`);
+          return;
+        }
+        console.info(`[Astral] Background raster cache committed: ${body.id} · ${resolution}px · four PNG tiles · ${(bytes/1048576).toFixed(1)} MiB. Waiting for entry into its own Laplace SOI before Basis encoding.`);
+        return;
+      }catch(error){
+        if(controller.signal.aborted){console.info(`[Astral] Background raster paused for priority work: ${body.id}; incomplete tiles discarded.`);return;}
+        console.error(`[Astral] Background raster failed for ${body.id}.`,error);
+        return;
+      }finally{
+        if(backgroundRasterizationController===controller)backgroundRasterizationController=null;
+      }
+    }
+  })().finally(()=>{
+    backgroundRasterizationBusy=false;
+    backgroundRasterizationTask=null;
+  });
 }
 enterGameButton.addEventListener("click",()=>{void start();});

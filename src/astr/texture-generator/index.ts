@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { OrbitalBody } from "../../physics";
 import type { CompressedSurfaceCache, Ktx2SurfaceTileData } from "./surface-cache";
-import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
+import { encodeRasterizedSurfacePngTiles, rasterizeSurfacePngTiles, type RasterizedSurfacePngTile } from "./surface-ktx2";
 import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
@@ -382,23 +382,20 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
  * The temporary full-size canvases are released after encoding; the renderer only
  * receives compressed tile payloads and never uploads the oversized source canvas.
  */
-export async function generateKtx2PlanetSurface(
+/** Procedural rasterization stage. The returned PNG tiles can be persisted and encoded later. */
+export async function rasterizeKtx2PlanetSurface(
   body: OrbitalBody,
   resolution = 8192,
   signal?: AbortSignal,
   onProgress?: (progress: SurfaceGenerationProgress) => void
-): Promise<Ktx2SurfaceTileData[]> {
+): Promise<RasterizedSurfacePngTile[]> {
   const safeResolution = Math.min(resolution, 8192);
   if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
   const detailed = await makeDetailedSurfaceTexture(body, safeResolution, signal, onProgress);
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
-    return await encodeSurfaceKtx2Tiles(colorCanvas, heightCanvas, {
-      signal,
-      onProgress: (completed, total) => onProgress?.({ phase: "encode", completed: completed * 2, total: total * 2 }),
-      onEncodeStage: stage => onProgress?.({ phase: "encode", completed: stage.completed ?? (stage.tile - 1) * 2, total: stage.totalOperations ?? stage.totalTiles * 2, stage: stage.kind, state: stage.state, durationMs: stage.durationMs, tile: stage.tile, tilesTotal: stage.totalTiles })
-    });
+    return await rasterizeSurfacePngTiles(colorCanvas, heightCanvas, { signal });
   } finally {
     detailed.color.dispose();
     detailed.height.dispose();
@@ -407,6 +404,35 @@ export async function generateKtx2PlanetSurface(
     heightCanvas.width = 0;
     heightCanvas.height = 0;
   }
+}
+
+/** Basis encoding stage. This function never reruns procedural surface sampling. */
+export async function encodeRasterizedKtx2Surface(
+  rasterized: readonly RasterizedSurfacePngTile[],
+  signal?: AbortSignal,
+  onProgress?: (progress: SurfaceGenerationProgress) => void
+): Promise<Ktx2SurfaceTileData[]> {
+  const encoded = await encodeRasterizedSurfacePngTiles(rasterized, {
+    signal,
+    onProgress: (completed, total) => onProgress?.({ phase: "encode", completed: completed * 2, total: total * 2 }),
+    onEncodeStage: stage => onProgress?.({
+      phase: "encode", completed: stage.completed ?? (stage.tile - 1) * 2,
+      total: stage.totalOperations ?? stage.totalTiles * 2, stage: stage.kind,
+      state: stage.state, durationMs: stage.durationMs, tile: stage.tile, tilesTotal: stage.totalTiles
+    })
+  });
+  return encoded;
+}
+
+/** Compatibility wrapper for callers that still need rasterization and encoding together. */
+export async function generateKtx2PlanetSurface(
+  body: OrbitalBody,
+  resolution = 8192,
+  signal?: AbortSignal,
+  onProgress?: (progress: SurfaceGenerationProgress) => void
+): Promise<Ktx2SurfaceTileData[]> {
+  const rasterized = await rasterizeKtx2PlanetSurface(body, resolution, signal, onProgress);
+  return encodeRasterizedKtx2Surface(rasterized, signal, onProgress);
 }
 
 /**

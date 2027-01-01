@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { encodeSurfaceKtx2Tiles } from "./surface-ktx2";
+import { encodeSurfaceKtx2Tiles, rasterizeSurfacePngTiles } from "./surface-ktx2";
 
 function fakeCanvas(width: number, height: number): HTMLCanvasElement {
   return { width, height } as HTMLCanvasElement;
@@ -25,6 +25,40 @@ function stubEncodingWorker(): { instances: Array<{ messages: unknown[]; termina
   vi.stubGlobal("Worker", FakeWorker);
   return { instances };
 }
+
+describe("separate planetary surface rasterization", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("produces four persistent PNG tiles and releases each temporary tile canvas without creating workers", async () => {
+    const canvases: Array<{ width: number; height: number }> = [];
+    const drawImage = vi.fn();
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage }),
+          toBlob: (callback: BlobCallback) => callback(new Blob([new Uint8Array([7, 8])], { type: "image/png" }))
+        };
+        canvases.push(canvas);
+        return canvas;
+      }
+    });
+    vi.stubGlobal("Worker", class { constructor() { throw new Error("Rasterization must not start Basis workers."); } });
+
+    const tiles = await rasterizeSurfacePngTiles(fakeCanvas(8192, 4096), fakeCanvas(8192, 4096));
+    expect(tiles).toHaveLength(4);
+    expect(tiles.map(tile => [tile.x, tile.y, tile.width, tile.height])).toEqual([
+      [0, 0, 4096, 2048], [4096, 0, 4096, 2048],
+      [0, 2048, 4096, 2048], [4096, 2048, 4096, 2048]
+    ]);
+    expect(Array.from(tiles[0].colorPng)).toEqual([7, 8]);
+    expect(Array.from(tiles[0].heightPng)).toEqual([7, 8]);
+    expect(canvases).toHaveLength(8);
+    expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
+    expect(drawImage).toHaveBeenCalledTimes(8);
+  });
+});
 
 describe("Basis Universal surface tile encoding", () => {
   afterEach(() => vi.unstubAllGlobals());
