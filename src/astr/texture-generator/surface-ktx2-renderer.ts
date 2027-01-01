@@ -14,6 +14,13 @@ function parseKtx2(loader: KTX2Loader, bytes: Uint8Array): Promise<THREE.Compres
   });
 }
 
+function validateParsedTileTexture(texture: THREE.CompressedTexture, tile: Ktx2SurfaceTileData, kind: "color" | "height"): void {
+  const image = texture.image as { width?: number; height?: number } | undefined;
+  if (image?.width !== tile.width || image?.height !== tile.height) {
+    throw new Error(`KTX2 ${kind} tile ${tile.column},${tile.row} decoded to ${image?.width ?? "unknown"}×${image?.height ?? "unknown"}; expected ${tile.width}×${tile.height}.`);
+  }
+}
+
 export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -145,9 +152,11 @@ export class Ktx2PlanetSurfaceRenderer {
       for (const tile of ordered) {
         const color = await parseKtx2(this.loader, tile.color);
         textures.push(color);
+        validateParsedTileTexture(color, tile, "color");
         throwIfAborted();
         const height = await parseKtx2(this.loader, tile.heightMap);
         textures.push(height);
+        validateParsedTileTexture(height, tile, "height");
         throwIfAborted();
         // Source pixels are already linear RGB values (matching the existing CanvasTexture).
         color.colorSpace = THREE.LinearSRGBColorSpace;
