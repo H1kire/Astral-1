@@ -29,13 +29,15 @@ The main scene clamps a focused body's camera distance to at least 32.5 km above
 
 ## Streamed surface resolution
 
-- The quick startup map remains 256 px so the complete system becomes interactive without waiting for high-resolution rasterization.
-- The foreground SOI/visibility stream targets **4096×2048** for every planet and satellite except Earth and Mars. Background raster prefetch uses the same 4K target for primary planets.
-- Earth and Mars retain **8192×4096** surfaces. No surface target exceeds the conservative 8192 px WebGPU 2D texture limit.
-- Small satellites are not excluded by a fixed physical-radius cutoff; they can receive the same 4K surface when they are inside their own Laplace SOI and large enough on screen to justify the work.
-- Rasterization, PNG persistence, Basis KTX2 encoding and GPU upload remain tiled. Only the selected foreground body receives high-resolution GPU residency; the existing parent-planet-first rule remains in place.
+- The 256 px base maps are still created for immediate scene setup, but **all high-resolution surface rasterization is completed before the 3D scene starts**. The start screen displays body-level and scanline progress.
+- Every planet and satellite in the active star system is pre-rasterized to **4096×2048** before entry, except Earth and Mars, which use **8192×4096**. No surface target exceeds the conservative 8192 px WebGPU 2D texture limit.
+- Pre-game work is sequential and checkpointed every 512 rows. If the tab closes or the browser interrupts generation, the next start resumes the unfinished body from its last IndexedDB checkpoint and skips already completed surfaces.
+- The completed color and height PNG tiles are persisted in IndexedDB. During gameplay, the foreground SOI stream only restores those tiles, performs Basis KTX2 encoding in workers, and uploads the resulting textures; it does not rasterize pixels in the live 3D scene.
+- The generator requests persistent browser storage and sizes its cache budgets from the browser's reported quota. Startup verifies that every body remains present after cache trimming; it refuses to enter the scene if the browser cannot retain the complete active system.
+- Surface cache keys and deterministic generator seeds are namespaced by star-system ID and body ID, so future star systems can reuse the same storage architecture without colliding with Sol.
 - The GPU surface residency budget is 1024 MiB so an 8K primary planet can remain resident alongside one 4K focused satellite. Other surfaces continue to use LRU eviction.
-- The generator version is part of the IndexedDB cache contract. Changing the version clears old KTX2, PNG raster and checkpoint records so an old 2K or previous-generator texture cannot be restored as current data.
+- The generator version is part of the IndexedDB cache contract. Changing the version clears old KTX2, PNG raster and checkpoint records so a previous generator cannot be restored as current data.
+- Simulation time, the complete N-body positions/velocities, camera target/orientation, focused body, time scale, orbit visibility and label visibility are saved locally in a separate IndexedDB database keyed by star-system ID.
 
 ## Satellite geology
 
