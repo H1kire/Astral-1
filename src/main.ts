@@ -20,6 +20,11 @@ const status=document.querySelector<HTMLElement>("#scene-status")!;
 const textureUpgradeStatus=document.createElement("span");
 textureUpgradeStatus.className="texture-upgrade-status";
 textureUpgradeStatus.textContent="SURFACE: WAITING";
+const focusAssetStatus=document.createElement("span");
+focusAssetStatus.className="focus-asset-status";
+focusAssetStatus.textContent="FOCUS: NONE · NO BODY SELECTED";
+const firstRenderedSurfaceIds=new Set<string>();
+let lastFocusAssetStatusUpdate=0;
 const startScreen=document.querySelector<HTMLElement>("#start-screen")!;
 const enterGameButton=document.querySelector<HTMLButtonElement>("#enter-game")!;
 const startProgress=document.querySelector<HTMLElement>("#start-progress")!;
@@ -38,7 +43,7 @@ scene.background=new THREE.Color(0x000000);
 const camera=new THREE.PerspectiveCamera(60,1,1e-10,160);
 const renderer=new WebGPURenderer({antialias:true,alpha:false});
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.0;
+renderer.toneMappingExposure=0.78;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 // Solar-system AU scale makes a single global point-light shadow map too coarse
 // to resolve planetary surfaces (the map spans tens of AU while planets are tiny).
@@ -343,6 +348,23 @@ const raycaster=new THREE.Raycaster();
 function update(now:number):void {
   const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;const elapsed=dt*timeScale;simulatedSeconds+=elapsed;if(elapsed!==0)nBodyState=advanceNBodyState(nBodyState,elapsed,N_BODY_MAX_STEP_SECONDS);
   if(focusId)target.copy(bodyWorldPosition(focusId,simulatedSeconds));
+  if(now-lastFocusAssetStatusUpdate>=300){
+    lastFocusAssetStatusUpdate=now;
+    const focusedBody=focusId?allPlanets.find(body=>body.id===focusId)??SATELLITES.find(body=>body.id===focusId):undefined;
+    if(!focusId||!focusedBody){focusAssetStatus.textContent="FOCUS: NONE · NO BODY SELECTED";}
+    else if(focusId==="sun"){focusAssetStatus.textContent="FOCUS: SUN · STELLAR MESH + LIGHTING ACTIVE";}
+    else{
+      const id=focusedBody.id.toLowerCase();
+      const rendered=firstRenderedSurfaceIds.has(focusedBody.id);
+      const highResolution=upgradedSurfaceIds.has(focusedBody.id);
+      const resolution=highResolution?(focusedBody.id==="earth"||focusedBody.id==="mars"?8192:2048):256;
+      const parentId=focusedBody.parentId;
+      const parentReady=parentId?firstRenderedSurfaceIds.has(parentId):true;
+      const state=!rendered?"RENDERING BASE SURFACE":highResolution?"ALL BODY ASSETS READY · GPU RESIDENT":"BASE SURFACE READY · HIGH-RES STREAM PENDING";
+      const detail=highResolution?`${resolution}PX · GPU ACTIVE`: "256PX · GPU ACTIVE";
+      focusAssetStatus.textContent=`FOCUS: ${id.toUpperCase()} · ${state} · ${detail}${parentId&&!parentReady?" · PARENT PENDING":""}`;
+    }
+  }
     origin.copy(target);
     const focusedSOI=focusId?soiById.get(focusId):undefined;
     if(focusedSOI){
@@ -518,6 +540,7 @@ function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:numb
     previous.call(mesh,activeRenderer,activeScene,activeCamera,activeGeometry,activeMaterial,group);
     if(confirmed)return;
     confirmed=true;
+    firstRenderedSurfaceIds.add(bodyId);
     console.info(`[Astral] Surface ${bodyId} first rendered successfully at ${resolution}px.`);
     if(mesh.onAfterRender===observer)mesh.onAfterRender=previous;
   };
@@ -540,6 +563,8 @@ async function start():Promise<void>{
     const backendLabel=backendName.toLowerCase().includes("webgpu")?"WEBGPU":"WEBGL2 / AUTO BACKEND";
     status.innerHTML='<span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE");
     status.append(textureUpgradeStatus);
+    status.append(focusAssetStatus);
+    for(const [id,visual] of [...planetVisuals.entries(),...satelliteVisuals.entries()])monitorSurfaceFirstRender(visual.mesh,id,256);
     if(lodDebugEnabled)lodDebugOverlay.textContent=[
       "ASTR RENDER DIAGNOSTICS",
       "Backend: "+backendLabel,
@@ -834,6 +859,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       }else if(restored){
         console.info(`[Astral] Surface restored from compressed RAM cache: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
       }
+      if(!firstRenderedSurfaceIds.has(selected.body.id))monitorSurfaceFirstRender(selected.mesh,selected.body.id,activeResolution);
       textureUpgradeStatus.textContent=`SURFACE READY · ${activeResolution}PX · ${selected.body.id.toUpperCase()} · 100%`;
       console.info(`[Astral] Surface texture active at ${activeResolution}px: ${selected.body.id}`);
     }else{
