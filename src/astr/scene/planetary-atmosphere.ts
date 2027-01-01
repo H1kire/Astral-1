@@ -59,7 +59,8 @@ export function createPlanetAtmosphere(body: OrbitalBody, radiusScale = 1): THRE
 }
 
 export function updatePlanetAtmosphere(mesh: THREE.Mesh, sunPosition: THREE.Vector3): void {
-  const uniforms = mesh.userData.atmosphereUniforms as AtmosphereUniforms | undefined;
+  const shell = mesh.userData.atmosphereShell as THREE.Mesh | undefined;
+  const uniforms = shell?.userData.atmosphereUniforms as AtmosphereUniforms | undefined;
   if (!uniforms) return;
   mesh.getWorldPosition(_atmosphereWorldPosition);
   uniforms.sunDirection.value.copy(sunPosition).sub(_atmosphereWorldPosition).normalize();
