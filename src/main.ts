@@ -396,6 +396,14 @@ function update(now:number):void {
     }else v.mesh.quaternion.copy(v.rotationAxis);
   }
   sunMesh.position.copy(origin).multiplyScalar(-1);
+  // The star direction changes as bodies orbit. Refresh atmospheric scattering
+  // uniforms every frame for both primary planets and their satellites.
+  for(const visual of planetVisuals.values()){
+    if(visual.mesh.userData.atmosphereShell)updatePlanetAtmosphere(visual.mesh,sunMesh.position);
+  }
+  for(const visual of satelliteVisuals.values()){
+    if(visual.mesh.userData.atmosphereShell)updatePlanetAtmosphere(visual.mesh,sunMesh.position);
+  }
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
   // A focused moon still renders its parent planet and the full local moon system.
