@@ -21,6 +21,59 @@ function validateParsedTileTexture(texture: THREE.CompressedTexture, tile: Ktx2S
   }
 }
 
+interface SurfaceVertex {
+  u: number;
+  v: number;
+  position: [number, number, number];
+  normal: [number, number, number];
+}
+
+function interpolateSurfaceVertex(a: SurfaceVertex, b: SurfaceVertex, t: number): SurfaceVertex {
+  return {
+    u: a.u + (b.u - a.u) * t,
+    v: a.v + (b.v - a.v) * t,
+    position: a.position.map((value, i) => value + (b.position[i] - value) * t) as [number, number, number],
+    normal: a.normal.map((value, i) => value + (b.normal[i] - value) * t) as [number, number, number]
+  };
+}
+
+function clipSurfacePolygon(
+  polygon: SurfaceVertex[],
+  axis: "u" | "v",
+  boundary: number,
+  keepGreater: boolean
+): SurfaceVertex[] {
+  if (polygon.length === 0) return [];
+  const result: SurfaceVertex[] = [];
+  const inside = (vertex: SurfaceVertex) => keepGreater ? vertex[axis] >= boundary - 1e-10 : vertex[axis] <= boundary + 1e-10;
+  let previous = polygon[polygon.length - 1];
+  let previousInside = inside(previous);
+  for (const current of polygon) {
+    const currentInside = inside(current);
+    if (currentInside !== previousInside) {
+      const denominator = current[axis] - previous[axis];
+      if (Math.abs(denominator) > 1e-12) result.push(interpolateSurfaceVertex(previous, current, (boundary - previous[axis]) / denominator));
+    }
+    if (currentInside) result.push(current);
+    previous = current;
+    previousInside = currentInside;
+  }
+  return result;
+}
+
+function clipSurfaceTriangle(vertices: SurfaceVertex[], u0: number, v0: number): SurfaceVertex[] {
+  let polygon = clipSurfacePolygon(vertices, "u", u0, true);
+  polygon = clipSurfacePolygon(polygon, "u", u0 + 0.5, false);
+  polygon = clipSurfacePolygon(polygon, "v", v0, true);
+  polygon = clipSurfacePolygon(polygon, "v", v0 + 0.5, false);
+  return polygon;
+}
+
+/**
+ * Splits triangles at the 2×2 UV tile boundaries. Longitude seam triangles are
+ * unwrapped and clipped into both edge tiles instead of being assigned by their
+ * centroid (which incorrectly stretches them across the middle of the planet).
+ */
 export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -31,23 +84,44 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
     throw new Error("KTX2 surface tiling requires a triangle geometry with position, normal and UV attributes.");
   }
 
-  const buckets: number[][][] = Array.from({ length: TILE_MATERIAL_COUNT }, () => [[], [], []]);
+  const buckets: SurfaceVertex[][] = Array.from({ length: TILE_MATERIAL_COUNT }, () => []);
   for (let vertex = 0; vertex < position.count; vertex += 3) {
-    const centerU = (uv.getX(vertex) + uv.getX(vertex + 1) + uv.getX(vertex + 2)) / 3;
-    const centerV = (uv.getY(vertex) + uv.getY(vertex + 1) + uv.getY(vertex + 2)) / 3;
-    const column = Math.min(1, Math.floor(centerU * 2));
-    const row = centerV >= 0.5 ? 0 : 1;
-    const tileIndex = row * 2 + column;
+    const triangle: SurfaceVertex[] = [];
     for (let corner = 0; corner < 3; corner++) {
       const index = vertex + corner;
-      buckets[tileIndex][0].push(position.getX(index), position.getY(index), position.getZ(index));
-      buckets[tileIndex][1].push(normal.getX(index), normal.getY(index), normal.getZ(index));
-      const u = uv.getX(index);
-      const v = uv.getY(index);
-      buckets[tileIndex][2].push(
-        THREE.MathUtils.clamp((u - column * 0.5) * 2, 0, 1),
-        THREE.MathUtils.clamp((v - (row === 0 ? 0.5 : 0)) * 2, 0, 1)
-      );
+      triangle.push({
+        u: uv.getX(index),
+        v: uv.getY(index),
+        position: [position.getX(index), position.getY(index), position.getZ(index)],
+        normal: [normal.getX(index), normal.getY(index), normal.getZ(index)]
+      });
+    }
+    // SphereGeometry duplicates longitude vertices at U=0 and U=1. Move the
+    // latter across the periodic seam so this triangle has a narrow UV span.
+    const anchor = triangle[0].u;
+    for (let i = 1; i < 3; i++) {
+      while (triangle[i].u - anchor > 0.5) triangle[i].u -= 1;
+      while (triangle[i].u - anchor < -0.5) triangle[i].u += 1;
+    }
+
+    for (const shift of [-1, 0, 1]) {
+      const shifted = triangle.map(vertex => ({ ...vertex, u: vertex.u + shift }));
+      for (let row = 0; row < 2; row++) {
+        for (let column = 0; column < 2; column++) {
+          const polygon = clipSurfaceTriangle(shifted, column * 0.5, row * 0.5);
+          if (polygon.length < 3) continue;
+          let twiceArea = 0;
+          for (let i = 0; i < polygon.length; i++) {
+            const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+            twiceArea += a.u * b.v - b.u * a.v;
+          }
+          if (Math.abs(twiceArea) < 1e-12) continue;
+          const bucket = buckets[row * 2 + column];
+          for (let i = 1; i < polygon.length - 1; i++) {
+            for (const point of [polygon[0], polygon[i], polygon[i + 1]]) bucket.push(point);
+          }
+        }
+      }
     }
   }
 
@@ -57,9 +131,14 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
   const uvs: number[] = [];
   for (let tile = 0; tile < TILE_MATERIAL_COUNT; tile++) {
     const start = positions.length / 3;
-    positions.push(...buckets[tile][0]);
-    normals.push(...buckets[tile][1]);
-    uvs.push(...buckets[tile][2]);
+    for (const vertex of buckets[tile]) {
+      positions.push(...vertex.position);
+      normals.push(...vertex.normal);
+      uvs.push(
+        THREE.MathUtils.clamp((vertex.u - (tile % 2) * 0.5) * 2, 0, 1),
+        THREE.MathUtils.clamp((vertex.v - (tile < 2 ? 0 : 0.5)) * 2, 0, 1)
+      );
+    }
     const count = positions.length / 3 - start;
     if (count > 0) tiled.addGroup(start, count, tile);
   }
@@ -70,7 +149,6 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
   geometry.dispose();
   return tiled;
 }
-
 
 /** Restore the canonical fallback surface and dispose only resources owned by the KTX2 layer. */
 export function restoreKtx2SurfaceBase(mesh: THREE.Mesh, forgetBase = false): boolean {
