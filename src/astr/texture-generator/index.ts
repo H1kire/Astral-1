@@ -7,7 +7,7 @@ import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
 export interface SurfaceGenerationProgress {
-  phase: "rasterize" | "encode" | "upload";
+  phase: "rasterize" | "encode" | "transcode";
   completed: number;
   total: number;
 }

@@ -472,6 +472,22 @@ window.addEventListener("resize",()=>{
   renderer.setSize(w,h,false);labels.setSize(w,h);
 });observer.observe(host);
 status.innerHTML='<span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK';
+function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:number):void{
+  const materials=Array.isArray(mesh.material)?mesh.material:[];
+  const geometry=mesh.userData.highSurfaceGeometry as THREE.BufferGeometry|undefined;
+  const colorMaps=materials.filter(material=>material instanceof THREE.MeshStandardMaterial&&material.map!==null).length;
+  console.info(`[Astral] Surface ${bodyId} KTX2 committed: ${resolution}px; ${materials.length} tile materials, ${geometry?.groups.length??0} geometry groups, ${colorMaps} color maps. Waiting for first rendered frame.`);
+  const previous=mesh.onAfterRender;
+  let confirmed=false;
+  const observer:typeof mesh.onAfterRender=(activeRenderer,activeScene,activeCamera,activeGeometry,activeMaterial,group)=>{
+    previous.call(mesh,activeRenderer,activeScene,activeCamera,activeGeometry,activeMaterial,group);
+    if(confirmed)return;
+    confirmed=true;
+    console.info(`[Astral] Surface ${bodyId} first rendered successfully at ${resolution}px.`);
+    if(mesh.onAfterRender===observer)mesh.onAfterRender=previous;
+  };
+  mesh.onAfterRender=observer;
+}
 async function start():Promise<void>{
   enterGameButton.disabled=true;
   enterGameButton.textContent="ЗАПУСК...";
@@ -665,7 +681,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const reportSurfaceProgress=(phase:string,completed:number,total:number)=>{
     const percent=Math.max(0,Math.min(100,Math.round(completed/Math.max(1,total)*100)));
     const bucket=Math.floor(percent/5);
-    const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"GPU UPLOAD";
+    const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"KTX2 TRANSCODE";
     textureUpgradeStatus.textContent=`SURFACE ${label} · ${selected.body.id.toUpperCase()} · ${percent}% (${completed}/${total})`;
     if(phase!==lastProgressPhase||bucket!==lastProgressBucket){
       console.info(`[Astral] Surface ${selected.body.id} ${label.toLowerCase()}: ${percent}% (${completed}/${total}).`);
@@ -680,7 +696,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           const cachedTiles=await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal);
           if(cachedTiles){
             const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("upload",completed,total));
+            await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
+            monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
             if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
             restored=true;
           }
@@ -704,7 +721,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         const tiles=await generateKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total));
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
-        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("upload",completed,total));
+        await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
+        monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
