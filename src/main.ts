@@ -813,7 +813,8 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // When focused on a satellite, stream its parent planet first. Once the
   // primary surface is resident, the satellite becomes the foreground target.
   const parentCandidate=focusedParentId?candidates.find(entry=>entry.body.id===focusedParentId):undefined;
-  const selected=parentCandidate??rankSurfaceCandidates(candidates)[0];
+  const focusedMoonCandidate=focusedSatellite?candidates.find(entry=>entry.body.id===focusedSatellite.id):undefined;
+  const selected=parentCandidate??focusedMoonCandidate??rankSurfaceCandidates(candidates)[0];
   // Never evict resident surfaces while another body's streaming task owns the
   // single upload slot. Otherwise a busy frame could downgrade planets needlessly.
   if(surfaceStreamingTask.isBusy){
