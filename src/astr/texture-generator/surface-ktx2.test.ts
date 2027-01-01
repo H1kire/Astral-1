@@ -131,8 +131,8 @@ describe("Basis Universal surface tile encoding", () => {
       fakeCanvas(2048, 1024),
       { signal: controller.signal }
     )).rejects.toMatchObject({ name: "AbortError" });
-    expect(instances).toHaveLength(1);
-    expect(instances[0].terminated).toBe(true);
+    expect(instances).toHaveLength(2);
+    expect(instances.every(worker => worker.terminated)).toBe(true);
   });
 
   it("rejects and terminates when the Basis worker crashes", async () => {
@@ -159,8 +159,8 @@ describe("Basis Universal surface tile encoding", () => {
 
     await expect(encodeSurfaceKtx2Tiles(fakeCanvas(2048, 1024), fakeCanvas(2048, 1024)))
       .rejects.toThrow(/worker crashed: simulated worker crash/);
-    expect(instances).toHaveLength(1);
-    expect(instances[0].terminated).toBe(true);
+    expect(instances).toHaveLength(2);
+    expect(instances.every(worker => worker.terminated)).toBe(true);
   });
 
   it("refuses to encode on the render thread when workers are unavailable", async () => {
