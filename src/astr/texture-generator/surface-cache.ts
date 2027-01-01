@@ -80,8 +80,10 @@ export class CompressedSurfaceCache {
   private clock = 0;
   private readonly lastUsed = new Map<string, number>();
   private persistentDatabase:Promise<IDBDatabase|null>|null=null;
-  private readonly persistentMaxBytes=512*1024*1024;
-  private readonly rasterizedMaxBytes=512*1024*1024;
+  // Keep the three durable stores bounded independently: at most 768 MiB total
+  // across completed KTX2, reusable PNG tiles and resumable raster checkpoints.
+  private readonly persistentMaxBytes=256*1024*1024;
+  private readonly rasterizedMaxBytes=256*1024*1024;
 
   constructor(readonly maxBytes = 192 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
@@ -370,6 +372,22 @@ export class CompressedSurfaceCache {
     try{const transaction=database.transaction("checkpoints","readwrite");const store=transaction.objectStore("checkpoints");const request=store.get(id);request.onsuccess=()=>{if(request.result){request.result.updatedAt=Date.now();store.put(request.result);}};}catch{/* checkpoint recency is best-effort */}
   }
 
+  private async touchPersistentKtx2(id:string):Promise<void>{
+    const database=await this.openPersistentDatabase();if(!database)return;
+    try{
+      const transaction=database.transaction("surfaces","readwrite");
+      const store=transaction.objectStore("surfaces");
+      const request=store.get(id);
+      request.onsuccess=()=>{
+        const record=request.result as PersistentKtx2Record|undefined;
+        if(record&&record.generatorVersion===SURFACE_GENERATOR_VERSION){
+          record.updatedAt=Date.now();
+          store.put(record);
+        }
+      };
+    }catch{/* cache recency is best-effort */}
+  }
+
   private async touchPersistentRasterized(id:string):Promise<void>{
     const database=await this.openPersistentDatabase();if(!database)return;
     try{const tx=database.transaction("rasterized","readwrite");const store=tx.objectStore("rasterized");const request=store.get(id);request.onsuccess=()=>{if(request.result){request.result.updatedAt=Date.now();store.put(request.result);}};}catch{/* cache recency is best-effort */}
@@ -395,8 +413,9 @@ export class CompressedSurfaceCache {
     }));
     validateKtx2SurfaceTiles(tiles);
     throwIfAborted();
-    // Refresh the persistent LRU timestamp without blocking the restore.
-    void this.persistKtx2(id,tiles).catch(()=>undefined);
+    // Refresh only metadata. Rewriting every compressed tile here needlessly
+    // duplicates large buffers and performs a full-store quota scan on each visit.
+    void this.touchPersistentKtx2(id);
     return tiles;
   }
 
