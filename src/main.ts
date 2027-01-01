@@ -244,7 +244,7 @@ let backgroundRasterizationBodyId:string|null=null;
 let backgroundRasterizationOwnerId:string|null=null;
 let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
-const SURFACE_GPU_BUDGET_BYTES=768*1024*1024;
+const SURFACE_GPU_BUDGET_BYTES=1024*1024*1024;
 const surfaceGpuBudget=new SurfaceGpuBudget(SURFACE_GPU_BUDGET_BYTES);
 function currentSurfaceGpuBytes():number {
   return surfaceGpuBudget.usedBytes;
@@ -664,14 +664,14 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
       upgradedSurfaceIds.delete(id);
       surfaceLastEligibleAt.delete(id);
       surfaceGpuBudget.remove(id);
-      console.info(`[Astral] High-resolution GPU surface evicted after 2.2s outside the retention window: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
+      console.info(`[Astral] High-resolution GPU surface evicted after 2.2s outside the retention window: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 1024 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
     }
   }
 
   const candidates:Array<{body:OrbitalBody;mesh:THREE.Mesh;alignment:number;projectedRadius:number;resolution:number}>=[];
   for(const body of [...allPlanets,...SATELLITES]){
-    if(body.radiusM<1e6||upgradedSurfaceIds.has(body.id))continue;
-    const targetResolution=body.id==="earth"||body.id==="mars"?8192:2048;
+    if(upgradedSurfaceIds.has(body.id))continue;
+    const targetResolution=body.id==="earth"||body.id==="mars"?8192:4096;
     const minimumProjectedRadius=body.id==="earth"||body.id==="mars"?96:24;
     const soi=soiById.get(body.id);
     const visual=planetVisuals.get(body.id)??satelliteVisuals.get(body.id);
@@ -851,8 +851,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
       surfaceLastEligibleAt.set(selected.body.id,now);
-      // Account for the texture resolution actually installed. The 8K admission
-      // estimate is intentionally conservative, but a legacy fallback is only 2K.
+      // Account for the texture resolution actually installed. The admission estimate is based on the requested 4K/8K surface, while a legacy fallback is only 2K.
       surfaceGpuBudget.register(selected.body.id,estimateSurfaceGpuBytes(activeResolution));
       if(!restored&&!generatedKtx2&&!Array.isArray(selected.mesh.material)){
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
