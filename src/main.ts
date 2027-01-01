@@ -10,12 +10,15 @@ import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
 import { rankSurfaceCandidates, SurfaceStreamingTaskController } from "./astr/texture-generator/surface-streaming-scheduler";
 import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
+import { loadAstralGameState, saveAstralGameState } from "./astr/game-state";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility, satelliteOrbitFocusVisibility } from "./render-visibility";
 
+const STAR_SYSTEM_ID="sol";
+const surfaceCacheKey=(bodyId:string)=>STAR_SYSTEM_ID+":"+bodyId;
 const host=document.querySelector<HTMLElement>("#scene-area")!;
 const status=document.querySelector<HTMLElement>("#scene-status")!;
 const textureUpgradeStatus=document.createElement("span");
@@ -173,7 +176,7 @@ for(const body of allPlanets){
   const radius=bodyRadius(body);
   const rotation=PLANETARY_ROTATIONS.find(entry=>entry.bodyId===body.id);
   if(!rotation)throw new Error(`Missing sidereal rotation data for ${body.id}.`);
-  const generated=generatePlanetTexture(body,{textureSize:256});const mesh:THREE.Mesh=generated.mesh;
+  const generated=generatePlanetTexture(body,{textureSize:256,seed:STAR_SYSTEM_ID+":"+body.id});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
     const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
@@ -192,7 +195,7 @@ for(const body of allPlanets){
 }
 for(const moon of SATELLITES){
   const moonRadius=bodyRadius(moon);
-  const generated=generatePlanetTexture(moon,{textureSize:256});const mesh:THREE.Mesh=generated.mesh;
+  const generated=generatePlanetTexture(moon,{textureSize:256,seed:STAR_SYSTEM_ID+":"+moon.id});const mesh:THREE.Mesh=generated.mesh;
   if(unlitSurfaceDebug){
     const source=generated.mesh.material;
     mesh.material=new THREE.MeshBasicMaterial({map:source.map,color:0xffffff,toneMapped:false});
@@ -445,7 +448,8 @@ function update(now:number):void {
       activeSOIRadius=soi.soiRadiusM;
     }
   }
-  if(!unlitSurfaceDebug)requestBackgroundSurfaceRasterization(now);
+  // High-resolution rasterization is completed before entering the 3D scene.
+  // Gameplay only restores cached rasters, encodes Basis and uploads GPU textures.
   planetLodManager?.update(camera.position,activePrimarySOI,dt,Math.max(1,host.clientHeight),camera.fov);
   if(lodDebugEnabled&&now-lastLodStatsUpdate>=500){
     lastLodStatsUpdate=now;
@@ -628,7 +632,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(!body||!visual||!soi)continue;
     if(id===focusedParentId){
       surfaceLastEligibleAt.set(id,now);
-      surfaceCache.touch(id);
+      surfaceCache.touch(surfaceCacheKey(id));
       surfaceGpuBudget.touch(id);
       continue;
     }
@@ -654,7 +658,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     },1.2);
     if(stillUseful){
       surfaceLastEligibleAt.set(id,now);
-      surfaceCache.touch(id);
+      surfaceCache.touch(surfaceCacheKey(id));
       surfaceGpuBudget.touch(id);
       continue;
     }
@@ -730,8 +734,9 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     console.warn(`[Astral] Surface upgrade deferred: ${selected.body.id} needs ${(selectedGpuBytes/1048576).toFixed(1)} MiB; residency remains ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
     return;
   }
-  const hasCachedSurface=surfaceCache.has(selected.body.id);
-  const hasCachedKtx2=surfaceCache.hasKtx2(selected.body.id);
+  const cacheId=surfaceCacheKey(selected.body.id);
+  const hasCachedSurface=surfaceCache.has(cacheId);
+  const hasCachedKtx2=surfaceCache.hasKtx2(cacheId);
   const upgradeTask=surfaceStreamingTask.start(selected.body.id);
   if(!upgradeTask){
     textureUpgradeStatus.textContent=`SURFACE QUEUE BUSY · ${selected.body.id.toUpperCase()}`;
@@ -764,10 +769,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(ktx2SurfaceRenderer){
       try{
         let cachedTiles=hasCachedKtx2
-          ?await surfaceCache.restoreKtx2(selected.body.id,upgradeSignal)
-          :await surfaceCache.restorePersistentKtx2(selected.body.id,upgradeSignal);
+          ?await surfaceCache.restoreKtx2(surfaceCacheKey(selected.body.id),upgradeSignal)
+          :await surfaceCache.restorePersistentKtx2(surfaceCacheKey(selected.body.id),upgradeSignal);
         if(cachedTiles){
-          if(!hasCachedKtx2)surfaceCache.storeKtx2(selected.body.id,cachedTiles);
+          if(!hasCachedKtx2)surfaceCache.storeKtx2(surfaceCacheKey(selected.body.id),cachedTiles);
           const bumpScale=surfaceBumpScale(selected.body);
           await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
           monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
@@ -790,27 +795,16 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     let generatedKtx2=false;
     if(!upgraded&&ktx2SurfaceRenderer){
       try{
-        let rasterized=await surfaceCache.restorePersistentRasterized(selected.body.id,upgradeSignal);
+        let rasterized=await surfaceCache.restorePersistentRasterized(surfaceCacheKey(selected.body.id),upgradeSignal);
         if(rasterized&&rasterized.resolution!==selected.resolution){
           console.info(`[Astral] Discarding stale raster cache for ${selected.body.id}: ${rasterized.resolution}px != ${selected.resolution}px.`);
           rasterized=null;
         }
         if(rasterized){
-          await surfaceCache.clearRasterCheckpoint(selected.body.id);
+          await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(selected.body.id));
           console.info(`[Astral] Reusing persistent rasterized PNG tiles for ${selected.body.id} · ${rasterized.resolution}px; Basis encoding only.`);
         }else{
-          console.info(`[Astral] No reusable raster cache for ${selected.body.id}; rasterizing ${selected.resolution}×${Math.floor(selected.resolution/2)}.`);
-          const checkpoint=await surfaceCache.restoreRasterCheckpoint(selected.body.id,selected.resolution);
-          if(checkpoint)console.info(`[Astral] Foreground resumes frozen raster checkpoint: ${selected.body.id} · row ${checkpoint.completedRows}/${checkpoint.totalRows}.`);
-          const rasterTiles=await rasterizeKtx2PlanetSurface(selected.body,selected.resolution,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress),0,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(selected.body.id,saved);console.info(`[Astral] Foreground raster checkpoint ${persisted?"saved":"not saved"}: ${selected.body.id} · ${saved.completedRows}/${saved.totalRows} rows.`);});
-          if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
-          rasterized={resolution:selected.resolution,tiles:rasterTiles};
-          await surfaceCache.clearRasterCheckpoint(selected.body.id);
-          const rasterBytes=rasterTiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
-          let rasterPersisted=false;
-          try{rasterPersisted=await surfaceCache.persistRasterized(selected.body.id,selected.resolution,rasterTiles);}
-          catch(cacheError){console.warn(`[Astral] Persistent raster cache write failed for ${selected.body.id}; encoding continues from memory.`,cacheError);}
-          console.info(`[Astral] Rasterization complete: ${selected.body.id} · ${rasterTiles.length} PNG tiles · ${(rasterBytes/1048576).toFixed(1)} MiB · IndexedDB ${rasterPersisted?"stored":"unavailable"}.`);
+          throw new Error("Pre-game raster cache is missing for "+selected.body.id+". Return to the start screen and retry local surface preparation.");
         }
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const tiles=await encodeRasterizedKtx2Surface(rasterized.tiles,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
@@ -821,10 +815,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         // Commit the completed compressed payload to RAM and IndexedDB BEFORE
         // GPU transcode/upload. A navigation or renderer failure can no longer
         // destroy hours of procedural work; the next visit restores these bytes.
-        const cachedInRam=surfaceCache.storeKtx2(selected.body.id,tiles);
+        const cachedInRam=surfaceCache.storeKtx2(surfaceCacheKey(selected.body.id),tiles);
         let cachedPersistently=false;
         try{
-          cachedPersistently=await surfaceCache.persistKtx2(selected.body.id,tiles);
+          cachedPersistently=await surfaceCache.persistKtx2(surfaceCacheKey(selected.body.id),tiles);
         }catch(cacheError){
           console.warn(`[Astral] Persistent KTX2 write failed for ${selected.body.id}; RAM cache retained.`,cacheError);
         }
@@ -857,7 +851,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         const material=selected.mesh.material as THREE.MeshStandardMaterial;
         if(material.map&&material.bumpMap){
           try{
-            const cached=await surfaceCache.store(selected.body.id,material.map,material.bumpMap);
+            const cached=await surfaceCache.store(surfaceCacheKey(selected.body.id),material.map,material.bumpMap);
             console.info(`[Astral] Compressed surface cache ${cached?"stored":"skipped"}: ${selected.body.id} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB · decoded RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB`);
           }catch(cacheError){
             console.warn(`[Astral] Could not compress surface cache for ${selected.body.id}; GPU surface remains active.`,cacheError);
@@ -953,14 +947,14 @@ function requestBackgroundSurfaceRasterization(now:number):void{
       backgroundRasterizationBodyId=body.id;
       if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
       if(backgroundController.signal.aborted)return;
-      if(await surfaceCache.hasPersistentRasterized(body.id)){await surfaceCache.clearRasterCheckpoint(body.id);continue;}
+      if(await surfaceCache.hasPersistentRasterized(body.id)){await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(body.id));continue;}
       if(backgroundController.signal.aborted||surfaceStreamingTask.isBusy)return;
       const resolution=body.id==="earth"||body.id==="mars"?8192:4096;
       const controller=backgroundController;
       console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
       let lastBucket=-1;
       try{
-        const checkpoint=await surfaceCache.restoreRasterCheckpoint(body.id,resolution);
+        const checkpoint=await surfaceCache.restoreRasterCheckpoint(surfaceCacheKey(body.id),resolution);
         if(checkpoint)console.info(`[Astral] Resuming frozen raster checkpoint: ${body.id} · row ${checkpoint.completedRows}/${checkpoint.totalRows}.`);
         const tiles=await rasterizeKtx2PlanetSurface(body,resolution,controller.signal,progress=>{
           if(progress.phase==="rasterize"){
@@ -972,11 +966,11 @@ function requestBackgroundSurfaceRasterization(now:number):void{
             textureUpgradeStatus.textContent=`SYSTEM PNG TILES · ${body.id.toUpperCase()} · ${progress.completed}/${progress.total}`;
             console.info(`[Astral] Background PNG tile preparation ${body.id}: ${progress.completed}/${progress.total}.`);
           }
-        },12,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(body.id,saved);console.info(`[Astral] Raster checkpoint ${persisted?"saved":"not saved"}: ${body.id} · ${saved.completedRows}/${saved.totalRows} rows in IndexedDB.`);});
+        },12,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(surfaceCacheKey(body.id),saved);console.info(`[Astral] Raster checkpoint ${persisted?"saved":"not saved"}: ${body.id} · ${saved.completedRows}/${saved.totalRows} rows in IndexedDB.`);});
         if(controller.signal.aborted)return;
         const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
-        const persisted=await surfaceCache.persistRasterized(body.id,resolution,tiles);
-        await surfaceCache.clearRasterCheckpoint(body.id);
+        const persisted=await surfaceCache.persistRasterized(surfaceCacheKey(body.id),resolution,tiles);
+        await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(body.id));
         if(!persisted){
           backgroundRasterizationStorageAvailable=false;
           console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable or over quota; background prefetch disabled for this session and no Basis encoding was started.`);
