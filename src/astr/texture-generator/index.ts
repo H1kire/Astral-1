@@ -278,7 +278,7 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   // only one crater field per pixel; the 4K/8K raster path stays computationally bounded.
   const gx = wx, gy = wy, gz = wz;
   const geologyBroad = broad, geologyMedium = medium, geologyFine = fine;
-  const hasSatelliteGeology = SATELLITE_GEOLOGY_IDS.has(id);
+  const hasSatelliteGeology = SATELLITE_GEOLOGY_IDS.has(id) || family === "rocky" || family === "icy";
   // Impact populations follow a broad size distribution instead of one
   // repeated cellular frequency. Two independently seeded scales provide
   // occasional large basins plus smaller, less prominent impacts.
@@ -654,7 +654,17 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   if ((family === "icy" || family === "ice-giant") && Math.abs(sinLat) > 0.7) {
     color = mixColor(color, palette.high, Math.pow(Math.abs(sinLat), 10) * 0.28);
   }
-  return { color, height: THREE.MathUtils.clamp(0.5 + elevation * 0.32, 0, 1) };
+  // Generic solid worlds (including procedurally generated planets) receive
+  // the same scale-aware impact population. Gas/ice giants stay atmospheric:
+  // their banding and storms are not overlaid with exposed-surface craters.
+  const genericImpact = hasSatelliteGeology && !gas;
+  if (genericImpact) {
+    color = mixColor(color, palette.high, craterRim * 0.22);
+    color = mixColor(color, palette.low, craterBasin * 0.1);
+  }
+  const genericHeight = 0.5 + elevation * 0.32 +
+    (genericImpact ? craterRim * 0.045 - craterBasin * 0.022 : 0);
+  return { color, height: THREE.MathUtils.clamp(genericHeight, 0, 1) };
 }
 
 function makeCanvasTexture(canvas: HTMLCanvasElement, colorData: boolean): THREE.CanvasTexture {
