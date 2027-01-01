@@ -126,6 +126,7 @@ describe("compressed planetary surface cache", () => {
       width: 4, height: 4, column: index % 2, row: Math.floor(index / 2),
       color: new Uint8Array([index + 1]), heightMap: new Uint8Array([index + 5])
     }));
+    expect(await cache.isPersistentStorageAvailable()).toBe(false);
     expect(await cache.persistKtx2("earth", tiles)).toBe(false);
     const rasterTiles = [0, 1, 2, 3].map(index => ({
       x: (index % 2) * 4, y: Math.floor(index / 2) * 4, width: 4, height: 4,

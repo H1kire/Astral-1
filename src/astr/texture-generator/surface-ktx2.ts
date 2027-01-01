@@ -168,6 +168,9 @@ export async function encodeSurfaceKtx2Tiles(
   heightCanvas: HTMLCanvasElement,
   options: SurfaceKtx2Options = {}
 ): Promise<EncodedSurfaceKtx2Tile[]> {
+  if (typeof Worker === "undefined") {
+    throw new Error("KTX2 surface encoding requires Web Worker support; refusing to rasterize a surface that cannot be encoded.");
+  }
   const rasterized = await rasterizeSurfacePngTiles(colorCanvas, heightCanvas, {
     tileWidth: options.tileWidth, tileHeight: options.tileHeight, maxTilePixels: options.maxTilePixels,
     signal: options.signal

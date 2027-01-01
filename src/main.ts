@@ -229,6 +229,7 @@ const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
 const STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M=Math.max(...allPlanets.filter(body=>body.parentId==="sun").map(body=>body.aM*(1+body.e)+(soiById.get(body.id)?.soiRadiusM??0)))*1.05;
 let lastBackgroundRasterizationCheck=0;
 let backgroundRasterizationBusy=false;
+let backgroundRasterizationStorageAvailable=true;
 let backgroundRasterizationController:AbortController|null=null;
 let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
@@ -729,6 +730,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         }
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const tiles=await encodeRasterizedKtx2Surface(rasterized.tiles,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
+        for(const tile of rasterized.tiles){tile.colorPng=new Uint8Array();tile.heightPng=new Uint8Array();}
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const encodedBytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
         console.info(`[Astral] Basis encoding complete: ${selected.body.id} · atlas ${selected.resolution}×${Math.floor(selected.resolution/2)} · ${tiles.length} KTX2 tiles · ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
@@ -817,7 +819,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
 }
 /** Rasterize one not-yet-prepared heliocentric planet at a time. No Basis workers or GPU uploads run here. */
 function requestBackgroundSurfaceRasterization(now:number):void{
-  if(backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
+  if(!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
   lastBackgroundRasterizationCheck=now;
   const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
   if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
@@ -835,6 +837,11 @@ function requestBackgroundSurfaceRasterization(now:number):void{
   });
   backgroundRasterizationBusy=true;
   backgroundRasterizationTask=(async()=>{
+    if(!await surfaceCache.isPersistentStorageAvailable()){
+      backgroundRasterizationStorageAvailable=false;
+      console.warn("[Astral] IndexedDB is unavailable; background raster prefetch disabled. Priority on-demand generation remains available.");
+      return;
+    }
     for(const body of ordered){
       if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
       if(await surfaceCache.hasPersistentRasterized(body.id))continue;
@@ -856,7 +863,8 @@ function requestBackgroundSurfaceRasterization(now:number):void{
         const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
         const persisted=await surfaceCache.persistRasterized(body.id,resolution,tiles);
         if(!persisted){
-          console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable; no Basis encoding was started.`);
+          backgroundRasterizationStorageAvailable=false;
+          console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable or over quota; background prefetch disabled for this session and no Basis encoding was started.`);
           return;
         }
         console.info(`[Astral] Background raster cache committed: ${body.id} · ${resolution}px · four PNG tiles · ${(bytes/1048576).toFixed(1)} MiB. Waiting for entry into its own Laplace SOI before Basis encoding.`);
@@ -869,7 +877,9 @@ function requestBackgroundSurfaceRasterization(now:number):void{
         if(backgroundRasterizationController===controller)backgroundRasterizationController=null;
       }
     }
-  })().finally(()=>{
+  })().catch(error=>{
+    console.error("[Astral] Background raster queue failed before a tile was committed.",error);
+  }).finally(()=>{
     backgroundRasterizationBusy=false;
     backgroundRasterizationTask=null;
   });

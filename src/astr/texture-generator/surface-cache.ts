@@ -205,6 +205,11 @@ export class CompressedSurfaceCache {
     });
   }
 
+  /** Whether the browser exposes a writable persistent surface database. */
+  async isPersistentStorageAvailable():Promise<boolean>{
+    return (await this.openPersistentDatabase())!==null;
+  }
+
   /** Check for a completed durable KTX2 result without loading its tile payloads. */
   async hasPersistentKtx2(id:string):Promise<boolean>{
     const database=await this.openPersistentDatabase();

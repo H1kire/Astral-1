@@ -135,8 +135,7 @@ describe("Basis Universal surface tile encoding", () => {
     expect(canvases).toHaveLength(2);
     expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
     expect(canvases[1]).toMatchObject({ width: 0, height: 0 });
-    expect(instances).toHaveLength(2);
-    expect(instances.every(worker => worker.terminated)).toBe(true);
+    expect(instances).toHaveLength(0);
   });
 
   it("terminates the encoder worker when generation is canceled during Basis encoding", async () => {
