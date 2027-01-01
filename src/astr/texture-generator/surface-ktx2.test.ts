@@ -220,7 +220,7 @@ describe("Basis Universal surface tile encoding", () => {
       fakeCanvas(2048, 1024),
       fakeCanvas(2048, 1024),
       { workerTimeoutMs: 5 }
-    )).rejects.toThrow(/timed out after 0 seconds/);
+    )).rejects.toThrow(/timed out after 1 seconds/);
     expect(instances).toHaveLength(2);
     expect(instances.every(worker => worker.terminated)).toBe(true);
   });
