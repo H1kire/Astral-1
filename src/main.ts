@@ -11,6 +11,7 @@ import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streamin
 import { rankSurfaceCandidates, SurfaceStreamingTaskController } from "./astr/texture-generator/surface-streaming-scheduler";
 import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
 import { loadAstralGameState, saveAstralGameState } from "./astr/game-state";
+import { prepareStarSystemSurfaces } from "./astr/texture-generator/star-system-preparation";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -24,6 +25,9 @@ const status=document.querySelector<HTMLElement>("#scene-status")!;
 const textureUpgradeStatus=document.createElement("span");
 textureUpgradeStatus.className="texture-upgrade-status";
 textureUpgradeStatus.textContent="SURFACE: WAITING";
+const localSaveStatus=document.createElement("span");
+localSaveStatus.className="local-save-status";
+localSaveStatus.textContent="LOCAL SAVE · READY";
 const focusAssetStatus=document.createElement("span");
 focusAssetStatus.className="focus-asset-status";
 focusAssetStatus.textContent="FOCUS: NONE · NO BODY SELECTED";
@@ -567,7 +571,12 @@ async function start():Promise<void>{
   startProgress.textContent="Подготовка графического движка и ресурсов сцены";
   status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ</span>';
   try{
-    startProgress.textContent="Подготовка поверхностей планет (быстрая загрузка текстур)";
+    startProgress.textContent="Подготовка локального хранилища Солнечной системы";
+    const preparation=await prepareStarSystemSurfaces([...allPlanets,...SATELLITES],STAR_SYSTEM_ID,surfaceCache,progress=>{
+      startProgress.textContent="РАСТЕРИЗАЦИЯ "+progress.bodyName.toUpperCase()+" · "+progress.percent+"% · ОБЪЕКТ "+progress.bodyIndex+"/"+progress.bodyCount+" · ГОТОВО "+progress.completedBodies;
+    });
+    console.info("[Astral] Pre-game surface preparation complete: "+preparation.completedBodies+" bodies; "+preparation.reusedBodies+" reused from IndexedDB.");
+    startProgress.textContent="Подготовка базовых поверхностей 3D-сцены";
     await initializeSceneAssets();
     if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
     startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
@@ -579,6 +588,7 @@ async function start():Promise<void>{
     status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> THREE.JS · '+backendLabel+(lodEnabled?" · STREAMED LOD":" · BASE SURFACE")+'</span>';
     status.append(textureUpgradeStatus);
     status.append(focusAssetStatus);
+    status.append(localSaveStatus);
     for(const [id,visual] of [...planetVisuals.entries(),...satelliteVisuals.entries()])monitorSurfaceFirstRender(visual.mesh,id,256);
     if(lodDebugEnabled)lodDebugOverlay.textContent=[
       "ASTR RENDER DIAGNOSTICS",
@@ -586,6 +596,7 @@ async function start():Promise<void>{
       "Surface: "+(unlitSurfaceDebug?"UNLIT / MAP ONLY":"LIT / STANDARD"),
       "Streamed LOD: "+(lodEnabled?"ON":"OFF (base sphere)")
     ].join("\n");
+    await restoreSavedGameState();
     requestAnimationFrame(update);
     startScreen.hidden=true;
     textureUpgradeStatus.textContent="SURFACE: WAITING FOR BODY IN VIEW + SOI";
