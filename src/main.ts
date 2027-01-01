@@ -371,7 +371,20 @@ function update(now:number):void {
   sunMesh.position.copy(origin).multiplyScalar(-1);
   const cp=Math.cos(pitch);
   camera.position.set(distance*cp*Math.sin(yaw),distance*Math.sin(pitch),distance*cp*Math.cos(yaw));
-  camera.near=Math.max(1e-12,Math.min(1e-5,distance*.00001));camera.far=Math.max(100,distance*5+50);camera.updateProjectionMatrix();camera.lookAt(0,0,0);
+  // A focused moon still renders its parent planet and the full local moon system.
+  // Keep the depth buffer local to that system instead of spanning 100 AU: the
+  // enormous near/far ratio causes precision loss and z-fighting on distant planet surfaces.
+  const depthFocusedSatellite=focusId?SATELLITES.find(body=>body.id===focusId):undefined;
+  const depthPrimaryId=depthFocusedSatellite?.parentId??(focusId&&parentById.has(focusId)?focusId:null);
+  const depthPrimary=depthPrimaryId?parentById.get(depthPrimaryId):undefined;
+  const depthPrimaryVisual=depthPrimaryId?planetVisuals.get(depthPrimaryId):undefined;
+  const depthSystemRadiusAU=depthPrimaryId?SATELLITES.filter(body=>body.parentId===depthPrimaryId).reduce((maximum,body)=>Math.max(maximum,body.aM*(1+body.e)/AU),0):0;
+  const depthPrimaryDistanceAU=depthPrimaryVisual?camera.position.distanceTo(depthPrimaryVisual.mesh.position):0;
+  camera.near=Math.max(1e-9,Math.min(1e-5,distance*.02));
+  camera.far=depthPrimary&&depthPrimaryVisual
+    ?Math.max(camera.near*10000,distance*8,depthPrimaryDistanceAU+depthSystemRadiusAU*1.6+(depthPrimary.radiusM/AU)*4)
+    :Math.max(100,distance*5+50);
+  camera.updateProjectionMatrix();camera.lookAt(0,0,0);
   if(!unlitSurfaceDebug){void upgradeVisibleSOISurface(now);}
   // The active high-detail render domain is the nearest star-orbiting planet's
   // Laplace SOI. All its satellites and ring systems share the same GPU residency.
