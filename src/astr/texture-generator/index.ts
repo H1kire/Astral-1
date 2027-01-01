@@ -810,6 +810,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let heightTexture: THREE.CanvasTexture | null = null;
   try {
   const rasterStartedAt = performance.now();
+  const rasterStartRow = startRow;
   let workerCompleted = false;
   if (typeof Worker !== "undefined" && typeof OffscreenCanvas !== "undefined") {
     try {
@@ -859,7 +860,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   }
 
   const rasterDurationMs = performance.now() - rasterStartedAt;
-  const rasterMegapixels = (width * (height - startRow)) / 1_000_000;
+  const rasterMegapixels = (width * (height - rasterStartRow)) / 1_000_000;
   console.info("[Astral] Surface raster compute: " + normalizedBodyId + " · " + workingSize + "px · " + rasterMegapixels.toFixed(2) + " MP · " + (rasterDurationMs / 1000).toFixed(2) + " s · " + (rasterMegapixels / Math.max(0.001, rasterDurationMs / 1000)).toFixed(2) + " MP/s.");
   let colorCanvas = workingCanvas;
   if (workingSize !== width) {

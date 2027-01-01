@@ -43,7 +43,8 @@ async function generate(request: RasterRequest): Promise<void> {
       const sampleLatitude = Math.asin(Math.max(-1, Math.min(1, sinLat)));
       for (let x = 0; x < width; x++) {
         const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x]);
-        const raw = applyAtmosphericAlbedo(sample.color, normalizedBodyId);
+        const clamped: [number, number, number] = [clamp01(sample.color[0]), clamp01(sample.color[1]), clamp01(sample.color[2])];
+        const raw = applyAtmosphericAlbedo(clamped, normalizedBodyId);
         const index = (localY * width + x) * 4;
         color[index] = Math.round(clamp01(raw[0]) * 255);
         color[index + 1] = Math.round(clamp01(raw[1]) * 255);
