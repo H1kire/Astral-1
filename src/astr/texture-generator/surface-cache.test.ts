@@ -64,7 +64,8 @@ describe("compressed planetary surface cache", () => {
     await expect(cache.restore("earth", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(decode).toHaveBeenCalledTimes(1);
     expect(firstBitmap.close).toHaveBeenCalledTimes(1);
-    expect(cache.decodedSizeBytes).toBe(0);
+    // The original canvas backing stores remain tracked; the aborted bitmap was never registered.
+    expect(cache.decodedSizeBytes).toBe(32);
   });
 
   it("stores and restores KTX2 tiles under the shared compressed RAM budget", async () => {
