@@ -117,15 +117,17 @@ describe("KTX2 surface resource lifecycle", () => {
 describe("KTX2 replacement lifecycle", () => {
   it("replaces an active surface atomically and restores the canonical fallback", async () => {
     const parsed: THREE.CompressedTexture[] = [];
-    loaderState.parse.mockImplementation((
-      _buffer: ArrayBuffer,
-      onLoad: (texture: THREE.CompressedTexture) => void
-    ) => {
-      const texture = new THREE.CompressedTexture([], 4, 4);
-      vi.spyOn(texture, "dispose");
-      parsed.push(texture);
-      onLoad(texture);
-    });
+    for (let index = 0; index < 16; index++) {
+      loaderState.parse.mockImplementationOnce((
+        _buffer: ArrayBuffer,
+        onLoad: (texture: THREE.CompressedTexture) => void
+      ) => {
+        const texture = new THREE.CompressedTexture([], 4, 4);
+        vi.spyOn(texture, "dispose");
+        parsed.push(texture);
+        onLoad(texture);
+      });
+    }
 
     const renderer = new Ktx2PlanetSurfaceRenderer("/basis/");
     renderer.initialize({} as THREE.WebGLRenderer);
