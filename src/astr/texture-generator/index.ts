@@ -124,6 +124,60 @@ function sphericalPatch(dx:number,dy:number,dz:number,cx:number,cy:number,cz:num
   return smooth(THREE.MathUtils.clamp((dot-threshold)*softness,0,1));
 }
 
+type SurfaceArchetype = {
+  macroContrast: number;
+  detailContrast: number;
+  impactScale: number;
+  impactVisibility: number;
+  tectonicActivity: number;
+  volatileActivity: number;
+};
+
+/**
+ * Procedural reference library distilled from Solar-System surface families:
+ * Earth-like ocean/continents, Mars-like dusty basalt, ancient airless rock,
+ * young fractured ice, old cratered ice, cryovolcanic moons and giant atmospheres.
+ * PSFE bodies select a family profile, then receive deterministic seed variation.
+ */
+const SOL_REFERENCE_ARCHETYPES: Record<string, Partial<SurfaceArchetype>> = {
+  earth: { macroContrast: 1.18, detailContrast: 0.92, impactScale: 0.35, impactVisibility: 0.12, tectonicActivity: 1.25, volatileActivity: 0.85 },
+  mars: { macroContrast: 1.24, detailContrast: 1.12, impactScale: 1.18, impactVisibility: 0.88, tectonicActivity: 0.42, volatileActivity: 0.16 },
+  mercury: { macroContrast: 0.9, detailContrast: 0.82, impactScale: 1.3, impactVisibility: 1.22, tectonicActivity: 0.12, volatileActivity: 0.02 },
+  moon: { macroContrast: 1.12, detailContrast: 0.9, impactScale: 1.35, impactVisibility: 1.25, tectonicActivity: 0.08, volatileActivity: 0.02 },
+  io: { macroContrast: 1.05, detailContrast: 1.28, impactScale: 0.48, impactVisibility: 0.22, tectonicActivity: 1.55, volatileActivity: 0.08 },
+  europa: { macroContrast: 0.74, detailContrast: 1.2, impactScale: 0.58, impactVisibility: 0.34, tectonicActivity: 1.38, volatileActivity: 1.25 },
+  ganymede: { macroContrast: 1.08, detailContrast: 1.04, impactScale: 0.98, impactVisibility: 0.72, tectonicActivity: 0.72, volatileActivity: 0.72 },
+  callisto: { macroContrast: 0.92, detailContrast: 0.78, impactScale: 1.42, impactVisibility: 1.28, tectonicActivity: 0.08, volatileActivity: 0.2 },
+  enceladus: { macroContrast: 0.68, detailContrast: 1.3, impactScale: 0.36, impactVisibility: 0.16, tectonicActivity: 1.62, volatileActivity: 1.5 },
+  titan: { macroContrast: 1.22, detailContrast: 1.1, impactScale: 0.62, impactVisibility: 0.3, tectonicActivity: 0.62, volatileActivity: 1.55 },
+  triton: { macroContrast: 0.88, detailContrast: 0.98, impactScale: 0.64, impactVisibility: 0.4, tectonicActivity: 0.9, volatileActivity: 1.42 },
+  jupiter: { macroContrast: 1.15, detailContrast: 1.25, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.3, volatileActivity: 0.45 },
+  saturn: { macroContrast: 0.88, detailContrast: 1.12, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.22, volatileActivity: 0.38 },
+  uranus: { macroContrast: 0.72, detailContrast: 0.86, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.18, volatileActivity: 0.62 },
+  neptune: { macroContrast: 1.08, detailContrast: 1.18, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.32, volatileActivity: 0.74 }
+};
+
+function resolveSurfaceArchetype(family: SurfaceFamily, bodyId: string, seed: number): SurfaceArchetype {
+  const defaults: Record<SurfaceFamily, SurfaceArchetype> = {
+    rocky: { macroContrast: 1, detailContrast: 1, impactScale: 1, impactVisibility: 0.9, tectonicActivity: 0.45, volatileActivity: 0.08 },
+    icy: { macroContrast: 0.92, detailContrast: 1.08, impactScale: 0.88, impactVisibility: 0.72, tectonicActivity: 0.62, volatileActivity: 0.82 },
+    oceanic: { macroContrast: 1.08, detailContrast: 0.94, impactScale: 0.3, impactVisibility: 0.12, tectonicActivity: 1.1, volatileActivity: 0.92 },
+    "gas-giant": { macroContrast: 1.05, detailContrast: 1.12, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.2, volatileActivity: 0.45 },
+    "ice-giant": { macroContrast: 0.9, detailContrast: 1.04, impactScale: 0, impactVisibility: 0, tectonicActivity: 0.16, volatileActivity: 0.7 }
+  };
+  const profile = { ...defaults[family], ...SOL_REFERENCE_ARCHETYPES[bodyId] };
+  const variation = (noise3(seed * 0.000013, seed * 0.000021, seed * 0.000031, seed ^ 0x5f3759df) + 1) * 0.5;
+  const signed = variation * 2 - 1;
+  return {
+    macroContrast: profile.macroContrast * (1 + signed * 0.12),
+    detailContrast: profile.detailContrast * (1 - signed * 0.16),
+    impactScale: profile.impactScale * (1 + signed * 0.18),
+    impactVisibility: profile.impactVisibility * (1 + signed * 0.2),
+    tectonicActivity: profile.tectonicActivity * (1 + signed * 0.22),
+    volatileActivity: profile.volatileActivity * (1 - signed * 0.18)
+  };
+}
+
 export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiusM">): SurfaceFamily {
   const id = body.id.toLowerCase();
   if (GAS_IDS.has(id)) return "gas-giant";
@@ -277,7 +331,11 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   // Reuse the shared warped 3D octave fields so satellite-specific geology adds
   // only one crater field per pixel; the 4K/8K raster path stays computationally bounded.
   const gx = wx, gy = wy, gz = wz;
-  const geologyBroad = broad, geologyMedium = medium, geologyFine = fine;
+  const archetype = resolveSurfaceArchetype(family, id, seed);
+  const archetypeVariation = noise3(dx * 4.1, dy * 4.1, dz * 4.1, seed + 1877);
+  const geologyBroad = broad * archetype.macroContrast + archetypeVariation * archetype.tectonicActivity * 0.12;
+  const geologyMedium = medium * archetype.detailContrast;
+  const geologyFine = fine * (0.9 + archetype.detailContrast * 0.1);
   const hasSatelliteGeology = SATELLITE_GEOLOGY_IDS.has(id) || family === "rocky" || family === "icy";
   // Impact populations follow a broad size distribution instead of one
   // repeated cellular frequency. Two independently seeded scales provide
@@ -287,17 +345,17 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   const basinImpact = hasSatelliteGeology ? cellularCrater3(gx * 1.9, gy * 1.9, gz * 1.9, seed + 1637) : null;
   const largeImpact = hasSatelliteGeology ? cellularCrater3(gx * 5.2, gy * 5.2, gz * 5.2, seed + 1649) : null;
   const smallImpact = hasSatelliteGeology ? cellularCrater3(gx * 13.8, gy * 13.8, gz * 13.8, seed + 1663) : null;
-  const basinRadius = basinImpact ? 0.24 + basinImpact.variation * 0.42 : 0;
-  const largeImpactRadius = largeImpact ? 0.13 + largeImpact.variation * 0.30 : 0;
-  const smallImpactRadius = smallImpact ? 0.075 + smallImpact.variation * 0.20 : 0;
+  const basinRadius = basinImpact ? (0.24 + basinImpact.variation * 0.42) * archetype.impactScale : 0;
+  const largeImpactRadius = largeImpact ? (0.13 + largeImpact.variation * 0.30) * archetype.impactScale : 0;
+  const smallImpactRadius = smallImpact ? (0.075 + smallImpact.variation * 0.20) * archetype.impactScale : 0;
   const basinRim = basinImpact ? Math.exp(-Math.pow((basinImpact.distance - basinRadius) / (basinRadius * 0.18), 2)) * 0.72 : 0;
   const largeImpactRim = largeImpact ? Math.exp(-Math.pow((largeImpact.distance - largeImpactRadius) / (largeImpactRadius * 0.16), 2)) * 0.78 : 0;
   const smallImpactRim = smallImpact ? Math.exp(-Math.pow((smallImpact.distance - smallImpactRadius) / (smallImpactRadius * 0.15), 2)) * 0.28 : 0;
-  const craterRim = Math.max(basinRim, largeImpactRim, smallImpactRim);
+  const craterRim = Math.max(basinRim, largeImpactRim, smallImpactRim) * archetype.impactVisibility;
   const craterBasin = Math.max(
     basinImpact ? smooth(THREE.MathUtils.clamp((basinRadius * 0.72 - basinImpact.distance) * 4.4, 0, 1)) : 0,
-    largeImpact ? smooth(THREE.MathUtils.clamp((largeImpactRadius * 0.70 - largeImpact.distance) * 5.2, 0, 1)) * 0.62 : 0,
-    smallImpact ? smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.68 - smallImpact.distance) * 6.0, 0, 1)) * 0.22 : 0
+    largeImpact ? smooth(THREE.MathUtils.clamp((largeImpactRadius * 0.70 - largeImpact.distance) * 5.2, 0, 1)) * 0.62 * archetype.impactVisibility : 0,
+    smallImpact ? smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.68 - smallImpact.distance) * 6.0, 0, 1)) * 0.22 * archetype.impactVisibility : 0
   );
   const craterField = Math.max(
     basinImpact ? (1 - THREE.MathUtils.clamp(basinImpact.distance / Math.max(1e-6, basinRadius), 0, 1)) * 0.78 : 0,
