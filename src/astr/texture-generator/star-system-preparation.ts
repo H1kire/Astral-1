@@ -66,6 +66,12 @@ export async function prepareStarSystemSurfaces(
     completedBodies++;
     console.info("[Astral] Pre-game raster cache committed: " + body.id + " · " + resolution + "px · " + (bytes / 1048576).toFixed(1) + " MiB.");
   }
+  for(const body of ordered){
+    const cacheId=systemId+":"+body.id;
+    if(!await cache.hasPersistentKtx2(cacheId)&&!await cache.hasPersistentRasterized(cacheId)){
+      throw new Error("Browser storage quota is too small to retain every prepared surface. Missing: "+body.name+".");
+    }
+  }
   console.info("[Astral] Star system " + systemId + " rasterization ready: " + completedBodies + "/" + ordered.length + "; reused " + reusedBodies + " local caches.");
   return { completedBodies, reusedBodies };
 }
