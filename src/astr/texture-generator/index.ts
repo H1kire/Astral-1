@@ -815,7 +815,7 @@ function makeCanvasTexture(canvas: HTMLCanvasElement, colorData: boolean): THREE
   return texture;
 }
 
-function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number, size: number): THREE.CanvasTexture {
+function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number, size: number, passport?: SurfacePassport | null): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = Math.max(2, Math.floor(size / 2));
@@ -829,7 +829,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
       const longitude = equirectangularLongitudeAt(x, canvas.width);
-      const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const sample = applySurfacePassportColor(sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, false, latitude, longitude, passport), passport);
       const albedo=compressSurfaceAlbedo(sample.color);
       const index = (y * canvas.width + x) * 4;
       image.data[index] = Math.round(albedo[0] * 255);
@@ -1237,7 +1237,7 @@ export function generatePlanetTexture(
     position.needsUpdate = true;
     geometry.computeVertexNormals();
   }
-  const texture = makeSurfaceTexture(family, body.id, seed, size);
+  const texture = makeSurfaceTexture(family, body.id, seed, size, body.surfacePassport);
   const material = new THREE.MeshStandardMaterial({
     map: texture,
     // Keep albedo slightly restrained; surface color must not self-illuminate.
