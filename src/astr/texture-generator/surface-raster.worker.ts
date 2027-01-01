@@ -2,7 +2,7 @@ import { sampleSurface, classifySurface } from "./index";
 import { applyAtmosphericAlbedo } from "../scene/planetary-atmosphere";
 import { equirectangularLatitudeAt, equirectangularLongitudeAt } from "./surface-raster-coordinates";
 
-type RasterRequest = { type: "generate"; id: number; body: { id: string; massKg: number; radiusM: number }; resolution: number; seedNamespace: string; startRow: number; chunkRows: number };
+type RasterRequest = { type: "generate"; id: number; body: { id: string; massKg: number; radiusM: number; surfacePassport?: SurfacePassport | null }; resolution: number; seedNamespace: string; startRow: number; chunkRows: number };
 type RasterAck = { type: "ack"; id: number };
 type RasterMessage = RasterRequest | RasterAck;
 type RasterWorkerScope = { onmessage: ((event: MessageEvent<RasterMessage>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void };
@@ -43,7 +43,7 @@ async function generate(request: RasterRequest): Promise<void> {
       const sinLat = Math.sin(latitude);
       const sampleLatitude = latitude;
       for (let x = 0; x < width; x++) {
-        const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x]);
+        const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x], message.body.surfacePassport);
         const clamped: [number, number, number] = [clamp01(sample.color[0]), clamp01(sample.color[1]), clamp01(sample.color[2])];
         const raw = applyAtmosphericAlbedo(clamped, normalizedBodyId);
         const index = (localY * width + x) * 4;
