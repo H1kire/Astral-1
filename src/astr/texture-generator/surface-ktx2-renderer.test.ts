@@ -245,6 +245,12 @@ describe("KTX2 replacement lifecycle", () => {
 
     expect(mesh.geometry).toBe(secondGeometry);
     expect(mesh.material).toBe(secondMaterials);
+    for (const material of secondMaterials as THREE.MeshStandardMaterial[]) {
+      expect(material.color.r).toBeCloseTo(0.88, 6);
+      expect(material.color.g).toBeCloseTo(0.88, 6);
+      expect(material.color.b).toBeCloseTo(0.88, 6);
+      expect(material.emissiveMap).toBeNull();
+    }
     expect(firstGeometryDispose).toHaveBeenCalledTimes(1);
     for (const dispose of firstMaterialDisposes) expect(dispose).toHaveBeenCalledTimes(1);
     for (const dispose of firstTextureDisposes) expect(dispose).toHaveBeenCalledTimes(1);

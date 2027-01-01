@@ -457,7 +457,7 @@ export async function upgradePlanetTexture(mesh: THREE.Mesh, body: OrbitalBody, 
   mesh.userData.highSurfaceHeightMap = detailed.height;
   material.map = detailed.color;
   if (material instanceof THREE.MeshStandardMaterial) {
-    material.emissiveMap = detailed.color;
+    material.emissiveMap = null;
     material.bumpMap = detailed.height;
     material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
   }
@@ -493,7 +493,7 @@ export async function restorePlanetTexture(
   mesh.userData.highSurfaceHeightMap = cached.height;
   material.map = cached.color;
   if (material instanceof THREE.MeshStandardMaterial) {
-    material.emissiveMap = cached.color;
+    material.emissiveMap = null;
     material.bumpMap = cached.height;
     material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
   }
@@ -517,7 +517,7 @@ export function downgradePlanetTexture(mesh: THREE.Mesh, bodyId: string, cache: 
   if (!baseMap || !highColor) return false;
   material.map = baseMap;
   if (material instanceof THREE.MeshStandardMaterial) {
-    material.emissiveMap = baseMap;
+    material.emissiveMap = null;
     material.bumpMap = (mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined) ?? null;
   }
   material.needsUpdate = true;
@@ -560,12 +560,8 @@ export function generatePlanetTexture(
   const texture = makeSurfaceTexture(family, body.id, seed, size);
   const material = new THREE.MeshStandardMaterial({
     map: texture,
-    // A restrained self-lit albedo floor keeps procedural surface detail visible
-    // even when the AU-scale direct-light path is temporarily underpowered.
-    emissive: 0xffffff,
-    emissiveMap: texture,
-    emissiveIntensity: 0.015,
-    color: 0xffffff,
+    // Keep albedo slightly restrained; surface color must not self-illuminate.
+    color: 0xeeeeee,
     roughness: gas ? 0.94 : family === "icy" ? 0.78 : 0.9,
     metalness: 0,
   });

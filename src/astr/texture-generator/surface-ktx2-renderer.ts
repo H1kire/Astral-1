@@ -245,9 +245,12 @@ export class Ktx2PlanetSurfaceRenderer {
       }
       const baseMap = mesh.userData.baseSurfaceMap as THREE.Texture | undefined;
       const baseBumpMap = mesh.userData.baseSurfaceBumpMap as THREE.Texture | null | undefined;
+      // Apply a modest albedo gain consistently to fallback and streamed KTX2
+      // materials. This tones down surface contrast without changing scene lights.
+      original.color.setRGB(0.88, 0.88, 0.88);
+      original.emissiveMap = null;
       if (baseMap) {
         original.map = baseMap;
-        original.emissiveMap = baseMap;
         original.bumpMap = baseBumpMap ?? null;
       }
       let uploadedTiles = 0;
