@@ -65,6 +65,17 @@ describe("procedural surface family classification", () => {
   });
 });
 
+describe("impact crater continuity", () => {
+  it("does not create a height discontinuity when a crater sample crosses a lattice boundary", () => {
+    const epsilon = 1e-6;
+    const y = 0.37;
+    const z = Math.sqrt(1 - y * y - epsilon * epsilon);
+    const left = sampleSurface("rocky", "moon", -epsilon, y, z, 0x5a17, true);
+    const right = sampleSurface("rocky", "moon", epsilon, y, z, 0x5a17, true);
+    expect(Math.abs(left.height - right.height)).toBeLessThan(0.01);
+  });
+});
+
 describe("surface sampling lookup equivalence", () => {
   it("preserves canonical samples when latitude and longitude are precomputed", () => {
     const dx = 0.23, dy = 0.4, dz = 0.87;
