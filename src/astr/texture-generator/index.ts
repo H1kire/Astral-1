@@ -136,7 +136,21 @@ function compressSurfaceAlbedo(color:RGB):[number,number,number]{
   return [0,1,2].map(channel=>THREE.MathUtils.clamp(pivot+(color[channel]-pivot)*contrast,0,1)) as [number,number,number];
 }
 
-export function surfaceBumpScale(body: Pick<OrbitalBody, "id" | "massKg">): number {\n  const id = body.id.toLowerCase();\n  const profile: Record<string, number> = {\n    earth: 0.0014, mars: 0.0022, mercury: 0.002, venus: 0.00035,\n    moon: 0.0025, phobos: 0.005, deimos: 0.004, io: 0.0028,\n    europa: 0.0008, ganymede: 0.0011, callisto: 0.0015, titan: 0.00065,\n    enceladus: 0.001, triton: 0.0012, pluto: 0.0012,\n    jupiter: 0.00035, saturn: 0.0003, uranus: 0.00025, neptune: 0.0003,\n    miranda: 0.0018, ariel: 0.0012, umbriel: 0.0013, titania: 0.001,\n    oberon: 0.0011, rhea: 0.0012, dione: 0.0011, tethys: 0.0013, iapetus: 0.0015\n  };\n  return profile[id] ?? (body.massKg > 8e25 ? 0.0005 : 0.0014);\n}\n\nfunction mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
+export function surfaceBumpScale(body: Pick<OrbitalBody, "id" | "massKg">): number {
+  const id = body.id.toLowerCase();
+  const profile: Record<string, number> = {
+    earth: 0.0014, mars: 0.0022, mercury: 0.002, venus: 0.00035,
+    moon: 0.0025, phobos: 0.005, deimos: 0.004, io: 0.0028,
+    europa: 0.0008, ganymede: 0.0011, callisto: 0.0015, titan: 0.00065,
+    enceladus: 0.001, triton: 0.0012, pluto: 0.0012,
+    jupiter: 0.00035, saturn: 0.0003, uranus: 0.00025, neptune: 0.0003,
+    miranda: 0.0018, ariel: 0.0012, umbriel: 0.0013, titania: 0.001,
+    oberon: 0.0011, rhea: 0.0012, dione: 0.0011, tethys: 0.0013, iapetus: 0.0015
+  };
+  return profile[id] ?? (body.massKg > 8e25 ? 0.0005 : 0.0014);
+}
+
+function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
   const t = THREE.MathUtils.clamp(amount, 0, 1);
   return [
     THREE.MathUtils.lerp(a[0], b[0], t),
