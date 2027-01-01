@@ -32,7 +32,7 @@ export async function prepareStarSystemSurfaces(
     const body = ordered[index];
     const resolution = body.id === "earth" || body.id === "mars" ? 8192 : 4096;
     const cacheId = systemId + ":" + body.id;
-    if (await cache.hasPersistentKtx2(cacheId) || await cache.hasPersistentRasterized(cacheId)) {
+    if (await cache.hasPersistentSurface(cacheId)) {
       completedBodies++;
       reusedBodies++;
       onProgress({ bodyId: body.id, bodyName: body.name, bodyIndex: index + 1, bodyCount: ordered.length, resolution, percent: 100, completedBodies, reusedBodies });
@@ -69,7 +69,7 @@ export async function prepareStarSystemSurfaces(
   }
   for(const body of ordered){
     const cacheId=systemId+":"+body.id;
-    if(!await cache.hasPersistentKtx2(cacheId)&&!await cache.hasPersistentRasterized(cacheId)){
+    if(!await cache.hasPersistentSurface(cacheId)){
       throw new Error("Browser storage quota is too small to retain every prepared surface. Missing: "+body.name+".");
     }
   }

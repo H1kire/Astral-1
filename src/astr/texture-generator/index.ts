@@ -252,7 +252,7 @@ function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
 
 export interface SurfaceSample { color: [number, number, number]; height: number; }
 
-export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false): SurfaceSample {
+export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false, latitudeHint?: number, longitudeHint?: number): SurfaceSample {
   const warp = noise3(dx * 1.7, dy * 1.7, dz * 1.7, seed + 17);
   const wx = dx + warp * 0.12, wy = dy + warp * 0.12, wz = dz + warp * 0.12;
   const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
@@ -264,8 +264,8 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
   const micro = highResolutionDetail ? noise3(dx * 180, dy * 180, dz * 180, seed + 233) : 0;
   const ultraFine = highResolutionDetail ? noise3(dx * 420, dy * 420, dz * 420, seed + 317) : 0;
   const sinLat = dy;
-  const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
-  const longitude = Math.atan2(dz, dx);
+  const latitude = latitudeHint ?? Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
+  const longitude = longitudeHint ?? Math.atan2(dz, dx);
   const id = bodyId;
   // Reuse the shared warped 3D octave fields so satellite-specific geology adds
   // only one crater field per pixel; the 4K/8K raster path stays computationally bounded.
@@ -509,7 +509,6 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const bandMix = smooth(THREE.MathUtils.clamp(0.5 + latitudeBand * 0.48, 0, 1));
     let color = mixColor(darkBands, ochreBands, bandMix);
     color = mixColor(color, lightBands, smooth(THREE.MathUtils.clamp(0.46 + latitudeBand * 0.42, 0, 1)) * 0.82);
-    const longitude = Math.atan2(dz, dx);
     const deltaLongitude = Math.atan2(Math.sin(longitude - 1.35), Math.cos(longitude - 1.35));
     const spotDistance = Math.sqrt((deltaLongitude * 0.9) ** 2 + ((latitude + 0.13) * 1.35) ** 2);
     const greatRedSpot = 1 - smooth(THREE.MathUtils.clamp((spotDistance - 0.075) * 9, 0, 1));
@@ -554,7 +553,6 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const darkVortex = toRgb("#102d59");
     let color = mixColor(deepBlue, blue, smooth(THREE.MathUtils.clamp(0.5 + bands * 0.5, 0, 1)));
     color = mixColor(color, cyan, smooth(THREE.MathUtils.clamp((bands - 0.34) * 2.2, 0, 1)) * 0.42);
-    const longitude = Math.atan2(dz, dx);
     const vortexDistance = Math.sqrt((Math.atan2(Math.sin(longitude - 2.1), Math.cos(longitude - 2.1)) * 0.9) ** 2 + ((latitude + 0.18) * 1.2) ** 2);
     const vortex = 1 - smooth(THREE.MathUtils.clamp((vortexDistance - 0.09) * 8, 0, 1));
     const clouds = smooth(THREE.MathUtils.clamp((fine + 0.45) * 2.2, 0, 1)) * 0.24;
@@ -572,7 +570,6 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const terrain = smooth(THREE.MathUtils.clamp(0.5 + broad * 0.52 + medium * 0.22, 0, 1));
     let color = mixColor(nitrogenIce, methaneIce, terrain * 0.62);
     color = mixColor(color, tholin, smooth(THREE.MathUtils.clamp((broad + 0.05) * 1.7, 0, 1)) * 0.58);
-    const longitude = Math.atan2(dz, dx);
     const heart = Math.exp(-((Math.atan2(Math.sin(longitude - 0.45), Math.cos(longitude - 0.45)) / 0.55) ** 2 + ((latitude + 0.08) / 0.34) ** 2));
     color = mixColor(color, brightHeart, heart * 0.82);
     const darkCthulhu = smooth(THREE.MathUtils.clamp((noise3(dx * 3.2, dy * 3.2, dz * 3.2, seed + 1301) - 0.22) * 2.8, 0, 1));
@@ -723,6 +720,16 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   // ImageData objects or two full-resolution buffers (~256 MiB combined).
   const colorRow = context.createImageData(width, 1);
   const heightRow = heightContext.createImageData(width, 1);
+  // Longitude is constant down each equirectangular column; reuse its trigonometry for every row.
+  const longitudeCos = new Float64Array(width);
+  const longitudeSin = new Float64Array(width);
+  const longitudeValues = new Float64Array(width);
+  for (let x = 0; x < width; x++) {
+    const longitude = (x / width) * Math.PI * 2;
+    longitudeValues[x] = longitude;
+    longitudeCos[x] = Math.cos(longitude);
+    longitudeSin[x] = Math.sin(longitude);
+  }
   const saveCheckpoint=async(completedRows:number):Promise<void>=>{
     if(!onPause||completedRows<=0||completedRows>=height)return;
     const [colorBlob,heightBlob]=await Promise.all([
@@ -743,14 +750,15 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   let colorTexture: THREE.CanvasTexture | null = null;
   let heightTexture: THREE.CanvasTexture | null = null;
   try {
-  let sliceStartedAt = performance.now();
+  const rasterStartedAt = performance.now();
+  let sliceStartedAt = rasterStartedAt;
   for (let y = startRow; y < height; y++) {
     if (signal?.aborted) { await saveCheckpoint(y); throw new DOMException("Surface generation paused.", "AbortError"); }
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
-      const longitude = (x / width) * Math.PI * 2;
-      const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
+      const longitude = longitudeValues[x];
+      const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, workingSize >= 1024, latitude, longitude);
       const rawAlbedo=compressSurfaceAlbedo(sample.color);
       const albedo=workingSize>=1024?applyAtmosphericAlbedo(rawAlbedo,normalizedBodyId):rawAlbedo;
       const index = x * 4;
@@ -779,6 +787,9 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     }
   }
 
+  const rasterDurationMs = performance.now() - rasterStartedAt;
+  const rasterMegapixels = (width * (height - startRow)) / 1_000_000;
+  console.info("[Astral] Surface raster compute: " + normalizedBodyId + " · " + workingSize + "px · " + rasterMegapixels.toFixed(2) + " MP · " + (rasterDurationMs / 1000).toFixed(2) + " s · " + (rasterMegapixels / Math.max(0.001, rasterDurationMs / 1000)).toFixed(2) + " MP/s.");
   let colorCanvas = workingCanvas;
   if (workingSize !== width) {
     colorCanvas = document.createElement("canvas");

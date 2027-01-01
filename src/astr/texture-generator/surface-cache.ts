@@ -265,6 +265,34 @@ export class CompressedSurfaceCache {
     return {available:true,persisted,quotaBytes,usageBytes,budgetBytes};
   }
 
+  /** Check both durable surface stores in one IndexedDB transaction. */
+  async hasPersistentSurface(id:string):Promise<boolean>{
+    const database=await this.openPersistentDatabase();
+    if(!database)return false;
+    return new Promise((resolve,reject)=>{
+      const transaction=database.transaction(["surfaces","rasterized"],"readonly");
+      const ktxRequest=transaction.objectStore("surfaces").get(id);
+      const rasterRequest=transaction.objectStore("rasterized").get(id);
+      let ktxRecord:PersistentKtx2Record|undefined;
+      let rasterRecord:PersistentRasterizedRecord|undefined;
+      ktxRequest.onsuccess=()=>{ktxRecord=ktxRequest.result as PersistentKtx2Record|undefined;};
+      rasterRequest.onsuccess=()=>{rasterRecord=rasterRequest.result as PersistentRasterizedRecord|undefined;};
+      transaction.oncomplete=()=>{
+        const a=ktxRecord?.tiles?.[0];
+        const validKtx=!!ktxRecord&&ktxRecord.version===1&&ktxRecord.generatorVersion===SURFACE_GENERATOR_VERSION&&Array.isArray(ktxRecord.tiles)&&ktxRecord.tiles.length===4&&Number.isSafeInteger(ktxRecord.bytes)&&ktxRecord.bytes>0&&!!a&&a.width>0&&a.height>0&&
+          ktxRecord.tiles.every(tile=>(tile.column===0||tile.column===1)&&(tile.row===0||tile.row===1)&&tile.width===a.width&&tile.height===a.height&&tile.x===tile.column*a.width&&tile.y===tile.row*a.height&&tile.color instanceof ArrayBuffer&&tile.color.byteLength>0&&tile.heightMap instanceof ArrayBuffer&&tile.heightMap.byteLength>0)&&
+          new Set(ktxRecord.tiles.map(tile=>tile.column+":"+tile.row)).size===4;
+        const b=rasterRecord?.tiles?.[0];
+        const validRaster=!!rasterRecord&&rasterRecord.version===1&&rasterRecord.generatorVersion===SURFACE_GENERATOR_VERSION&&Number.isSafeInteger(rasterRecord.resolution)&&rasterRecord.resolution>=2&&rasterRecord.resolution%2===0&&Array.isArray(rasterRecord.tiles)&&rasterRecord.tiles.length===4&&Number.isSafeInteger(rasterRecord.bytes)&&rasterRecord.bytes>0&&!!b&&b.width>0&&b.height>0&&b.width*2===rasterRecord.resolution&&b.height*2===rasterRecord.resolution/2&&
+          rasterRecord.tiles.every(tile=>(tile.column===0||tile.column===1)&&(tile.row===0||tile.row===1)&&tile.width===b.width&&tile.height===b.height&&tile.x===tile.column*b.width&&tile.y===tile.row*b.height&&tile.colorPng instanceof ArrayBuffer&&tile.colorPng.byteLength>0&&tile.heightPng instanceof ArrayBuffer&&tile.heightPng.byteLength>0)&&
+          new Set(rasterRecord.tiles.map(tile=>tile.column+":"+tile.row)).size===4;
+        resolve(validKtx||validRaster);
+      };
+      transaction.onerror=()=>reject(transaction.error??new Error("IndexedDB combined surface lookup failed."));
+      transaction.onabort=()=>reject(transaction.error??new Error("IndexedDB combined surface lookup aborted."));
+    });
+  }
+
   /** Check for a completed durable KTX2 result without loading its tile payloads. */
   async hasPersistentKtx2(id:string):Promise<boolean>{
     const database=await this.openPersistentDatabase();
