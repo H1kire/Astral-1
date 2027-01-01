@@ -37,7 +37,6 @@ const ICE_IDS = new Set(["pluto", "europa", "ganymede", "callisto", "enceladus",
 const OCEAN_IDS = new Set(["earth"]);
 const GAS_IDS = new Set(["jupiter", "saturn"]);
 const ICE_GIANT_IDS = new Set(["uranus", "neptune"]);
-const ATMOSPHERE_IDS = new Set(["earth", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "titan"]);
 
 function hashString(value: string): number {
   let hash = 2166136261;
