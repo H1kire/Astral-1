@@ -7,7 +7,7 @@ import { restoreKtx2SurfaceBase } from "./surface-ktx2-renderer";
 export type SurfaceFamily = "rocky" | "icy" | "oceanic" | "gas-giant" | "ice-giant";
 
 export interface SurfaceGenerationProgress {
-  phase: "rasterize" | "encode" | "transcode";
+  phase: "rasterize" | "package" | "encode" | "transcode";
   completed: number;
   total: number;
   stage?: "color" | "height";
@@ -394,7 +394,10 @@ export async function rasterizeKtx2PlanetSurface(
   const colorCanvas = detailed.color.image as HTMLCanvasElement;
   const heightCanvas = detailed.height.image as HTMLCanvasElement;
   try {
-    return await rasterizeSurfacePngTiles(colorCanvas, heightCanvas, { signal });
+    return await rasterizeSurfacePngTiles(colorCanvas, heightCanvas, {
+      signal,
+      onProgress: (completed, total) => onProgress?.({ phase: "package", completed, total })
+    });
   } finally {
     detailed.color.dispose();
     detailed.height.dispose();

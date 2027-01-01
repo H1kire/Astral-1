@@ -666,7 +666,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   const reportSurfaceProgress=(phase:string,completed:number,total:number,details?:{stage?:string;state?:string;durationMs?:number;tile?:number;tilesTotal?:number})=>{
     const percent=Math.max(0,Math.min(100,Math.round(completed/Math.max(1,total)*100)));
     const bucket=Math.floor(percent/5);
-    const label=phase==="rasterize"?"RASTERIZING":phase==="encode"?"BASIS ENCODING":"KTX2 TRANSCODE";
+    const label=phase==="rasterize"?"RASTERIZING":phase==="package"?"PNG TILE PREPARATION":phase==="encode"?"BASIS ENCODING":"KTX2 TRANSCODE";
     if(phase==="encode"&&details?.stage&&details.state){
       const duration=details.durationMs===undefined?"":` · ${(details.durationMs/1000).toFixed(2)} s`;
       textureUpgradeStatus.textContent=`SURFACE ENCODING ${details.stage.toUpperCase()} · TILE ${details.tile}/${details.tilesTotal} · ${percent}%`;
@@ -856,11 +856,15 @@ function requestBackgroundSurfaceRasterization(now:number):void{
       let lastBucket=-1;
       try{
         const tiles=await rasterizeKtx2PlanetSurface(body,resolution,controller.signal,progress=>{
-          if(progress.phase!=="rasterize")return;
-          const percent=Math.round(progress.completed/Math.max(1,progress.total)*100);
-          const bucket=Math.floor(percent/10);
-          textureUpgradeStatus.textContent=`SYSTEM RASTER · ${body.id.toUpperCase()} · ${percent}%`;
-          if(bucket!==lastBucket){lastBucket=bucket;console.info(`[Astral] Background raster ${body.id}: ${percent}% (${progress.completed}/${progress.total} rows).`);}
+          if(progress.phase==="rasterize"){
+            const percent=Math.round(progress.completed/Math.max(1,progress.total)*100);
+            const bucket=Math.floor(percent/10);
+            textureUpgradeStatus.textContent=`SYSTEM RASTER · ${body.id.toUpperCase()} · ${percent}%`;
+            if(bucket!==lastBucket){lastBucket=bucket;console.info(`[Astral] Background raster ${body.id}: ${percent}% (${progress.completed}/${progress.total} rows).`);}
+          }else if(progress.phase==="package"){
+            textureUpgradeStatus.textContent=`SYSTEM PNG TILES · ${body.id.toUpperCase()} · ${progress.completed}/${progress.total}`;
+            console.info(`[Astral] Background PNG tile preparation ${body.id}: ${progress.completed}/${progress.total}.`);
+          }
         },12);
         if(controller.signal.aborted)return;
         const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
