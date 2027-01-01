@@ -762,6 +762,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     if(now-lastEligible<2200)continue;
     if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
       upgradedSurfaceIds.delete(id);
+      confirmedSurfaceResolutions.set(id,256);
       surfaceLastEligibleAt.delete(id);
       surfaceGpuBudget.remove(id);
       console.info(`[Astral] High-resolution GPU surface evicted after 2.2s outside the retention window: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 1024 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
@@ -816,6 +817,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const evicted=downgradePlanetTexture(victim.mesh,victimId,surfaceCache);
     if(evicted){
       upgradedSurfaceIds.delete(victimId);
+      confirmedSurfaceResolutions.set(victimId,256);
       console.info(`[Astral] GPU LRU eviction: ${victimId}; estimated residency ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB.`);
     }
     return evicted;
@@ -978,6 +980,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.info(`[Astral] Rolled back a late surface commit after cancellation: ${selected.body.id}.`);
       }
       upgradedSurfaceIds.delete(selected.body.id);
+      confirmedSurfaceResolutions.set(selected.body.id,256);
       surfaceGpuBudget.remove(selected.body.id);
       textureUpgradeStatus.textContent=`SURFACE CANCELED · ${selected.body.id.toUpperCase()}`;
       console.info(`[Astral] Surface work canceled cleanly: ${selected.body.id}; fallback texture retained.`);
@@ -987,6 +990,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         console.warn(`[Astral] Rolled back a failed surface commit: ${selected.body.id}.`);
       }
       upgradedSurfaceIds.delete(selected.body.id);
+      confirmedSurfaceResolutions.set(selected.body.id,256);
       surfaceGpuBudget.remove(selected.body.id);
       surfaceRetryAfter.set(selected.body.id,now+15000);
       textureUpgradeStatus.textContent=`SURFACE ERROR · ${selected.body.id.toUpperCase()}`;
