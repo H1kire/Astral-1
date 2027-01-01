@@ -295,6 +295,12 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
         smooth(THREE.MathUtils.clamp((smallImpactRadius * 0.72 - smallImpact.distance) * 6.2, 0, 1)) * 0.42
       )
     : 0;
+  // Continuous normalized impact coverage used by heavily cratered icy bodies.
+  // Keep this derived from the same seeded fields so color and relief stay aligned.
+  const craterField = Math.max(
+    largeImpact ? 1 - THREE.MathUtils.clamp(largeImpact.distance / Math.max(1e-6, largeImpactRadius), 0, 1) : 0,
+    smallImpact ? (1 - THREE.MathUtils.clamp(smallImpact.distance / Math.max(1e-6, smallImpactRadius), 0, 1)) * 0.42 : 0
+  );
 
   if (id === "earth") {
     const continent = broad * 0.78 + medium * 0.22 + micro * 0.025 + ultraFine * 0.01;
