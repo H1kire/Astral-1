@@ -224,6 +224,8 @@ let lastSurfaceUpgradeCheck=0;
 const surfaceStreamingTask=new SurfaceStreamingTaskController();
 let foregroundRasterizationOwnerId:string|null=null;
 const upgradedSurfaceIds=new Set<string>();
+// Keep a completed surface resident briefly after it leaves the strict admission window.
+const surfaceLastEligibleAt=new Map<string,number>();
 // CPU-compressed cache and estimated GPU residency have independent budgets.
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
 // This is the outer edge of the loaded heliocentric planetary domain, not a fabricated physical stellar SOI.
@@ -574,16 +576,25 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   camera.updateMatrixWorld(true);
   camera.getWorldDirection(cameraForward);
 
-  // Leave a small hysteresis margin so the surface does not flicker at the SOI boundary.
+  // A focused moon pins its primary planet in GPU memory: the primary is rendered
+  // first and remains resident while the player explores the satellite system.
+  const focusedSatellite=SATELLITES.find(entry=>entry.id===focusId);
+  const focusedParentId=focusedSatellite?.parentId??null;
   for(const id of [...upgradedSurfaceIds]){
     const body=allPlanets.find(entry=>entry.id===id)??SATELLITES.find(entry=>entry.id===id);
     const visual=planetVisuals.get(id)??satelliteVisuals.get(id);
     const soi=soiById.get(id);
     if(!body||!visual||!soi)continue;
-    const cameraDistanceM=camera.position.distanceTo(visual.mesh.position)*AU;
+    if(id===focusedParentId){
+      surfaceLastEligibleAt.set(id,now);
+      surfaceCache.touch(id);
+      surfaceGpuBudget.touch(id);
+      continue;
+    }
     const toBody=visual.mesh.position.clone().sub(camera.position);
     const distanceAU=toBody.length();
-    const alignment=distanceAU>0?cameraForward.dot(toBody.multiplyScalar(1/distanceAU)):0;
+    const distanceM=distanceAU*AU;
+    const alignment=distanceAU>0?cameraForward.dot(toBody.clone().multiplyScalar(1/distanceAU)):0;
     const minimumProjectedRadius=id==="earth"||id==="mars"?96:24;
     const projectedRadius=distanceAU>0?(body.radiusM/AU)*viewportHeight/
       (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distanceAU):0;
@@ -592,23 +603,27 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     const radiusNdcX=radiusNdcY*viewportHeight/viewportWidth;
     const onScreen=center.z>=-1&&center.z<=1&&
       Math.abs(center.x)<=1+radiusNdcX&&Math.abs(center.y)<=1+radiusNdcY;
-    const noLongerNeeded=!isSurfaceViewEligible({
-      distanceM:cameraDistanceM,
+    const stillUseful=isSurfaceViewEligible({
+      distanceM,
       soiRadiusM:soi.soiRadiusM,
       alignment,
       projectedRadius,
-      minimumProjectedRadius,
+      minimumProjectedRadius:minimumProjectedRadius*0.55,
       onScreen
-    },1.08);
-    if(noLongerNeeded){
-      if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
-        upgradedSurfaceIds.delete(id);
-        surfaceGpuBudget.remove(id);
-        console.info(`[Astral] High-resolution GPU surface evicted: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
-      }
-    }else{
+    },1.2);
+    if(stillUseful){
+      surfaceLastEligibleAt.set(id,now);
       surfaceCache.touch(id);
       surfaceGpuBudget.touch(id);
+      continue;
+    }
+    const lastEligible=surfaceLastEligibleAt.get(id)??now;
+    if(now-lastEligible<2200)continue;
+    if(downgradePlanetTexture(visual.mesh,id,surfaceCache)){
+      upgradedSurfaceIds.delete(id);
+      surfaceLastEligibleAt.delete(id);
+      surfaceGpuBudget.remove(id);
+      console.info(`[Astral] High-resolution GPU surface evicted after 2.2s outside the retention window: ${id}; estimated GPU surfaces ${(currentSurfaceGpuBytes()/1048576).toFixed(1)} MiB / 768 MiB; compressed RAM cache ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB; decoded source RAM ${(surfaceCache.decodedSizeBytes/1048576).toFixed(1)} MiB.`);
     }
   }
 
@@ -639,9 +654,10 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     candidates.push({body,mesh:visual.mesh,alignment,projectedRadius,resolution:targetResolution});
   }
   if(!candidates.length)return;
-  // Prefer the body closest to the camera's viewing axis; use apparent size as
-  // a tie-breaker so a nearby moon wins over a large off-axis parent planet.
-  const selected=rankSurfaceCandidates(candidates)[0];
+  // When focused on a satellite, stream its parent planet first. Once the
+  // primary surface is resident, the satellite becomes the foreground target.
+  const parentCandidate=focusedParentId?candidates.find(entry=>entry.body.id===focusedParentId):undefined;
+  const selected=parentCandidate??rankSurfaceCandidates(candidates)[0];
   // A visible planet inside its own SOI always preempts low-priority system prefetch.
   if(backgroundRasterizationController&&!backgroundRasterizationController.signal.aborted){
     console.info(`[Astral] Pausing background rasterization for priority planet ${selected.body.id}.`);
@@ -792,6 +808,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
     }
     if(upgraded){
       upgradedSurfaceIds.add(selected.body.id);
+      surfaceLastEligibleAt.set(selected.body.id,now);
       // Account for the texture resolution actually installed. The 8K admission
       // estimate is intentionally conservative, but a legacy fallback is only 2K.
       surfaceGpuBudget.register(selected.body.id,estimateSurfaceGpuBytes(activeResolution));
