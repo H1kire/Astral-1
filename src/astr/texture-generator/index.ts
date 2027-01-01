@@ -283,18 +283,31 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   workingCanvas.width = workingSize;
   workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
   const context = workingCanvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Canvas 2D context is unavailable for detailed surface generation.");
+  if (!context) {
+    workingCanvas.width = 0;
+    workingCanvas.height = 0;
+    throw new Error("Canvas 2D context is unavailable for detailed surface generation.");
+  }
   const width = workingCanvas.width, height = workingCanvas.height;
   const heightCanvas = document.createElement("canvas");
   heightCanvas.width = width;
   heightCanvas.height = height;
   const heightContext = heightCanvas.getContext("2d");
-  if (!heightContext) throw new Error("Canvas 2D context is unavailable for terrain height generation.");
+  if (!heightContext) {
+    workingCanvas.width = 0;
+    workingCanvas.height = 0;
+    heightCanvas.width = 0;
+    heightCanvas.height = 0;
+    throw new Error("Canvas 2D context is unavailable for terrain height generation.");
+  }
 
   // Reuse two scanline buffers instead of allocating thousands of short-lived
   // ImageData objects or two full-resolution buffers (~256 MiB combined).
   const colorRow = context.createImageData(width, 1);
   const heightRow = heightContext.createImageData(width, 1);
+  let colorTexture: THREE.CanvasTexture | null = null;
+  let heightTexture: THREE.CanvasTexture | null = null;
+  try {
   let sliceStartedAt = performance.now();
   for (let y = 0; y < height; y++) {
     if (signal?.aborted) throw new DOMException("Surface generation aborted.", "AbortError");
@@ -337,10 +350,20 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     colorContext.imageSmoothingQuality = "high";
     colorContext.drawImage(workingCanvas, 0, 0, colorCanvas.width, colorCanvas.height);
   }
-  return {
-    color: makeCanvasTexture(colorCanvas, true),
-    height: makeCanvasTexture(heightCanvas, false)
-  };
+  colorTexture = makeCanvasTexture(colorCanvas, true);
+  heightTexture = makeCanvasTexture(heightCanvas, false);
+  return { color: colorTexture, height: heightTexture };
+  } catch (error) {
+    colorTexture?.dispose();
+    heightTexture?.dispose();
+    // On cancellation or any generation failure, release both 8K backing stores
+    // immediately rather than waiting for browser garbage collection.
+    workingCanvas.width = 0;
+    workingCanvas.height = 0;
+    heightCanvas.width = 0;
+    heightCanvas.height = 0;
+    throw error;
+  }
 }
 
 /**
