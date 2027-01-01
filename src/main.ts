@@ -11,7 +11,7 @@ import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streamin
 import { rankSurfaceCandidates, SurfaceStreamingTaskController } from "./astr/texture-generator/surface-streaming-scheduler";
 import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-generator/surface-gpu-budget";
 import { loadAstralGameState, saveAstralGameState } from "./astr/game-state";
-import { prepareStarSystemSurfaces } from "./astr/texture-generator/star-system-preparation";
+import { prepareStarSystemSurface, prepareStarSystemSurfaces } from "./astr/texture-generator/star-system-preparation";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
 import { WebGPURenderer } from "three/webgpu";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -655,12 +655,9 @@ async function start():Promise<void>{
   startProgress.textContent="Подготовка графического движка и ресурсов сцены";
   status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> ЗАГРУЗКА СЦЕНЫ</span>';
   try{
-    startProgress.textContent="Подготовка локального хранилища Солнечной системы";
-    const preparation=await prepareStarSystemSurfaces([...allPlanets,...SATELLITES],STAR_SYSTEM_ID,surfaceCache,progress=>{
-      startProgress.textContent="РАСТЕРИЗАЦИЯ "+progress.bodyName.toUpperCase()+" · "+progress.percent+"% · ОБЪЕКТ "+progress.bodyIndex+"/"+progress.bodyCount+" · ГОТОВО "+progress.completedBodies;
-    });
-    console.info("[Astral] Pre-game surface preparation complete: "+preparation.completedBodies+" bodies; "+preparation.reusedBodies+" reused from IndexedDB.");
     startProgress.textContent="Подготовка базовых поверхностей 3D-сцены";
+    // High-resolution surfaces are prewarmed in the background; 256px maps
+    // are sufficient for immediate scene entry.
     await initializeSceneAssets();
     if(lodEnabled){startProgress.textContent="Загрузка планетарной системы детализации";await initializeAstrLodWasm();planetLodManager=new PlanetLodManager(lodBodyEntries);}
     startProgress.textContent="Инициализация WebGPU / WebGL и загрузка текстур";
@@ -685,6 +682,11 @@ async function start():Promise<void>{
     requestAnimationFrame(update);
     startScreen.hidden=true;
     textureUpgradeStatus.textContent="SURFACE: WAITING FOR BODY IN VIEW + SOI";
+    void prepareStarSystemSurfaces([...allPlanets,...SATELLITES],STAR_SYSTEM_ID,surfaceCache,progress=>{
+      console.info("[Astral] Background surface preparation: "+progress.bodyName+" "+progress.percent+"% · "+progress.bodyIndex+"/"+progress.bodyCount);
+    }).then(preparation=>{
+      console.info("[Astral] Background surface preparation complete: "+preparation.completedBodies+" bodies; "+preparation.reusedBodies+" reused from IndexedDB.");
+    }).catch(error=>console.warn("[Astral] Background surface preparation stopped; visible SOI surfaces will be prepared on demand.",error));
   }
   catch(error){
     enterGameButton.disabled=false;
@@ -902,7 +904,12 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(selected.body.id));
           console.info(`[Astral] Reusing persistent rasterized PNG tiles for ${selected.body.id} · ${rasterized.resolution}px; Basis encoding only.`);
         }else{
-          throw new Error("Pre-game raster cache is missing for "+selected.body.id+". Return to the start screen and retry local surface preparation.");
+          console.info("[Astral] No prewarmed raster for "+selected.body.id+"; preparing visible body on demand.");
+          await prepareStarSystemSurface(selected.body,STAR_SYSTEM_ID,surfaceCache,progress=>{
+            reportSurfaceProgress("rasterize",Math.floor(progress.percent/100*progress.resolution/2),progress.resolution/2);
+          });
+          rasterized=await surfaceCache.restorePersistentRasterized(surfaceCacheKey(selected.body.id),upgradeSignal);
+          if(!rasterized)throw new Error("Could not prepare visible surface raster for "+selected.body.id+".");
         }
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const tiles=await encodeRasterizedKtx2Surface(rasterized.tiles,upgradeSignal,progress=>reportSurfaceProgress(progress.phase,progress.completed,progress.total,progress));
