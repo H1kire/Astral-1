@@ -155,13 +155,17 @@ button, select { font: inherit; }
 .legend-orbit { width: 13px; height: 1px; border-radius: 0; background: #58718f; }
 .scene-footer .control-hint { margin-left: auto; color: #65758b; }
 .scene-status {
-  position: absolute; z-index: 2; right: 27px; top: 25px;
-  display: flex; align-items: center; gap: 8px;
+  position: absolute; z-index: 2; right: 27px; top: 18px;
+  display: grid; justify-items: start; gap: 6px;
+  max-width: min(620px,calc(100% - 110px));
   color: #8193aa; font-size: 9px; letter-spacing: .1em; pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0,0,0,.85);
 }
-.status-dot { width: 6px; height: 6px; }
-.texture-upgrade-status { color: #a9c8e8; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
-.texture-upgrade-status::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #70c7a0; box-shadow: 0 0 7px rgba(112,199,160,.65); vertical-align: middle; }
+.engine-status-line { display: inline-flex; align-items: center; gap: 8px; }
+.status-dot { width: 6px; height: 6px; flex: 0 0 auto; }
+.texture-upgrade-status, .focus-asset-status { color: #a9c8e8; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+.texture-upgrade-status::before, .focus-asset-status::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #70c7a0; box-shadow: 0 0 7px rgba(112,199,160,.65); vertical-align: middle; }
+.focus-asset-status { color: #8eabc9; }
 .renderer-error {
   position: absolute;
   z-index: 3;
