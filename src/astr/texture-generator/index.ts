@@ -169,15 +169,15 @@ function mixColor(a: RGB, b: RGB, amount: number): [number, number, number] {
   ];
 }
 
-interface SurfaceSample { color: [number, number, number]; height: number; }
+export interface SurfaceSample { color: [number, number, number]; height: number; }
 
-function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false): SurfaceSample {
+export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: number, dz: number, seed: number, highResolutionDetail = false): SurfaceSample {
   const warp = noise3(dx * 1.7, dy * 1.7, dz * 1.7, seed + 17);
   const wx = dx + warp * 0.12, wy = dy + warp * 0.12, wz = dz + warp * 0.12;
   const broad = noise3(wx * 3.4, wy * 3.4, wz * 3.4, seed);
   const medium = noise3(dx * 15, dy * 15, dz * 15, seed + 71);
   const fine = noise3(dx * 62, dy * 62, dz * 62, seed + 149);
-  // 256px fallback intentionally omits these bands. The streamed 2K/8K map
+  // 256px fallback intentionally omits these bands. The streamed 4K/8K map
   // adds real micro-terrain instead of merely storing the same broad pattern
   // in a larger image.
   const micro = highResolutionDetail ? noise3(dx * 180, dy * 180, dz * 180, seed + 233) : 0;
@@ -186,6 +186,19 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
   const longitude = Math.atan2(dz, dx);
   const id = bodyId;
+  // Satellite geology uses warped 3D fields rather than latitude/longitude sine bands.
+  // Sampling in direction space keeps every feature continuous across the poles and seam.
+  const geologyWarp = noise3(dx * 2.7, dy * 2.7, dz * 2.7, seed + 1601) * 0.075;
+  const gx = dx + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1607) * 0.025;
+  const gy = dy + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1613) * 0.025;
+  const gz = dz + geologyWarp + noise3(dx * 5, dy * 5, dz * 5, seed + 1619) * 0.025;
+  const geologyBroad = fbm(gx * 4.1, gy * 4.1, gz * 4.1, seed + 1621, 5);
+  const geologyMedium = fbm(gx * 13, gy * 13, gz * 13, seed + 1627, 4);
+  const geologyFine = fbm(gx * 39, gy * 39, gz * 39, seed + 1637, 3);
+  const craterField = noise3(gx * 21, gy * 21, gz * 21, seed + 1649);
+  const craterRim = smooth(THREE.MathUtils.clamp((craterField - 0.28) * 5.2, 0, 1)) *
+    (1 - smooth(THREE.MathUtils.clamp((craterField - 0.62) * 5.5, 0, 1)));
+  const craterBasin = smooth(THREE.MathUtils.clamp((craterField - 0.38) * 3.2, 0, 1));
 
   if (id === "earth") {
     const continent = broad * 0.78 + medium * 0.22 + micro * 0.025 + ultraFine * 0.01;
@@ -248,59 +261,64 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   }
 
   if (id === "europa") {
-    const ice = toRgb("#dce8e9");
-    const blueIce = toRgb("#a9c6cc");
-    const reddish = toRgb("#986b58");
-    const darkFracture = toRgb("#594b48");
-    const lineField = 1 - Math.abs(noise3(dx * 8.5 + dy * 2.1, dy * 8.5, dz * 8.5, seed + 421));
-    const fractures = smooth(THREE.MathUtils.clamp((lineField - 0.79) * 8.5 + medium * 0.18, 0, 1));
-    const chaos = smooth(THREE.MathUtils.clamp((broad + medium * 0.42 - 0.18) * 1.6, 0, 1)) * 0.32;
-    let color = mixColor(ice, blueIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.45, 0, 1)) * 0.42);
-    color = mixColor(color, reddish, fractures * 0.8);
-    color = mixColor(color, darkFracture, chaos * fractures);
-    return { color, height: THREE.MathUtils.clamp(0.64 + broad * 0.08 + fractures * 0.13 + fine * 0.035, 0, 1) };
+    const cleanIce = toRgb("#dce9e8");
+    const blueIce = toRgb("#a9c8d0");
+    const warmSalts = toRgb("#b78b72");
+    const paleSalts = toRgb("#d1b59a");
+    const fractures = smooth(THREE.MathUtils.clamp((Math.abs(noise3(gx * 15, gy * 15, gz * 15, seed + 421)) - 0.52) * 5.5, 0, 1));
+    const secondaryFractures = smooth(THREE.MathUtils.clamp((Math.abs(noise3(gx * 31, gy * 31, gz * 31, seed + 427)) - 0.67) * 7, 0, 1));
+    const chaos = smooth(THREE.MathUtils.clamp((geologyBroad * 0.72 + geologyMedium * 0.28 - 0.08) * 2.2, 0, 1));
+    let color = mixColor(cleanIce, blueIce, smooth(THREE.MathUtils.clamp(0.5 + geologyBroad * 0.55 + geologyFine * 0.12, 0, 1)) * 0.52);
+    color = mixColor(color, warmSalts, fractures * 0.34 + secondaryFractures * 0.12);
+    color = mixColor(color, paleSalts, chaos * 0.18);
+    return { color, height: THREE.MathUtils.clamp(0.65 + geologyBroad * 0.075 + fractures * 0.075 + secondaryFractures * 0.035 + geologyFine * 0.025, 0, 1) };
   }
 
   if (id === "ganymede") {
-    const ancient = toRgb("#55504b");
-    const oldIce = toRgb("#777b79");
-    const freshIce = toRgb("#d9e0dc");
-    const darkMask = smooth(THREE.MathUtils.clamp((broad * 0.78 + medium * 0.22 + 0.08) * 2.1, 0, 1));
-    const grooveSignal = Math.abs(Math.sin(dx * 28 + dz * 19 + broad * 3.2 + noise3(dx * 4, dy * 4, dz * 4, seed + 503)));
-    const grooves = smooth(THREE.MathUtils.clamp((0.28 - grooveSignal) * 5.2, 0, 1));
-    let color = mixColor(freshIce, oldIce, darkMask * 0.82);
-    color = mixColor(color, ancient, darkMask * 0.42);
-    color = mixColor(color, freshIce, grooves * 0.72);
-    return { color, height: THREE.MathUtils.clamp(0.53 + broad * 0.12 + grooves * 0.12 + fine * 0.04, 0, 1) };
+    const brightWaterIce = toRgb("#dce5e1");
+    const ancientTerrain = toRgb("#858781");
+    const darkAncientTerrain = toRgb("#686b68");
+    const groovedIce = toRgb("#aabbb8");
+    const ancientMask = smooth(THREE.MathUtils.clamp((geologyBroad * 0.72 - geologyMedium * 0.28 + 0.02) * 1.55, 0, 1));
+    const grooveField = Math.abs(noise3(gx * 12, gy * 12, gz * 12, seed + 503));
+    const grooves = smooth(THREE.MathUtils.clamp((0.43 - grooveField) * 4.2, 0, 1)) * smooth(THREE.MathUtils.clamp((geologyMedium + 0.2) * 1.8, 0, 1));
+    const fracturedBlocks = smooth(THREE.MathUtils.clamp((geologyFine + geologyMedium * 0.35 - 0.28) * 2.8, 0, 1));
+    let color = mixColor(brightWaterIce, ancientTerrain, ancientMask * 0.72);
+    color = mixColor(color, darkAncientTerrain, ancientMask * 0.18);
+    color = mixColor(color, groovedIce, grooves * 0.42);
+    color = mixColor(color, toRgb("#c7d5d0"), fracturedBlocks * 0.18);
+    return { color, height: THREE.MathUtils.clamp(0.54 + geologyBroad * 0.1 + grooves * 0.105 + fracturedBlocks * 0.035 + geologyFine * 0.025, 0, 1) };
   }
 
   if (id === "callisto") {
-    const darkIce = toRgb("#494541");
-    const dustyIce = toRgb("#77736b");
-    const brightIce = toRgb("#d1d0c8");
-    const craterRims = smooth(THREE.MathUtils.clamp((1 - Math.abs(noise3(dx * 24, dy * 24, dz * 24, seed + 613)) - 0.56) * 3.8, 0, 1));
-    const brightEjecta = smooth(THREE.MathUtils.clamp((medium * 0.5 + fine * 0.5 - 0.36) * 3.2, 0, 1)) * 0.36;
-    let color = mixColor(darkIce, dustyIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.45, 0, 1)) * 0.8);
-    color = mixColor(color, brightIce, craterRims * 0.52 + brightEjecta);
-    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + craterRims * 0.15 + fine * 0.025, 0, 1) };
+    const charcoalIce = toRgb("#625d56");
+    const dustyIce = toRgb("#89857c");
+    const brightEjecta = toRgb("#c8c5b9");
+    const oldImpactTerrain = toRgb("#77736b");
+    const craterDensity = smooth(THREE.MathUtils.clamp((craterField + geologyMedium * 0.16 - 0.08) * 1.7, 0, 1));
+    const ejecta = smooth(THREE.MathUtils.clamp((geologyFine * 0.62 + geologyMedium * 0.38 - 0.22) * 2.6, 0, 1));
+    let color = mixColor(charcoalIce, dustyIce, smooth(THREE.MathUtils.clamp(0.48 + geologyBroad * 0.58, 0, 1)) * 0.82);
+    color = mixColor(color, oldImpactTerrain, craterDensity * 0.18);
+    color = mixColor(color, brightEjecta, craterRim * 0.34 + ejecta * 0.16);
+    return { color, height: THREE.MathUtils.clamp(0.51 + geologyBroad * 0.085 + craterRim * 0.095 + craterBasin * 0.035 + geologyFine * 0.025, 0, 1) };
   }
 
   if (id === "titan") {
     const tholin = toRgb("#b56b36");
     const brightTerrain = toRgb("#d39a5b");
-    const darkDunes = toRgb("#563a2a");
-    const icyHighlands = toRgb("#e0bd85");
-    const methaneLake = toRgb("#292d2c");
-    const duneBands = Math.sin(dx * 37 + dz * 14 + broad * 2.4);
-    const dunes = smooth(THREE.MathUtils.clamp((0.18 - duneBands) * 1.9, 0, 1)) * 0.62;
-    const highland = smooth(THREE.MathUtils.clamp((broad + medium * 0.32 - 0.2) * 2.1, 0, 1)) * 0.42;
+    const darkDunes = toRgb("#78533b");
+    const icyHighlands = toRgb("#e2c58f");
+    const methaneLake = toRgb("#51463a");
+    const duneField = noise3((gx + gy * 0.42) * 23, (gy - gz * 0.3) * 8, (gz + gx * 0.2) * 23, seed + 701);
+    const dunes = smooth(THREE.MathUtils.clamp((0.12 - Math.abs(duneField)) * 4.5, 0, 1)) * 0.46;
+    const highland = smooth(THREE.MathUtils.clamp((geologyBroad + geologyMedium * 0.32 - 0.12) * 1.8, 0, 1)) * 0.38;
     const polar = smooth(THREE.MathUtils.clamp((Math.abs(sinLat) - 0.72) * 5.2, 0, 1));
-    const lakeMask = smooth(THREE.MathUtils.clamp((broad * 0.65 + medium * 0.35 - 0.42) * 4, 0, 1)) * polar;
-    let color = mixColor(tholin, brightTerrain, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.5, 0, 1)) * 0.5);
+    const lakeMask = smooth(THREE.MathUtils.clamp((geologyBroad * 0.62 + geologyMedium * 0.38 - 0.4) * 3.2, 0, 1)) * polar;
+    let color = mixColor(tholin, brightTerrain, smooth(THREE.MathUtils.clamp(0.5 + geologyBroad * 0.55 + geologyFine * 0.12, 0, 1)) * 0.56);
     color = mixColor(color, darkDunes, dunes);
     color = mixColor(color, icyHighlands, highland);
-    color = mixColor(color, methaneLake, lakeMask * 0.8);
-    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.14 + dunes * 0.06 + highland * 0.08, 0, 1) };
+    color = mixColor(color, methaneLake, lakeMask * 0.46);
+    return { color, height: THREE.MathUtils.clamp(0.5 + geologyBroad * 0.12 + dunes * 0.045 + highland * 0.075 + geologyFine * 0.018, 0, 1) };
   }
 
   if (id === "enceladus") {
@@ -308,34 +326,40 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
     const blueIce = toRgb("#a8d0dc");
     const fracturedIce = toRgb("#5d9eae");
     const south = smooth(THREE.MathUtils.clamp((-sinLat - 0.55) * 3.5, 0, 1));
-    const tiger = 1 - Math.abs(noise3(dx * 18, dy * 42, dz * 18, seed + 733));
-    const stripes = smooth(THREE.MathUtils.clamp((tiger - 0.76) * 8, 0, 1)) * south;
-    let color = mixColor(cleanIce, blueIce, smooth(THREE.MathUtils.clamp(0.5 + broad * 0.5, 0, 1)) * 0.24);
-    color = mixColor(color, fracturedIce, stripes * 0.9);
-    return { color, height: THREE.MathUtils.clamp(0.68 + broad * 0.06 + stripes * 0.14 + fine * 0.02, 0, 1) };
+    const tigerField = Math.abs(noise3((gx + gy * 0.22) * 15, (gy - 0.35) * 39, (gz - gx * 0.18) * 15, seed + 733));
+    const stripes = smooth(THREE.MathUtils.clamp((0.24 - tigerField) * 5.2, 0, 1)) * south;
+    const fracturedPlains = smooth(THREE.MathUtils.clamp((geologyBroad * 0.65 + geologyFine * 0.35 + 0.05) * 1.6, 0, 1));
+    let color = mixColor(cleanIce, blueIce, smooth(THREE.MathUtils.clamp(0.5 + geologyBroad * 0.55, 0, 1)) * 0.3);
+    color = mixColor(color, toRgb("#83b9c5"), fracturedPlains * 0.12);
+    color = mixColor(color, fracturedIce, stripes * 0.62);
+    return { color, height: THREE.MathUtils.clamp(0.68 + geologyBroad * 0.055 + stripes * 0.11 + fracturedPlains * 0.025 + geologyFine * 0.018, 0, 1) };
   }
 
   if (id === "triton") {
-    const nitrogen = toRgb("#d9c8c1");
-    const pinkFrost = toRgb("#c58e83");
-    const darkDeposits = toRgb("#4b3936");
-    const volatileFrost = smooth(THREE.MathUtils.clamp((broad + medium * 0.3 + 0.12) * 1.8, 0, 1));
-    const plumeStreaks = smooth(THREE.MathUtils.clamp((noise3(dx * 12, dy * 4, dz * 12, seed + 811) - 0.52) * 5, 0, 1));
-    let color = mixColor(nitrogen, pinkFrost, volatileFrost * 0.46);
-    color = mixColor(color, darkDeposits, plumeStreaks * 0.58);
-    return { color, height: THREE.MathUtils.clamp(0.58 + broad * 0.1 + plumeStreaks * 0.06, 0, 1) };
+    const nitrogen = toRgb("#d9ccc5");
+    const pinkFrost = toRgb("#c99d91");
+    const brownDeposits = toRgb("#80685e");
+    const brightFrost = toRgb("#e9ded6");
+    const volatileFrost = smooth(THREE.MathUtils.clamp((geologyBroad + geologyMedium * 0.28 + 0.1) * 1.7, 0, 1));
+    const plumeField = noise3(gx * 11, gy * 4.5, gz * 11, seed + 811);
+    const plumeStreaks = smooth(THREE.MathUtils.clamp((plumeField - 0.38) * 2.8, 0, 1));
+    let color = mixColor(nitrogen, pinkFrost, volatileFrost * 0.42);
+    color = mixColor(color, brightFrost, smooth(THREE.MathUtils.clamp((geologyFine + 0.18) * 1.8, 0, 1)) * 0.14);
+    color = mixColor(color, brownDeposits, plumeStreaks * 0.24);
+    return { color, height: THREE.MathUtils.clamp(0.58 + geologyBroad * 0.09 + plumeStreaks * 0.035 + geologyFine * 0.02, 0, 1) };
   }
 
   if (id === "moon" || id === "phobos" || id === "deimos" || id === "mercury") {
-    const base = id === "moon" ? toRgb("#77736d") : id === "phobos" ? toRgb("#55483e") : id === "deimos" ? toRgb("#75675a") : toRgb("#77716a");
-    const bright = id === "moon" ? toRgb("#c4c0b7") : toRgb("#a69a88");
-    const basalt = id === "moon" ? toRgb("#393b3b") : toRgb("#39332f");
-    const crater = 1 - Math.abs(noise3(dx * (id === "phobos" ? 17 : 25), dy * 25, dz * 25, seed + 919));
-    const ejecta = smooth(THREE.MathUtils.clamp((crater - 0.66) * 4.8, 0, 1));
-    const mare = smooth(THREE.MathUtils.clamp((-broad - 0.2) * 2.8, 0, 1)) * (id === "moon" ? 0.68 : 0.18);
-    let color = mixColor(base, bright, ejecta * 0.65);
+    const base = id === "moon" ? toRgb("#77736d") : id === "phobos" ? toRgb("#685548") : id === "deimos" ? toRgb("#887765") : toRgb("#827b72");
+    const bright = id === "moon" ? toRgb("#c9c5bb") : id === "phobos" ? toRgb("#a98d72") : toRgb("#b2a08a");
+    const basalt = id === "moon" ? toRgb("#555653") : id === "phobos" ? toRgb("#59483d") : toRgb("#62584d");
+    const ejecta = smooth(THREE.MathUtils.clamp((craterRim * 0.8 + geologyFine * 0.2 - 0.18) * 2.4, 0, 1));
+    const mare = smooth(THREE.MathUtils.clamp((-geologyBroad * 0.7 - geologyMedium * 0.3 - 0.16) * 2.4, 0, 1)) * (id === "moon" ? 0.48 : 0.16);
+    const oldTerrain = smooth(THREE.MathUtils.clamp((geologyBroad + geologyMedium * 0.3 - 0.18) * 1.7, 0, 1));
+    let color = mixColor(base, bright, ejecta * 0.42);
     color = mixColor(color, basalt, mare);
-    return { color, height: THREE.MathUtils.clamp(0.5 + broad * 0.08 + ejecta * 0.13 + fine * 0.025, 0, 1) };
+    color = mixColor(color, id === "moon" ? toRgb("#a39c8e") : toRgb("#967f69"), oldTerrain * 0.22);
+    return { color, height: THREE.MathUtils.clamp(0.5 + geologyBroad * 0.075 + craterRim * 0.085 + craterBasin * 0.025 + geologyFine * 0.025, 0, 1) };
   }
 
   if (id === "jupiter") {
@@ -430,15 +454,16 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   }
 
   if (id === "miranda" || id === "ariel" || id === "umbriel" || id === "titania" || id === "oberon" || id === "rhea" || id === "dione" || id === "tethys" || id === "iapetus") {
-    const icy = toRgb(id === "umbriel" || id === "iapetus" ? "#55504c" : id === "miranda" ? "#b9c6c5" : "#cbd6d4");
-    const brightIce = toRgb(id === "iapetus" ? "#e1ded3" : "#edf0eb");
-    const darkMaterial = toRgb(id === "iapetus" ? "#292522" : "#77736d");
-    const tectonic = 1 - Math.abs(noise3(dx * (id === "miranda" ? 15 : 9), dy * 13, dz * 9, seed + 977));
-    const fault = smooth(THREE.MathUtils.clamp((tectonic - 0.82) * 7, 0, 1));
-    const darkTerrain = smooth(THREE.MathUtils.clamp((broad + medium * 0.2 - 0.2) * 2, 0, 1));
-    let color = mixColor(icy, brightIce, fault * 0.62);
-    color = mixColor(color, darkMaterial, darkTerrain * (id === "iapetus" || id === "umbriel" ? 0.58 : 0.18));
-    return { color, height: THREE.MathUtils.clamp(0.55 + broad * 0.08 + fault * 0.1 + fine * 0.025, 0, 1) };
+    const icy = toRgb(id === "umbriel" ? "#77736e" : id === "iapetus" ? "#82796d" : id === "miranda" ? "#b8c8c7" : "#cbd8d5");
+    const brightIce = toRgb(id === "iapetus" ? "#e6e0d4" : "#edf1ec");
+    const darkMaterial = toRgb(id === "iapetus" ? "#514239" : id === "umbriel" ? "#625d58" : "#8b8980");
+    const faultField = Math.abs(noise3(gx * (id === "miranda" ? 18 : 11), gy * 13, gz * 11, seed + 977));
+    const fault = smooth(THREE.MathUtils.clamp((0.34 - faultField) * 4.8, 0, 1));
+    const darkTerrain = smooth(THREE.MathUtils.clamp((geologyBroad * 0.72 + geologyMedium * 0.28 - 0.18) * 1.9, 0, 1));
+    const brightTerrain = smooth(THREE.MathUtils.clamp((geologyFine + geologyMedium * 0.35 - 0.22) * 2.3, 0, 1));
+    let color = mixColor(icy, brightIce, fault * 0.34 + brightTerrain * 0.12);
+    color = mixColor(color, darkMaterial, darkTerrain * (id === "iapetus" ? 0.34 : id === "umbriel" ? 0.2 : 0.1));
+    return { color, height: THREE.MathUtils.clamp(0.55 + geologyBroad * 0.075 + fault * 0.075 + brightTerrain * 0.025 + geologyFine * 0.02, 0, 1) };
   }
 
   const gas = family === "gas-giant" || family === "ice-giant";
@@ -684,7 +709,7 @@ export async function generateKtx2PlanetSurface(
 }
 
 /**
- * Replaces the quick 256px albedo with a 2048px texture after the scene is interactive.
+ * Replaces the quick 256px albedo with a streamed high-resolution texture after the scene is interactive.
  * The same seeded macro terrain is retained, with additional deterministic micro-detail
  * enabled above the 256px fallback so high-resolution upgrades add real surface detail.
  */
