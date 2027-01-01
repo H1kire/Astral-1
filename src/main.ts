@@ -542,7 +542,7 @@ window.addEventListener("resize",()=>{
   renderer.setSize(w,h,false);labels.setSize(w,h);
 });observer.observe(host);
 status.innerHTML='<span class="engine-status-line"><span class="status-dot"></span> THREE.JS · WEBGPU / WEBGL2 FALLBACK</span>';
-function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:number):void{
+function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:number,onFirstRender?:()=>void):void{
   const materials=Array.isArray(mesh.material)?mesh.material:[];
   const geometry=mesh.userData.highSurfaceGeometry as THREE.BufferGeometry|undefined;
   const colorMaps=materials.filter(material=>material instanceof THREE.MeshStandardMaterial&&material.map!==null).length;
@@ -555,6 +555,7 @@ function monitorSurfaceFirstRender(mesh:THREE.Mesh,bodyId:string,resolution:numb
     confirmed=true;
     firstRenderedSurfaceIds.add(bodyId);
     console.info(`[Astral] Surface ${bodyId} first rendered successfully at ${resolution}px.`);
+    onFirstRender?.();
     if(mesh.onAfterRender===observer)mesh.onAfterRender=previous;
   };
   mesh.onAfterRender=observer;
@@ -862,20 +863,23 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         const encodedBytes=tiles.reduce((sum,tile)=>sum+tile.color.byteLength+tile.heightMap.byteLength,0);
         console.info(`[Astral] Basis encoding complete: ${selected.body.id} · atlas ${selected.resolution}×${Math.floor(selected.resolution/2)} · ${tiles.length} KTX2 tiles · ${(encodedBytes/1048576).toFixed(2)} MiB compressed.`);
-        // Commit the completed compressed payload to RAM and IndexedDB BEFORE
-        // GPU transcode/upload. A navigation or renderer failure can no longer
-        // destroy hours of procedural work; the next visit restores these bytes.
-        const cachedInRam=surfaceCache.storeKtx2(surfaceCacheKey(selected.body.id),tiles);
-        let cachedPersistently=false;
-        try{
-          cachedPersistently=await surfaceCache.persistKtx2(surfaceCacheKey(selected.body.id),tiles);
-        }catch(cacheError){
-          console.warn(`[Astral] Persistent KTX2 write failed for ${selected.body.id}; RAM cache retained.`,cacheError);
-        }
-        console.info(`[Astral] KTX2 cache committed before GPU upload: ${selected.body.id} · RAM ${cachedInRam?"stored":"skipped"} · IndexedDB ${cachedPersistently?"stored":"unavailable"} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
+        // Keep the durable PNG source until the KTX2 materials have survived
+        // an actual scene render. WebGPU binding failures must not poison the
+        // persistent cache or remove the only recoverable raster source.
         const bumpScale=surfaceBumpScale(selected.body);
         await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
-        monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
+        monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution,()=>{
+          if(selected.mesh.userData.surfaceTextureResolution<selected.resolution||!Array.isArray(selected.mesh.material))return;
+          const cacheId=surfaceCacheKey(selected.body.id);
+          const cachedInRam=surfaceCache.storeKtx2(cacheId,tiles);
+          void (async()=>{
+            let cachedPersistently=false;
+            try{cachedPersistently=await surfaceCache.persistKtx2(cacheId,tiles);}
+            catch(cacheError){console.warn("[Astral] Persistent KTX2 write failed for "+selected.body.id+"; PNG raster cache remains available.",cacheError);}
+            console.info("[Astral] First-render-confirmed KTX2 cache: "+selected.body.id+" · RAM "+(cachedInRam?"stored":"skipped")+" · IndexedDB "+(cachedPersistently?"stored":"unavailable")+".");
+            for(const tile of tiles){tile.color=new Uint8Array();tile.heightMap=new Uint8Array();}
+          })();
+        });
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
         generatedKtx2=true;
         upgraded=true;
