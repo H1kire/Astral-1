@@ -575,6 +575,11 @@ async function persistCurrentGameState():Promise<void>{
   try{
     const saved=await saveAstralGameState({
       version:1,systemId:STAR_SYSTEM_ID,savedAt:Date.now(),simulatedSeconds,timeScale,
+      nBody:{
+        ids:[...(nBodyState.ids??[])],masses:[...nBodyState.masses],
+        positions:nBodyState.positions.map(position=>[position.x,position.y,position.z] as [number,number,number]),
+        velocities:nBodyState.velocities.map(velocity=>[velocity.x,velocity.y,velocity.z] as [number,number,number])
+      },
       camera:{yaw,pitch,distance,target:[target.x,target.y,target.z],focusId},
       orbitsVisible,labelsVisible
     });
@@ -584,6 +589,13 @@ async function persistCurrentGameState():Promise<void>{
 async function restoreSavedGameState():Promise<void>{
   const saved=await loadAstralGameState(STAR_SYSTEM_ID);
   if(!saved)return;
+  if(saved.nBody.ids.join("|")===((nBodyState.ids??[]).join("|"))){
+    nBodyState={
+      ids:[...saved.nBody.ids],masses:[...saved.nBody.masses],
+      positions:saved.nBody.positions.map(([x,y,z])=>({x,y,z})),
+      velocities:saved.nBody.velocities.map(([x,y,z])=>({x,y,z}))
+    };
+  }
   simulatedSeconds=saved.simulatedSeconds;
   timeScale=saved.timeScale;
   speedSelect.value=String(timeScale);
