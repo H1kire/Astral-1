@@ -11,7 +11,8 @@ export interface SurfaceKtx2Options {
   /** Keep a safety margin below Basis Universal's per-image WASM limit. */
   maxTilePixels?: number;
   signal?: AbortSignal;
-  onProgress?: (completed: number, total: number) => void;\n  onEncodeStage?: (stage: EncodeStage) => void;
+  onProgress?: (completed: number, total: number) => void;
+  onEncodeStage?: (stage: EncodeStage) => void;
 }
 
 function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
@@ -143,7 +144,8 @@ export async function encodeSurfaceKtx2Tiles(
     }
   }
   } finally {
-    colorWorker.terminate();\n    heightWorker.terminate();
+    colorWorker.terminate();
+    heightWorker.terminate();
   }
   throwIfAborted();
   return encoded;
