@@ -4,6 +4,12 @@ export interface AstralGameState {
   savedAt: number;
   simulatedSeconds: number;
   timeScale: number;
+  nBody: {
+    ids: string[];
+    masses: number[];
+    positions: [number, number, number][];
+    velocities: [number, number, number][];
+  };
   camera: {
     yaw: number;
     pitch: number;
@@ -43,6 +49,14 @@ export function validateAstralGameState(value: unknown, systemId: string): value
     state.systemId === systemId &&
     Number.isFinite(state.simulatedSeconds) &&
     Number.isFinite(state.timeScale) && state.timeScale! >= 0 &&
+    !!state.nBody && Array.isArray(state.nBody.ids) && state.nBody.ids.length > 0 &&
+    Array.isArray(state.nBody.masses) && state.nBody.masses.length === state.nBody.ids.length &&
+    Array.isArray(state.nBody.positions) && state.nBody.positions.length === state.nBody.ids.length &&
+    Array.isArray(state.nBody.velocities) && state.nBody.velocities.length === state.nBody.ids.length &&
+    state.nBody.ids.every(id => typeof id === "string") &&
+    state.nBody.masses.every(mass => Number.isFinite(mass) && mass > 0) &&
+    state.nBody.positions.every(vector => Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite)) &&
+    state.nBody.velocities.every(vector => Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite)) &&
     !!camera &&
     Number.isFinite(camera.yaw) &&
     Number.isFinite(camera.pitch) && camera.pitch! >= -Math.PI / 2 && camera.pitch! <= Math.PI / 2 &&
