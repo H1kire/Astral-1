@@ -658,7 +658,7 @@ export async function restorePlanetTexture(
   if (material instanceof THREE.MeshStandardMaterial) {
     material.emissiveMap = null;
     material.bumpMap = cached.height;
-    material.bumpScale = body.id === "earth" ? 0.0014 : body.id === "mars" ? 0.0022 : body.massKg > 8e25 ? 0.0008 : 0.0016;
+    material.bumpScale = surfaceBumpScale(body);
   }
   material.needsUpdate = true;
   mesh.userData.surfaceTextureResolution = resolution;
