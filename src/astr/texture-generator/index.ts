@@ -661,7 +661,7 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   const height = canvas.height;
   const normalizedBodyId = bodyId.toLowerCase();
   for (let y = 0; y < height; y++) {
-    const latitude = Math.PI * (0.5 - y / (height - 1));
+    const latitude = Math.PI * (0.5 - (y + 0.5) / height);
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
       const longitude = (x / canvas.width) * Math.PI * 2;
@@ -783,7 +783,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   const longitudeSin = new Float64Array(width);
   const longitudeValues = new Float64Array(width);
   for (let x = 0; x < width; x++) {
-    const longitude = (x / width) * Math.PI * 2;
+    const longitude = ((x + 0.5) / width) * Math.PI * 2;
     longitudeValues[x] = Math.atan2(Math.sin(longitude), Math.cos(longitude));
     longitudeCos[x] = Math.cos(longitude);
     longitudeSin[x] = Math.sin(longitude);

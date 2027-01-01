@@ -26,7 +26,7 @@ async function generate(request: RasterRequest): Promise<void> {
   const longitudeSin = new Float64Array(width);
   const longitudeValues = new Float64Array(width);
   for (let x = 0; x < width; x++) {
-    const longitude = (x / width) * Math.PI * 2;
+    const longitude = ((x + 0.5) / width) * Math.PI * 2;
     longitudeCos[x] = Math.cos(longitude);
     longitudeSin[x] = Math.sin(longitude);
     longitudeValues[x] = Math.atan2(Math.sin(longitude), Math.cos(longitude));
@@ -37,10 +37,10 @@ async function generate(request: RasterRequest): Promise<void> {
     const heightMap = new Uint8ClampedArray(width * rows * 4);
     for (let localY = 0; localY < rows; localY++) {
       const y = row + localY;
-      const latitude = Math.PI * (0.5 - y / (height - 1));
+      const latitude = Math.PI * (0.5 - (y + 0.5) / height);
       const cosLat = Math.cos(latitude);
       const sinLat = Math.sin(latitude);
-      const sampleLatitude = Math.asin(Math.max(-1, Math.min(1, sinLat)));
+      const sampleLatitude = latitude;
       for (let x = 0; x < width; x++) {
         const sample = sampleSurface(family, normalizedBodyId, cosLat * longitudeCos[x], sinLat, cosLat * longitudeSin[x], seed, resolution >= 1024, sampleLatitude, longitudeValues[x]);
         const clamped: [number, number, number] = [clamp01(sample.color[0]), clamp01(sample.color[1]), clamp01(sample.color[2])];
