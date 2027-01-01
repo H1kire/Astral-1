@@ -180,7 +180,7 @@ function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number, dy: nu
   const sinLat = dy;
   const latitude = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
   const longitude = Math.atan2(dz, dx);
-  const id = bodyId.toLowerCase();
+  const id = bodyId;
 
   if (id === "earth") {
     const continent = broad * 0.78 + medium * 0.22 + micro * 0.025 + ultraFine * 0.01;
@@ -475,12 +475,13 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
   if (!context) throw new Error("Canvas 2D context is unavailable for procedural surface generation.");
   const image = context.createImageData(canvas.width, canvas.height);
   const height = canvas.height;
+  const normalizedBodyId = bodyId.toLowerCase();
   for (let y = 0; y < height; y++) {
     const latitude = Math.PI * (0.5 - y / (height - 1));
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < canvas.width; x++) {
       const longitude = (x / canvas.width) * Math.PI * 2;
-      const sample = sampleSurface(family, bodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
+      const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed);
       const albedo=compressSurfaceAlbedo(sample.color);
       const index = (y * canvas.width + x) * 4;
       image.data[index] = Math.round(albedo[0] * 255);
@@ -534,6 +535,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
   // Respect the conservative WebGPU 2D texture limit used by the renderer.
   // Clamp here as a second line of defence even if a caller requests more.
   const workingSize = Math.min(size, 8192);
+  const normalizedBodyId = body.id.toLowerCase();
   const workingCanvas = document.createElement("canvas");
   workingCanvas.width = workingSize;
   workingCanvas.height = Math.max(2, Math.floor(workingSize / 2));
@@ -587,7 +589,7 @@ async function makeDetailedSurfaceTexture(body: OrbitalBody, size: number, signa
     const cosLat = Math.cos(latitude), sinLat = Math.sin(latitude);
     for (let x = 0; x < width; x++) {
       const longitude = (x / width) * Math.PI * 2;
-      const sample = sampleSurface(family, body.id, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
+      const sample = sampleSurface(family, normalizedBodyId, cosLat * Math.cos(longitude), sinLat, cosLat * Math.sin(longitude), seed, workingSize >= 1024);
       const albedo=compressSurfaceAlbedo(sample.color);
       const index = x * 4;
       colorRow.data[index] = Math.round(albedo[0] * 255);
