@@ -502,7 +502,8 @@ function makeSurfaceTexture(family: SurfaceFamily, bodyId: string, seed: number,
 /**
  * Builds a high-detail spherical albedo map.
  * Sampling 3D noise on the unit sphere avoids stretched and tiled terrain.
- */\ninterface DetailedSurfaceTextures {
+ */
+interface DetailedSurfaceTextures {
   color: THREE.CanvasTexture;
   height: THREE.CanvasTexture;
 }
