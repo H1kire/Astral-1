@@ -474,7 +474,7 @@ export function sampleSurface(family: SurfaceFamily, bodyId: string, dx: number,
     const highlandColor=toRgb("#b7b2a7");
     const brightAnorthosite=toRgb("#e0dbcf");
     const oldHighland=toRgb("#928f87");
-    const mareBasalt=toRgb("#656761");
+    const mareBasalt=toRgb("#777a75");
     const ejectaColor=toRgb("#e9e3d6");
     const mineralTone=toRgb("#a99c89");
     let color=mixColor(oldHighland,highlandColor,smooth(THREE.MathUtils.clamp(0.48+macro*0.7+highlands*0.2,0,1)));
