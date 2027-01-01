@@ -358,7 +358,7 @@ function update(now:number):void {
       const rendered=firstRenderedSurfaceIds.has(focusedBody.id);
       const highResolution=upgradedSurfaceIds.has(focusedBody.id);
       const resolution=highResolution?(focusedBody.id==="earth"||focusedBody.id==="mars"?8192:2048):256;
-      const parentId=focusedBody.parentId;
+      const parentId=SATELLITES.some(entry=>entry.id===focusedBody.id)?focusedBody.parentId:null;
       const parentReady=parentId?firstRenderedSurfaceIds.has(parentId):true;
       const state=!rendered?"RENDERING BASE SURFACE":highResolution?"ALL BODY ASSETS READY · GPU RESIDENT":"BASE SURFACE READY · HIGH-RES STREAM PENDING";
       const detail=highResolution?`${resolution}PX · GPU ACTIVE`: "256PX · GPU ACTIVE";
