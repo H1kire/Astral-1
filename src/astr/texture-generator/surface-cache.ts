@@ -33,6 +33,22 @@ export interface Ktx2SurfaceTileData {
   heightMap: Uint8Array;
 }
 
+/** Validate the fixed 2×2 layout expected by the tiled planetary material. */
+export function validateKtx2SurfaceTiles(tiles: readonly Ktx2SurfaceTileData[]): void {
+  if (tiles.length !== 4) throw new RangeError("A KTX2 surface must contain exactly four tiles.");
+  const first = tiles[0];
+  if (!first || !Number.isSafeInteger(first.width) || first.width <= 0 || !Number.isSafeInteger(first.height) || first.height <= 0) throw new RangeError("KTX2 surface tile dimensions must be positive safe integers.");
+  const seen = new Set<string>();
+  for (const tile of tiles) {
+    if (!Number.isSafeInteger(tile.column) || !Number.isSafeInteger(tile.row) || (tile.column !== 0 && tile.column !== 1) || (tile.row !== 0 && tile.row !== 1)) throw new RangeError("KTX2 surface tiles must use a 2×2 row/column layout.");
+    const key = String(tile.column) + ":" + String(tile.row);
+    if (seen.has(key)) throw new RangeError("KTX2 surface contains a duplicate tile coordinate.");
+    seen.add(key);
+    if (tile.width !== first.width || tile.height !== first.height || tile.x !== tile.column * first.width || tile.y !== tile.row * first.height) throw new RangeError("KTX2 surface tiles must have matching dimensions and contiguous coordinates.");
+    if (!(tile.color instanceof Uint8Array) || tile.color.byteLength === 0 || !(tile.heightMap instanceof Uint8Array) || tile.heightMap.byteLength === 0) throw new RangeError("KTX2 color and height payloads must be non-empty byte arrays.");
+  }
+  if (seen.size !== 4) throw new RangeError("KTX2 surface is missing one or more tile coordinates.");
+}
 /**
  * Compressed CPU-side cache for procedural planetary surfaces.
  * It retains legacy WebP pairs and independent Basis Universal KTX2 tile pairs
@@ -65,7 +81,7 @@ export class CompressedSurfaceCache {
 
   /** Store independently encoded KTX2 tiles under the same compressed RAM budget. */
   storeKtx2(id: string, tiles: readonly Ktx2SurfaceTileData[]): boolean {
-    if (tiles.length === 0) return false;
+    validateKtx2SurfaceTiles(tiles);
     // Check the complete payload before copying any tile bytes into Blob storage.
     const bytes = tiles.reduce((sum, tile) => sum + tile.color.byteLength + tile.heightMap.byteLength, 0);
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > this.maxBytes) return false;

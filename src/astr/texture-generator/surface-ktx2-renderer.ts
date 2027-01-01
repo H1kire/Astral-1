@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
-import type { Ktx2SurfaceTileData } from "./surface-cache";
+import { validateKtx2SurfaceTiles, type Ktx2SurfaceTileData } from "./surface-cache";
 
 const TILE_MATERIAL_COUNT = 4;
 
@@ -120,7 +120,8 @@ export class Ktx2PlanetSurfaceRenderer {
     };
     throwIfAborted();
     if (!this.initialized) throw new Error("KTX2 surface renderer must be initialized after the graphics renderer.");
-    if (tiles.length !== TILE_MATERIAL_COUNT) throw new RangeError("A streamed 8K surface must contain exactly four KTX2 tiles.");
+    validateKtx2SurfaceTiles(tiles);
+    if (!Number.isFinite(bumpScale) || bumpScale < 0) throw new RangeError("KTX2 bump scale must be finite and non-negative.");
 
     const ordered = [...tiles].sort((a, b) => a.row - b.row || a.column - b.column);
     const textures: THREE.CompressedTexture[] = [];
