@@ -82,8 +82,8 @@ export class CompressedSurfaceCache {
   private persistentDatabase:Promise<IDBDatabase|null>|null=null;
   // Keep the three durable stores bounded independently: at most 768 MiB total
   // across completed KTX2, reusable PNG tiles and resumable raster checkpoints.
-  private readonly persistentMaxBytes=256*1024*1024;
-  private readonly rasterizedMaxBytes=256*1024*1024;
+  private persistentMaxBytes=256*1024*1024;
+  private rasterizedMaxBytes=256*1024*1024;
 
   constructor(readonly maxBytes = 192 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
@@ -239,6 +239,31 @@ export class CompressedSurfaceCache {
   /** Whether the browser exposes a writable persistent surface database. */
   async isPersistentStorageAvailable():Promise<boolean>{
     return (await this.openPersistentDatabase())!==null;
+  }
+
+  /**
+   * Ask the browser to retain this origin's data and size the local surface
+   * budget from the quota actually available on this device.
+   */
+  async preparePersistentStorage():Promise<{available:boolean;persisted:boolean;quotaBytes:number;usageBytes:number;budgetBytes:number}>{
+    const database=await this.openPersistentDatabase();
+    if(!database)return {available:false,persisted:false,quotaBytes:0,usageBytes:0,budgetBytes:0};
+    database.close();
+    let persisted=false,quotaBytes=0,usageBytes=0;
+    try{
+      const storage=navigator.storage;
+      if(storage?.persist)persisted=await storage.persist();
+      if(storage?.estimate){
+        const estimate=await storage.estimate();
+        quotaBytes=Number.isFinite(estimate.quota)?Number(estimate.quota):0;
+        usageBytes=Number.isFinite(estimate.usage)?Number(estimate.usage):0;
+      }
+    }catch{/* storage estimates and persistence grants are best-effort */}
+    const availableBytes=quotaBytes>0?Math.max(0,quotaBytes-usageBytes-128*1024*1024):256*1024*1024;
+    const budgetBytes=Math.min(2*1024*1024*1024,Math.floor(availableBytes*0.8));
+    this.persistentMaxBytes=Math.max(0,budgetBytes);
+    this.rasterizedMaxBytes=Math.max(0,budgetBytes);
+    return {available:true,persisted,quotaBytes,usageBytes,budgetBytes};
   }
 
   /** Check for a completed durable KTX2 result without loading its tile payloads. */
