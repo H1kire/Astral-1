@@ -138,7 +138,7 @@ describe("KTX2 replacement lifecycle", () => {
     const firstGeometryDispose = vi.spyOn(firstGeometry, "dispose");
     const firstMaterialDisposes = firstMaterials.map(material => vi.spyOn(material, "dispose"));
     const firstTextures = parsed.slice(0, 8);
-    const firstTextureDisposes = firstTextures.map(texture => texture.dispose as ReturnType<typeof vi.spyOn>);
+    const firstTextureDisposes = firstTextures.map(texture => vi.spyOn(texture, "dispose"));
 
     await renderer.apply(mesh, validTiles(), 0.002);
     const secondGeometry = mesh.userData.highSurfaceGeometry as THREE.BufferGeometry;
@@ -154,7 +154,7 @@ describe("KTX2 replacement lifecycle", () => {
 
     const secondGeometryDispose = vi.spyOn(secondGeometry, "dispose");
     const secondMaterialDisposes = secondMaterials.map(material => vi.spyOn(material, "dispose"));
-    const secondTextureDisposes = secondTextures.map(texture => texture.dispose as ReturnType<typeof vi.spyOn>);
+    const secondTextureDisposes = secondTextures.map(texture => vi.spyOn(texture, "dispose"));
     expect(renderer.restoreBase(mesh)).toBe(true);
     expect(mesh.geometry).toBe(baseGeometry);
     expect(mesh.material).toBe(baseMaterial);
