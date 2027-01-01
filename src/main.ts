@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, upgradePlanetTexture } from "./astr/texture-generator";
+import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale, upgradePlanetTexture } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
@@ -705,7 +705,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           :await surfaceCache.restorePersistentKtx2(selected.body.id,upgradeSignal);
         if(cachedTiles){
           if(!hasCachedKtx2)surfaceCache.storeKtx2(selected.body.id,cachedTiles);
-          const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
+          const bumpScale=surfaceBumpScale(selected.body);
           await ktx2SurfaceRenderer.apply(selected.mesh,cachedTiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
           monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
           if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
@@ -766,7 +766,7 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
           console.warn(`[Astral] Persistent KTX2 write failed for ${selected.body.id}; RAM cache retained.`,cacheError);
         }
         console.info(`[Astral] KTX2 cache committed before GPU upload: ${selected.body.id} · RAM ${cachedInRam?"stored":"skipped"} · IndexedDB ${cachedPersistently?"stored":"unavailable"} · compressed ${(surfaceCache.sizeBytes/1048576).toFixed(1)} MiB / 192 MiB`);
-        const bumpScale=selected.body.id==="earth"?0.0014:selected.body.id==="mars"?0.0022:selected.body.massKg>8e25?0.0008:0.0016;
+        const bumpScale=surfaceBumpScale(selected.body);
         await ktx2SurfaceRenderer.apply(selected.mesh,tiles,bumpScale,upgradeSignal,(completed,total)=>reportSurfaceProgress("transcode",completed,total));
         monitorSurfaceFirstRender(selected.mesh,selected.body.id,selected.resolution);
         if(upgradeSignal.aborted)throw new DOMException("Surface generation aborted.","AbortError");
