@@ -98,7 +98,7 @@ function ridgedFbm(x:number,y:number,z:number,seed:number,octaves=4):number{
 /** A low-cost 3D cellular feature field used to shape irregular impact basins. */
 function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:number;variation:number}{
   const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
-  let nearest=Number.POSITIVE_INFINITY,variation=0;
+  let nearest=Number.POSITIVE_INFINITY;
   // Search a full 3×3×3 neighborhood. Omitting negative-side cells
   // creates discontinuities at integer lattice boundaries that show up as
   // square patches in the equirectangular texture.
@@ -110,7 +110,7 @@ function cellularCrater3(x:number,y:number,z:number,seed:number):{distance:numbe
     const pz=cz+0.18+fract(h*47.93+0.17)*0.64;
     const ox=x-px,oy=y-py,oz=z-pz;
     const distance=ox*ox+oy*oy+oz*oz;
-    if(distance<nearest){nearest=distance;variation=h;}
+    if(distance<nearest)nearest=distance;
   }
   // Radius variation must itself be continuous: using the winning cell's
   // hash directly makes crater size jump when the nearest cell changes.
