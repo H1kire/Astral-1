@@ -2,7 +2,7 @@ import "../styles.css";
 import * as THREE from "three";
 import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
-import { createPlanetAtmosphere, updatePlanetAtmosphere } from "./astr/scene/planetary-atmosphere";
+import { createPlanetAtmosphere, hasAtmosphere, updatePlanetAtmosphere } from "./astr/scene/planetary-atmosphere";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
 import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale, upgradePlanetTexture } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
@@ -359,11 +359,13 @@ function update(now:number):void {
       const rendered=firstRenderedSurfaceIds.has(focusedBody.id);
       const highResolution=upgradedSurfaceIds.has(focusedBody.id);
       const resolution=highResolution?(focusedBody.id==="earth"||focusedBody.id==="mars"?8192:2048):256;
+      const visual=planetVisuals.get(focusedBody.id)??satelliteVisuals.get(focusedBody.id);
+      const atmosphereState=hasAtmosphere(focusedBody.id)?(visual?.mesh.userData.atmosphereShell?"ATMOSPHERE ACTIVE":"ATMOSPHERE WAITING"):"NO ATMOSPHERE";
       const parentId=SATELLITES.some(entry=>entry.id===focusedBody.id)?focusedBody.parentId:null;
       const parentReady=parentId?firstRenderedSurfaceIds.has(parentId):true;
-      const state=!rendered?"RENDERING BASE SURFACE":highResolution?"ALL BODY ASSETS READY · GPU RESIDENT":"BASE SURFACE READY · HIGH-RES STREAM PENDING";
+      const state=!rendered?"RENDERING BASE SURFACE":highResolution?"MAX SURFACE READY · GPU RESIDENT":"BASE SURFACE READY · HIGH-RES STREAM PENDING";
       const detail=highResolution?`${resolution}PX · GPU ACTIVE`: "256PX · GPU ACTIVE";
-      focusAssetStatus.textContent=`FOCUS: ${id.toUpperCase()} · ${state} · ${detail}${parentId&&!parentReady?" · PARENT PENDING":""}`;
+      focusAssetStatus.textContent=`FOCUS: ${id.toUpperCase()} · ${state} · ${detail} · ${atmosphereState}${parentId&&!parentReady?" · PARENT PENDING":""}`;
     }
   }
     origin.copy(target);
