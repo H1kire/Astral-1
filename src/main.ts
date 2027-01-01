@@ -4,7 +4,7 @@ import { NearestStarGlare } from "./astr/effects/nearest-star-glare";
 import { createBodyLabel, createOrbitLine } from "./astr/scene/visual-primitives";
 import { createPlanetAtmosphere, hasAtmosphere, updatePlanetAtmosphere } from "./astr/scene/planetary-atmosphere";
 import { STELLAR_AMBIENT_INTENSITY, STELLAR_DIRECT_INTENSITY, STELLAR_HEMISPHERE_INTENSITY } from "./astr/scene/stellar-lighting";
-import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, rasterizeKtx2PlanetSurface, restorePlanetTexture, surfaceBumpScale } from "./astr/texture-generator";
+import { downgradePlanetTexture, encodeRasterizedKtx2Surface, generatePlanetTexture, restorePlanetTexture, surfaceBumpScale } from "./astr/texture-generator";
 import { Ktx2PlanetSurfaceRenderer } from "./astr/texture-generator/surface-ktx2-renderer";
 import { CompressedSurfaceCache } from "./astr/texture-generator/surface-cache";
 import { isSurfaceViewEligible } from "./astr/texture-generator/surface-streaming-policy";
@@ -243,13 +243,6 @@ const surfaceLastEligibleAt=new Map<string,number>();
 const surfaceCache=new CompressedSurfaceCache(192*1024*1024);
 // This is the outer edge of the loaded heliocentric planetary domain, not a fabricated physical stellar SOI.
 const STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M=Math.max(...allPlanets.filter(body=>body.parentId==="sun").map(body=>body.aM*(1+body.e)+(soiById.get(body.id)?.soiRadiusM??0)))*1.05;
-let lastBackgroundRasterizationCheck=0;
-let backgroundRasterizationBusy=false;
-let backgroundRasterizationStorageAvailable=true;
-let backgroundRasterizationController:AbortController|null=null;
-let backgroundRasterizationBodyId:string|null=null;
-let backgroundRasterizationOwnerId:string|null=null;
-let backgroundRasterizationTask:Promise<void>|null=null;
 let ktx2SurfaceRenderer:Ktx2PlanetSurfaceRenderer|null=null;
 const SURFACE_GPU_BUDGET_BYTES=1024*1024*1024;
 const surfaceGpuBudget=new SurfaceGpuBudget(SURFACE_GPU_BUDGET_BYTES);
@@ -766,12 +759,6 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   // primary surface is resident, the satellite becomes the foreground target.
   const parentCandidate=focusedParentId?candidates.find(entry=>entry.body.id===focusedParentId):undefined;
   const selected=parentCandidate??rankSurfaceCandidates(candidates)[0];
-  // A visible planet inside its own SOI always preempts low-priority system prefetch.
-  if(backgroundRasterizationController&&!backgroundRasterizationController.signal.aborted){
-    console.info(`[Astral] Pausing background rasterization for priority planet ${selected.body.id}.`);
-    backgroundRasterizationController.abort();
-    await backgroundRasterizationTask?.catch(()=>undefined);
-  }
   // Never evict resident surfaces while another body's streaming task owns the
   // single upload slot. Otherwise a busy frame could downgrade planets needlessly.
   if(surfaceStreamingTask.isBusy){
@@ -965,98 +952,4 @@ async function upgradeVisibleSOISurface(now:number):Promise<void> {
   }
 }
 /** Rasterize one not-yet-prepared heliocentric planet at a time. No Basis workers or GPU uploads run here. */
-function requestBackgroundSurfaceRasterization(now:number):void{
-  const primaryBodies=allPlanets.filter(body=>body.parentId==="sun");
-  const activePrimary=primaryBodies
-    .map(body=>({body,soi:soiById.get(body.id),visual:planetVisuals.get(body.id)}))
-    .filter(entry=>!!entry.soi&&!!entry.visual)
-    .filter(entry=>camera.position.distanceTo(entry.visual!.mesh.position)*AU<=entry.soi!.soiRadiusM)
-    .sort((a,b)=>a.soi!.soiRadiusM-b.soi!.soiRadiusM)[0]?.body.id??null;
-  const activeForegroundTask=surfaceStreamingTask.activeTask;
-  if(activeForegroundTask&&foregroundRasterizationOwnerId&&activePrimary!==foregroundRasterizationOwnerId){
-    console.info(`[Astral] Freezing foreground surface ${activeForegroundTask.bodyId}: left owning primary SOI ${foregroundRasterizationOwnerId}.`);
-    surfaceStreamingTask.cancel();
-  }
-  // A background job belongs to the primary planet whose Laplace sphere contained
-  // the camera when it started. Leaving that sphere freezes the scanline checkpoint.
-  if(backgroundRasterizationBusy&&backgroundRasterizationOwnerId&&activePrimary!==backgroundRasterizationOwnerId){
-    console.info(`[Astral] Freezing background raster ${backgroundRasterizationBodyId??"queued planet"}: camera left owning primary SOI ${backgroundRasterizationOwnerId} (now ${activePrimary??"outside all primary SOIs"}).`);
-    backgroundRasterizationController?.abort();
-    return;
-  }
-  if(!activePrimary||!backgroundRasterizationStorageAvailable||backgroundRasterizationBusy||surfaceStreamingTask.isBusy||now-lastBackgroundRasterizationCheck<1000)return;
-  lastBackgroundRasterizationCheck=now;
-  const cameraToStarM=camera.position.distanceTo(sunMesh.position)*AU;
-  if(cameraToStarM>STAR_SYSTEM_SURFACE_PREFETCH_RADIUS_M)return;
-  const ordered=[...primaryBodies].sort((a,b)=>{
-    if(a.id===activePrimary)return -1;if(b.id===activePrimary)return 1;
-    const ap=planetVisuals.get(a.id)?.mesh.position??new THREE.Vector3();
-    const bp=planetVisuals.get(b.id)?.mesh.position??new THREE.Vector3();
-    return camera.position.distanceTo(ap)-camera.position.distanceTo(bp);
-  });
-  backgroundRasterizationBusy=true;
-  const backgroundController=new AbortController();
-  backgroundRasterizationController=backgroundController;
-  backgroundRasterizationBodyId=ordered[0]?.id??null;
-  backgroundRasterizationOwnerId=activePrimary;
-  backgroundRasterizationTask=(async()=>{
-    if(!await surfaceCache.isPersistentStorageAvailable()){
-      backgroundRasterizationStorageAvailable=false;
-      console.warn("[Astral] IndexedDB is unavailable; background raster prefetch disabled. Priority on-demand generation remains available.");
-      return;
-    }
-    for(const body of ordered){
-      if(backgroundController.signal.aborted)return;
-      backgroundRasterizationBodyId=body.id;
-      if(surfaceCache.hasKtx2(body.id)||await surfaceCache.hasPersistentKtx2(body.id))continue;
-      if(backgroundController.signal.aborted)return;
-      if(await surfaceCache.hasPersistentRasterized(body.id)){await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(body.id));continue;}
-      if(backgroundController.signal.aborted||surfaceStreamingTask.isBusy)return;
-      const resolution=body.id==="earth"||body.id==="mars"?8192:4096;
-      const controller=backgroundController;
-      console.info(`[Astral] Star-system raster queue: ${body.id} · ${resolution}×${Math.floor(resolution/2)} · priority ${body.id===activePrimary?"CURRENT PLANET SOI":"background"} · Basis encoding deferred.`);
-      let lastBucket=-1;
-      try{
-        const checkpoint=await surfaceCache.restoreRasterCheckpoint(surfaceCacheKey(body.id),resolution);
-        if(checkpoint)console.info(`[Astral] Resuming frozen raster checkpoint: ${body.id} · row ${checkpoint.completedRows}/${checkpoint.totalRows}.`);
-        const tiles=await rasterizeKtx2PlanetSurface(body,resolution,controller.signal,progress=>{
-          if(progress.phase==="rasterize"){
-            const percent=Math.round(progress.completed/Math.max(1,progress.total)*100);
-            const bucket=Math.floor(percent/10);
-            textureUpgradeStatus.textContent=`SYSTEM RASTER · ${body.id.toUpperCase()} · ${percent}%`;
-            if(bucket!==lastBucket){lastBucket=bucket;console.info(`[Astral] Background raster ${body.id}: ${percent}% (${progress.completed}/${progress.total} rows).`);}
-          }else if(progress.phase==="package"){
-            textureUpgradeStatus.textContent=`SYSTEM PNG TILES · ${body.id.toUpperCase()} · ${progress.completed}/${progress.total}`;
-            console.info(`[Astral] Background PNG tile preparation ${body.id}: ${progress.completed}/${progress.total}.`);
-          }
-        },12,checkpoint,async saved=>{const persisted=await surfaceCache.persistRasterCheckpoint(surfaceCacheKey(body.id),saved);console.info(`[Astral] Raster checkpoint ${persisted?"saved":"not saved"}: ${body.id} · ${saved.completedRows}/${saved.totalRows} rows in IndexedDB.`);});
-        if(controller.signal.aborted)return;
-        const bytes=tiles.reduce((sum,tile)=>sum+tile.colorPng.byteLength+tile.heightPng.byteLength,0);
-        const persisted=await surfaceCache.persistRasterized(surfaceCacheKey(body.id),resolution,tiles);
-        await surfaceCache.clearRasterCheckpoint(surfaceCacheKey(body.id));
-        if(!persisted){
-          backgroundRasterizationStorageAvailable=false;
-          console.warn(`[Astral] Background raster for ${body.id} completed (${(bytes/1048576).toFixed(1)} MiB) but IndexedDB storage is unavailable or over quota; background prefetch disabled for this session and no Basis encoding was started.`);
-          return;
-        }
-        console.info(`[Astral] Background raster cache committed: ${body.id} · ${resolution}px · four PNG tiles · ${(bytes/1048576).toFixed(1)} MiB. Waiting for entry into its own Laplace SOI before Basis encoding.`);
-        return;
-      }catch(error){
-        if(controller.signal.aborted){console.info(`[Astral] Background raster paused for priority work: ${body.id}; incomplete tiles discarded.`);return;}
-        console.error(`[Astral] Background raster failed for ${body.id}.`,error);
-        return;
-      }finally{
-        if(backgroundRasterizationController===controller)backgroundRasterizationController=null;
-      }
-    }
-  })().catch(error=>{
-    console.error("[Astral] Background raster queue failed before a tile was committed.",error);
-  }).finally(()=>{
-    if(backgroundRasterizationController===backgroundController)backgroundRasterizationController=null;
-    backgroundRasterizationBodyId=null;
-    backgroundRasterizationOwnerId=null;
-    backgroundRasterizationBusy=false;
-    backgroundRasterizationTask=null;
-  });
-}
 enterGameButton.addEventListener("click",()=>{void start();});
