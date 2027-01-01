@@ -28,6 +28,60 @@ const validTiles = () => [0, 1, 2, 3].map(index => ({
 beforeEach(() => loaderState.parse.mockReset());
 
 describe("KTX2 planetary tile geometry", () => {
+  it("clips triangles crossing both tile boundaries and preserves UV area and unit normals", () => {
+    const source = new THREE.BufferGeometry();
+    source.setAttribute("position", new THREE.Float32BufferAttribute([
+      -1, -1, 0, 1, -1, 0, 0, 1, 0
+    ], 3));
+    source.setAttribute("normal", new THREE.Float32BufferAttribute([
+      0, 0, 3, 0, 0, 3, 0, 0, 3
+    ], 3));
+    source.setAttribute("uv", new THREE.Float32BufferAttribute([
+      0.25, 0.25, 0.75, 0.25, 0.5, 0.75
+    ], 2));
+
+    const tiled = createKtx2TiledGeometry(source);
+    expect(tiled.groups).toHaveLength(4);
+    expect(tiled.groups.map(group => group.materialIndex)).toEqual([0, 1, 2, 3]);
+    expect(tiled.getAttribute("position").count).toBeGreaterThan(3);
+
+    let totalUvArea = 0;
+    for (const group of tiled.groups) {
+      const uv = tiled.getAttribute("uv");
+      let groupArea = 0;
+      for (let i = group.start; i < group.start + group.count; i += 3) {
+        const ax = uv.getX(i), ay = uv.getY(i);
+        const bx = uv.getX(i + 1), by = uv.getY(i + 1);
+        const cx = uv.getX(i + 2), cy = uv.getY(i + 2);
+        groupArea += Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * 0.5;
+      }
+      totalUvArea += groupArea * 0.25;
+    }
+    expect(totalUvArea).toBeCloseTo(0.125, 5);
+
+    const normals = tiled.getAttribute("normal");
+    for (let i = 0; i < normals.count; i++) {
+      expect(Math.hypot(normals.getX(i), normals.getY(i), normals.getZ(i))).toBeCloseTo(1, 6);
+    }
+    tiled.dispose();
+    source.dispose();
+  });
+
+  it("rejects non-finite geometry data before building GPU buffers", () => {
+    const source = new THREE.BufferGeometry();
+    source.setAttribute("position", new THREE.Float32BufferAttribute([
+      0, 0, 0, 1, 0, 0, 0, 1, 0
+    ], 3));
+    source.setAttribute("normal", new THREE.Float32BufferAttribute([
+      0, 0, 1, 0, 0, 1, 0, 0, 1
+    ], 3));
+    source.setAttribute("uv", new THREE.Float32BufferAttribute([
+      0, 0, 1, 0, Number.NaN, 1
+    ], 2));
+    expect(() => createKtx2TiledGeometry(source)).toThrow(/non-finite values/);
+    source.dispose();
+  });
+
   it("partitions the original sphere into four material groups without dropping vertices", () => {
     const source = new THREE.SphereGeometry(1, 32, 16);
     const sourceVertexCount = source.toNonIndexed().getAttribute("position").count;

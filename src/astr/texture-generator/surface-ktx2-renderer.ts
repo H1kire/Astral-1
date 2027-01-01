@@ -28,12 +28,21 @@ interface SurfaceVertex {
   normal: [number, number, number];
 }
 
+function normalizeSurfaceNormal(normal: [number, number, number]): [number, number, number] {
+  const length = Math.hypot(normal[0], normal[1], normal[2]);
+  if (!Number.isFinite(length) || length < 1e-12) {
+    throw new Error("KTX2 surface geometry contains an invalid interpolated normal.");
+  }
+  return [normal[0] / length, normal[1] / length, normal[2] / length];
+}
+
 function interpolateSurfaceVertex(a: SurfaceVertex, b: SurfaceVertex, t: number): SurfaceVertex {
+  const normal = a.normal.map((value, i) => value + (b.normal[i] - value) * t) as [number, number, number];
   return {
     u: a.u + (b.u - a.u) * t,
     v: a.v + (b.v - a.v) * t,
     position: a.position.map((value, i) => value + (b.position[i] - value) * t) as [number, number, number],
-    normal: a.normal.map((value, i) => value + (b.normal[i] - value) * t) as [number, number, number]
+    normal: normalizeSurfaceNormal(normal)
   };
 }
 
@@ -89,11 +98,20 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
     const triangle: SurfaceVertex[] = [];
     for (let corner = 0; corner < 3; corner++) {
       const index = vertex + corner;
+      const u = uv.getX(index);
+      const v = uv.getY(index);
+      const vertexPosition: [number, number, number] = [position.getX(index), position.getY(index), position.getZ(index)];
+      const vertexNormal: [number, number, number] = [normal.getX(index), normal.getY(index), normal.getZ(index)];
+      if (![u, v, ...vertexPosition, ...vertexNormal].every(Number.isFinite) ||
+          u < -1e-6 || u > 1 + 1e-6 || v < -1e-6 || v > 1 + 1e-6) {
+        geometry.dispose();
+        throw new Error("KTX2 surface geometry contains non-finite values or UV coordinates outside the equirectangular domain.");
+      }
       triangle.push({
-        u: uv.getX(index),
-        v: uv.getY(index),
-        position: [position.getX(index), position.getY(index), position.getZ(index)],
-        normal: [normal.getX(index), normal.getY(index), normal.getZ(index)]
+        u: THREE.MathUtils.clamp(u, 0, 1),
+        v: THREE.MathUtils.clamp(v, 0, 1),
+        position: vertexPosition,
+        normal: normalizeSurfaceNormal(vertexNormal)
       });
     }
     // SphereGeometry duplicates longitude vertices at U=0 and U=1. Move the
@@ -133,7 +151,7 @@ export function createKtx2TiledGeometry(source: THREE.BufferGeometry): THREE.Buf
     const start = positions.length / 3;
     for (const vertex of buckets[tile]) {
       positions.push(...vertex.position);
-      normals.push(...vertex.normal);
+      normals.push(...normalizeSurfaceNormal(vertex.normal));
       uvs.push(
         THREE.MathUtils.clamp((vertex.u - (tile % 2) * 0.5) * 2, 0, 1),
         THREE.MathUtils.clamp((vertex.v - (tile < 2 ? 0 : 0.5)) * 2, 0, 1)
