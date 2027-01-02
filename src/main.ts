@@ -13,7 +13,8 @@ import { estimateSurfaceGpuBytes, SurfaceGpuBudget } from "./astr/texture-genera
 import { loadAstralGameState, saveAstralGameState } from "./astr/game-state";
 import { prepareStarSystemSurface, prepareStarSystemSurfaces, setBackgroundSurfacePreparationPaused } from "./astr/texture-generator/star-system-preparation";
 import { initializeAstrLodWasm, PlanetLodManager } from "./astr/lod";
-import { WebGPURenderer } from "three/webgpu";
+import { MeshBasicNodeMaterial, WebGPURenderer } from "three/webgpu";
+import { color, float, positionLocal, sqrt, step, uniform } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AU, DAY, PLANETS, DWARF_PLANETS, SATELLITES, SUN_MASS, SUN_RADIUS, N_BODY_MAX_STEP_SECONDS, advanceNBodyState, createFullSolarSystemNBodyState, createSphereOfInfluenceCatalog, orbitalPosition, satelliteOrbitalPosition, satelliteOrbitalNormal, PLANETARY_ROTATIONS, planetaryRotationAngle, osculatingOrbitPoints, type OrbitalBody, type Satellite } from "./physics";
 import { heliocentricVisibility, projectedOrbitRadius, projectedOrbitVisibility, satelliteDetailVisibility, satelliteOrbitFocusVisibility } from "./render-visibility";
@@ -120,17 +121,26 @@ function addPlanetRings(bodyId:string,planetMesh:THREE.Mesh):void {
     neptune:[{inner:1.70,outer:1.86,color:0x596b83,opacity:.16},{inner:1.86,outer:2.56,color:0x596b83,opacity:.27}]
   };
   const bands=profiles[bodyId];if(!bands)return;
-  const shadow=new THREE.Mesh(new THREE.SphereGeometry(1.002,96,64),new THREE.ShaderMaterial({
-    uniforms:{uSunDirection:{value:new THREE.Vector3(1,0,0)},uBands:{value:bands.map(b=>new THREE.Vector3(b.inner,b.outer,b.opacity))},uBandCount:{value:bands.length}},
-    vertexShader:`varying vec3 vLocalPosition;void main(){vLocalPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`uniform vec3 uSunDirection;uniform vec3 uBands[8];uniform int uBandCount;varying vec3 vLocalPosition;
-      void main(){if(abs(uSunDirection.y)<0.0005)discard;float t=-vLocalPosition.y/uSunDirection.y;if(t<=0.0)discard;
-        vec3 hit=vLocalPosition+uSunDirection*t;float radius=length(hit.xz);float density=0.0;
-        for(int i=0;i<8;i++){if(i>=uBandCount)break;float inside=step(uBands[i].x,radius)*step(radius,uBands[i].y);density=max(density,inside*uBands[i].z);}
-        if(density<0.005)discard;gl_FragColor=vec4(0.006,0.008,0.012,min(0.72,density*0.82));}`,
-    transparent:true,depthWrite:false,depthTest:true,side:THREE.FrontSide,toneMapped:false
-  }));
-  shadow.name="RingShadow:"+bodyId;shadow.renderOrder=1;shadow.frustumCulled=false;shadow.userData.ringShadow=true;planetMesh.add(shadow);
+  const shadowSunDirection=uniform(new THREE.Vector3(1,0,0));
+  for(const band of bands){
+    const material=new MeshBasicNodeMaterial();
+    const t=positionLocal.y.negate().div(shadowSunDirection.y.add(float(0.0001)));
+    const hitX=positionLocal.x.add(shadowSunDirection.x.mul(t));
+    const hitZ=positionLocal.z.add(shadowSunDirection.z.mul(t));
+    const projectedRadius=sqrt(hitX.mul(hitX).add(hitZ.mul(hitZ)));
+    const bandMask=step(float(band.inner),projectedRadius)
+      .mul(step(projectedRadius,float(band.outer)))
+      .mul(step(float(0),t));
+    material.colorNode=color(0x06080c);
+    material.opacityNode=bandMask.mul(band.opacity*0.82);
+    material.transparent=true;material.depthWrite=false;material.depthTest=true;
+    material.side=THREE.FrontSide;material.toneMapped=false;material.name="AstralRingShadow:"+bodyId;
+    const shadow=new THREE.Mesh(new THREE.SphereGeometry(1.002,96,64),material);
+    shadow.name="RingShadow:"+bodyId+":"+band.inner.toFixed(2);
+    shadow.renderOrder=1;shadow.frustumCulled=false;shadow.userData.ringShadow=true;
+    shadow.userData.ringShadowSunDirection=shadowSunDirection;
+    planetMesh.add(shadow);
+  }
   for(let i=0;i<bands.length;i++){
     const band=bands[i];
     const ring=new THREE.Mesh(new THREE.RingGeometry(band.inner,band.outer,192),
@@ -391,7 +401,7 @@ function update(now:number):void {
     for(const child of visual.mesh.children){
       if(!child.userData.ringShadow||!(child.material instanceof THREE.ShaderMaterial))continue;
       const localSun=sunMesh.position.clone().sub(visual.mesh.position).normalize().applyQuaternion(visual.mesh.quaternion.clone().invert());
-      (child.material.uniforms.uSunDirection.value as THREE.Vector3).copy(localSun);
+      (child.userData.ringShadowSunDirection as {value:THREE.Vector3}).value.copy(localSun);
     }
   };
   for(const visual of planetVisuals.values()){
