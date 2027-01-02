@@ -399,7 +399,7 @@ function update(now:number):void {
   // uniforms every frame for both primary planets and their satellites.
   const updateRingShadow=(visual:{mesh:THREE.Mesh}):void=>{
     for(const child of visual.mesh.children){
-      if(!child.userData.ringShadow||!(child.material instanceof THREE.ShaderMaterial))continue;
+      if(!child.userData.ringShadow||!(child instanceof THREE.Mesh))continue;
       const localSun=sunMesh.position.clone().sub(visual.mesh.position).normalize().applyQuaternion(visual.mesh.quaternion.clone().invert());
       (child.userData.ringShadowSunDirection as {value:THREE.Vector3}).value.copy(localSun);
     }
