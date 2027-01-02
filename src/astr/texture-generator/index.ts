@@ -223,12 +223,35 @@ export function classifySurface(body: Pick<OrbitalBody, "id" | "massKg" | "radiu
   return "rocky";
 }
 
-function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: number): number {
-  const broad = fbm(direction.x * 3.2, direction.y * 3.2, direction.z * 3.2, seed, 6);
-  const detail = fbm(direction.x * 19, direction.y * 19, direction.z * 19, seed + 71, 4);
-  const ridges = 1 - Math.abs(fbm(direction.x * 9, direction.y * 9, direction.z * 9, seed + 149, 4));
-  const amplitude = family === "icy" ? 0.0032 : family === "oceanic" ? 0.0012 : 0.0022;
-  return amplitude * (broad * 0.72 + detail * 0.18 + (ridges - 0.5) * 0.1);
+function surfaceHeight(direction: THREE.Vector3, family: SurfaceFamily, seed: number, bodyId: string): number {
+  const id = bodyId.toLowerCase();
+  const archetype = SOL_REFERENCE_ARCHETYPES[id];
+  const warped = domainWarp3D(direction.x, direction.y, direction.z, seed + 401, 0.16, 2.4);
+  const broad = fbm(warped[0] * 3.2, warped[1] * 3.2, warped[2] * 3.2, seed, 6);
+  const detail = fbm(warped[0] * 23, warped[1] * 23, warped[2] * 23, seed + 71, 5);
+  const ridges = ridgedFbm(warped[0] * 8.5, warped[1] * 8.5, warped[2] * 8.5, seed + 149, 5);
+  const tectonic = archetype?.tectonicActivity ?? (family === "icy" ? 0.7 : 0.35);
+  const impact = archetype?.impactVisibility ?? (family === "icy" ? 0.7 : 0.9);
+  const volatile = archetype?.volatileActivity ?? 0.1;
+  const craterScale = id === "callisto" || id === "moon" ? 15 : 10;
+  const cellular = cellularCrater3(direction.x * craterScale, direction.y * craterScale, direction.z * craterScale, seed + 911);
+  const craterRadius = 0.30 + cellular.variation * 0.16;
+  const craterRim = Math.exp(-Math.pow((cellular.distance - craterRadius) * 13, 2));
+  const craterBasin = Math.exp(-Math.pow(cellular.distance / Math.max(0.12, craterRadius * 0.78), 2));
+  const craterRelief = (craterRim * 0.72 - craterBasin * 0.48) * impact;
+  const fracture = Math.pow(Math.max(0, ridges - 0.48), 1.7) * tectonic;
+  const cryovolcanic = Math.pow(Math.max(0, fbm(direction.x * 5, direction.y * 5, direction.z * 5, seed + 1709, 4)), 2) * volatile;
+  const amplitude = family === "icy" ? 0.0065 : family === "oceanic" ? 0.0022 : 0.0048;
+  return amplitude * (broad * 0.48 + detail * 0.13 + (ridges - 0.5) * 0.08
+    + craterRelief * 0.34 + fracture * 0.16 + cryovolcanic * 0.08);
+}
+
+/** Deterministic relief sampler exposed for regression tests and LOD parity checks. */
+export function surfaceReliefForTests(bodyId: string, direction: readonly [number, number, number], seed = 1): number {
+  const body = { id: bodyId, massKg: 7.3e22, radiusM: 1.7e6 };
+  const family = classifySurface(body);
+  const vector = new THREE.Vector3(direction[0], direction[1], direction[2]).normalize();
+  return surfaceHeight(vector, family, seed, bodyId);
 }
 
 
@@ -1225,13 +1248,13 @@ export function generatePlanetTexture(
   const size = options.textureSize ?? 256;
   const gas = family === "gas-giant" || family === "ice-giant";
   const largeBody = radius >= 1e6;
-  const geometry = new THREE.SphereGeometry(1, gas ? 96 : largeBody ? 128 : 48, gas ? 64 : largeBody ? 96 : 32);
+  const geometry = new THREE.SphereGeometry(1, gas ? 96 : largeBody ? 192 : 64, gas ? 64 : largeBody ? 128 : 48);
   if (!gas) {
     const position = geometry.getAttribute("position") as THREE.BufferAttribute;
     const direction = new THREE.Vector3();
     for (let i = 0; i < position.count; i++) {
       direction.fromBufferAttribute(position, i).normalize();
-      const relief = surfaceHeight(direction, family, seed);
+      const relief = surfaceHeight(direction, family, seed, body.id);
       position.setXYZ(i, direction.x * (1 + relief), direction.y * (1 + relief), direction.z * (1 + relief));
     }
     position.needsUpdate = true;

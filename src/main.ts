@@ -113,46 +113,32 @@ const lodEnabled=sceneQuery.get("lod")==="on"&&sceneQuery.get("lodOff")!=="1";
 const unlitSurfaceDebug=sceneQuery.get("surface")==="unlit";
 const lodDebugEnabled=sceneQuery.get("lodDebug")==="1";
 function addPlanetRings(bodyId:string,planetMesh:THREE.Mesh):void {
-  // Radii are approximate multiples of each planet's equatorial radius.
-  // Each band is a separate annulus so the major gaps and faint outer rings remain visible.
   const profiles:Record<string,{inner:number;outer:number;color:number;opacity:number}[]> = {
-    jupiter:[
-      {inner:1.23,outer:1.72,color:0x9f927f,opacity:.055},
-      {inner:1.72,outer:1.82,color:0xc0ad91,opacity:.20},
-      {inner:1.82,outer:3.10,color:0x9f927f,opacity:.035}
-    ],
-    saturn:[
-      {inner:1.24,outer:1.52,color:0x9d8e75,opacity:.34},
-      {inner:1.52,outer:1.95,color:0xd2c3a3,opacity:.86},
-      {inner:2.02,outer:2.27,color:0xcbbd9d,opacity:.72},
-      {inner:2.29,outer:2.34,color:0xb6a88f,opacity:.35}
-    ],
-    uranus:[
-      {inner:1.55,outer:2.02,color:0x87969b,opacity:.30},
-      {inner:2.02,outer:3.85,color:0x87969b,opacity:.035}
-    ],
-    neptune:[
-      {inner:1.70,outer:2.56,color:0x596b83,opacity:.22}
-    ]
+    jupiter:[{inner:1.23,outer:1.42,color:0x9f927f,opacity:.035},{inner:1.42,outer:1.72,color:0xb4a58e,opacity:.075},{inner:1.72,outer:1.82,color:0xc0ad91,opacity:.24},{inner:1.82,outer:2.45,color:0x9f927f,opacity:.045},{inner:2.45,outer:3.10,color:0x9f927f,opacity:.018}],
+    saturn:[{inner:1.24,outer:1.52,color:0x9d8e75,opacity:.38},{inner:1.52,outer:1.95,color:0xd2c3a3,opacity:.90},{inner:2.02,outer:2.27,color:0xcbbd9d,opacity:.76},{inner:2.29,outer:2.34,color:0xb6a88f,opacity:.42},{inner:2.36,outer:2.48,color:0xa99a80,opacity:.16}],
+    uranus:[{inner:1.55,outer:1.66,color:0x87969b,opacity:.18},{inner:1.66,outer:2.02,color:0x87969b,opacity:.34},{inner:2.02,outer:2.65,color:0x87969b,opacity:.055},{inner:2.65,outer:3.85,color:0x87969b,opacity:.022}],
+    neptune:[{inner:1.70,outer:1.86,color:0x596b83,opacity:.16},{inner:1.86,outer:2.56,color:0x596b83,opacity:.27}]
   };
   const bands=profiles[bodyId];if(!bands)return;
+  const shadow=new THREE.Mesh(new THREE.SphereGeometry(1.002,96,64),new THREE.ShaderMaterial({
+    uniforms:{uSunDirection:{value:new THREE.Vector3(1,0,0)},uBands:{value:bands.map(b=>new THREE.Vector3(b.inner,b.outer,b.opacity))},uBandCount:{value:bands.length}},
+    vertexShader:`varying vec3 vLocalPosition;void main(){vLocalPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`uniform vec3 uSunDirection;uniform vec3 uBands[8];uniform int uBandCount;varying vec3 vLocalPosition;
+      void main(){if(abs(uSunDirection.y)<0.0005)discard;float t=-vLocalPosition.y/uSunDirection.y;if(t<=0.0)discard;
+        vec3 hit=vLocalPosition+uSunDirection*t;float radius=length(hit.xz);float density=0.0;
+        for(int i=0;i<8;i++){if(i>=uBandCount)break;float inside=step(uBands[i].x,radius)*step(radius,uBands[i].y);density=max(density,inside*uBands[i].z);}
+        if(density<0.005)discard;gl_FragColor=vec4(0.006,0.008,0.012,min(0.72,density*0.82));}`,
+    transparent:true,depthWrite:false,depthTest:true,side:THREE.FrontSide,toneMapped:false
+  }));
+  shadow.name="RingShadow:"+bodyId;shadow.renderOrder=1;shadow.frustumCulled=false;shadow.userData.ringShadow=true;planetMesh.add(shadow);
   for(let i=0;i<bands.length;i++){
     const band=bands[i];
-    const ring=new THREE.Mesh(
-      new THREE.RingGeometry(band.inner,band.outer,96),
-      new THREE.MeshBasicMaterial({color:band.color,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false,toneMapped:false})
-    );
-    // The ring is a child of the planet mesh, so its radii must be local
-    // multiples of the planet radius. The parent mesh applies the physical scale.
+    const ring=new THREE.Mesh(new THREE.RingGeometry(band.inner,band.outer,192),
+      new THREE.MeshBasicMaterial({color:band.color,side:THREE.DoubleSide,transparent:true,opacity:band.opacity,depthWrite:false,toneMapped:false}));
     ring.userData.ringLod={innerRadius:band.inner,outerRadius:band.outer,baseGeometry:ring.geometry,highGeometry:null as THREE.BufferGeometry|null};
-    // RingGeometry lies in XY; rotate it into the planet's equatorial XZ plane.
-    // It is a child of the tilted planet, so the complete ring plane follows the true spin axis.
-    ring.rotation.x=-Math.PI/2;
-    ring.castShadow=true;ring.receiveShadow=true;ring.renderOrder=2+i;
-    planetMesh.add(ring);
+    ring.rotation.x=-Math.PI/2;ring.castShadow=true;ring.receiveShadow=true;ring.renderOrder=2+i;planetMesh.add(ring);
   }
 }
-
 function makeOrbit(body:OrbitalBody):THREE.Line {
   return createOrbitLine(body.parentId==="sun"?0x536984:0x8293a7);
 }
@@ -401,8 +387,16 @@ function update(now:number):void {
   sunMesh.position.copy(origin).multiplyScalar(-1);
   // The star direction changes as bodies orbit. Refresh atmospheric scattering
   // uniforms every frame for both primary planets and their satellites.
+  const updateRingShadow=(visual:{mesh:THREE.Mesh}):void=>{
+    for(const child of visual.mesh.children){
+      if(!child.userData.ringShadow||!(child.material instanceof THREE.ShaderMaterial))continue;
+      const localSun=sunMesh.position.clone().sub(visual.mesh.position).normalize().applyQuaternion(visual.mesh.quaternion.clone().invert());
+      (child.material.uniforms.uSunDirection.value as THREE.Vector3).copy(localSun);
+    }
+  };
   for(const visual of planetVisuals.values()){
     if(visual.mesh.userData.atmosphereShell)updatePlanetAtmosphere(visual.mesh,sunMesh.position);
+    updateRingShadow(visual);
   }
   for(const visual of satelliteVisuals.values()){
     if(visual.mesh.userData.atmosphereShell)updatePlanetAtmosphere(visual.mesh,sunMesh.position);

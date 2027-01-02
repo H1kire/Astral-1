@@ -48,6 +48,11 @@ export function createPlanetAtmosphere(body: OrbitalBody, radiusScale = 1): THRE
     .mul(float(1).sub(smoothstep(float(0.02), float(0.27), normalSunDot)));
   const fresnel = pow(float(1).sub(abs(dot(normalWorld, viewVector))), 1.75);
   const backScatter = pow(max(float(0).sub(viewSunDot), 0), 5.5).mul(fresnel);
+  // Rayleigh's broad symmetric lobe and a restrained forward Mie lobe add
+  // physically legible day-side glow without changing the established star lighting.
+  const rayleighPhase = float(0.75).mul(float(1).add(pow(viewSunDot, 2)));
+  const miePhase = pow(max(float(0.015), float(1).add(viewSunDot.mul(0.82))), 4.0);
+  const opticalDepth = pow(float(1).sub(normalSunDot.mul(0.5).add(0.5).clamp(0, 1)), 1.35);
 
   const nightColor = color(profile.color).mul(0.16);
   const dayColor = color(profile.color);
@@ -64,11 +69,13 @@ export function createPlanetAtmosphere(body: OrbitalBody, radiusScale = 1): THRE
     const material = new MeshStandardNodeMaterial();
     material.colorNode = atmosphericTint;
     material.emissiveNode = color(profile.color).mul(
-      fresnel.mul(0.07 * density).add(backScatter.mul(0.30 * density)).add(twilight.mul(0.045 * density))
+      fresnel.mul(0.07 * density).add(backScatter.mul(0.24 * density)).add(rayleighPhase.mul(opticalDepth).mul(0.055 * density)).add(miePhase.mul(fresnel).mul(0.035 * density)).add(twilight.mul(0.045 * density))
     );
     material.opacityNode = fresnel.mul(profile.limb * density)
       .add(pow(max(normalSunDot, 0), 0.72).mul(profile.day * density))
-      .add(backScatter.mul(0.22 * density))
+      .add(backScatter.mul(0.18 * density))
+      .add(rayleighPhase.mul(opticalDepth).mul(0.075 * density))
+      .add(miePhase.mul(fresnel).mul(0.055 * density))
       .add(twilight.mul(0.04 * density))
       .clamp(0, profile.maxOpacity * density);
     material.roughness = 1;
